@@ -26,9 +26,9 @@ this script, outside the Warden, is the one that asks for tokens.
 One fetch:   omcp_token.py --foundry-host HOST --client-id ID --secret-file F --out PATH --once
 Kept fresh:  the same without --once, under systemd (varek-omcp-token.service).
 
-A run reads its file credential when it starts. Start each run with the file
-current (this script keeps it so); a run that outlives its token sees the
-server refuse the calls made after the token's expiry.
+A run reads its file credential when it starts, and again within a few
+seconds of each replacement (v1.43, D4), with the same checks; so a long run
+goes on with a current token.
 
 Standard library only. VAREK is not affiliated with Palantir Technologies Inc.
 """

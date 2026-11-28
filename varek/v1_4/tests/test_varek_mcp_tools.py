@@ -153,7 +153,7 @@ def test_token_refused(standin):
 def test_cli_write_check_and_no_token_in_output(standin, tmp_path):
     url, _ = standin("--sse")
     out = tmp_path / "omcp.txt"
-    r = _cli("mcp", "tools", url, "--token-file", _tokfile(tmp_path), "--approvers", "varek-approvers",
+    r = _cli("mcp", "tools", url, "--direct", "--token-file", _tokfile(tmp_path), "--approvers", "varek-approvers",
              "-o", str(out))
     assert r.returncode == 0, r.stderr
     text = out.read_text()
@@ -163,20 +163,20 @@ def test_cli_write_check_and_no_token_in_output(standin, tmp_path):
     for name in ("create-osdk-todo-task", "modify-osdk-todo-task-status", "delete-osdk-todo-task"):
         assert (f"step_up mcp {url} tools/call {name} mode=hold timeout=300 approvers=varek-approvers"
                 in text)
-    assert _cli("mcp", "tools", url, "--token-file", _tokfile(tmp_path), "-o", str(out)).returncode == 2  # exists
-    r = _cli("mcp", "tools", url, "--check", str(out), env={"VAREK_MCP_TOKEN": TOKEN})
+    assert _cli("mcp", "tools", url, "--direct", "--token-file", _tokfile(tmp_path), "-o", str(out)).returncode == 2  # exists
+    r = _cli("mcp", "tools", url, "--direct", "--check", str(out), env={"VAREK_MCP_TOKEN": TOKEN})
     assert r.returncode == 0 and r.stdout.startswith("unchanged"), r.stdout + r.stderr
 
 
 def test_cli_check_fails_on_change(standin, tmp_path):
     url, _ = standin()
     out = tmp_path / "omcp.txt"
-    assert _cli("mcp", "tools", url, "--token-file", _tokfile(tmp_path), "-o", str(out)).returncode == 0
+    assert _cli("mcp", "tools", url, "--direct", "--token-file", _tokfile(tmp_path), "-o", str(out)).returncode == 0
     url2, _ = standin("--variant", "changed")
     port2 = url2.split(":")[2].split("/")[0]
     text = out.read_text().replace(url.split(":")[2].split("/")[0], port2)   # same server, new list
     out.write_text(text)
-    r = _cli("mcp", "tools", url2, "--token-file", _tokfile(tmp_path), "--check", str(out))
+    r = _cli("mcp", "tools", url2, "--direct", "--token-file", _tokfile(tmp_path), "--check", str(out))
     assert r.returncode == 1
     assert "archive-osdk-todo-task" in r.stdout
 
@@ -184,8 +184,8 @@ def test_cli_check_fails_on_change(standin, tmp_path):
 def test_cli_check_other_url(standin, tmp_path):
     url, _ = standin()
     out = tmp_path / "omcp.txt"
-    assert _cli("mcp", "tools", url, "--token-file", _tokfile(tmp_path), "-o", str(out)).returncode == 0
-    r = _cli("mcp", "tools", "https://other.example/mcp", "--check", str(out))   # refused before any fetch
+    assert _cli("mcp", "tools", url, "--direct", "--token-file", _tokfile(tmp_path), "-o", str(out)).returncode == 0
+    r = _cli("mcp", "tools", "https://other.example/mcp", "--direct", "--check", str(out))   # refused before any fetch
     assert r.returncode == 2 and "was written for" in r.stderr
 
 
@@ -198,7 +198,7 @@ def test_cli_from_not_json(tmp_path):
 
 def test_cli_unnamable_refused(standin, tmp_path):
     url, _ = standin("--variant", "unnamable")
-    r = _cli("mcp", "tools", url, "--token-file", _tokfile(tmp_path))
+    r = _cli("mcp", "tools", url, "--direct", "--token-file", _tokfile(tmp_path))
     assert r.returncode == 0
     assert "'export tasks*'" in r.stdout and "tools/call export" not in r.stdout
 
@@ -221,7 +221,7 @@ def test_cli_from_measure_output(tmp_path):
 def test_written_policy_decides(standin, tmp_path):
     url, _ = standin()
     out = tmp_path / "omcp.txt"
-    assert _cli("mcp", "tools", url, "--token-file", _tokfile(tmp_path), "--approvers", "varek-approvers",
+    assert _cli("mcp", "tools", url, "--direct", "--token-file", _tokfile(tmp_path), "--approvers", "varek-approvers",
                 "-o", str(out)).returncode == 0
     lint = subprocess.run([VDP, str(out), "lint"], capture_output=True, text=True)
     assert lint.returncode == 0, lint.stdout + lint.stderr
@@ -236,3 +236,15 @@ def test_written_policy_decides(standin, tmp_path):
         ("UNKNOWN", None),
         ("SATISFIED", "allow"), ("SATISFIED", "allow"), ("SATISFIED", "allow"),
         ("UNKNOWN", None)]
+
+
+def test_cli_fetch_through_a_run_needs_https_and_a_token_file():
+    """v1.43 (D2): without --direct the tool list is fetched inside a VAREK run,
+    through the gateway: an http:// server, or a token only in the environment,
+    is refused before anything is fetched (make test-v1430 runs a real fetch)."""
+    r = _cli("mcp", "tools", "http://127.0.0.1:9/mcp")
+    assert r.returncode == 2 and "https:// (VAREK's gateway)" in r.stderr and "--direct" in r.stderr
+    r = _cli("mcp", "tools", "https://omcp.example.com/mcp", env={"VAREK_MCP_TOKEN": TOKEN})
+    assert r.returncode == 2 and "cannot be held by a run" in r.stderr
+    r = _cli("mcp", "tools", "https://omcp.example.com/mcp", "--direct", "--from", "x.json")
+    assert r.returncode == 2 and "--from reads a saved list" in r.stderr

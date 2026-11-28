@@ -57,7 +57,13 @@ enum { WP_MSG_READY = 1, WP_MSG_CONN = 2, WP_MSG_REQUEST = 3, WP_MSG_UNREADABLE 
        WP_MSG_HELDNOTE = 27,
        /* v1.43: a gateway's setup without inspecting mode, struct
         * wp_gateway below; the proxy answers WP_MSG_GATEWAY_DONE */
-       WP_MSG_GATEWAY = 28, WP_MSG_GATEWAY_DONE = 29 };
+       WP_MSG_GATEWAY = 28, WP_MSG_GATEWAY_DONE = 29,
+       /* v1.43 (D4): Warden -> proxy: one credential's value, rotated during
+        * the run (struct wp_credone, SCM_RIGHTS: the socket warden-secrets
+        * has written it to). The proxy replaces that value only with a well
+        * formed one, and answers WP_MSG_CREDONE_OK (struct wp_credone; ok
+        * 1, or 0 and the old value kept) */
+       WP_MSG_CREDONE = 30, WP_MSG_CREDONE_OK = 31 };
 
 /* v1.43 (docs/security/v1.43-palantir-ontology-mcp.md, D3): with `mcp
  * gateway` and without `proxy inspect`, before the agent starts, Warden ->
@@ -109,6 +115,12 @@ struct wp_ph {
 struct wp_creds {
     uint32_t type;               /* WP_MSG_CREDS, WP_MSG_CREDS_OK */
     uint32_t n;
+};
+struct wp_credone {
+    uint32_t type;               /* WP_MSG_CREDONE, WP_MSG_CREDONE_OK */
+    uint32_t index;
+    uint32_t ok;                 /* WP_MSG_CREDONE_OK */
+    uint32_t pad;
 };
 struct wp_credfail {
     uint32_t type;               /* WP_MSG_CREDFAIL */

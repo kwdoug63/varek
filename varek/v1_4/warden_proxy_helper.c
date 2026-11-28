@@ -1111,7 +1111,8 @@ static int wp_drain_ctl(int ctl) {
     for (;;) {
         union { struct wp_conn c; struct wp_verdict v; struct wp_verdict_up u; struct wp_inspect in;
                 struct wp_ca_name cn; struct wp_reqverdict rv; struct wp_ph ph; struct wp_creds cr;
-                struct wp_mcpverdict mv; struct wp_heldnote hn; struct wp_gateway gw; uint32_t type; } m;
+                struct wp_mcpverdict mv; struct wp_heldnote hn; struct wp_gateway gw;
+                struct wp_credone co; uint32_t type; } m;
         union { char b[CMSG_SPACE(sizeof(int))]; struct cmsghdr al; } cb;
         struct iovec iv = { &m, sizeof m };
         struct msghdr mh = { .msg_iov = &iv, .msg_iovlen = 1, .msg_control = cb.b, .msg_controllen = sizeof cb.b };
@@ -1251,6 +1252,28 @@ static int wp_drain_ctl(int ctl) {
                 if (g_cv) WP_CLEANSE(g_cv, (size_t)WS_MAX_CREDS * WS_MAX_VALUE);
                 memset(g_cv_len, 0, sizeof g_cv_len);
             }
+            (void)send(ctl, &ok, sizeof ok, MSG_NOSIGNAL);
+            continue;
+        }
+        /* v1.43 (D4): one credential's value, rotated during the run: read
+         * without waiting (warden-secrets has written it before the Warden
+         * sends this), replaced only by a well-formed value, else kept */
+        if (n == (ssize_t)sizeof m.co && m.type == WP_MSG_CREDONE) {
+            struct wp_credone ok = { .type = WP_MSG_CREDONE_OK, .index = m.co.index, .ok = 0 };
+            uint32_t i = m.co.index;
+            if (fd >= 0 && g_cv && g_cv_locked && !g_px_revoked && i < WS_MAX_CREDS && g_cv_len[i] && g_ph[i][0]) {
+                static struct ws_value wv;
+                if (recv(fd, &wv, sizeof wv, MSG_DONTWAIT) == (ssize_t)sizeof wv && wv.type == WS_MSG_VALUE &&
+                    wv.index == i && wv.len >= 1 && wv.len <= WS_MAX_VALUE && !memchr(wv.value, '\r', wv.len) &&
+                    !memchr(wv.value, '\n', wv.len) && !memchr(wv.value, '\0', wv.len)) {
+                    WP_CLEANSE(g_cv + (size_t)i * WS_MAX_VALUE, WS_MAX_VALUE);
+                    memcpy(g_cv + (size_t)i * WS_MAX_VALUE, wv.value, wv.len);
+                    g_cv_len[i] = wv.len;
+                    ok.ok = 1;
+                }
+                WP_CLEANSE(&wv, sizeof wv);
+            }
+            if (fd >= 0) close(fd);
             (void)send(ctl, &ok, sizeof ok, MSG_NOSIGNAL);
             continue;
         }

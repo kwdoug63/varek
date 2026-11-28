@@ -218,11 +218,15 @@ static void ctl_service(int notify_fd) {
  * revocation. -1 when it has gone. */
 static int secrets_service(const struct policy *p) {
     for (;;) {
-        union { struct ws_revoked r; struct ws_renewed n; uint32_t type; } m;
+        union { struct ws_revoked r; struct ws_renewed n; struct ws_result d; uint32_t type; } m;
         ssize_t k = recv(g_secrets.ctl, &m, sizeof m, MSG_DONTWAIT);
         if (k < 0 && errno == EINTR) continue;
         if (k < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
         if (k == 0) return -1;
+        if (k == (ssize_t)sizeof m.d && m.type == WS_MSG_REREAD_DONE) {             /* v1.43 (D4) */
+            credfile_helper_done(p, &m.d);
+            continue;
+        }
         FILE *f;
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
