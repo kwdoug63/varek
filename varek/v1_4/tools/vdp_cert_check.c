@@ -13,6 +13,13 @@
 //       witness is '-' (none), 'c:<offset>' (contains) or 'g:<a>-<b>,...'
 //       (glob spans, possibly none: 'g:'). Writes one JSON line per
 //       certificate: {"check":"ok"} or {"check":"reject","why":"..."}.
+//       v1.46 step 1: labels=NAME[,NAME...] after the string checks it with
+//       those labels held (vdpc_check_lbl), and cert-labels=NAME[,...] gives
+//       the certificate's own set (the run's if not given; testing a forged
+//       one); neither with grant=.
+//   vdp_cert_check <policy> labels
+//       v1.46 step 1: the labels and the rules that name them, as vdp_check
+//       labels prints them, by this parser's reading.
 //   vdp_cert_check <policy> holds
 //       Read hex strings ('=' for the empty string) from stdin, one per line;
 //       write one line of '0'/'1' per string, one character per rule: does
@@ -194,9 +201,9 @@ int main(int argc, char **argv) {
                       strcmp(argv[2], "launches") && strcmp(argv[2], "matches") &&
                       strcmp(argv[2], "openas") &&
                       strcmp(argv[2], "credentials") && strcmp(argv[2], "identity") &&
-                      strcmp(argv[2], "approvers") && strcmp(argv[2], "notify"))) {
+                      strcmp(argv[2], "approvers") && strcmp(argv[2], "notify") && strcmp(argv[2], "labels"))) {
         fprintf(stderr, "usage: %s <policy> digest|batch [GRANT...|@LIST]|grant GRANT|holds|openable|kinds|rules|matches|proxy|launches|"
-                "openas|credentials|identity|approvers|notify\n", argv[0]);
+                "openas|credentials|identity|approvers|notify|labels\n", argv[0]);
         return 2;
     }
 args_ok:;
@@ -307,6 +314,26 @@ args_ok:;
         return 0;
     }
 
+    /* v1.46 step 1: the labels and the rules that name them (vdp_check labels) */
+    if (!strcmp(argv[2], "labels")) {
+        for (size_t k = 0; k < pol.nlabels; k++)
+            printf("label %s %s %d\n", pol.labels[k].name, pol.labels[k].open ? "open" : "sticky", pol.labels[k].line);
+        for (size_t i = 0; i < pol.n; i++) {
+            vdpc_rule_info_t ri;
+            if (vdpc_rule_info(&pol, i, &ri) < 0 || (!ri.lbl_gain && !ri.lbl_need)) continue;
+            printf("rule %d", ri.line);
+            for (int w = 0; w < 2; w++) {
+                uint64_t set = w ? ri.lbl_need : ri.lbl_gain;
+                printf(" %s=", w ? "need" : "gain");
+                if (!set) printf("-");
+                for (size_t k = 0, any = 0; k < pol.nlabels; k++)
+                    if (set >> k & 1) { printf("%s%s", any ? "," : "", pol.labels[k].name); any = 1; }
+            }
+            printf("\n");
+        }
+        vdpc_free(&pol);
+        return 0;
+    }
     if (!strcmp(argv[2], "identity")) {
         for (size_t k = 0; k < pol.nissuers; k++)
             printf("issuer %s %s %s\n", pol.issuers[k].iss, pol.issuers[k].aud,
@@ -516,19 +543,32 @@ args_ok:;
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
         if (n == 0) continue;
         char *save = NULL;
-        char *k = strtok_r(line, " ", &save);
-        char *fl = strtok_r(NULL, " ", &save);
-        char *hx = strtok_r(NULL, " ", &save);
-        char *rs = strtok_r(NULL, " ", &save);
-        char *ws = strtok_r(NULL, " ", &save);
-        char *sj = strtok_r(NULL, " ", &save);          /* v1.31: @N, the calling subject (default @0) */
+        /* v1.46 step 1: labels=NAMES (the run's labels held) and
+         * cert-labels=NAMES (the certificate's, the run's if not given), each
+         * once, anywhere after the string; the other tokens are positional */
+        char *tk[8], *lb = NULL, *clb = NULL, *t;
+        int ntk = 0, badl = 0;
+        for (t = strtok_r(line, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
+            if (ntk >= 3 && !strncmp(t, "labels=", 7)) { badl |= lb != NULL; lb = t + 7; }
+            else if (ntk >= 3 && !strncmp(t, "cert-labels=", 12)) { badl |= clb != NULL; clb = t + 12; }
+            else if (ntk < 8) tk[ntk++] = t;
+        }
+        for (int i = ntk; i < 8; i++) tk[i] = NULL;
+        char *k = tk[0], *fl = tk[1], *hx = tk[2], *rs = tk[3], *ws = tk[4];
+        char *sj = tk[5];                               /* v1.31: @N, the calling subject (default @0) */
         /* v1.42: grant=G:RULE:WITNESS, an ALLOW under grant G (its index on
          * the command line): RULE and WITNESS are the grant's half */
         /* v1.42 step 5: `defer`, an ALLOW under a defer rule whose marker passed */
         char *gs = NULL;
         if (sj && (!strncmp(sj, "grant=", 6) || !strcmp(sj, "defer"))) { gs = sj; sj = NULL; }
-        else gs = strtok_r(NULL, " ", &save);
-        if (gs && strncmp(gs, "grant=", 6) && strcmp(gs, "defer")) { printf("{\"check\":\"error\",\"why\":\"bad input line\"}\n"); continue; }
+        else gs = tk[6];
+        if (badl || (gs && strncmp(gs, "grant=", 6) && strcmp(gs, "defer"))) { printf("{\"check\":\"error\",\"why\":\"bad input line\"}\n"); continue; }
+        uint64_t held = 0, cheld = 0;
+        if ((lb && vdpc_label_set(&pol, lb, &held) < 0) || (clb && vdpc_label_set(&pol, clb, &cheld) < 0)) {
+            printf("{\"check\":\"error\",\"why\":\"bad labels\"}\n");
+            continue;
+        }
+        if (!clb) cheld = held;
         bool dfr = gs && !strcmp(gs, "defer");
         if (dfr) gs = NULL;
         if (hx && !strcmp(hx, "=")) hx = (char *)"";   /* empty string */
@@ -543,6 +583,7 @@ args_ok:;
         }
         vdpc_cert_t c;
         memset(&c, 0, sizeof c);
+        c.held = cheld;
         if (kind < 0 || !fl || !hx || !rs || !ws || parse_witness(ws, &c) < 0) {
             printf("{\"check\":\"error\",\"why\":\"bad input line\"}\n");
             continue;
@@ -571,6 +612,10 @@ args_ok:;
         }
         char why[240];
         int ok;
+        if (gs && (held || cheld)) {
+            printf("{\"check\":\"error\",\"why\":\"labels with grants\"}\n");   /* v1.46 step 4 */
+            continue;
+        }
         if (gs) {
             /* grant=G:RULE:WITNESS */
             uint32_t gi = 0, gr = 0;
@@ -589,9 +634,9 @@ args_ok:;
             if (parse_witness(e2 + 1, &gc) < 0) { printf("{\"check\":\"error\",\"why\":\"bad grant witness\"}\n"); continue; }
             ok = vdpc_check_grant(&pol, &grants[gi], (int)subj, kind, s, sl, flags, has_flags, &c, &gc, why, sizeof why);
         } else if (dfr)
-            ok = vdpc_check_defer(&pol, (int)subj, kind, s, sl, flags, has_flags, &c, why, sizeof why);
+            ok = vdpc_check_defer_lbl(&pol, (int)subj, held, kind, s, sl, flags, has_flags, &c, why, sizeof why);
         else
-            ok = vdpc_check_subj(&pol, (int)subj, kind, s, sl, flags, has_flags, &c, why, sizeof why);
+            ok = vdpc_check_lbl(&pol, (int)subj, held, kind, s, sl, flags, has_flags, &c, why, sizeof why);
         if (ok) {
             printf("{\"check\":\"ok\"}\n");
         } else {
