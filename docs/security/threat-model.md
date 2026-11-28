@@ -263,8 +263,8 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   exports hold its host and SHA-256 only, and a policy whose webhook URL
   is a secret must not be readable by the agent. From v1.42 step 8 the
   chat's one line writes the object's `&`, `<` and `>` as Slack's mrkdwn
-  asks, so an object named like a link or a mention is neither. From
-  v1.44 the line is written as its receiver renders it: to Slack the post
+  asks, so an object named like a link or a mention is neither. After
+  v1.42.0 the line is written as its receiver renders it: to Slack the post
   also says `"mrkdwn": false`; to Teams each other ASCII punctuation mark
   of the object has a backslash (CommonMark's escape), so no emphasis,
   link, heading, table, code span or autolink can form. Any other
@@ -1486,7 +1486,7 @@ are claimed as solved.
     or that a short run ends first, is recorded and lost. Approvers who
     rely on it should also watch `varek pending` or Sentinel's
     expired-approval rule. The chat's line is escaped for Slack's mrkdwn
-    and, from v1.44, Teams' Markdown; a receiver of another kind that
+    and, after v1.42.0, Teams' Markdown; a receiver of another kind that
     renders its text (one VAREK doesn't recognize by its host) may still
     format an object's name. The receiver is recognized by its URL's host,
     or by its path on a loopback relay.
