@@ -577,11 +577,33 @@ static int policy_load(const char *path, struct policy *p) {
             ci.su_timeout != r->su_timeout || strcmp(ci.su_approvers, r->su_approvers) ||
             strcmp(ci.su_notify, r->su_notify) ||
             /* v1.42 step 5: a defer rule, its marker and escalate */
-            ci.defer != (r->verb == VDP_DEFER) || ci.su_escalate != r->su_escalate || strcmp(ci.df_until, r->df_until)) {
+            ci.defer != (r->verb == VDP_DEFER) || ci.su_escalate != r->su_escalate || strcmp(ci.df_until, r->df_until) ||
+            /* v1.46 step 1: the labels it confers and those it takes part under */
+            ci.lbl_gain != r->lbl_gain || ci.lbl_need != r->lbl_need) {
             fprintf(stderr, "[warden] policy %s:%d: the decision procedure and the certificate "
                     "checker read this rule differently; refusing to start\n", path, r->line);
             return -1;
         }
+    }
+    /* v1.46 step 1: and the label table, in order */
+    bool lbl_same = p->v.nlabels == p->c.nlabels && p->v.sticky == p->c.sticky;
+    for (size_t k = 0; lbl_same && k < p->v.nlabels; k++)
+        lbl_same = !strcmp(p->v.labels[k].name, p->c.labels[k].name) &&
+                   p->v.labels[k].open == (p->c.labels[k].open != 0) && p->v.labels[k].line == p->c.labels[k].line;
+    if (!lbl_same) {
+        fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read the "
+                "label lines differently; refusing to start\n", path);
+        return -1;
+    }
+    /* v1.46 step 1: the grammar and the decision are built, the run's labels
+     * are not (v1.46 step 2: the Warden holds the run's set and records it).
+     * A policy that declares labels would have its holding= rules never take
+     * part and its label= confer nothing, so it is refused, and fails closed,
+     * as a v1.42 step 1 Warden refused step_up options not built yet. */
+    if (p->v.nlabels) {
+        fprintf(stderr, "[warden] policy %s:%d: labels (`label`, label=, holding=) need v1.46 step 2, "
+                "which this Warden does not have yet; refusing to start\n", path, p->v.labels[0].line);
+        return -1;
     }
     /* v1.42 step 5: and the `on unknown` line */
     if (p->v.unk_line != p->c.unk_line || p->v.unk_timeout != p->c.unk_timeout ||

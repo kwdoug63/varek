@@ -659,6 +659,14 @@ int vdp_certificate(const vdp_policy_t *p, int rule_index, const char *s, vdp_ce
     return cert_rules(p->rules, p->n, rule_index, s, c);
 }
 
+/* v1.46 step 1 */
+int vdp_certificate_lbl(const vdp_policy_t *p, int rule_index, uint64_t held, const char *s,
+                        vdp_cert_t *c) {
+    int rc = cert_rules(p->rules, p->n, rule_index, s, c);
+    c->held = held;
+    return rc;
+}
+
 /* v1.42 */
 int vdp_grant_certificate(const vdp_grant_t *g, int grant_rule, const char *s, vdp_cert_t *c) {
     return cert_rules(g->rules, g->n, grant_rule, s, c);
@@ -1350,6 +1358,61 @@ static const char *subject_add(vdp_policy_t *p, const char *name, int ri, bool m
     return NULL;
 }
 
+/* v1.46 step 1: labels */
+static bool label_name_ok(const char *n) {
+    size_t l = strlen(n);
+    if (l < 1 || l > 32 || n[0] < 'a' || n[0] > 'z') return false;
+    for (size_t i = 1; i < l; i++)
+        if (!((n[i] >= 'a' && n[i] <= 'z') || (n[i] >= '0' && n[i] <= '9') || n[i] == '_')) return false;
+    return true;
+}
+
+int vdp_label_index(const vdp_policy_t *p, const char *name) {
+    for (size_t k = 0; k < p->nlabels; k++)
+        if (!strcmp(p->labels[k].name, name)) return (int)k;
+    return -1;
+}
+
+int vdp_label_set(const vdp_policy_t *p, const char *names, uint64_t *out) {
+    *out = 0;
+    if (!names[0] || !strcmp(names, "-")) return 0;
+    char b[64 * 34];
+    if (strlen(names) >= sizeof b) return -1;
+    snprintf(b, sizeof b, "%s", names);
+    char *save = NULL;
+    for (char *t = strtok_r(b, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        int k = vdp_label_index(p, t);
+        if (k < 0) return -1;
+        *out |= (uint64_t)1 << k;
+    }
+    return 0;
+}
+
+/* a rule's label= or holding= value: 1 to VDP_LABEL_OPT_MAX names declared
+ * before it, each once; NULL, or the reason */
+static const char *label_opt(const vdp_policy_t *p, const char *v, uint64_t *out) {
+    *out = 0;
+    size_t n = 0;
+    const char *q = v;
+    for (;;) {
+        const char *e = strchr(q, ',');
+        size_t l = e ? (size_t)(e - q) : strlen(q);
+        char nm[34];
+        if (l == 0) return "label= and holding= name 1 to 4 labels, separated by ','";
+        if (l > 32) return "no label has that name (declare it with `label NAME` before this line)";
+        memcpy(nm, q, l);
+        nm[l] = '\0';
+        int k = vdp_label_index(p, nm);
+        if (k < 0) return "no label has that name (declare it with `label NAME` before this line)";
+        if (*out & ((uint64_t)1 << k)) return "a label is named once in label= or holding=";
+        if (++n > VDP_LABEL_OPT_MAX) return "label= and holding= name 1 to 4 labels, separated by ','";
+        *out |= (uint64_t)1 << k;
+        if (!e) break;
+        q = e + 1;
+    }
+    return NULL;
+}
+
 static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, char *err, size_t errlen) {
 
     char *line = NULL;
@@ -1526,6 +1589,26 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             uint32_t *slot = held ? &p->max_held : &p->max_pending;
             if (*slot) { rc = perr(err, errlen, path, lineno, "`%s` given twice", tok[0]); break; }
             *slot = (uint32_t)v;
+            continue;
+        }
+        /* v1.46 step 1: label NAME [open] */
+        if (!strcmp(tok[0], "label")) {
+            const char *why = NULL;
+            if (!(req_maj > 1 || (req_maj == 1 && req_min >= 46)))
+                why = "`label` needs `require warden 1.46` before it";
+            else if ((nt != 2 && nt != 3) || (nt == 3 && strcmp(tok[2], "open")))
+                why = "need: label NAME [open]";
+            else if (!label_name_ok(tok[1]))
+                why = "a label's name is a lowercase letter, then up to 31 lowercase letters, digits or '_'";
+            else if (vdp_label_index(p, tok[1]) >= 0) why = "a label is declared once";
+            else if (p->nlabels >= VDP_MAX_LABELS) why = "more than 64 labels";
+            if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
+            vdp_label_t *lb = &p->labels[p->nlabels];
+            snprintf(lb->name, sizeof lb->name, "%s", tok[1]);
+            lb->open = nt == 3;
+            lb->line = lineno;
+            if (!lb->open) p->sticky |= (uint64_t)1 << p->nlabels;
+            p->nlabels++;
             continue;
         }
         if (!strcmp(tok[0], "require")) {
@@ -1897,6 +1980,29 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
         else if (!strcmp(tok[0], "step_up")) r->verb = VDP_STEP_UP;     /* v1.42 */
         else if (!strcmp(tok[0], "defer")) r->verb = VDP_DEFER;         /* v1.42 step 5 */
         else { rc = perr(err, errlen, path, lineno, "unknown verb %s", tok[0]); break; }
+        /* v1.46 step 1: label=NAME[,NAME...] and holding=NAME[,NAME...],
+         * anywhere after the third token: read, and taken out of the line, so
+         * the rule's own grammar (a step_up rule's options last) reads the
+         * rest as before */
+        {
+            const char *why = NULL;
+            bool sg = false, sh = false;
+            int w = 3;
+            for (int i = 3; i < nt && !why; i++) {
+                bool g = !strncmp(tok[i], "label=", 6), h = !strncmp(tok[i], "holding=", 8);
+                if (!g && !h) { tok[w++] = tok[i]; continue; }
+                if (!(req_maj > 1 || (req_maj == 1 && req_min >= 46)))
+                    why = "label= and holding= need `require warden 1.46` before them";
+                else if (g ? sg : sh) why = g ? "label= given twice" : "holding= given twice";
+                else why = label_opt(p, tok[i] + (g ? 6 : 8), g ? &r->lbl_gain : &r->lbl_need);
+                if (g) sg = true; else sh = true;
+            }
+            if (!why && sg && !(r->verb == VDP_ALLOW && (!strcmp(tok[1], "path") || !strcmp(tok[1], "request") ||
+                                                       !strcmp(tok[1], "mcp"))))
+                why = "label= is on allow path, request and mcp rules only";
+            if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
+            nt = w;
+        }
         /* v1.42: a step_up rule's options come last, after the rule's own:
          * mode=, approvers=, timeout=, scope=, notify=. v1.42 step 5: a
          * defer rule's: until= (required), approvers=, timeout=, scope=
@@ -2650,24 +2756,49 @@ vdp_verdict_t vdp_decide(const vdp_policy_t *p, vdp_kind_t kind, const char *s,
     return vdp_decide_subj(p, 0, kind, s, flags, has_flags, rule_index, why);
 }
 
-/* The decision over rules[0..nr), for subject subj (v1.42: a grant's rules
- * are decided the same way). */
-static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, vdp_kind_t kind,
+/* The decision over rules[0..nr), for subject subj, with labels held of
+ * which sticky are sticky (v1.42: a grant's rules are decided the same way,
+ * with none). */
+static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, uint64_t held,
+                                  uint64_t sticky, vdp_kind_t kind,
                                   const char *s, uint32_t flags, bool has_flags,
                                   int *rule_index, vdp_why_t *why);
 
 vdp_verdict_t vdp_decide_subj(const vdp_policy_t *p, int subj, vdp_kind_t kind, const char *s,
                               uint32_t flags, bool has_flags,
                               int *rule_index, vdp_why_t *why) {
+    return vdp_decide_lbl(p, subj, 0, kind, s, flags, has_flags, rule_index, why);
+}
+
+/* v1.46 step 1: does rule r take part with labels held, of which sticky are
+ * sticky? (D3 and D4; smt_decide.h, vdp_decide_lbl) */
+static inline bool takes_part(const vdp_rule_t *r, uint64_t held, uint64_t sticky) {
+    if (r->lbl_need && !(r->lbl_need & held)) return false;
+    uint64_t hs = held & sticky;
+    if (hs && r->verb != VDP_DENY && (hs & ~r->lbl_need) &&
+        (r->kind == VDP_KIND_HOST || r->kind == VDP_KIND_REQUEST || r->kind == VDP_KIND_MCP)) return false;
+    return true;
+}
+
+bool vdp_rule_takes_part(const vdp_policy_t *p, const vdp_rule_t *r, uint64_t held) {
+    return takes_part(r, held, p->sticky);
+}
+
+vdp_verdict_t vdp_decide_lbl(const vdp_policy_t *p, int subj, uint64_t held, vdp_kind_t kind,
+                             const char *s, uint32_t flags, bool has_flags,
+                             int *rule_index, vdp_why_t *why) {
     int dummy_idx; vdp_why_t dummy_why;
     if (!rule_index) rule_index = &dummy_idx;
     if (!why) why = &dummy_why;
     *rule_index = -1;
     if (subj < 0 || (size_t)subj > p->nsubjects) { *why = VDP_WHY_NO_RULE; return VDP_UNKNOWN; }
-    return decide_rules(p->rules, p->n, subj, kind, s, flags, has_flags, rule_index, why);
+    /* a label the policy does not declare is held by no run of it */
+    if (p->nlabels < VDP_MAX_LABELS && (held >> p->nlabels)) { *why = VDP_WHY_NO_RULE; return VDP_UNKNOWN; }
+    return decide_rules(p->rules, p->n, subj, held, p->sticky, kind, s, flags, has_flags, rule_index, why);
 }
 
-static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, vdp_kind_t kind,
+static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, uint64_t held,
+                                  uint64_t sticky, vdp_kind_t kind,
                                   const char *s, uint32_t flags, bool has_flags,
                                   int *rule_index, vdp_why_t *why) {
     *rule_index = -1;
@@ -2705,7 +2836,7 @@ static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, 
     if (ground) {
         for (size_t i = 0; i < nr; i++) {
             const vdp_rule_t *r = &rules[i];
-            if (r->kind != kind || r->subj != subj) continue;
+            if (r->kind != kind || r->subj != subj || !takes_part(r, held, sticky)) continue;
             if (str_holds(&r->s, s, sl) && bv_holds(&r->b, flags)) {
                 *rule_index = (int)i;
                 *why = VDP_WHY_RULE;
@@ -2722,7 +2853,7 @@ static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, 
     uint32_t bits = 0;
     for (size_t i = 0; i < nr; i++) {
         const vdp_rule_t *r = &rules[i];
-        if (r->kind != kind || r->subj != subj || !str_holds(&r->s, s, sl)) continue;
+        if (r->kind != kind || r->subj != subj || !takes_part(r, held, sticky) || !str_holds(&r->s, s, sl)) continue;
         cand[n++] = (int)i;
         bits |= r->b.mask;
         if (r->b.mask == 0) break;          /* holds for every f: later rules unreachable */
@@ -2972,7 +3103,7 @@ vdp_verdict_t vdp_decide_grant(const vdp_policy_t *p, const vdp_grant_t *const *
         if (!g || (unk ? !g->su_unknown : g->su_rule != *rule_index)) continue;
         int gr = -1;
         vdp_why_t gw;
-        if (decide_rules(g->rules, g->n, 0, kind, s, flags, has_flags, &gr, &gw) == VDP_SATISFIED) {
+        if (decide_rules(g->rules, g->n, 0, 0, 0, kind, s, flags, has_flags, &gr, &gw) == VDP_SATISFIED) {
             *grant = (int)k;
             *grant_rule = gr;
             return VDP_SATISFIED;
@@ -3096,6 +3227,23 @@ static void put_witness(char *wit, size_t wcap, size_t *wlen, const char *s, siz
     wit[k] = '\0';
 }
 
+/* v1.46 step 1: does earlier rule e take part whenever rule l does, for
+ * every set of labels held? Only then can e decide l's actions before it. A
+ * rule without labels where no sticky label is declared always takes part,
+ * so a policy without labels is analysed as before. (Over the held sets this
+ * is an over-approximation of reachability: l is REACHABLE when it fires
+ * first under some held set, which the witness does not name.) */
+static bool shadows(const vdp_policy_t *p, const vdp_rule_t *e, const vdp_rule_t *l) {
+    /* holding=: some held set lets l take part but not e */
+    if (e->lbl_need && !(l->lbl_need && !(l->lbl_need & ~e->lbl_need))) return false;
+    /* D4: a held sticky label e does not name, under which l takes part */
+    bool egress = e->kind == VDP_KIND_HOST || e->kind == VDP_KIND_REQUEST || e->kind == VDP_KIND_MCP;
+    if (egress && e->verb != VDP_DENY &&
+        (l->verb == VDP_DENY ? (p->sticky & ~e->lbl_need) != 0 : (l->lbl_need & p->sticky & ~e->lbl_need) != 0))
+        return false;
+    return true;
+}
+
 static vdp_reach_t reach_trie(const vdp_policy_t *p, size_t i, char *wit, size_t wcap,
                               size_t *wlen, uint32_t *wflags) {
     const vdp_rule_t *ri = &p->rules[i];
@@ -3149,7 +3297,7 @@ static vdp_reach_t reach_trie(const vdp_policy_t *p, size_t i, char *wit, size_t
         size_t nj = 0;
         for (size_t j = 0; j < i; j++) {
             const vdp_rule_t *r = &p->rules[j];
-            if (r->kind == kind && r->subj == ri->subj && str_holds(&r->s, s, sl)) J[nj++] = (int)j;
+            if (r->kind == kind && r->subj == ri->subj && shadows(p, r, ri) && str_holds(&r->s, s, sl)) J[nj++] = (int)j;
         }
         uint32_t f = 0;
         int b = bv_first_possible(p, i, J, nj, &f);
@@ -3500,7 +3648,7 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
     cand[nc++] = (int)i;
     for (size_t j = 0; j < i; j++) {
         const vdp_rule_t *r = &p->rules[j];
-        if (r->kind != kind || r->subj != ri->subj) continue;
+        if (r->kind != kind || r->subj != ri->subj || !shadows(p, r, ri)) continue;
         uint32_t ov = bi->mask & r->b.mask;
         if ((bi->value & ov) != (r->b.value & ov)) continue;
         cvar[nc] = 0;
@@ -3847,11 +3995,25 @@ size_t vdp_rule_advisory(const vdp_rule_t *r, char *buf, size_t n) {
  * under the other. */
 /* v1.42: a host the policy allows, or one a step_up rule decides (a grant
  * may allow it): a request rule over it can fire. */
-static bool host_may_be_allowed(const vdp_policy_t *p, int subj, const char *hp) {
-    int ri = -1;
-    vdp_verdict_t v = vdp_decide_subj(p, subj, VDP_KIND_HOST, hp, 0, true, &ri, NULL);
-    return v == VDP_SATISFIED || (v == VDP_UNSATISFIED && ri >= 0 &&
-                                  (p->rules[ri].verb == VDP_STEP_UP || p->rules[ri].verb == VDP_DEFER));
+/* v1.46 step 1: under some set of labels held while rule q takes part: with
+ * holding=, each of its labels alone; without, none, or each open label
+ * alone (a sticky label held turns q away, D4). */
+static bool host_may_be_allowed(const vdp_policy_t *p, const vdp_rule_t *q, const char *hp) {
+    uint64_t sets[VDP_MAX_LABELS + 1];
+    size_t ns = 0;
+    if (!q->lbl_need) sets[ns++] = 0;
+    for (size_t k = 0; k < p->nlabels; k++) {
+        uint64_t b = (uint64_t)1 << k;
+        if (q->lbl_need ? (q->lbl_need & b) != 0 : !(p->sticky & b)) sets[ns++] = b;
+    }
+    for (size_t k = 0; k < ns; k++) {
+        int ri = -1;
+        vdp_verdict_t v = vdp_decide_lbl(p, q->subj, sets[k], VDP_KIND_HOST, hp, 0, true, &ri, NULL);
+        if (v == VDP_SATISFIED || (v == VDP_UNSATISFIED && ri >= 0 &&
+                                   (p->rules[ri].verb == VDP_STEP_UP || p->rules[ri].verb == VDP_DEFER)))
+            return true;
+    }
+    return false;
 }
 
 static bool request_wild_reached(const vdp_policy_t *p, const vdp_rule_t *q) {
@@ -3880,7 +4042,7 @@ static bool request_wild_reached(const vdp_policy_t *p, const vdp_rule_t *q) {
         } else if (sxl > nl && sx[sxl - nl - 1] == '.' && !strcmp(sx + sxl - nl, nm)) {
             snprintf(cand, sizeof cand, "a.%s:%u", sx, q->req_port);
         } else continue;
-        if (host_may_be_allowed(p, q->subj, cand)) return true;
+        if (host_may_be_allowed(p, q, cand)) return true;
     }
     return false;
 }
@@ -3895,7 +4057,7 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
     }
     char hp[300];
     snprintf(hp, sizeof hp, "%s:%u", p->rules[i].req_host, p->rules[i].req_port);
-    if (host_may_be_allowed(p, p->rules[i].subj, hp)) return false;
+    if (host_may_be_allowed(p, &p->rules[i], hp)) return false;
     snprintf(why, wn, "no host rule allows %s", hp);
     return true;
 }

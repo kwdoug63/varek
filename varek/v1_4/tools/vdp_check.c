@@ -15,10 +15,16 @@
 //       budget that was hit ("why"). With `automaton`, every path and exec
 //       rule is decided by the automaton search (testing: the cross-check
 //       runs both methods on the same policies).
+//   vdp_check <policy> labels
+//       v1.46 step 1: one line per label, `label NAME sticky|open LINE`, then
+//       one per rule that names one, `rule LINE gain=NAMES need=NAMES` ('-'
+//       for none), as this parser read them.
 //   vdp_check <policy> batch
 //       Reads queries from stdin, one per line:
 //           <path|host|exec|request|mcp> <flags|-> <hex-encoded string, or '=' if empty> [@<subject>]
 //       flags is a decimal or 0x-hex 32-bit value, or '-' for symbolic flags.
+//       v1.46 step 1: a token labels=NAME[,NAME...] after the string decides
+//       the query with those labels held (vdp_decide_lbl; not with grants).
 //       Writes one JSON line per query: {"verdict","rule","line","why"}, and
 //       for a SATISFIED verdict (v1.15) its certificate's witness "w" in the
 //       vdp_cert_check input form ('-', 'c:<offset>' or 'g:<a>-<b>,...';
@@ -99,12 +105,27 @@ static int do_batch(void) {
         char *k = strtok_r(line, " ", &save);
         char *fl = strtok_r(NULL, " ", &save);
         char *hx = strtok_r(NULL, " ", &save);
-        char *sj = strtok_r(NULL, " ", &save);  /* v1.31: @N, the calling subject (default @0) */
+        char *sj = NULL, *lb = NULL, *t;         /* v1.31: @N, the calling subject (default @0) */
+        bool extra = false;
+        while ((t = strtok_r(NULL, " ", &save))) {   /* v1.46 step 1: labels=NAME[,NAME...] */
+            if (!strncmp(t, "labels=", 7) && !lb) lb = t + 7;
+            else if (t[0] == '@' && !sj) sj = t;
+            else extra = true;
+        }
         if (!hx || !strcmp(hx, "=")) hx = "";   /* empty string (absent, or '=') */
         char *send = NULL;
         long subj = sj ? (sj[0] == '@' ? strtol(sj + 1, &send, 10) : -1) : 0;
-        if (sj && (subj < 0 || subj > 1000 || !send || *send || send == sj + 1)) {
+        if (extra || (sj && (subj < 0 || subj > 1000 || !send || *send || send == sj + 1))) {
             printf("{\"error\":\"bad subject\"}\n");
+            continue;
+        }
+        uint64_t held = 0;
+        if (lb && vdp_label_set(&g_pol, lb, &held) < 0) {
+            printf("{\"error\":\"bad labels\"}\n");
+            continue;
+        }
+        if (held && g_ngrants) {                 /* grants under labels: v1.46 step 4 */
+            printf("{\"error\":\"labels with grants\"}\n");
             continue;
         }
         vdp_kind_t kind;
@@ -133,7 +154,7 @@ static int do_batch(void) {
         vdp_verdict_t v = g_ngrants
             ? vdp_decide_grant(&g_pol, (const vdp_grant_t *const *)g_grants, g_ngrants, (int)subj, kind, s,
                                flags, has_flags, &ri, &why, &gi, &gr)
-            : vdp_decide_subj(&g_pol, (int)subj, kind, s, flags, has_flags, &ri, &why);
+            : vdp_decide_lbl(&g_pol, (int)subj, held, kind, s, flags, has_flags, &ri, &why);
         printf("{\"verdict\":\"%s\",\"rule\":%d,\"line\":%d,\"why\":\"%s\"",
                vdp_verdict_name(v), ri, ri >= 0 ? g_pol.rules[ri].line : -1,
                vdp_why_name(why));
@@ -141,7 +162,7 @@ static int do_batch(void) {
         if (ri >= 0) printf(",\"verb\":\"%s\"", vdp_verb_name(g_pol.rules[ri].verb));
         if (v == VDP_SATISFIED) {
             vdp_cert_t c;
-            int crc = vdp_certificate(&g_pol, ri, s, &c);
+            int crc = vdp_certificate_lbl(&g_pol, ri, held, s, &c);
             print_witness("w", &c, crc);
             if (gi >= 0) {
                 /* v1.42: allowed under grant gi: its rule, and the certificate's second half */
@@ -167,7 +188,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -196,6 +217,28 @@ int main(int argc, char **argv) {
                g->su_line, g->n, g->count, (long long)g->until, g->user, g->subagent, g->run);
         for (size_t i = 0; i < g->n; i++) printf("%s%d", i ? "," : "", g->lines[i]);
         printf("]}\n");
+        return 0;
+    }
+    /* v1.46 step 1: the labels and the rules that name them, as this parser
+     * read them (vdp_cert_check and the oracle print the same lines) */
+    if (!strcmp(argv[2], "labels")) {
+        for (size_t k = 0; k < g_pol.nlabels; k++)
+            printf("label %s %s %d\n", g_pol.labels[k].name, g_pol.labels[k].open ? "open" : "sticky",
+                   g_pol.labels[k].line);
+        for (size_t i = 0; i < g_pol.n; i++) {
+            const vdp_rule_t *r = &g_pol.rules[i];
+            if (!r->lbl_gain && !r->lbl_need) continue;
+            printf("rule %d", r->line);
+            const uint64_t sets[2] = { r->lbl_gain, r->lbl_need };
+            for (int w = 0; w < 2; w++) {
+                printf(" %s=", w ? "need" : "gain");
+                bool any = false;
+                for (size_t k = 0; k < g_pol.nlabels; k++)
+                    if (sets[w] >> k & 1) { printf("%s%s", any ? "," : "", g_pol.labels[k].name); any = true; }
+                if (!any) printf("-");
+            }
+            printf("\n");
+        }
         return 0;
     }
     /* v1.27: are launches after the first decided (require warden 1.27)? */
@@ -438,6 +481,35 @@ int main(int argc, char **argv) {
                        argv[1], g_pol.rules[i].line);
                 break;
             }
+        /* v1.46 step 1: labels no rule confers, holding= rules that never
+         * take part, and a sticky label under which no egress is allowed */
+        uint64_t conferred = 0;
+        for (size_t i = 0; i < g_pol.n; i++) conferred |= g_pol.rules[i].lbl_gain;
+        for (size_t k = 0; k < g_pol.nlabels; k++)
+            if (!(conferred >> k & 1))
+                printf("%s:%d: note: label %s is declared, but no rule confers it (label=%s): no run holds it\n",
+                       argv[1], g_pol.labels[k].line, g_pol.labels[k].name, g_pol.labels[k].name);
+        for (size_t i = 0; i < g_pol.n; i++) {
+            const vdp_rule_t *r = &g_pol.rules[i];
+            if (r->lbl_need && !(r->lbl_need & conferred))
+                printf("%s:%d: note: no rule confers a label this rule's holding= names: it never takes part\n",
+                       argv[1], r->line);
+        }
+        for (size_t k = 0; k < g_pol.nlabels; k++) {
+            uint64_t b = (uint64_t)1 << k;
+            if (!(g_pol.sticky & b) || !(conferred & b)) continue;
+            bool named = false;
+            for (size_t i = 0; i < g_pol.n && !named; i++) {
+                const vdp_rule_t *r = &g_pol.rules[i];
+                named = (r->lbl_need & b) && r->verb != VDP_DENY &&
+                        (r->kind == VDP_KIND_HOST || r->kind == VDP_KIND_REQUEST || r->kind == VDP_KIND_MCP);
+            }
+            if (!named)
+                printf("%s:%d: note: while %s is held, no host, request or mcp rule but a deny takes part (it is "
+                       "sticky): every connect, request and MCP call is refused; name the exceptions with "
+                       "holding=%s, or declare it `label %s open`\n", argv[1], g_pol.labels[k].line,
+                       g_pol.labels[k].name, g_pol.labels[k].name, g_pol.labels[k].name);
+        }
         /* v1.28: a credential no request rule carries is fetched for nothing */
         for (size_t k = 0; k < g_pol.ncreds; k++) {
             bool used = false;

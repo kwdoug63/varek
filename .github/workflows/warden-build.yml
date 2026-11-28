@@ -142,6 +142,8 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1420
       - name: v1.43 mcp gateway (the grammar in all three readings; gateway mode under a real Warden)
         run: sudo make -C varek/v1_4 test-v1430
+      - name: v1.46 step 1 data flow across calls (label, label= and holding= in all three readings; the decision and certificates with labels held)
+        run: make -C varek/v1_4 test-v1460
       - name: v1.42 the shared soak's harness, for six minutes (runs A to C, and D, v1.42's approvals)
         timeout-minutes: 20
         run: |

@@ -87,7 +87,8 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 43     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway */
+#define VDPC_GRAMMAR_MINOR 46     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+                                   * v1.46 step 1: label, label=, holding= */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -176,6 +177,11 @@ typedef struct {
     size_t        nsubjects;
     vdpc_mcpres_t mcpres[8];          /* v1.31 */
     size_t        nmcpres;
+    /* v1.46 step 1: `label NAME [open]` (label k is bit k), and the sticky
+     * ones (declared without open) */
+    struct { char name[33]; int open; int line; } labels[64];
+    size_t        nlabels;
+    uint64_t      sticky;
 } vdpc_policy_t;
 
 typedef struct {
@@ -184,6 +190,7 @@ typedef struct {
     uint32_t off;                     /* contains: offset */
     uint32_t nspan;                   /* glob: number of spans */
     uint32_t span[VDPC_MAX_STRETCH][2];
+    uint64_t held;                    /* v1.46 step 1: the labels held when it was decided */
 } vdpc_cert_t;
 
 /* Parse a policy from memory (the exact bytes the Warden loaded). 0, or -1
@@ -207,6 +214,21 @@ int vdpc_check(const vdpc_policy_t *p, int kind, const char *s, size_t sl,
 int vdpc_check_subj(const vdpc_policy_t *p, int subj, int kind, const char *s, size_t sl,
                     uint32_t flags, bool has_flags, const vdpc_cert_t *c,
                     char *why, size_t whylen);
+
+/* v1.46 step 1 (docs/security/v1.46-data-flow.md): as vdpc_check_subj, with
+ * the run's labels held (bits of p->labels), which the Warden gives from its
+ * own run set. The certificate must carry the same set (c->held), and only
+ * the rules that take part with it count: a rule with holding= takes part
+ * only while one of its labels is held, and while a sticky label is held an
+ * allow, step_up or defer rule of an egress kind (host, request, mcp) takes
+ * part only if its holding= names every sticky label held. vdpc_check_subj
+ * is vdpc_check_lbl with held 0. */
+int vdpc_check_lbl(const vdpc_policy_t *p, int subj, uint64_t held, int kind, const char *s, size_t sl,
+                   uint32_t flags, bool has_flags, const vdpc_cert_t *c,
+                   char *why, size_t whylen);
+/* v1.46 step 1: a held set from "NAME[,NAME...]" by this parser's label
+ * table ("" or "-": none): 0, or -1 for an unknown name */
+int vdpc_label_set(const vdpc_policy_t *p, const char *names, uint64_t *out);
 
 /* A parsed rule, for comparison with another parser (the Warden compares the
  * decision procedure's parse with this one at load). */
@@ -238,6 +260,7 @@ typedef struct {
     int         confined_subj;        /* v1.31: the confined subject it launches, 0: none */
     bool        mcp_server;           /* v1.31: an `mcp server` line */
     const char *sha256;               /* v1.31: its sha256= ("" : none) */
+    uint64_t    lbl_gain, lbl_need;   /* v1.46 step 1: label=, holding= (bits of the label table) */
 } vdpc_rule_info_t;
 int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *out);
 
@@ -287,6 +310,9 @@ int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, in
  * is the Warden's to check, and the record's to show. 1, or 0 with why. */
 int vdpc_check_defer(const vdpc_policy_t *p, int subj, int kind, const char *s, size_t sl,
                      uint32_t flags, bool has_flags, const vdpc_cert_t *c, char *why, size_t whylen);
+/* v1.46 step 1: as vdpc_check_defer, with labels held (as vdpc_check_lbl) */
+int vdpc_check_defer_lbl(const vdpc_policy_t *p, int subj, uint64_t held, int kind, const char *s, size_t sl,
+                         uint32_t flags, bool has_flags, const vdpc_cert_t *c, char *why, size_t whylen);
 
 /* Hex form of the policy digest (65 bytes with the NUL). */
 void vdpc_digest_hex(const vdpc_policy_t *p, char out[65]);

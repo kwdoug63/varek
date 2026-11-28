@@ -128,6 +128,7 @@ struct vdpc_rule {
     bool     confined;                /* v1.31: `confined` was given (registered by vdpc_load) */
     bool     mcp_server;              /* v1.31: an `mcp server` line */
     char     sha256[65];              /* v1.31: its sha256= */
+    uint64_t lbl_gain, lbl_need;      /* v1.46 step 1: label=, holding= */
 };
 
 void vdpc_free(vdpc_policy_t *p) {
@@ -1037,6 +1038,42 @@ static int parse_credential(const char *name, int ln, char **tok, int nt, vdpc_p
     return 0;
 }
 
+/* v1.46 step 1: labels */
+static int label_named(const vdpc_policy_t *p, const char *n, size_t l) {
+    for (size_t k = 0; k < p->nlabels; k++)
+        if (strlen(p->labels[k].name) == l && !memcmp(p->labels[k].name, n, l)) return (int)k;
+    return -1;
+}
+
+/* label= or holding=: 1 to 4 declared names, each once, split by ',' */
+static int label_names(const vdpc_policy_t *p, const char *v, uint64_t *out) {
+    *out = 0;
+    int n = 0;
+    for (;;) {
+        const char *e = strchr(v, ',');
+        size_t l = e ? (size_t)(e - v) : strlen(v);
+        int k = l ? label_named(p, v, l) : -1;
+        if (k < 0 || (*out >> k & 1) || ++n > 4) return -1;
+        *out |= (uint64_t)1 << k;
+        if (!e) return 0;
+        v = e + 1;
+    }
+}
+
+int vdpc_label_set(const vdpc_policy_t *p, const char *names, uint64_t *out) {
+    *out = 0;
+    if (!names[0] || !strcmp(names, "-")) return 0;
+    for (const char *v = names;;) {
+        const char *e = strchr(v, ',');
+        size_t l = e ? (size_t)(e - v) : strlen(v);
+        int k = label_named(p, v, l);
+        if (k < 0) return -1;
+        *out |= (uint64_t)1 << k;
+        if (!e) return 0;
+        v = e + 1;
+    }
+}
+
 static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj, int req_min,
                       int *legacy_name, size_t *glob_total, vdpc_rule_t *r, char *err, size_t en,
                       const vdpc_policy_t *pol) {
@@ -1046,6 +1083,23 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
     else if (!strcmp(tok[0], "step_up")) r->step_up = true;           /* v1.42 */
     else if (!strcmp(tok[0], "defer")) r->defer = true;               /* v1.42 step 5 */
     else if (strcmp(tok[0], "deny")) return fail(err, en, name, ln, "unknown verb");
+    /* v1.46 step 1: label=NAMES and holding=NAMES, anywhere after the third
+     * token, taken out of the line before the rest is read */
+    {
+        int w = 3, sg = 0, sh = 0;
+        for (int i = 3; i < nt; i++) {
+            int g = !strncmp(tok[i], "label=", 6), h = !strncmp(tok[i], "holding=", 8);
+            if (!g && !h) { tok[w++] = tok[i]; continue; }
+            if (!ver_ge(req_maj, req_min, 1, 46)) return fail(err, en, name, ln, "label= or holding= before 1.46");
+            if (g ? sg : sh) return fail(err, en, name, ln, "label= or holding= twice");
+            if (g) sg = 1; else sh = 1;
+            if (label_names(pol, tok[i] + (g ? 6 : 8), g ? &r->lbl_gain : &r->lbl_need) < 0)
+                return fail(err, en, name, ln, "bad label= or holding=");
+        }
+        if (sg && !(r->allow && (!strcmp(tok[1], "path") || !strcmp(tok[1], "request") || !strcmp(tok[1], "mcp"))))
+            return fail(err, en, name, ln, "label= on a rule other than allow path, request or mcp");
+        nt = w;
+    }
     if (r->step_up || r->defer) {
         /* v1.42: its options, last: mode= approvers= timeout= scope= notify=;
          * v1.42 step 5, a defer rule's: until= (required) approvers= timeout=
@@ -1407,6 +1461,24 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                 else if (legacy_name && ver_ge(a, b, 1, 24))
                     rc = fail(err, en, name, ln, "require warden after a host name it would change");
                 else if (ver_ge(a, b, req_maj, req_min)) { req_maj = a; req_min = b; }
+            } else if (!strcmp(tok[0], "label")) {
+                /* v1.46 step 1: label NAME [open] */
+                size_t l = nt >= 2 ? strlen(tok[1]) : 0;
+                int ok = l >= 1 && l <= 32 && tok[1][0] >= 'a' && tok[1][0] <= 'z';
+                for (size_t q = 1; ok && q < l; q++)
+                    ok = (tok[1][q] >= 'a' && tok[1][q] <= 'z') || (tok[1][q] >= '0' && tok[1][q] <= '9') || tok[1][q] == '_';
+                if (!ver_ge(req_maj, req_min, 1, 46)) rc = fail(err, en, name, ln, "label before 1.46");
+                else if ((nt != 2 && nt != 3) || (nt == 3 && strcmp(tok[2], "open")) || !ok)
+                    rc = fail(err, en, name, ln, "bad label");
+                else if (label_named(p, tok[1], l) >= 0) rc = fail(err, en, name, ln, "label twice");
+                else if (p->nlabels == 64) rc = fail(err, en, name, ln, "more than 64 labels");
+                else {
+                    memcpy(p->labels[p->nlabels].name, tok[1], l + 1);
+                    p->labels[p->nlabels].open = nt == 3;
+                    p->labels[p->nlabels].line = ln;
+                    if (nt == 2) p->sticky |= (uint64_t)1 << p->nlabels;
+                    p->nlabels++;
+                }
             } else if (!strcmp(tok[0], "proxy")) {
                 /* v1.26: proxy on | proxy ports P... (inspect: v1.26.1) */
                 if (!ver_ge(req_maj, req_min, 1, 26))
@@ -1827,6 +1899,8 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     o->confined_subj = r->csubj;
     o->mcp_server = r->mcp_server;
     o->sha256 = r->sha256;
+    o->lbl_gain = r->lbl_gain;                        /* v1.46 step 1 */
+    o->lbl_need = r->lbl_need;
     return 0;
 }
 
@@ -1897,8 +1971,19 @@ int vdpc_check(const vdpc_policy_t *p, int kind, const char *s, size_t sl,
 /* The check over rules[0..n), for subject subj: the deciding rule (every
  * flags value's, with symbolic flags) is an allow rule, or with step_up a
  * step_up rule (v1.42). */
-static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, int kind, const char *s, size_t sl,
+static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, uint64_t held, uint64_t sticky,
+                       int kind, const char *s, size_t sl,
                        uint32_t f, bool has_flags, const vdpc_cert_t *c, int want, char *why, size_t wn);
+
+/* v1.46 step 1: does rule e take part with labels held, of which sticky are
+ * sticky? Written from the plan's D3 and D4 (vdp_checker.h, vdpc_check_lbl). */
+static bool part(const vdpc_rule_t *e, uint64_t held, uint64_t sticky) {
+    if (e->lbl_need != 0 && (e->lbl_need & held) == 0) return false;
+    bool egress = e->kind == VDPC_HOST || e->kind == VDPC_REQUEST || e->kind == VDPC_MCP;
+    bool deny = !e->allow && !e->step_up && !e->defer;
+    if (egress && !deny && ((held & sticky) & ~e->lbl_need) != 0) return false;
+    return true;
+}
 /* what check_rules wants of the deciding rule: an allow rule, one a grant
  * may be under (a step_up rule, or v1.42 step 5 a defer rule with
  * escalate), or a defer rule */
@@ -1925,16 +2010,36 @@ static int check_call(const vdpc_policy_t *p, int subj, int kind, const char *s,
     return 1;
 }
 
+/* v1.46 step 1: the labels held are the run's, declared by this policy, and
+ * the certificate's are the same */
+static int check_held(const vdpc_policy_t *p, uint64_t held, const vdpc_cert_t *c, char *why, size_t wn) {
+    if (p->nlabels < 64 && (held >> p->nlabels)) return reject(why, wn, "a label held that the policy does not declare");
+    if (c->held != held) return reject(why, wn, "the certificate's labels are not the run's");
+    return 1;
+}
+
 int vdpc_check_subj(const vdpc_policy_t *p, int subj, int kind, const char *s, size_t sl,
                     uint32_t f, bool has_flags, const vdpc_cert_t *c, char *why, size_t wn) {
+    return vdpc_check_lbl(p, subj, 0, kind, s, sl, f, has_flags, c, why, wn);
+}
+
+int vdpc_check_lbl(const vdpc_policy_t *p, int subj, uint64_t held, int kind, const char *s, size_t sl,
+                   uint32_t f, bool has_flags, const vdpc_cert_t *c, char *why, size_t wn) {
     if (!check_call(p, subj, kind, s, sl, &f, &has_flags, why, wn)) return 0;
-    return check_rules(p->rules, p->n, subj, kind, s, sl, f, has_flags, c, WANT_ALLOW, why, wn);
+    if (!check_held(p, held, c, why, wn)) return 0;
+    return check_rules(p->rules, p->n, subj, held, p->sticky, kind, s, sl, f, has_flags, c, WANT_ALLOW, why, wn);
 }
 
 int vdpc_check_defer(const vdpc_policy_t *p, int subj, int kind, const char *s, size_t sl,
                      uint32_t f, bool has_flags, const vdpc_cert_t *c, char *why, size_t wn) {
+    return vdpc_check_defer_lbl(p, subj, 0, kind, s, sl, f, has_flags, c, why, wn);
+}
+
+int vdpc_check_defer_lbl(const vdpc_policy_t *p, int subj, uint64_t held, int kind, const char *s, size_t sl,
+                         uint32_t f, bool has_flags, const vdpc_cert_t *c, char *why, size_t wn) {
     if (!check_call(p, subj, kind, s, sl, &f, &has_flags, why, wn)) return 0;
-    return check_rules(p->rules, p->n, subj, kind, s, sl, f, has_flags, c, WANT_DEFER, why, wn);
+    if (!check_held(p, held, c, why, wn)) return 0;
+    return check_rules(p->rules, p->n, subj, held, p->sticky, kind, s, sl, f, has_flags, c, WANT_DEFER, why, wn);
 }
 
 int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, int kind,
@@ -1949,24 +2054,26 @@ int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, in
         if (su->r >= 0) return reject(why, wn, "the certificate names a rule, under `on unknown`");
         for (size_t j = 0; j < p->n; j++) {
             const vdpc_rule_t *e = &p->rules[j];
-            if (e->kind == kind && e->subj == subj && flag_holds(e, f) && str_holds(e, s, sl))
+            if (e->kind == kind && e->subj == subj && part(e, 0, 0) && flag_holds(e, f) && str_holds(e, s, sl))
                 return reject(why, wn, "a rule of the policy holds, under `on unknown`");
         }
     } else {
         if (!g || g->su_rule < 0 || (size_t)g->su_rule >= p->n || !rule_wanted(&p->rules[g->su_rule], WANT_GRANTABLE))
             return reject(why, wn, "the grant is under no step_up rule");
         if (su->r != g->su_rule) return reject(why, wn, "the certificate names another step_up rule than the grant's");
-        if (!check_rules(p->rules, p->n, subj, kind, s, sl, f, has_flags, su, WANT_GRANTABLE, why, wn)) return 0;
+        if (!check_held(p, 0, su, why, wn)) return 0;
+        if (!check_rules(p->rules, p->n, subj, 0, 0, kind, s, sl, f, has_flags, su, WANT_GRANTABLE, why, wn)) return 0;
     }
     char w2[200] = "";
-    if (!check_rules(g->rules, g->n, 0, kind, s, sl, f, has_flags, gc, WANT_ALLOW, w2, sizeof w2)) {
+    if (!check_rules(g->rules, g->n, 0, 0, 0, kind, s, sl, f, has_flags, gc, WANT_ALLOW, w2, sizeof w2)) {
         if (why && wn) snprintf(why, wn, "grant: %s", w2);
         return 0;
     }
     return 1;
 }
 
-static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, int kind, const char *s, size_t sl,
+static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, uint64_t held, uint64_t sticky,
+                       int kind, const char *s, size_t sl,
                        uint32_t f, bool has_flags, const vdpc_cert_t *c, int want, char *why, size_t wn) {
     bool step_up = want != WANT_ALLOW;                /* a step_up or defer half names its rule */
     if (has_flags) {
@@ -1974,6 +2081,7 @@ static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, int kind, c
         const vdpc_rule_t *r = &rules[c->r];
         if (r->kind != kind) return reject(why, wn, "deciding rule is of another kind");
         if (r->subj != subj) return reject(why, wn, "deciding rule is another subject's");
+        if (!part(r, held, sticky)) return reject(why, wn, "deciding rule takes no part with the labels held");
         if (!rule_wanted(r, want))
             return reject(why, wn, want == WANT_DEFER ? "deciding rule is not a defer rule"
                                    : step_up ? "deciding rule is not a step_up rule" : "deciding rule is not an allow rule");
@@ -1982,7 +2090,7 @@ static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, int kind, c
         if (!witness_holds(r, s, sl, c, &w)) return reject(why, wn, w);
         for (int j = 0; j < c->r; j++) {
             const vdpc_rule_t *e = &rules[j];
-            if (e->kind == kind && e->subj == subj && flag_holds(e, f) && str_holds(e, s, sl))
+            if (e->kind == kind && e->subj == subj && part(e, held, sticky) && flag_holds(e, f) && str_holds(e, s, sl))
                 return reject(why, wn, "an earlier rule holds");
         }
         return 1;
@@ -1994,6 +2102,7 @@ static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, int kind, c
     if (c->r >= 0) {
         if ((size_t)c->r >= n || rules[c->r].kind != VDPC_PATH || rules[c->r].subj != subj)
             return reject(why, wn, "no such path rule");
+        if (!part(&rules[c->r], held, sticky)) return reject(why, wn, "deciding rule takes no part with the labels held");
         const char *w = NULL;
         if (!witness_holds(&rules[c->r], s, sl, c, &w)) return reject(why, wn, w);
     }
@@ -2001,7 +2110,7 @@ static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, int kind, c
     uint32_t bits = 0;
     for (size_t j = 0; j < n; j++) {
         const vdpc_rule_t *e = &rules[j];
-        if (e->kind != VDPC_PATH || e->subj != subj || !str_holds(e, s, sl)) continue;
+        if (e->kind != VDPC_PATH || e->subj != subj || !part(e, held, sticky) || !str_holds(e, s, sl)) continue;
         hold[nh++] = j;
         bits |= e->mask;
         if (e->mask == 0) break;              /* it holds for every f: no later rule decides */
@@ -2056,13 +2165,28 @@ static int path_openable_if(const vdpc_policy_t *p, const char *s, size_t sl, bo
     return 0;
 }
 
+static int path_openable_held(const vdpc_policy_t *p, int subj, uint64_t held, const char *s, size_t sl,
+                              bool writing);
+
+/* v1.46 step 1: openable under some set of labels held. A path rule takes
+ * part under a larger set whenever it does under a smaller one (no sticky
+ * rule for paths), so the sets that make the fewest rules take part are
+ * enough: none, and each label alone (the one a holding= rule needs). */
 static int path_openable_subj(const vdpc_policy_t *p, int subj, const char *s, size_t sl, bool writing) {
+    if (path_openable_held(p, subj, 0, s, sl, writing)) return 1;
+    for (size_t k = 0; k < p->nlabels; k++)
+        if (path_openable_held(p, subj, (uint64_t)1 << k, s, sl, writing)) return 1;
+    return 0;
+}
+
+static int path_openable_held(const vdpc_policy_t *p, int subj, uint64_t held, const char *s, size_t sl,
+                              bool writing) {
     if (sl > VDPC_MAX_S || memchr(s, '\0', sl)) return 0;   /* outside the fragment: refused */
     size_t hold[VDPC_MAX_RULES], nh = 0;
     uint32_t bits = 0;
     for (size_t j = 0; j < p->n; j++) {
         const vdpc_rule_t *e = &p->rules[j];
-        if (e->kind != VDPC_PATH || e->subj != subj || !str_holds(e, s, sl)) continue;
+        if (e->kind != VDPC_PATH || e->subj != subj || !part(e, held, p->sticky) || !str_holds(e, s, sl)) continue;
         hold[nh++] = j;
         bits |= e->mask;
         if (e->mask == 0) break;
