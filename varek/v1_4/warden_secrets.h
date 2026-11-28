@@ -79,6 +79,16 @@ enum {
     WS_MSG_SPIFFE,                    /* Warden -> helper (struct ws_spiffe) */
     WS_MSG_IDENTITY,                  /* helper -> Warden (struct ws_identity) */
     WS_MSG_MCPRES,                    /* v1.31: Warden -> helper (struct ws_mcpres) */
+    /* v1.43 (D4): a file store's token, rotated during the run. Warden ->
+     * helper: WS_MSG_REREAD (struct ws_reread) with two descriptors,
+     * SCM_RIGHTS: the file, opened by the Warden after the same checks as
+     * at the start (it never reads it), and one end of a socket to
+     * warden-proxy. The helper reads it, checks the value as at the start
+     * and, if good, sends it on that socket (struct ws_value); then
+     * answers WS_MSG_REREAD_DONE (struct ws_result: ok, version, length,
+     * exp, or why) */
+    WS_MSG_REREAD,
+    WS_MSG_REREAD_DONE,
 };
 
 /* struct ws_file's kind: a file whose contents are secret (the agent may not
@@ -198,6 +208,12 @@ struct ws_result {
     int64_t  exp;                     /* v1.31: an MCP token's expiry (a JWT's exp; -1: none, or opaque) */
 };
 
+/* v1.43 (D4) */
+struct ws_reread {
+    uint32_t type;                    /* WS_MSG_REREAD */
+    uint32_t index;                   /* the credential: a file store's */
+};
+
 struct ws_ready {
     uint32_t type;                    /* WS_MSG_READY, WS_MSG_PROXY */
     uint32_t n;                       /* credentials fetched */
@@ -286,6 +302,11 @@ int ws_fetch_id(ws_t *w, const char *conf, size_t n, const int *store, const cha
 /* Step 3: give the helper one end of a socket to warden-proxy; it writes
  * each value there, then clears its own copies. 0, or -1. */
 int ws_hand_to(ws_t *w, int fd);
+
+/* v1.43 (D4): a file store's token rotated during the run: give the helper
+ * the file (opened by the Warden after the start's checks; never read here)
+ * and one end of a socket to warden-proxy (struct ws_reread). 0, or -1. */
+int ws_reread(ws_t *w, uint32_t index, int file, int px);
 
 /* Step 4: ask the helper to revoke the run's leases (its answer comes on
  * the control socket: WS_MSG_REVOKED). 0, or -1. */

@@ -80,8 +80,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now varek-omcp-token # e
 ```
 
 It fetches a new token at half the old one's life and replaces the file in
-one step. A run reads the token when it starts, so a run that outlives the
-token sees the server refuse its later calls; start long runs fresh.
+one step. A run takes up the new token within a few seconds (the Warden
+sees the file change, and warden-secrets checks the new token as at the
+start), and records it (`credential_reread`). A new token that fails the
+checks is refused and recorded (`credential_reread_failed`), and the one in
+force stays until it expires.
 
 ## 4. Write the policy from the server's own tool list
 
@@ -90,6 +93,16 @@ sudo varek mcp tools 'THE MCP URL' --token-file /etc/varek/palantir/omcp.token -
   --credential omcp --credential-from file:/etc/varek/palantir/omcp.token \
   --approvers ontology-approvers -o /etc/varek/omcp.policy # end
 ```
+
+The tool list is fetched inside a VAREK run of its own: a policy that
+allows `initialize`, the initialized notification and `tools/list` and
+nothing else, through the gateway, with the token held by the run (the
+fetch holds only a placeholder). The run is recorded (its stream in the log
+directory, `--log` to choose; its policy beside it as `STREAM.policy`) and
+audited before any rule is written, and the file's header names the
+stream. `--direct` fetches without a run, for an `http://` server or a
+machine without the Warden: then the fetch is neither decided nor recorded,
+and the header says so.
 
 Add `--opaque` if step 2 found the token opaque. The file has one exact
 rule per tool: a tool the server marks read-only (`readOnlyHint`, not
@@ -128,6 +141,18 @@ allows.
 - **A script:** `clients/omcp_agent.py list` and `clients/omcp_agent.py call NAME '{"k": "v"}'`,
   with `OMCP_GATEWAY_URL` set.
 
+Checked November 28, 2026, against the stand-in on plain HTTP at port 80
+under a name that is not localhost (`http://omcp.example.com/mcp/app1`):
+Claude Code 2.1.332, which the Claude Agent SDK runs, connected (`claude
+mcp list`: Connected), and the MCP TypeScript SDK 1.32.2 initialized,
+listed the tools and called one. Both sent the Host header without a port,
+as the gateway needs. Claude Code first tries `server/discover` (the
+2026-07-28 revision); a policy without a rule for it refuses it, recorded,
+and Claude Code goes on with `initialize`, as tested with the refusal
+VAREK sends (HTTP 403, a JSON-RPC error). VS Code documents `"type":
+"http"` servers with `http://` URLs and no rule against one that is not
+localhost, but was not run here.
+
 ## 6. Run, and answer held calls
 
 ```
@@ -144,7 +169,12 @@ varek deny RUN ID --reason '...'     # refuse it
 
 The held rule names the token too (`credential=omcp`): it goes into the
 call only once a person approves it, never while it is held or after a
-refusal. Unanswered, it is refused when the rule's `timeout=` passes. Afterwards,
+refusal. An approval covers that one call: VAREK proposes the
+grant with `count 1`, and an approver may narrow a proposal but never
+widen it. Because VAREK decides the tool and not its arguments (which
+object it changes), keep it that way for writes: a standing grant (a signed
+grant file, v1.42) for a write tool should also say `count 1`, or it lets
+the agent make that many writes on objects nobody saw. Unanswered, it is refused when the rule's `timeout=` passes. Afterwards,
 `varek refusals` lists what was refused and why, and the run's verdict
 stream audits as every run's does.
 
@@ -174,7 +204,8 @@ has no rule, so it is refused until the policy is rewritten and reviewed.
 
 - **Arguments are not decided** (plan, D6): a rule names the method and
   the tool, not which object an action changes. The approver sees the tool;
-  `--intent` (v1.42) gives them the user's request.
+  `--intent` (v1.42) gives them the user's request. Each approval is for one
+  call; keep standing grants for write tools to `count 1` too (section 6).
 - **A Host header with a port** (`HOST:80`) is refused; MCP clients send
   the name alone for the default port.
 - **The Defense build** refuses a policy with a gateway until the plan's

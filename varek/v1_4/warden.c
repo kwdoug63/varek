@@ -4456,6 +4456,7 @@ static void syn_hosts_view(const struct policy *p, FILE *f);
 #include "warden_stub.inc.c"         /* v1.25: the stub resolver for wildcard names */
 #include "warden_synth.inc.c"        /* v1.26: synthetic addresses with the proxy on */
 #include "mcp_aud.h"                /* v1.31 step 5 */
+#include "warden_credfile.inc.c"     /* v1.43 (D4): a file store's token rotated during the run */
 #include "warden_pxdecide.inc.c"     /* v1.26: the Warden's decisions on what the proxy reads */
 #include "warden_revoke.inc.c"       /* v1.28 step 4: revoking a run */
 #include "warden_trust.inc.c"        /* v1.26.1: the run's CA and the trust views */
@@ -4546,10 +4547,13 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
         if (oto >= 0 && (to < 0 || oto < to)) to = oto;
         int gto = grant_timeout_ms();                                        /* v1.42: proposals ending */
         if (gto >= 0 && (to < 0 || gto < to)) to = gto;
+        int cto = credfile_timeout_ms();                                     /* v1.43 (D4) */
+        if (cto >= 0 && (to < 0 || cto < to)) to = cto;
         int pr = poll(pfds, (nfds_t)(rvi + 5), to);
         if (pr >= 0) obo_check(notify_fd);
         if (pr >= 0) grant_expire();
         if (pr >= 0) held_check();                  /* v1.42 step 3: a held call's caller gone */
+        if (pr >= 0) credfile_check(p);             /* v1.43 (D4): a file store's token rotated */
         if (pr > 0 && (pfds[rvi + 2].revents & POLLIN)) sub_cn_drain();
         if (pr < 0) {
             if (errno == EINTR) continue;
@@ -7251,6 +7255,7 @@ int main(int argc, char **argv) {
                 close(vs[1]);
                 fprintf(stderr, "[warden] credentials: %zu held by the proxy; the agent has placeholders "
                         "(VAREK_CRED_<NAME>)\n", p.v.ncreds);
+                credfile_init(&p);                  /* v1.43 (D4): their files, to see them rotated */
             }
         }
     }

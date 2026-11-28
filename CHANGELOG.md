@@ -20,6 +20,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   approved; and `integrations/palantir/` (the token refresher, client
   configurations, the recorded run's agent and the runbook). The live run
   waits on a Palantir enrollment.
+- v1.43.0, before release (November 28, 2026): a file credential replaced
+  during a run is taken up within seconds, with the start's checks, and
+  recorded (`credential_reread`, `credential_reread_failed`; the audit
+  checks both); `varek mcp tools` fetches the tool list inside a recorded,
+  audited VAREK run (`--direct` for the old fetch); the runbook says each
+  approval is for one call and standing grants for write tools should be
+  too; MCP clients checked with the gateway's `http://` address.
 - `varek export --format secops` (`tools/varek_secops.py`, v1.44.0 step 1):
   a run's OCSF events, audited, sent to a Google Security Operations
   instance as UDM events through the Chronicle API's `events:import`, the
@@ -47,6 +54,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   now that Sentinel is moving to the Microsoft Defender portal (Defender
   only after March 31, 2027): the workbook is an Azure Monitor workbook and
   still opens from its resource group or Monitor → Workbooks.
+
+### Fixed
+
+- `notify=` posts to Microsoft Teams: the chat's line wrote an object's
+  Markdown as is, so a file named `[Approve](https:x.test)`, `**ok**` or
+  `# Approved` was formatted in the approvers' channel (a known limit of
+  v1.42.0). Each ASCII punctuation mark of the object is now escaped for
+  Teams, and posts to Slack say `"mrkdwn": false`; the receiver is
+  recognized by its URL's host, or a loopback relay's path.
 
 ---
 

@@ -1133,7 +1133,8 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
             }
         }
         /* v1.31 step 5: an MCP token past its expiry is not released (the
-         * store is to hold a current one; VAREK does not refresh it, D8) */
+         * store is to hold a current one; VAREK does not refresh it, D8;
+         * v1.43 D4: a file store's replacement is taken up, warden_credfile.inc.c) */
         int ce = d_final == DEC_ALLOW ? px_rl(p, a)->cred : 0;
         if (ce > 0 && p->v.creds[ce - 1].audience[0] && g_cred_meta[ce - 1].exp > 0 &&
             g_cred_meta[ce - 1].exp <= (int64_t)time(NULL)) {
@@ -1314,7 +1315,7 @@ static int proxy_service(const struct policy *p) {
     for (;;) {
         static union { struct wp_req r; struct wp_close c; struct wp_msg f; struct wp_httpreq hr;
                        struct wp_httpbody hb; struct wp_credfail cf; struct wp_creds cr;
-                       struct wp_mcpreq mr; uint32_t type; } u;
+                       struct wp_mcpreq mr; struct wp_credone co; uint32_t type; } u;
         ssize_t n = recv(g_proxy.ctl, &u, sizeof u, MSG_DONTWAIT);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
         if (n <= 0) return -1;                                  /* the proxy is gone */
@@ -1333,6 +1334,10 @@ static int proxy_service(const struct policy *p) {
         }
         if (n == (ssize_t)sizeof u.cf && u.type == WP_MSG_CREDFAIL) {          /* v1.28 */
             if (px_credfail(p, &u.cf) < 0) return -1;
+            continue;
+        }
+        if (n == (ssize_t)sizeof u.co && u.type == WP_MSG_CREDONE_OK) {        /* v1.43 (D4) */
+            credfile_proxy_done(p, &u.co);
             continue;
         }
         if (n == (ssize_t)sizeof u.cr && u.type == WP_MSG_REVOKED) {           /* v1.28 step 4 */
