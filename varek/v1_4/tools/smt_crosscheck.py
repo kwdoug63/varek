@@ -699,6 +699,8 @@ def parse_lines(raw_lines, path):
     max_seen = set()                               # v1.42: max_held, max_pending
     unknown_seen = [False, False]                  # v1.42 step 5 (5b): an `on unknown` (`on outside_plan`) line
     approver_keys = []                             # v1.42 step 6: the approvers' pinned keys
+    labels = []                                    # v1.46 step 1: (name, open, line); label k is bit k
+    lbls = {}                                      # ... a rule's line: (label= bits, holding= bits)
     if True:
         for lineno, raw in enumerate(raw_lines, 1):
             if b"\0" in raw:
@@ -800,12 +802,20 @@ def parse_lines(raw_lines, path):
                     continue
                 trust_parse(toks, issuers, spiffe, f"{path}:{lineno}")
                 continue
+            if toks[0] == "label":
+                # v1.46 step 1: label NAME [open], at most 64, each once
+                if req < (1, 46) or len(toks) not in (2, 3) or (len(toks) == 3 and toks[2] != "open") or \
+                        not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", toks[1]) or \
+                        any(lb[0] == toks[1] for lb in labels) or len(labels) >= 64:
+                    raise PolicyError(f"{path}:{lineno}: bad label")
+                labels.append((toks[1], len(toks) == 3, lineno))
+                continue
             if toks[0] == "require":
                 m = re.fullmatch(r"([0-9]{1,6})\.([0-9]{1,6})", toks[2]) if len(toks) == 3 else None
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 43):                    # v1.43: the grammar is 1.43 (mcp gateway)
+                if v > (1, 46):                    # v1.43: mcp gateway; v1.46 step 1: labels
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -906,6 +916,31 @@ def parse_lines(raw_lines, path):
             verb, kind = toks[0], toks[1]
             if verb not in ("allow", "deny", "step_up", "defer"):
                 raise PolicyError(f"{path}:{lineno}: verb")
+            # v1.46 step 1: label=NAMES and holding=NAMES after the third token,
+            # out of the line before the rest of it is read
+            gain, need, kept = None, None, toks[:3]
+            for t in toks[3:]:
+                if not t.startswith(("label=", "holding=")):
+                    kept.append(t)
+                    continue
+                if req < (1, 46):
+                    raise PolicyError(f"{path}:{lineno}: label= or holding= before 1.46")
+                g = t.startswith("label=")
+                if (gain if g else need) is not None:
+                    raise PolicyError(f"{path}:{lineno}: label= or holding= twice")
+                names = t.split("=", 1)[1].split(",")
+                idx = [next((k for k, lb in enumerate(labels) if lb[0] == nm), None) for nm in names]
+                if None in idx or len(set(idx)) != len(idx) or len(idx) > 4:
+                    raise PolicyError(f"{path}:{lineno}: bad label= or holding=")
+                bits = sum(1 << k for k in idx)
+                if g:
+                    gain = bits
+                else:
+                    need = bits
+            if gain is not None and not (verb == "allow" and kind in ("path", "request", "mcp")):
+                raise PolicyError(f"{path}:{lineno}: label= on another rule than allow path, request or mcp")
+            toks = kept
+            lbls[lineno] = (gain or 0, need or 0)
             su_opts = {}
             if verb in ("step_up", "defer"):
                 # v1.42: its options come last: mode= approvers= timeout= scope= notify=;
@@ -1219,6 +1254,10 @@ def parse_lines(raw_lines, path):
     parse_policy.gateways = gateways                         # v1.43
     parse_policy.subjects = subjects
     parse_policy.mcpres = mcpres
+    parse_policy.labels = labels                             # v1.46 step 1
+    parse_policy.sticky = sum(1 << k for k, lb in enumerate(labels) if not lb[1])
+    for r in rules:
+        r["gain"], r["need"] = lbls.get(r["line"], (0, 0))
     # v1.31: a rule decides for its subject only. Within the oracle a rule's
     # "kind" is its partition: the kind, and "@k" for confined subject k; its
     # "base" is the kind as written.
@@ -1421,6 +1460,31 @@ def oracle_symbolic(rx, rules, sval, kind="path"):
     if not sat(domain(s, f), pin, smt.Not(defer_first)):
         return "UNSATISFIED"
     return "UNKNOWN"
+
+
+# v1.46 step 1: labels held. Written from the plan (docs/security/v1.46-data-
+# flow.md, D3 and D4), independently of both C implementations: a rule with
+# holding= takes part only while one of its labels is held; while a sticky
+# label is held, an egress rule (host, request, mcp) that is not a deny takes
+# part only if its holding= names every sticky label held. The rules that
+# take part are then decided as before, first match deciding.
+
+EGRESS = ("host", "request", "mcp")
+
+
+def takes_part(r, held, sticky):
+    if r.get("need") and not (r["need"] & held):
+        return False
+    hs = held & sticky
+    if hs and r["verb"] != "deny" and r["base"] in EGRESS and (hs & ~r.get("need", 0)):
+        return False
+    return True
+
+
+def label_view(rules, held, sticky):
+    """The rules with those that take no part moved to a kind of their own,
+    so the oracle's first-match functions above skip them."""
+    return [r if takes_part(r, held, sticky) else dict(r, kind="-" + r["kind"]) for r in rules]
 
 
 # Reachability, legacy atoms (prefix / exact / host): a length n and one 8-bit
@@ -2678,6 +2742,228 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
     return fails
 
 
+def label_base_rule(rng, proxied=False):
+    """v1.46 step 1: a valid rule over a few overlapping constants, so the
+    labels, not the rules' own grammar, decide most queries."""
+    kind = rng.choice(["path", "path", "host", "host", "exec"] + ["request", "mcp"] * proxied)
+    verb = rng.choice(["allow", "allow", "deny", "step_up", "defer"])
+    opts = {"step_up": ["mode=hold"], "defer": ["until=/etc/varek/ok"]}.get(verb, [])
+    if kind == "path":
+        m, c = rng.choice([(None, "/a/"), (None, "/a/b"), (None, "/b/"), (None, "/"), ("exact", "/a/b"),
+                           ("glob", "/a/**"), ("glob", "/*/b"), ("suffix", ".pem"), ("contains", "/x")])
+        fl = rng.choice([[], [], ["readonly"], ["access=rw"], ["+O_CREAT"], ["-O_TRUNC"]])
+        line = " ".join([verb, kind] + ([m] if m else []) + [c] + fl + opts)
+    elif kind == "host":
+        c = rng.choice(["api.example.com:443", "api.example.com", "a.b:80", "1.2.3.4:5", "*.example.com"])
+        ack = ["acknowledge=dns-channel"] if c.startswith("*.") and verb == "allow" else []
+        line = " ".join([verb, kind, c] + ack + opts)
+    elif kind == "request":
+        c = rng.choice(["GET https://api.example.com/x", "POST https://api.example.com/**", "* https://api.example.com/**"])
+        line = " ".join([verb, kind, c] + opts)
+    elif kind == "mcp":
+        c = rng.choice(["https://api.example.com/mcp tools/call", "https://api.example.com/mcp ** get_*",
+                        "https://api.example.com/mcp tools/list"])
+        line = " ".join([verb, kind, c] + opts)
+    else:
+        c = rng.choice(["/usr/bin/a", "/usr/bin/b"])
+        line = " ".join([verb, kind, c] + opts)
+    return line, kind, c
+
+
+def fuzz_label_policy(rng, path):
+    """v1.46 step 1: a policy with labels: 1 to 4 labels (sticky or open),
+    rules of every verb with label= and holding= among their options, and now
+    and then a malformed label line or option (both parsers must refuse it)."""
+    nl = rng.randint(1, 4)
+    names = [rng.choice(["phi", "pci", "src", "pub", "x_1", "l"]) + str(k) for k in range(nl)]
+    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.47"])]
+    proxied = rng.random() < 0.4                    # request and mcp rules, under proxy inspect
+    if proxied:
+        lines.append("proxy inspect")
+    for n in names:
+        lines.append(f"label {n}" + (" open" if rng.random() < 0.35 else ""))
+    bad = rng.random() < 0.15
+    if bad and rng.random() < 0.4:
+        lines.insert(rng.randint(1, len(lines)), rng.choice([
+            f"label {names[0]}", "label Phi", "label 0a", "label a open x", "label a closed", "label",
+            "label " + "a" * 33, "label a-b"]))
+    prior = []
+    FUZZ["v142"] = rng.random() < 0.4
+    for _ in range(rng.randint(3, 12)):
+        if rng.random() < 0.93:
+            line, kind, c = label_base_rule(rng, proxied)
+        else:
+            fl = fuzz_line(rng, prior, rng.random() < 0.5, False)
+            line, kind, c = fl if isinstance(fl, tuple) else (fl, None, None)
+        if kind:
+            prior.append((kind, c))
+        tail = ""
+        if line.endswith("  # trailing comment"):
+            line, tail = line[: -len("  # trailing comment")], "  # trailing comment"
+        cr = line.endswith("\r")
+        line = line.rstrip("\r")
+        toks = line.split(" ")
+        opts = []
+        if rng.random() < 0.5:
+            opts.append("holding=" + ",".join(rng.sample(names, rng.randint(1, min(2, nl)))))
+        if (toks[0] == "allow" or bad) and rng.random() < (0.6 if kind in ("path", "request", "mcp") else 0.1 if bad else 0):
+            opts.append("label=" + ",".join(rng.sample(names, rng.randint(1, min(2, nl)))))
+        if bad and rng.random() < 0.3:
+            opts.append(rng.choice(["holding=", "label=", "holding=nope", f"holding={names[0]},",
+                                    f"holding={names[0]},{names[0]}", "label=" + ",".join(names * 2)[:200],
+                                    f"holding={names[0]} holding={names[0]}"]))
+        for o in opts:
+            at = rng.choice([len(toks)] * 3 + [3] if len(toks) > 3 else [len(toks)])
+            toks.insert(at, o)
+        lines.append(" ".join(toks) + ("\r" if cr else "") + tail)
+    FUZZ["v142"] = False
+    if rng.random() < 0.05:
+        lines.insert(rng.randint(1, len(lines)), "label late")      # declared after use is fine; use before is not
+    with open(path, "w", encoding="latin-1") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def check_label_policy(vdp, policy, rng, nq, stats, checker):
+    """v1.46 step 1: the three readings of a policy with labels agree; every
+    decision with a held set agrees with the oracle; the checker accepts each
+    certificate the procedure emits with the run's labels, and judges forged
+    ones (another held set, the certificate's labels not the run's, another
+    rule) as the definition says; a rule lint calls DEAD fires first under no
+    held set."""
+    new_context()
+    fails = []
+    try:
+        rules, rx = parse_policy(policy)
+        py_ok = True
+    except PolicyError as e:
+        py_ok, py_err = False, str(e)
+    rc, lout, err = run_vdp(vdp, policy, "labels")
+    c_ok = rc == 0
+    if py_ok != c_ok:
+        return [f"{policy}: parse disagreement (python ok={py_ok}, C ok={c_ok}; {err.strip()} {'' if py_ok else py_err})"]
+    k = subprocess.run([checker, policy, "labels"], capture_output=True, text=True)
+    if (k.returncode == 0) != c_ok:
+        return [f"{policy}: parse disagreement (checker ok={k.returncode == 0}, procedure ok={c_ok}; {k.stderr.strip()[:200]})"]
+    if not py_ok:
+        stats["v146_rejected"] = stats.get("v146_rejected", 0) + 1
+        return fails
+    stats["v146_policies"] = stats.get("v146_policies", 0) + 1
+    labels, sticky = parse_policy.labels, parse_policy.sticky
+
+    def nm(bits):
+        return ",".join(lb[0] for i, lb in enumerate(labels) if bits >> i & 1) or "-"
+    want = [f"label {n} {'open' if o else 'sticky'} {ln}" for n, o, ln in labels]
+    want += [f"rule {r['line']} gain={nm(r['gain'])} need={nm(r['need'])}" for r in rules if r["gain"] or r["need"]]
+    for who, got in (("procedure", lout.splitlines()), ("checker", k.stdout.splitlines())):
+        if got != want:
+            fails.append(f"{policy}: labels disagreement ({who} {got}, oracle {want})")
+    if fails:
+        return fails
+    nlab = len(labels)
+
+    def rand_held():
+        return 0 if rng.random() < 0.15 else sum(1 << i for i in range(nlab) if rng.random() < 0.45)
+
+    qs = gen_queries(rules, rx, rng, nq)
+    helds = [rand_held() for _ in qs]
+    lines = []
+    for (kind, sval, fval), h in zip(qs, helds):
+        b, sj = kline(kind)
+        fl = "-" if fval is None else hex(fval)
+        lines.append(f"{b} {fl} {sval.encode('latin-1').hex() or '='}{sj} labels={nm(h)}")
+    rc, out, err = run_vdp(vdp, policy, "batch", stdin="\n".join(lines) + "\n")
+    res = [json.loads(l) for l in out.splitlines() if l.strip()]
+    if len(res) != len(qs):
+        return fails + [f"{policy}: batch answered {len(res)} of {len(qs)}"]
+    cert_lines, cert_want = [], []
+
+    def cert(kind, sval, fval, ri, w, held, cheld, expect, what):
+        b, sj = kline(kind)
+        fl = "-" if fval is None else hex(fval)
+        cl = "" if cheld is None else f" cert-labels={nm(cheld)}"
+        cert_lines.append(f"{b} {fl} {sval.encode('latin-1').hex() or '='} {ri} {w}{sj} labels={nm(held)}{cl}")
+        cert_want.append((expect, what, kind, sval, held))
+
+    for (kind, sval, fval), h, r in zip(qs, helds, res):
+        view = label_view(rules, h, sticky)
+        sym = kbase(kind) == "path" and fval is None
+        if sym:
+            want = oracle_symbolic(rx, view, sval, kind)
+            stats["v146_symbolic"] = stats.get("v146_symbolic", 0) + 1
+        else:
+            want = oracle_ground(rx, view, kind, sval, fval)
+            stats["v146_ground"] = stats.get("v146_ground", 0) + 1
+        got = r.get("verdict", f"error {r.get('error')}")
+        if got != want and not (got == "UNKNOWN" and r.get("why") == "enumeration_bound"):
+            fails.append(f"{policy}: {kind} {sval[:40]!r} flags={fval} labels={nm(h)}: C={got} ({r.get('why')}) solver={want}")
+            continue
+        if got != "SATISFIED":
+            continue
+        ri, w = r["rule"], r.get("w", "!")
+        if w == "!":
+            fails.append(f"{policy}: {kind} {sval[:40]!r} labels={nm(h)}: SATISFIED without a witness")
+            continue
+        cert(kind, sval, fval, ri, w, h, None, "ok", "procedure certificate")
+        if nlab:
+            flip = h ^ (1 << rng.randrange(nlab))
+            cert(kind, sval, fval, ri, w, h, flip, "reject", "the certificate's labels not the run's")
+        if not sym and ri >= 0 and nlab:
+            # the same certificate under another held set: accepted exactly
+            # when the rule is still the first to take part and hold
+            h2 = rand_held()
+            if h2 != h:
+                first = oracle_first(rx, label_view(rules, h2, sticky), kind, sval, fval)
+                cert(kind, sval, fval, ri, w, h2, None, "ok" if first == ri else "reject", "another held set")
+            # another allow rule of the kind (no witness needed: prefix, exact, host)
+            alt = [j for j, x in enumerate(rules) if x["kind"] == kind and x["verb"] == "allow" and j != ri
+                   and x["op"] in ("prefix", "eq", "host")]
+            if alt:
+                j = rng.choice(alt)
+                first = oracle_first(rx, view, kind, sval, fval)
+                cert(kind, sval, fval, j, "-", h, None, "ok" if first == j else "reject", "another rule")
+    if cert_lines:
+        kr = subprocess.run([checker, policy, "batch"], input="\n".join(cert_lines) + "\n",
+                            capture_output=True, text=True, timeout=600)
+        got = [json.loads(l) for l in kr.stdout.splitlines() if l.strip()]
+        if len(got) != len(cert_lines):
+            return fails + [f"{policy}: checker answered {len(got)} of {len(cert_lines)}"]
+        for g, (expect, what, kind, sval, h) in zip(got, cert_want):
+            st = g.get("check")
+            if st != expect:
+                fails.append(f"{policy}: {what}: {kind} {sval[:40]!r} labels={nm(h)}: checker {st} "
+                             f"({g.get('why')}), definition {expect}")
+            else:
+                key = "v146_certs_ok" if expect == "ok" else "v146_certs_refused"
+                stats[key] = stats.get(key, 0) + 1
+    # reachability over the held sets: DEAD only if no held set lets the rule fire first
+    rc, out, _ = run_vdp(vdp, policy, "analyze")
+    reach = [json.loads(l) for l in out.splitlines() if l.strip()]
+    subsets = range(1 << nlab)
+    for i, rr in enumerate(reach[:len(rules)]):
+        if rr.get("reach") == "DEAD":
+            stats["v146_dead"] = stats.get("v146_dead", 0) + 1
+            for hs in subsets:
+                if not takes_part(rules[i], hs, sticky):
+                    continue
+                try:
+                    o = oracle_reach(rx, label_view(rules, hs, sticky), i, stats)
+                except RuntimeError:
+                    continue
+                if o == "REACHABLE":
+                    fails.append(f"{policy}: rule {i} (line {rules[i]['line']}) DEAD, but it fires first "
+                                 f"with labels={nm(hs)}")
+                    break
+        elif rr.get("reach") == "REACHABLE":
+            wv = bytes.fromhex(rr["witness"]).decode("latin-1")
+            fv = int(rr["flags"], 16)
+            ok = len(wv) <= L and any(
+                takes_part(rules[i], hs, sticky) and
+                oracle_first(rx, label_view(rules, hs, sticky), rules[i]["kind"], wv, fv) == i for hs in subsets)
+            key = "v146_witness_confirmed" if ok else "v146_witness_some_held_set"
+            stats[key] = stats.get(key, 0) + 1
+    return fails
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--vdp", required=True)
@@ -2691,6 +2977,9 @@ def main():
     ap.add_argument("--fuzz-v143", type=int, default=None,
                     help="v1.43: random policies with mcp gateway lines, after the others, from a random "
                          "stream of their own (default: a fifth of --fuzz)")
+    ap.add_argument("--fuzz-v146", type=int, default=0,
+                    help="v1.46 step 1: random policies with labels (label, label=, holding=), each decided "
+                         "with random held sets, from a random stream of their own (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -2744,6 +3033,20 @@ def main():
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
             stats["v143_policies"] = stats.get("v143_policies", 0) + 1
+        # v1.46 step 1: policies with labels, from their own stream
+        rng4 = random.Random(a.seed * 7919 + 146)
+        if a.fuzz_v146 and not a.cert:
+            ap.error("--fuzz-v146 needs --cert")
+        for k in range(a.fuzz_v146 if not fails else 0):
+            p = os.path.join(td, f"fuzz146_{k}.txt")
+            fuzz_label_policy(rng4, p)
+            fails += check_label_policy(a.vdp, p, rng4, a.queries, stats, a.cert)
+            if fails and not a.verbose:
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_146_{k}.txt")
+                with open(p, encoding="latin-1") as src, open(keep, "w", encoding="latin-1") as dst:
+                    dst.write(src.read())
+                fails.append(f"(failing fuzz policy saved to {keep})")
+                break
     total = stats["reach"] + stats["reach_forced_checked"] + stats["ground"] + stats["symbolic"]
     print(f"smt_crosscheck: {stats['policies']} policies ({stats['string_policies']} with "
           f"suffix/contains/glob rules, {stats['request_policies']} with request rules, {stats['launch_policies']} with launches, {stats['open_as_agent_policies']} opening as the agent; "
@@ -2767,6 +3070,14 @@ def main():
               f"{stats['certs_shadowed']} claims shadowed by an earlier rule rejected, "
               f"{stats['certs_mutated']} mutated witnesses judged as the definition says; "
               f"{stats['cert_holds']} rule/string matches agree with the oracle")
+    if a.fuzz_v146:
+        g = stats.get
+        print(f"smt_crosscheck: v1.46 labels: {g('v146_policies', 0)} policies ({g('v146_rejected', 0)} rejected by "
+              f"all three parsers), {g('v146_ground', 0)} ground and {g('v146_symbolic', 0)} symbolic-flag "
+              f"decisions with held sets; certificates {g('v146_certs_ok', 0)} accepted and "
+              f"{g('v146_certs_refused', 0)} refused as the definition says; {g('v146_dead', 0)} DEAD rules "
+              f"confirmed under every held set; witnesses {g('v146_witness_confirmed', 0)} confirmed under "
+              f"some held set, {g('v146_witness_some_held_set', 0)} from the over-approximation")
     for fl in fails[:40]:
         print("  DISAGREE", fl)
     print(f"smt_crosscheck: {'PASS' if not fails else 'FAIL'} "
