@@ -26,6 +26,41 @@
 static int   g_nt_ctl = -1;                  /* warden-notify's socket */
 static char  (*g_nt_host)[256];              /* each rule's notify= host (by rule index) */
 static char  (*g_nt_url_sha)[65];            /* ... and the URL's SHA-256 */
+static unsigned char *g_nt_fmt;              /* ... and how its receiver renders the chat's line (NT_*) */
+
+/* How a receiver renders the "text" line, from its URL (the agent's object
+ * in that line must show as written, never as formatting, a link or a
+ * mention). Slack's incoming webhooks (hooks.slack.com) render mrkdwn:
+ * the post says "mrkdwn": false, and &, < and > are written as Slack asks,
+ * since its <...> control sequences are read even then. Teams' incoming
+ * webhooks (*.webhook.office.com, outlook.office.com, outlook.office365.com)
+ * render Markdown: every ASCII punctuation mark of the object is written
+ * with a backslash (CommonMark's escape), and &, < and > as entities, so no
+ * emphasis, link, heading, list, table, code span or autolink can form.
+ * Any other receiver gets the line as before (&, < and > as entities). A
+ * relay on a loopback address is formatted as the service its path names
+ * (/services/... Slack's, /webhookb2/... or /webhook/... Teams'). A grant's
+ * object is one token of printable ASCII (gr_token_ok), so no line break,
+ * control or non-ASCII character reaches the line. */
+enum { NT_PLAIN, NT_SLACK, NT_TEAMS };
+
+static bool nt_host_is(const char *h, const char *name) {
+    return !strcasecmp(h, name);
+}
+
+static bool nt_host_ends(const char *h, const char *suffix) {
+    size_t hl = strlen(h), sl = strlen(suffix);
+    return hl > sl && !strcasecmp(h + hl - sl, suffix);
+}
+
+static int nt_fmt_of(const struct wn_url *u) {
+    bool loop = !strncmp(u->host, "127.", 4) || !strcmp(u->host, "::1");
+    if (nt_host_is(u->host, "hooks.slack.com") || (loop && !strncmp(u->path, "/services/", 10))) return NT_SLACK;
+    if (nt_host_ends(u->host, ".webhook.office.com") || nt_host_is(u->host, "outlook.office.com") ||
+        nt_host_is(u->host, "outlook.office365.com") ||
+        (loop && (!strncmp(u->path, "/webhookb2/", 11) || !strncmp(u->path, "/webhook/", 9)))) return NT_TEAMS;
+    return NT_PLAIN;
+}
 
 struct nt_open { char id[17]; int rule; };
 static struct nt_open *g_nt_open;
@@ -44,7 +79,8 @@ static int nt_policy_check(const struct policy *p, const char *path) {
     if (!nt_policy_wants(p)) return 0;
     g_nt_host = calloc(p->v.n, sizeof *g_nt_host);
     g_nt_url_sha = calloc(p->v.n, sizeof *g_nt_url_sha);
-    if (!g_nt_host || !g_nt_url_sha) { fprintf(stderr, "[warden] out of memory\n"); return -1; }
+    g_nt_fmt = calloc(p->v.n, 1);
+    if (!g_nt_host || !g_nt_url_sha || !g_nt_fmt) { fprintf(stderr, "[warden] out of memory\n"); return -1; }
     for (size_t i = 0; i < p->v.n; i++) {
         const vdp_rule_t *r = &p->v.rules[i];
         if (r->verb != VDP_STEP_UP || !r->su_notify[0]) continue;
@@ -55,6 +91,7 @@ static int nt_policy_check(const struct policy *p, const char *path) {
             return -1;
         }
         memcpy(g_nt_host[i], u.host, strlen(u.host) + 1);
+        g_nt_fmt[i] = (unsigned char)nt_fmt_of(&u);
         unsigned char d[32];
         if (vfips_sha256(r->su_notify, strlen(r->su_notify), d) != 0) {
             fprintf(stderr, "[warden] SHA-256 via the host crypto provider failed\n");
@@ -141,14 +178,21 @@ static size_t nt_body(char *b, size_t n, const struct proposal *pp, const vdp_ru
     /* v1.42 step 8: the one line a chat shows, its &, < and > written as
      * Slack's mrkdwn asks (&amp; &lt; &gt;): the rule's object is the
      * agent's, and a name such as <https://x|Approve> or <!channel> must
-     * not become a link or a mention in the approvers' channel. The
+     * not become a link or a mention in the approvers' channel. From
+     * v1.44, as its receiver renders it (nt_fmt_of): for Teams, each other
+     * ASCII punctuation mark with a backslash too, so a name such as
+     * [Approve](https:x.test), **ok** or # Approved shows as written. The
      * grant's own text, below, is exact. */
+    int fmt = g_nt_fmt ? g_nt_fmt[pp->su_rule] : NT_PLAIN;
     static char shown[sizeof rule * 5];
     size_t sk = 0;
     for (const char *c = rule; *c && sk + 6 < sizeof shown; c++) {
         const char *e = *c == '&' ? "&amp;" : *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : NULL;
         if (e) { memcpy(shown + sk, e, strlen(e)); sk += strlen(e); }
-        else shown[sk++] = *c;
+        else if (fmt == NT_TEAMS && ispunct((unsigned char)*c) && (unsigned char)*c < 0x80) {
+            shown[sk++] = '\\';
+            shown[sk++] = *c;
+        } else shown[sk++] = *c;
     }
     shown[sk] = '\0';
     apv_cat(b, n, &k, "{\"text\":\"VAREK run %s asks for approval: ", g_run_id);
@@ -157,6 +201,7 @@ static size_t nt_body(char *b, size_t n, const struct proposal *pp, const vdp_ru
     if (su->su_approvers[0]) apv_cat(b, n, &k, "approvers %s", su->su_approvers);
     else apv_cat(b, n, &k, "root approves");
     apv_cat(b, n, &k, "; answer by %s with `varek pending %s`)\",", ex, g_run_id);
+    if (fmt == NT_SLACK) apv_cat(b, n, &k, "\"mrkdwn\":false,");
     apv_cat(b, n, &k, "\"varek\":{\"event\":\"step_up\",\"run\":\"%s\",\"id\":\"%s\",\"rule_line\":%d,\"mode\":\"%s\","
             "\"approvers\":\"%s\",\"grant\":\"", g_run_id, pp->id, su->line, mode, su->su_approvers);
     apv_cat_json(b, n, &k, pp->text);
