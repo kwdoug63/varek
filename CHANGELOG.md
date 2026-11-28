@@ -55,6 +55,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   only after March 31, 2027): the workbook is an Azure Monitor workbook and
   still opens from its resource group or Monitor → Workbooks.
 
+### Fixed
+
+- `notify=` posts to Microsoft Teams: the chat's line wrote an object's
+  Markdown as is, so a file named `[Approve](https:x.test)`, `**ok**` or
+  `# Approved` was formatted in the approvers' channel (a known limit of
+  v1.42.0). Each ASCII punctuation mark of the object is now escaped for
+  Teams, and posts to Slack say `"mrkdwn": false`; the receiver is
+  recognized by its URL's host, or a loopback relay's path.
+
 ---
 
 ## [1.42.0] - 2026-11-26 — STEP UP and DEFER: approvals as grants

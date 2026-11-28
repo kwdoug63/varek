@@ -1266,9 +1266,55 @@ p = [json.loads(json.loads(l)["body"]) for l in open(sys.argv[1])]
 a = sys.argv[2]
 esc = a.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 sys.exit(0 if len(p) == 1 and esc in p[0]["text"] and "<" not in p[0]["text"] and ">" not in p[0]["text"]
+         and "mrkdwn" not in p[0] and "\\" not in p[0]["text"]
          and f"allow path exact {a} " in p[0]["varek"]["grant"] else 1)
 PY
 audit_ok "$W/n7.txt" "$W/n7.log" && pass "the audit passes it" || flunk "audit n7: $(grep PROBLEM "$W/n7.log.audit" | head -2)"
+# v1.44 (notify escaping): as the receiver renders the line. Teams renders
+# Markdown, so each ASCII punctuation mark of the object has a backslash (and
+# &, <, > are entities); Slack renders mrkdwn, so the post says "mrkdwn": false
+# (and &, <, > are entities). A loopback relay is formatted by its path.
+A8N='*b*_i_~s~[Approve](https:evil.test)#h|p`c`!+-.@channel<at>x<at>&\q{1}=='
+A8="$W/data/$A8N.csv"; printf 'x\n' > "$A8"; chmod 644 "$A8"
+for fm in teams slack; do
+    hook "n8$fm" 200
+    [ "$fm" = teams ] && NP=/webhookb2/a/IncomingWebhook/b || NP=/services/T0/B0/x
+    printf "${BASE}step_up path $W/data/ timeout=30 notify=http://127.0.0.1:$HP$NP\n" > "$W/n8$fm.txt"
+    "$WARDEN" "$W/n8$fm.txt" -- /bin/bash "$W/bin/agent.sh" "$A8" 4 > "$W/n8$fm.out" 2> "$W/n8$fm.log"
+    python3 - "$HLOG" "$A8" "$fm" <<'PY' && pass "$fm: a hostile object (emphasis, a link, a heading, a table, a code span, @channel, <at>) shows as written in the chat's line; the grant's text exact" || flunk "notify n8 $fm: $(head -c 800 "$HLOG" 2>&1)"
+import json, string, sys
+p = [json.loads(json.loads(l)["body"]) for l in open(sys.argv[1])]
+a, fm = sys.argv[2], sys.argv[3]
+ok = len(p) == 1 and f"allow path exact {a} " in p[0]["varek"]["grant"]
+rule = p[0]["varek"]["grant"].split("\n")[2] if ok else ""
+ent = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+if fm == "teams":
+    esc = "".join(ent.get(c) or ("\\" + c if c in string.punctuation else c) for c in rule)
+    ok = ok and "mrkdwn" not in p[0]
+else:
+    esc = "".join(ent.get(c, c) for c in rule)
+    ok = ok and p[0].get("mrkdwn") is False
+t = p[0]["text"] if p else ""
+ok = ok and f"asks for approval: {esc} (proposal " in t and "<" not in t and ">" not in t
+if fm == "teams":
+    # each punctuation mark of the object, as Teams' renderer reads it, is escaped
+    shown = t.split("asks for approval: ", 1)[1].split(" (proposal ", 1)[0]
+    i = 0
+    while i < len(shown) and ok:
+        c = shown[i]
+        if c == "\\":
+            ok = i + 1 < len(shown) and shown[i + 1] in string.punctuation
+            i += 2
+        elif c == "&":
+            ok = any(shown.startswith(e, i) for e in ent.values())
+            i += shown.find(";", i) - i + 1
+        else:
+            ok = c not in string.punctuation
+            i += 1
+sys.exit(0 if ok else 1)
+PY
+    audit_ok "$W/n8$fm.txt" "$W/n8$fm.log" && pass "... the audit passes it" || flunk "audit n8 $fm: $(grep PROBLEM "$W/n8$fm.log.audit" | head -2)"
+done
 NR="[r for r in recs if isinstance(r, dict) and r.get('event') == 'notify'][0]"
 RS="[r for r in recs if isinstance(r, dict) and r.get('event') == 'run_start'][0]"
 sforge "a notify record dropped" "$W/n1.log" "$W/n1.txt" "recs.remove($NR)" "with no notify outcome"
