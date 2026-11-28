@@ -336,25 +336,41 @@ static int exec_confined_checks(const struct policy *p) {
  * set holds what any subject may launch; each launch is still decided by its
  * caller's rules). Counts per deciding rule in admitted[]. */
 static int exec_consider(const struct policy *p, const char *cand, size_t *admitted, char *err, size_t en) {
-    int ri = -1;
-    vdp_why_t why;
-    vdp_verdict_t cv = vdp_decide_subj(&p->v, g_exec_subj, VDP_KIND_EXEC, cand, 0, false, &ri, &why);
-    /* v1.42: a program a step_up (v1.42 step 5: or defer) rule decides is in the set too: Landlock
-     * lets it run, and the Warden decides each launch (a grant may allow it) */
-    bool su = cv == VDP_UNSATISFIED && ri >= 0 &&
-              (p->v.rules[ri].verb == VDP_STEP_UP || p->v.rules[ri].verb == VDP_DEFER);   /* v1.42 step 5: a marker may allow it */
-    if ((cv != VDP_SATISFIED && !su) || ri < 0)
-        return 0;
-    /* v1.27 review: a deny exec rule on the file's own path keeps it out,
-     * whatever other name an allow rule reaches it by (a symlink) */
+    /* v1.46 step 2: with labels, as it is decided under some set the run
+     * may hold: none, or each label alone. A launch isn't egress, and a
+     * rule that takes part under a set takes part under every larger one,
+     * so a rule that decides under some set decides under one of these. */
+    int ri = -1, nri = -1, ndri = -1;
     char real[PATH_MAX];
-    int dri = -1;
-    if (realpath(cand, real) && strcmp(real, cand) != 0 &&
-        vdp_decide_subj(&p->v, g_exec_subj, VDP_KIND_EXEC, real, 0, false, &dri, &why) == VDP_UNSATISFIED &&
-        dri >= 0 && (p->v.rules[dri].verb == VDP_DENY ||
-                     (p->v.rules[dri].verb == VDP_STEP_UP && !su))) {   /* v1.42: or step_up, by an allow's name */
-        fprintf(stderr, "[warden] note: launch set: %s (line %d) is %s, which line %d denies; it is not "
-                "in the launch set\n", cand, p->v.rules[ri].line, real, p->v.rules[dri].line);
+    bool have_real = realpath(cand, real) && strcmp(real, cand) != 0;
+    bool in = false;
+    for (size_t h = 0; h <= p->v.nlabels && !in; h++) {
+        uint64_t held = h ? (uint64_t)1 << (h - 1) : 0;
+        vdp_why_t why;
+        ri = -1;
+        vdp_verdict_t cv = vdp_decide_lbl(&p->v, g_exec_subj, held, VDP_KIND_EXEC, cand, 0, false, &ri, &why);
+        /* v1.42: a program a step_up (v1.42 step 5: or defer) rule decides is in the set too: Landlock
+         * lets it run, and the Warden decides each launch (a grant may allow it) */
+        bool su = cv == VDP_UNSATISFIED && ri >= 0 &&
+                  (p->v.rules[ri].verb == VDP_STEP_UP || p->v.rules[ri].verb == VDP_DEFER);   /* v1.42 step 5: a marker may allow it */
+        if ((cv != VDP_SATISFIED && !su) || ri < 0)
+            continue;
+        /* v1.27 review: a deny exec rule on the file's own path keeps it out,
+         * whatever other name an allow rule reaches it by (a symlink) */
+        int dri = -1;
+        if (have_real &&
+            vdp_decide_lbl(&p->v, g_exec_subj, held, VDP_KIND_EXEC, real, 0, false, &dri, &why) == VDP_UNSATISFIED &&
+            dri >= 0 && (p->v.rules[dri].verb == VDP_DENY ||
+                         (p->v.rules[dri].verb == VDP_STEP_UP && !su))) {   /* v1.42: or step_up, by an allow's name */
+            if (nri < 0) { nri = ri; ndri = dri; }
+            continue;
+        }
+        in = true;
+    }
+    if (!in) {
+        if (nri >= 0)
+            fprintf(stderr, "[warden] note: launch set: %s (line %d) is %s, which line %d denies; it is not "
+                    "in the launch set\n", cand, p->v.rules[nri].line, real, p->v.rules[ndri].line);
         return 0;
     }
     int r = exec_rs_add(cand, "rule", p->v.rules[ri].line, err, en);
@@ -510,7 +526,9 @@ static int exec_ruleset_build(const struct policy *p, const char *boot_path) {
         bool wr = false;
         for (size_t w = 0; w < sizeof kW / sizeof kW[0] && !wr; w++)
             for (size_t sj = 0; sj <= p->v.nsubjects && !wr; sj++)
-                wr = vdp_decide_subj(&p->v, (int)sj, VDP_KIND_PATH, f->path, vdp_oflags_from_native(kW[w]), true, NULL, NULL) == VDP_SATISFIED;
+                for (size_t h = 0; h <= p->v.nlabels && !wr; h++)   /* v1.46 step 2: under any set held */
+                    wr = vdp_decide_lbl(&p->v, (int)sj, h ? (uint64_t)1 << (h - 1) : 0, VDP_KIND_PATH, f->path,
+                                        vdp_oflags_from_native(kW[w]), true, NULL, NULL) == VDP_SATISFIED;
         if (wr)
             fprintf(stderr, "[warden] note: launch set: %s (%s) may be both launched and written by "
                     "the agent: a launch runs the file as it is then, not as hashed now\n",
@@ -1211,6 +1229,7 @@ static int exec_access_x(int ofd, const struct action *a) {
     if (!e) return -EACCES;
     const char *name = a->target[0] == '/' && !strstr(a->target, "/.") ? a->target : a->resolved;
     if (!name[0]) return -EACCES;
-    return vdp_decide_subj(&g_exec_policy->v, sub_policy_subject(a->subject), VDP_KIND_EXEC, name, 0, false,
-                           NULL, NULL) == VDP_SATISFIED ? 0 : -EACCES;     /* v1.31: by the caller's rules */
+    return vdp_decide_lbl(&g_exec_policy->v, sub_policy_subject(a->subject), lbl_held_for(g_exec_policy),
+                          VDP_KIND_EXEC, name, 0, false, NULL, NULL) == VDP_SATISFIED
+           ? 0 : -EACCES;     /* v1.31: by the caller's rules; v1.46 step 2: with the run's labels */
 }

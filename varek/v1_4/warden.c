@@ -297,6 +297,9 @@ struct action {
     bool          defer_ok;             /* v1.42 step 5: allowed under a defer rule, its marker passing */
     char          df_sha[65];           /* ... the marker's SHA-256 */
     bool          unk;                  /* v1.42 step 5: held under `on unknown defer escalate` */
+    bool          lbl_set;              /* v1.46 step 2: decided (policy_decide), with the set below */
+    uint64_t      lbl_held;             /* ... the run's labels it was decided with */
+    uint64_t      lbl_seq;              /* ... the label records written when it was decided */
     int           connect_family;
     int           connect_port;
     /* v1.21: decided connections and relayed sends */
@@ -496,6 +499,20 @@ static int baseline_parse(const char *buf, size_t len, struct baseline_hdr *b, c
 
 #define POLICY_MAX_BYTES (16u << 20)
 
+/* v1.46 step 2 (docs/security/v1.46-data-flow.md): the run's labels. One set
+ * per run (D1), shared by the agent, its sub-agents and its confined
+ * subjects; a process per run (the node agent forks a supervisor per
+ * container) keeps each run its own. Bit k is label k of the run's policy
+ * (g_lbl_p). A call a rule with label= allows confers that rule's labels
+ * (lbl_confer, as its record is written), and every later decision is made
+ * with the set (D9). Nothing the agent says confers or clears a label. */
+static const struct policy *g_lbl_p;  /* the run's policy, when it declares labels (policy_load) */
+static uint64_t g_lbl_held;           /* the labels the run holds */
+static uint64_t g_lbl_nrec;           /* label records written (the last one's label_seq) */
+/* The set a decision by p is made with: the run's, for a policy that
+ * declares labels (a process holds one run's policy), else none. */
+static uint64_t lbl_held_for(const struct policy *p) { return p && p->v.nlabels ? g_lbl_held : 0; }
+
 static int policy_load(const char *path, struct policy *p) {
     memset(p, 0, sizeof(*p));
 #ifdef VDP_FAULT_INJECT
@@ -595,16 +612,7 @@ static int policy_load(const char *path, struct policy *p) {
                 "label lines differently; refusing to start\n", path);
         return -1;
     }
-    /* v1.46 step 1: the grammar and the decision are built, the run's labels
-     * are not (v1.46 step 2: the Warden holds the run's set and records it).
-     * A policy that declares labels would have its holding= rules never take
-     * part and its label= confer nothing, so it is refused, and fails closed,
-     * as a v1.42 step 1 Warden refused step_up options not built yet. */
-    if (p->v.nlabels) {
-        fprintf(stderr, "[warden] policy %s:%d: labels (`label`, label=, holding=) need v1.46 step 2, "
-                "which this Warden does not have yet; refusing to start\n", path, p->v.labels[0].line);
-        return -1;
-    }
+    if (p->v.nlabels) g_lbl_p = p;       /* v1.46 step 2: the run's label table */
     /* v1.42 step 5: and the `on unknown` line */
     if (p->v.unk_line != p->c.unk_line || p->v.unk_timeout != p->c.unk_timeout ||
         p->v.unk_scope != (uint8_t)p->c.unk_scope || strcmp(p->v.unk_approvers, p->c.unk_approvers)) {
@@ -1364,7 +1372,7 @@ static int act_policy_subject(const struct action *a) {
     return a->plan_psubj > 0 ? a->plan_psubj - 1 : sub_policy_subject(a->subject);
 }
 /* v1.42 step 2 (warden_grant.inc.c): runtime grants */
-static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a, int subj, vdp_kind_t kind,
+static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a, int subj, uint64_t held, vdp_kind_t kind,
                                   const char *s, uint32_t flags, bool has_flags, int *ri, vdp_why_t *why,
                                   int *grant, int *grant_rule);
 static bool grant_certify(const struct policy *p, struct action *a, int subj, int kind, const char *s,
@@ -1397,6 +1405,10 @@ static decision_t policy_decide(const struct policy *p, struct action *a)
     a->grant_rule = -1;
     a->defer_ok = false;                 /* v1.42 step 5 */
     a->df_sha[0] = '\0';
+    /* v1.46 step 2 (D9): decided with the run's labels as they are now */
+    a->lbl_set = true;
+    a->lbl_held = lbl_held_for(p);
+    a->lbl_seq = g_lbl_nrec;
     /* v1.28 step 4: after `varek revoke`, nothing more is allowed */
     if (g_revoked) { a->why = "revoked"; return DEC_DENY; }
     vdp_kind_t kind;
@@ -1436,7 +1448,8 @@ static decision_t policy_decide(const struct policy *p, struct action *a)
     vdp_why_t why;
     /* v1.31: by the calling subject's rules (the Warden's attribution);
      * v1.42: within the run's live grants, when a step_up rule decides */
-    vdp_verdict_t v = grant_decide(p, a, act_policy_subject(a), kind, s, vdp_oflags_from_native((uint32_t)a->open_flags),
+    vdp_verdict_t v = grant_decide(p, a, act_policy_subject(a), a->lbl_held, kind, s,
+                                   vdp_oflags_from_native((uint32_t)a->open_flags),
                                    kind == VDP_KIND_PATH && a->flags_known,
                                    &ri, &why, &a->grant, &a->grant_rule);
     a->why = vdp_why_name(why);
@@ -1505,7 +1518,10 @@ static bool certify(const struct policy *p, struct action *a) {
             return false;
     }
     vdp_cert_t vc;
-    if (vdp_certificate(&p->v, a->rule_index, s, &vc) < 0) {
+    /* v1.46 step 2: the certificate carries the labels the call was decided
+     * with, and the checker checks it with the same set */
+    uint64_t held = a->lbl_set ? a->lbl_held : lbl_held_for(p);
+    if (vdp_certificate_lbl(&p->v, a->rule_index, held, s, &vc) < 0) {
         snprintf(a->cert, sizeof a->cert, "\"cert_rule\":%d,\"cert_witness\":\"!\"", a->rule_index);
         snprintf(a->check_why, sizeof a->check_why, "the procedure built no witness");
         return false;
@@ -1520,6 +1536,7 @@ static bool certify(const struct policy *p, struct action *a) {
         cc.span[k][0] = vc.span[k][0];
         cc.span[k][1] = vc.span[k][1];
     }
+    cc.held = vc.held;
     bool has_flags = kind != VDPC_PATH || a->flags_known;
     /* The certificate as recorded, as flat fields (no nested object, so a
      * consumer that reads records as flat JSON objects keeps working):
@@ -1549,11 +1566,14 @@ static bool certify(const struct policy *p, struct action *a) {
         snprintf(a->gcert + gn, sizeof a->gcert - gn, "\",\"sha256\":\"%s\"}", a->df_sha);
     }
     /* v1.42: an ALLOW under a grant: the checker verifies both halves */
-    if (a->defer_ok ? !vdpc_check_defer(&p->c, subj, kind, s, strlen(s), vdp_oflags_from_native((uint32_t)a->open_flags),
-                                        has_flags, &cc, a->check_why, sizeof a->check_why) :
-        a->grant > 0 ? !grant_certify(p, a, subj, kind, s, has_flags, &cc) :
-        !vdpc_check_subj(&p->c, subj, kind, s, strlen(s), vdp_oflags_from_native((uint32_t)a->open_flags), has_flags, &cc,
-                         a->check_why, sizeof a->check_why)) {
+    /* (a grant is decided with no label held: a policy with labels and a
+     * step_up rule is refused at start until v1.46 step 4) */
+    if (a->defer_ok ? !vdpc_check_defer_lbl(&p->c, subj, held, kind, s, strlen(s),
+                                            vdp_oflags_from_native((uint32_t)a->open_flags),
+                                            has_flags, &cc, a->check_why, sizeof a->check_why) :
+        a->grant > 0 ? held || !grant_certify(p, a, subj, kind, s, has_flags, &cc) :
+        !vdpc_check_lbl(&p->c, subj, held, kind, s, strlen(s), vdp_oflags_from_native((uint32_t)a->open_flags), has_flags,
+                        &cc, a->check_why, sizeof a->check_why)) {
         for (char *q = a->check_why; *q; q++)          /* recorded inside a JSON string */
             if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '\'';
         return false;
@@ -1567,6 +1587,7 @@ static bool certify(const struct policy *p, struct action *a) {
             for (int i = 0; i < cc.r; i++) {
                 vdpc_rule_info_t ri;
                 if (vdpc_rule_info(&p->c, (size_t)i, &ri) < 0 || ri.kind != VDPC_HOST || ri.subj != subj) continue;
+                if (vdpc_rule_takes_part(&p->c, (size_t)i, held) != 1) continue;   /* v1.46 step 2 */
                 if (vdpc_holds(&p->c, (size_t)i, g_cand[c], strlen(g_cand[c])) == 1) {
                     snprintf(a->check_why, sizeof a->check_why,
                              "an earlier rule (line %d) holds on another candidate", ri.line);
@@ -3370,6 +3391,56 @@ static const char *errno_label(int e) {
     }
 }
 
+/* v1.46 step 2: a label set as the record writes it, the names in the
+ * policy's order, comma-separated ("" for none). Names are [a-z0-9_]. */
+static void lbl_names(FILE *f, uint64_t set) {
+    bool first = true;
+    for (size_t k = 0; g_lbl_p && k < g_lbl_p->v.nlabels; k++)
+        if (set & ((uint64_t)1 << k)) { fprintf(f, "%s%s", first ? "" : ",", g_lbl_p->v.labels[k].name); first = false; }
+}
+
+/* v1.46 step 2 (D2): a call a rule with label= allowed confers its labels:
+ * an open that can read (its access mode is not O_WRONLY), a proxy request,
+ * or an MCP call over HTTP. From then on the run holds them; the record
+ * that says so follows the call's own (dseq: its seq; the record is written
+ * only when the stream is open). An allowed call confers its labels when
+ * the kernel then fails it (ERRNO), as nothing tells what was delivered. */
+static void lbl_confer(const struct action *a, decision_t d_final, uint64_t dseq, bool write) {
+    const struct policy *p = g_lbl_p;
+    if (!p || d_final != DEC_ALLOW || !a->certified || a->dry || a->grant > 0 || a->defer_ok ||
+        a->rule_index < 0 || (size_t)a->rule_index >= p->v.n)
+        return;
+    const vdp_rule_t *r = &p->v.rules[a->rule_index];
+    if (r->verb != VDP_ALLOW || !r->lbl_gain) return;
+    switch (a->kind) {
+        case ACT_FILE_OPEN:
+            if (r->kind != VDP_KIND_PATH || (a->open_flags & O_ACCMODE) == O_WRONLY) return;
+            break;
+        case ACT_NET_REQUEST: if (r->kind != VDP_KIND_REQUEST) return; break;
+        case ACT_NET_MCP:     if (r->kind != VDP_KIND_MCP) return; break;
+        default: return;
+    }
+    uint64_t gain = r->lbl_gain & ~g_lbl_held;
+    if (!gain) return;
+    g_lbl_held |= gain;
+    g_lbl_nrec++;
+    if (!write || !g_log) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    FILE *f = rec_begin();
+    fprintf(f, "{\"event\":\"label\",\"run\":\"%s\",\"label_seq\":%" PRIu64 ",\"labels\":\"", g_run_id, g_lbl_nrec);
+    lbl_names(f, gain);
+    fputs("\",\"held\":\"", f);
+    lbl_names(f, g_lbl_held);
+    fprintf(f, "\",\"decision_seq\":%" PRIu64 ",\"policy_line\":%d,\"action\":\"%s\",", dseq, r->line,
+            action_kind_name(a->kind));
+    sub_obo(f, a->subject);
+    fputs("\"object\":\"", f);
+    json_escape(f, a->resolved);
+    fprintf(f, "\",\"timestamp_ns\":%lld}\n", (long long)(ts.tv_sec * 1000000000LL + ts.tv_nsec));
+    rec_end(NULL);
+}
+
 static void emit_pathology(uint64_t seq,
                            pid_t pid,
                            const struct action *a,
@@ -3380,7 +3451,8 @@ static void emit_pathology(uint64_t seq,
                            int kernel_errno)
 {
     bool held = rule_id && !strcmp(rule_id, "outside_plan");   /* v1.35 step 4 */
-    if (!g_log) return;
+    decision_t d_final_in = d_final;     /* v1.46 step 2: as decided (a dry run's is rewritten below) */
+    if (!g_log) { lbl_confer(a, d_final, 0, false); return; }
     /* v1.42 step 3: a call a mode=hold rule refuses is held, not answered;
      * its record is written when it ends */
     if (hold_take(pid, a, d_raw, d_final, rule_id, latency_ns)) return;
@@ -3428,6 +3500,17 @@ static void emit_pathology(uint64_t seq,
     sub_obo(f, a->subject);
     if (a->dry) { fputs("\"enforced\":false,", f); g_dry_unenforced++; }   /* v1.29 */
     if (a->dry_kept) fputs("\"dry_run_refused\":true,", f);                  /* v1.36 step 7 (D6a) */
+    /* v1.46 step 2: the labels it was decided with, and how many label
+     * records there were then (a connect is recorded once dialed, so after
+     * a later call's); with its certificate, the set the certificate
+     * carries (the same) */
+    if (g_lbl_p) {
+        uint64_t lh = a->lbl_set ? a->lbl_held : g_lbl_held, ls = a->lbl_set ? a->lbl_seq : g_lbl_nrec;
+        fputs("\"labels\":\"", f);
+        lbl_names(f, lh);
+        fprintf(f, "\",\"label_seq\":%" PRIu64 ",", ls);
+        if (a->cert[0]) { fputs("\"cert_labels\":\"", f); lbl_names(f, lh); fputs("\",", f); }
+    }
     fprintf(f, "\"action\":\"%s\",\"target\":\"",
             a->kind == ACT_FILE_CHANGE ? change_op_name(a->chg_op) : action_kind_name(a->kind));
     json_escape(f, a->target);
@@ -3474,9 +3557,11 @@ static void emit_pathology(uint64_t seq,
         (uint64_t)(latency_ns / 1000ULL),
         (long long)(ts.tv_sec * 1000000000LL + ts.tv_nsec));
     rec_end(NULL);
+    uint64_t dseq = g_records;
     g_records++;
     g_since_ckpt++;
     step_up_after(seq);                  /* v1.42: a new proposal's record */
+    lbl_confer(a, d_final_in, dseq, true);   /* v1.46 step 2 */
 }
 
 /* ---------------- Kernel Injection ---------------- */
@@ -4150,7 +4235,8 @@ static bool ancestor_denied(const struct policy *p, const char *dir, int subj) {
     for (int k = 0; k < nc; k++) {
         int ri;
         vdp_why_t why;
-        if (vdp_decide_subj(&p->v, subj, VDP_KIND_PATH, cands[k], O_RDONLY, true, &ri, &why) == VDP_UNSATISFIED)
+        if (vdp_decide_lbl(&p->v, subj, lbl_held_for(p), VDP_KIND_PATH, cands[k], O_RDONLY, true, &ri, &why) ==
+            VDP_UNSATISFIED)          /* v1.46 step 2: with the run's labels, as the call's own decision */
             return true;
     }
     return false;

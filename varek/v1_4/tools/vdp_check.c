@@ -392,11 +392,13 @@ int main(int argc, char **argv) {
             for (;;) {
                 static const uint32_t kW[] = { O_WRONLY, O_RDWR, O_WRONLY | O_CREAT | O_TRUNC, O_RDWR | O_CREAT };
                 for (size_t j = 0; j <= g_pol.nsubjects && !hit; j++)
-                    for (size_t f = 0; f < sizeof kW / sizeof kW[0] && !hit; f++) {
-                        int ri = -1;
-                        vdp_why_t wy;
-                        hit = vdp_decide_subj(&g_pol, (int)j, VDP_KIND_PATH, d, kW[f], true, &ri, &wy) == VDP_SATISFIED;
-                    }
+                    for (size_t f = 0; f < sizeof kW / sizeof kW[0] && !hit; f++)
+                        for (size_t h = 0; h <= g_pol.nlabels && !hit; h++) {   /* v1.46 step 2: under any set held */
+                            int ri = -1;
+                            vdp_why_t wy;
+                            hit = vdp_decide_lbl(&g_pol, (int)j, h ? (uint64_t)1 << (h - 1) : 0, VDP_KIND_PATH, d,
+                                                 kW[f], true, &ri, &wy) == VDP_SATISFIED;
+                        }
                 if (hit) break;
                 char *sl = strrchr(d, '/');
                 if (!sl) break;

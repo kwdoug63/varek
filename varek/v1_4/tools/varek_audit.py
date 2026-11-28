@@ -5028,12 +5028,20 @@ class MainLoop:
         self.certs, self.view_recs, self.others, self.handoff_cands = Spool(), Spool(), Spool(), Spool()
         self.nothers = 0                 # connects decided over candidates
         self.grants = None               # v1.42: the run's GrantsCheck
+        self.labels_noted = False        # v1.46 step 2: a run with labels is noted once, not verified
 
     def rec(self, rec, pos):
         a, meta, problems = self.a, self.meta, self.problems
         prules, names_policy, dry_run = self.prules, self.names_policy, self.dry_run
         stub_policy, stub_addr, proxy_ports = self.stub_policy, self.stub_addr, self.proxy_ports
         launches_policy, openas_policy, exact_grace = self.launches_policy, self.openas_policy, self.exact_grace
+        # v1.46 step 2: a run holds labels and records them; their replay, and
+        # the re-check of each decision with the replayed set, is v1.46 step 3.
+        # Until then a run whose decisions carry labels is not verified.
+        if "labels" in rec and not self.labels_noted:
+            self.labels_noted = True
+            problems.append(f"seq {rec.get('seq')}: this run's policy declares labels (v1.46); this audit does not "
+                            f"replay them yet (v1.46 step 3), so the run is not verified")
         allowed = rec.get("decision_final") == "ALLOW" or rec.get("kernel_verdict") == "ALLOW"
         if not allowed:
             if rec.get("rule") == "certificate_refused":

@@ -264,6 +264,12 @@ typedef struct {
 } vdpc_rule_info_t;
 int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *out);
 
+/* v1.46 step 2: does rule i take part with labels held (bits of p->labels),
+ * as vdpc_check_lbl counts it? 1, 0, or -1 if there is no rule i. (The
+ * Warden's check that no earlier host rule holds on another candidate of a
+ * connect counts only the rules that take part.) */
+int vdpc_rule_takes_part(const vdpc_policy_t *p, size_t i, uint64_t held);
+
 /* Does rule i's string atom hold on s? (Testing and audit: which rules match
  * a path, by the checker's own matchers.) 1, 0, or -1 if there is no rule i. */
 int vdpc_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl);

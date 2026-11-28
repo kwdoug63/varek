@@ -13,9 +13,9 @@
 #      malformed one refused by all three (before 1.46, a bad or repeated
 #      name, 65 labels, an undeclared or repeated name in an option, an
 #      option given twice, label= on a rule that confers nothing); the
-#      grammar is 1.46; the Warden compares the two readings and refuses a
-#      policy that declares labels until step 2 holds the run's set, and
-#      loads one at 1.46 that declares none; lint's notes.
+#      grammar is 1.46; the Warden compares the two readings and loads a
+#      policy that declares labels (step 2), refusing one with a rule a grant
+#      may be under (step_up, escalate) until step 4; lint's notes.
 #   2. The decision with labels held (vdp_decide_lbl): a holding= rule takes
 #      part only while one of its labels is held, for every kind; while a
 #      sticky label is held only the egress rules (host, request, mcp) that
@@ -44,7 +44,7 @@ fail=0
 n=0
 pass() { printf '  %-6s %s\n' PASS "$1"; n=$((n + 1)); }
 flunk() { printf '  %-6s %s\n' FAIL "$1"; fail=1; }
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="${KEEP_T:-$(mktemp -d)}"; trap '[ -n "${KEEP_T:-}" ] || rm -rf "$T"' EXIT
 hx() { printf %s "$1" | od -An -tx1 | tr -d ' \n'; }
 oracle_ok() {   # does the cross-check's oracle read the policy?
     python3 -c "
@@ -121,9 +121,15 @@ printf 'grant\nstep_up line 3\nallow path /srv/a\ncount 1\n' > "$T/g.txt"
   && pass "... and read a grant under a 1.46 policy's step_up rule" || flunk "a grant under a 1.46 policy"
 printf "${R}label phi\nlabel pub open\nallow path /data/ readonly label=phi\nallow host api.example.com:443 holding=phi\n" > "$T/w.txt"
 o="$("$WARDEN" "$T/w.txt" --check-startup 2>&1)"
-grep -q "labels (\`label\`, label=, holding=) need v1.46 step 2" <<<"$o" && grep -q ":2: labels" <<<"$o" && ! grep -q "differently" <<<"$o" \
-  && pass "the Warden refuses a policy with labels until step 2 (its two parsers agreeing first): fails closed" \
-  || flunk "the Warden on labels: $o"
+grep -q "startup checks passed" <<<"$o" && ! grep -q "differently" <<<"$o" \
+  && pass "the Warden loads a policy with labels (step 2), its two parsers agreeing" || flunk "the Warden on labels: $o"
+for g in "step_up path /srv/ mode=grant" "defer path /srv/ until=/etc/varek/ok escalate" "on unknown defer escalate"; do
+    printf "${R}label phi\nallow path /data/ readonly label=phi\n%s\n" "$g" > "$T/w4.txt"
+    o="$("$WARDEN" "$T/w4.txt" --check-startup 2>&1)"
+    grep -q ":4: a rule a grant may be under (step_up, or escalate), with labels" <<<"$o" && grep -q "v1.46 step 4" <<<"$o" \
+      && pass "... and refuses one with labels and \`${g%% path*}\` until step 4 (a grant is decided with no label held)" \
+      || flunk "labels with $g: $o"
+done
 printf "${R}allow path /tmp/\nallow path /usr/ readonly\n" > "$T/w0.txt"
 o="$("$WARDEN" "$T/w0.txt" --check-startup 2>&1)"
 grep -q "startup checks passed" <<<"$o" && pass "... and loads a 1.46 policy that declares none" || flunk "the Warden on a 1.46 policy: $o"
@@ -252,6 +258,170 @@ if python3 -c "import z3" 2>/dev/null; then
       || { flunk "the oracle"; tail -20 <<<"$o" | sed 's/^/        /'; }
 else
     printf '  %-6s %s\n' SKIP "the oracle (z3 not installed: pip install -r tools/requirements-crosscheck.txt)"
+fi
+
+echo "== 5. step 2: the Warden holds the run's labels (as root) =="
+if [ "$(id -u)" != 0 ]; then
+    printf '  %-6s %s\n' SKIP "section 5 needs root"
+else
+chmod 755 "$T"
+W="$T/w"; mkdir -p "$W/a" "$W/data" "$W/pub" "$W/wo"; chmod 755 "$W" "$W/a" "$W/data" "$W/pub"; chmod 777 "$W/wo"
+echo "phi-row" > "$W/data/p.csv"; echo "pub-row" > "$W/pub/n.txt"; chmod 644 "$W/data/p.csv" "$W/pub/n.txt"
+HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
+P1=$((27000 + RANDOM % 2000)); P2=$((P1 + 1)); HP=$((25000 + RANDOM % 2000)); DP=$((20000 + RANDOM % 2000))
+# two listeners (P1: the exception's port, P2: an old rule's), the HTTP echo server and the DNS server
+python3 -c "
+import socket, sys, threading, time
+for p in (int(sys.argv[2]), int(sys.argv[3])):
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((sys.argv[1], p)); s.listen(64)
+    threading.Thread(target=lambda s=s: [c.close() for c, _ in iter(s.accept, None)], daemon=True).start()
+time.sleep(600)" "$HOSTIP" "$P1" "$P2" > /dev/null 2>&1 &
+SRVS="$!"
+touch "$W/echo.log"; chmod 666 "$W/echo.log"
+python3 "$HERE/tests/v1261_echo_server.py" "$HOSTIP" "$HP" "$W/echo.log" > /dev/null 2>&1 &
+SRVS="$SRVS $!"
+printf '{"api.example.com": {"ttl": 30, "a": ["%s"]}}\n' "$HOSTIP" > "$W/zone.json"
+python3 "$HERE/tests/dns_test_server.py" --port "$DP" --zone "$W/zone.json" --log "$W/q.log" --ready "$W/dns.ready" > /dev/null 2>&1 &
+SRVS="$SRVS $!"
+trap 'kill $SRVS 2>/dev/null; [ -n "${KEEP_T:-}" ] || rm -rf "$T"' EXIT
+for _ in $(seq 50); do [ -e "$W/dns.ready" ] && python3 -c "import socket; socket.create_connection(('$HOSTIP', $HP), 0.2); socket.create_connection(('$HOSTIP', $P2), 0.2)" 2>/dev/null && break; sleep 0.1; done
+# the agent: each word a step, each step's outcome a line (c PORT: a connect; r FILE: a read; w FILE:
+# an open for writing only; x PROG ARG: a launch, its output; s SERVER FILE: a confined server's
+# launch, which opens FILE)
+cat > "$W/a/ag.py" <<'PY'
+import socket, subprocess, sys
+host, steps = sys.argv[1], sys.argv[2:]
+i = 0
+while i < len(steps):
+    op, arg = steps[i], steps[i + 1]; i += 2
+    try:
+        if op == "c": socket.create_connection((host, int(arg)), 5).close(); r = "ok"
+        elif op == "r": r = open(arg).read().strip()
+        elif op == "w": open(arg, "w").close(); r = "ok"
+        elif op == "x": r = subprocess.run([arg, steps[i]], capture_output=True, text=True).stdout.strip() or "no"; i += 1
+        elif op == "s": subprocess.run([arg, "open", steps[i]]); r = "ran"; i += 1
+    except OSError:
+        r = "no"
+    print(op, arg, r, flush=True)
+PY
+chmod 644 "$W/a/ag.py"
+recs() { python3 -c "import json,sys; rs=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{')]; sys.exit(0 if $2 else 1)" "$1"; }
+check() { if "${@:2}"; then pass "$1"; else flunk "$1"; fi; }
+wrun() { local pol="$1" out="$2"; shift 2; env -i PATH=/usr/bin:/bin timeout 120 "$WARDEN" "$pol" "$@" > "$out.out" 2> "$out.log"; }
+BASE="${R}allow path /usr/ readonly\nallow path /lib readonly\nallow path /lib64 readonly\nallow path /etc/ readonly\nallow path $W/a/ readonly\n"
+LB="$(printf '%b' "$BASE" | wc -l)"     # the lines before the test's own
+
+# A: a labelled read, then a send; the exception; D4 on an old allow host rule
+printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\nallow host $HOSTIP:$P1 holding=phi\nallow host $HOSTIP:$P2\n" > "$W/pa.txt"
+wrun "$W/pa.txt" "$W/ra" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" c "$P2" c "$P1" r "$W/data/p.csv" r "$W/data/p.csv" c "$P2" c "$P1"
+mapfile -t A < "$W/ra.out"
+[ "${A[0]}" = "c $P2 ok" ] && [ "${A[1]}" = "c $P1 no" ] \
+  && pass "no label held: the old allow host rule decides, and the holding=phi exception takes no part" || flunk "before the read: ${A[*]}"
+[ "${A[2]}" = "r $W/data/p.csv phi-row" ] && pass "the labelled read is allowed" || flunk "the read: ${A[2]:-}"
+[ "${A[4]}" = "c $P2 no" ] && pass "then the old rule takes no part (D4, phi sticky): the send is refused" || flunk "after, old: ${A[4]:-}"
+[ "${A[5]}" = "c $P1 ok" ] && pass "... and the exception, naming phi, is allowed" || flunk "after, exception: ${A[5]:-}"
+check "the label record follows the read's own: phi, held phi, label_seq 1, its rule's line, the object, obo" recs "$W/ra.log" \
+  "[l for l in rs if l.get('event') == 'label' and l['labels'] == 'phi' and l['held'] == 'phi' and l['label_seq'] == 1 and l['policy_line'] == $LB + 2 and l['action'] == 'file.open' and l['object'] == '$W/data/p.csv' and l['obo'] == ['agent'] and [d for d in rs if d.get('seq') == l['decision_seq'] and d.get('resolved') == '$W/data/p.csv' and d['decision_final'] == 'ALLOW' and rs.index(d) + 1 == rs.index(l)]]"
+check "... once: a second read of a label held writes none" recs "$W/ra.log" "len([l for l in rs if l.get('event') == 'label']) == 1"
+check "each decision names the labels it was decided with: none before, then phi (label_seq 1)" recs "$W/ra.log" \
+  "[d for d in rs if d.get('resolved') == '$HOSTIP:$P2' and d['labels'] == '' and d['label_seq'] == 0 and d['decision_final'] == 'ALLOW'] and [d for d in rs if d.get('resolved') == '$HOSTIP:$P2' and d['labels'] == 'phi' and d['label_seq'] == 1 and d['decision_final'] == 'DENY' and d['rule'] == 'default_deny_unknown']"
+check "... and the exception's certificate carries phi, which the checker accepted" recs "$W/ra.log" \
+  "[d for d in rs if d.get('resolved') == '$HOSTIP:$P1' and d['decision_final'] == 'ALLOW' and d['cert_labels'] == 'phi' and d['check'] == 'ok' and d['policy_line'] == $LB + 3]"
+python3 "$HERE/tools/varek_audit.py" --policy "$W/pa.txt" --checker "$CERT" "$W/ra.log" > "$W/ra.audit" 2>&1; arc=$?
+grep -q "does not replay them yet (v1.46 step 3), so the run is not verified" "$W/ra.audit" && [ "$arc" != 0 ] \
+  && pass "the audit does not pass a run with labels until step 3 replays them (fails closed)" || flunk "audit: $(tail -3 "$W/ra.audit")"
+
+# B: an open label changes nothing for egress; an open for writing only confers nothing
+printf "${BASE}label phi\nlabel pub open\nallow path $W/pub/ readonly label=pub\nallow path $W/wo/ label=phi\nallow host $HOSTIP:$P2\n" > "$W/pb.txt"
+wrun "$W/pb.txt" "$W/rb" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" r "$W/pub/n.txt" c "$P2" w "$W/wo/f" c "$P2"
+mapfile -t B < "$W/rb.out"
+[ "${B[0]}" = "r $W/pub/n.txt pub-row" ] && [ "${B[1]}" = "c $P2 ok" ] \
+  && pass "an open label, held, changes nothing for egress" || flunk "open label: ${B[*]}"
+[ "${B[2]}" = "w $W/wo/f ok" ] && [ "${B[3]}" = "c $P2 ok" ] \
+  && pass "an open for writing only under label=phi confers nothing: the send is still allowed" || flunk "write-only: ${B[*]}"
+check "... the records: pub conferred (held pub), phi never" recs "$W/rb.log" \
+  "[l['held'] for l in rs if l.get('event') == 'label'] == ['pub'] and [d for d in rs if d.get('resolved') == '$HOSTIP:$P2' and d['labels'] == 'pub,phi'] == [] and [d for d in rs if d.get('resolved') == '$HOSTIP:$P2' and d['labels'] == 'pub' and d['decision_final'] == 'ALLOW']"
+
+# C: a sub-agent's read labels the agent (D1: one set for the run)
+CGM="$(awk '$3 == "cgroup2" { print $2; exit }' /proc/self/mounts)"
+if [ -z "$CGM" ] || awk -v m="$CGM" '$2 == m && $3 == "cgroup2" { split($4, o, ","); f = o[1] == "ro" } END { exit !f }' /proc/self/mounts; then
+    printf '  %-6s %s\n' SKIP "a sub-agent's read (sub-agents need a writable cgroup v2)"
+else
+    printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\nallow exec /usr/bin/cat subagent=reader\nallow host $HOSTIP:$P2\n" > "$W/pc.txt"
+    wrun "$W/pc.txt" "$W/rc" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" c "$P2" x /usr/bin/cat "$W/data/p.csv" c "$P2"
+    mapfile -t C < "$W/rc.out"
+    [ "${C[0]}" = "c $P2 ok" ] && [ "${C[1]}" = "x /usr/bin/cat phi-row" ] && [ "${C[2]}" = "c $P2 no" ] \
+      && pass "a sub-agent's read of phi labels the agent: its send is then refused" || flunk "sub-agent: ${C[*]}"
+    check "... the label record names the sub-agent the read was for" recs "$W/rc.log" \
+      "[l for l in rs if l.get('event') == 'label' and l['labels'] == 'phi' and 'subagent:reader#1' in l['obo']]"
+    # a confined stdio MCP server (v1.31), decided by its own rules: its read labels the run too
+    if [ -x "$HERE/tests/v1281_sub" ]; then
+        cp "$HERE/tests/v1281_sub" "$W/a/srv"; chmod 755 "$W/a/srv"
+        SLF="$(printf 'allow path /usr/ readonly\nallow path /lib readonly\nallow path /lib64 readonly\nallow path /etc/ld.so.cache readonly\n' | sed 's/$/ for=files/')\n"
+        printf "${BASE}mcp server files exec $W/a/srv\nlabel phi\nallow path $W/data/ readonly label=phi for=files\nallow host $HOSTIP:$P2\n${SLF}" > "$W/ps.txt"
+        wrun "$W/ps.txt" "$W/rs" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" c "$P2" s "$W/a/srv" "$W/data/p.csv" c "$P2"
+        mapfile -t S < "$W/rs.out"
+        [ "${S[0]}" = "c $P2 ok" ] && [ "${S[1]}" = "s $W/a/srv ran" ] && [ "${S[2]}" = "c $P2 no" ] \
+          && pass "a confined MCP server's read of phi (by its own rule) labels the run: the agent's send is then refused" \
+          || flunk "confined server: ${S[*]} / $(grep -m1 refusing "$W/rs.log")"
+        check "... the label record names the server" recs "$W/rs.log" \
+          "[l for l in rs if l.get('event') == 'label' and l['labels'] == 'phi' and 'subagent:files#1' in l['obo']]"
+    else
+        printf '  %-6s %s\n' SKIP "a confined MCP server's read (make tests/v1281_sub)"
+    fi
+fi
+
+# D: requests at the egress proxy: a request rule confers, a later request is decided with the set
+cat > "$W/a/px.py" <<'PY'
+import json, socket, sys
+P = int(sys.argv[1])
+for path in sys.argv[2:]:
+    try:
+        s = socket.create_connection(("api.example.com", P), 30)
+    except OSError:
+        print(path, "refused", flush=True); continue
+    s.settimeout(30)
+    if path.startswith("mcp:"):              # an MCP call over HTTP: tools/call, the tool named
+        b = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": path[4:], "arguments": {}}}).encode()
+        s.sendall(("POST /mcp HTTP/1.1\r\nHost: api.example.com:%d\r\nContent-Type: application/json\r\n"
+                   "Accept: application/json, text/event-stream\r\nContent-Length: %d\r\n\r\n" % (P, len(b))).encode() + b)
+    else:
+        s.sendall(("GET %s HTTP/1.1\r\nHost: api.example.com:%d\r\n\r\n" % (path, P)).encode())
+    buf = b""
+    try:
+        while b"\r\n\r\n" not in buf:
+            d = s.recv(65536)
+            if not d: break
+            buf += d
+    except OSError:
+        pass
+    print(path, (buf.split(b"\r\n")[0].decode(errors="replace").split(" ") + ["", "-"])[1], flush=True)
+    s.close()
+PY
+chmod 644 "$W/a/px.py"
+U="http://api.example.com:$HP"
+printf "${BASE}label phi\nproxy inspect\nproxy ports $HP\nallow host api.example.com holding=phi\nallow host api.example.com\nallow request GET $U/data* label=phi\nallow request GET $U/ok* holding=phi\nallow request GET $U/other*\nlabel pci\nallow mcp $U/mcp tools/call lookup label=pci holding=phi\n" > "$W/pd.txt"
+TB=""; for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/certs/ca-bundle.crt; do [ -f "$f" ] && TB="$f" && break; done
+wrun "$W/pd.txt" "$W/rd" --dns-server "127.0.0.1:$DP" --trust-bundle "$TB" -- /usr/bin/python3 "$W/a/px.py" "$HP" /other /ok /data /other /ok mcp:lookup /ok
+mapfile -t D < "$W/rd.out"
+[ "${D[0]}" = "/other 200" ] && [ "${D[1]}" = "/ok 403" ] \
+  && pass "requests, no label held: the old request rule decides, the holding=phi one takes no part" || flunk "requests before: ${D[*]}"
+[ "${D[2]}" = "/data 200" ] && [ "${D[3]}" = "/other 403" ] && [ "${D[4]}" = "/ok 200" ] && ! grep -q "GOT GET /other.*GOT GET /other" <<<"$(tr '\n' ' ' < "$W/echo.log")" \
+  && pass "a request rule with label=phi confers it; then the old request rule takes no part, and the one naming phi decides" \
+  || flunk "requests after: ${D[*]}"
+[ "${D[5]}" = "mcp:lookup 200" ] && [ "${D[6]}" != "/ok 200" ] && ! grep -q "GOT GET /ok.*GOT GET /ok" <<<"$(tr '\n' ' ' < "$W/echo.log")" \
+  && pass "an MCP call over HTTP with label=pci confers it; then a request naming phi alone is refused (D4: every sticky label held)" \
+  || flunk "mcp label: ${D[*]}"
+check "... its label record: pci, held phi,pci, the MCP call's" recs "$W/rd.log" \
+  "[l for l in rs if l.get('event') == 'label' and l['labels'] == 'pci' and l['held'] == 'phi,pci' and l['label_seq'] == 2 and l['action'] == 'net.mcp']"
+check "... the label record is the request's, and the connects after it are decided with phi (the host rule naming it)" recs "$W/rd.log" \
+  "[l for l in rs if l.get('event') == 'label' and l['action'] == 'net.request' and l['object'].endswith('/data') and [d for d in rs if d.get('seq') == l['decision_seq'] and d.get('action') == 'net.request']] and [d for d in rs if d.get('action') == 'net.proxy' and d['labels'] == 'phi' and d['decision_final'] == 'ALLOW' and d['policy_line'] == $LB + 4]"
+
+# E: a policy without labels: the records are as before
+printf "${BASE}allow host $HOSTIP:$P2\n" > "$W/pe.txt"
+wrun "$W/pe.txt" "$W/re" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" c "$P2"
+grep -qx "c $P2 ok" "$W/re.out" && check "a policy without labels: no record names labels" recs "$W/re.log" \
+  "not [r for r in rs if 'labels' in r or 'label_seq' in r or r.get('event') == 'label']" || flunk "no labels: $(cat "$W/re.out")"
 fi
 
 echo

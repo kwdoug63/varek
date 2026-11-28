@@ -1121,7 +1121,10 @@ static const char *node_policy_why(const struct policy *p) {
     /* v1.36 step 4 (D1, D2): credentials are carried (node_creds_check);
      * step 5 (D3, D4): sub-agents and confined MCP servers (sub_setup_node);
      * step 6 (D5): the on-behalf-of chain (node_obo) */
-    (void)p;
+    /* v1.46 step 2: each container's supervisor is its own process, so its
+     * labels are its own run's; the node agent carries them once they are
+     * tested per container run (v1.46 step 7) */
+    if (p->v.nlabels) return "labels (`label`, v1.46)";
     return NULL;
 }
 
