@@ -18,6 +18,8 @@ import sys
 import threading
 import time
 import base64
+import fcntl
+import hashlib
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -71,7 +73,7 @@ def tls(tmp_path_factory):
 @pytest.fixture
 def token_server(tls):
     """A token endpoint: state['mode'] picks the answer; state['got'] the forms received."""
-    state = {"mode": "jwt", "got": [], "n": 0}
+    state = {"mode": "jwt", "got": [], "n": 0, "rt": None, "spent": set(), "challenge": None, "code": "the-code"}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -84,6 +86,28 @@ def token_server(tls):
             now = int(time.time())
             if self.path != "/multipass/api/oauth2/token":
                 return self._send(404, {})
+            g = (form.get("grant_type") or [""])[0]
+            if g in ("authorization_code", "refresh_token"):       # a named user's (public client: no secret)
+                if form.get("client_id") != [CLIENT_ID] or form.get("client_secret", [SECRET]) != [SECRET]:
+                    return self._send(401, {"error": "invalid_client"})
+                if g == "authorization_code":
+                    v = (form.get("code_verifier") or [""])[0]
+                    ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+                    if form.get("code") != [state["code"]] or ch != state["challenge"] or \
+                            form.get("redirect_uri") != [state.get("redirect")]:
+                        return self._send(400, {"error": "invalid_grant", "error_description": "code"})
+                else:
+                    rt = (form.get("refresh_token") or [""])[0]
+                    if rt in state["spent"]:                       # Palantir voids the grant on reuse
+                        state["rt"] = None
+                        return self._send(400, {"error": "invalid_grant", "error_description": "reused"})
+                    if rt != state["rt"]:
+                        return self._send(400, {"error": "invalid_grant"})
+                    state["spent"].add(rt)
+                state["rt"] = f"rt-{state['n']}-{os.urandom(6).hex()}"
+                tok = _jwt({"aud": URL, "iat": now, "exp": now + 3600, "sub": "user-1", "n": state["n"]})
+                return self._send(200, {"access_token": tok, "token_type": "bearer", "expires_in": 3600,
+                                        "refresh_token": state["rt"]})
             if form.get("client_secret") != [SECRET] or form.get("client_id") != [CLIENT_ID]:
                 return self._send(401, {"error": "invalid_client", "error_description": "bad credentials"})
             m = state["mode"]
@@ -229,6 +253,107 @@ def test_refresher_foundry_host_form():
     form, left, desc = omcp_token.token_facts(_jwt({"aud": URL, "exp": 2000}), None, 1000)
     assert (form, left) == ("jwt", 1000) and URL in desc
     assert omcp_token.token_facts("abc", 77, 0)[:2] == ("opaque", 77)
+
+
+# ------------------------------------------- a named user's token (refresh) --
+
+def _sign_in(state, tmp_path, paste=None, extra=()):
+    """--authorize against the stand-in: read the URL it prints, note its PKCE challenge, paste back a code"""
+    base = state["url"].split("/multipass/")[0]
+    out, rf = tmp_path / "omcp.token", tmp_path / "omcp.refresh"
+    state["redirect"] = base + "/multipass/api/oauth2/callback"
+    p = subprocess.Popen([sys.executable, REFRESHER, "--token-url", state["url"], "--authorize-base", base,
+                          "--client-id", CLIENT_ID, "--authorize", "--refresh-file", str(rf), "--out", str(out),
+                          "--cafile", state["cafile"], *extra],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    url = ""
+    while "/multipass/api/oauth2/authorize?" not in url:
+        url = p.stderr.readline()
+        assert url, "no authorize URL printed"
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url.strip()).query)
+    state["challenge"] = q["code_challenge"][0]
+    so, se = p.communicate((paste(q) if paste else state["code"]) + "\n", timeout=60)
+    return p.returncode, url.strip(), q, se, out, rf
+
+
+def test_user_sign_in_pkce_offline_access(token_server, tmp_path):
+    rc, url, q, err, out, rf = _sign_in(token_server, tmp_path)
+    assert rc == 0, err
+    assert q["response_type"] == ["code"] and q["code_challenge_method"] == ["S256"] and q["client_id"] == [CLIENT_ID]
+    assert "offline_access" in q["scope"][0].split() and len(q["state"][0]) >= 16
+    assert q["redirect_uri"] == [token_server["redirect"]]           # Multipass's own page by default
+    assert rf.read_text() == token_server["rt"] and os.stat(rf).st_mode & 0o777 == 0o600
+    assert out.read_text().count(".") == 2 and os.stat(out).st_mode & 0o777 == 0o600
+    form = token_server["got"][-1]
+    assert form["grant_type"] == ["authorization_code"] and "client_secret" not in form   # a public client
+    for s_ in (token_server["rt"], out.read_text()):
+        assert s_ not in err
+
+
+def test_user_sign_in_pasted_address_and_state(token_server, tmp_path):
+    rc, _, _, err, out, rf = _sign_in(token_server, tmp_path, paste=lambda q: (
+        token_server["redirect"] + "?code=" + token_server["code"] + "&state=" + urllib.parse.quote(q["state"][0])))
+    assert rc == 0 and rf.exists(), err
+    again = tmp_path / "again"
+    again.mkdir()
+    rc, _, _, err, out2, rf2 = _sign_in(token_server, again,
+                                        paste=lambda q: token_server["redirect"] + "?code=the-code&state=forged")
+    assert rc == 1 and "state is not this sign-in's" in err and not rf2.exists()
+
+
+def _user_refresh(state, tmp_path, *extra):
+    out, rf = tmp_path / "omcp.token", tmp_path / "omcp.refresh"
+    return subprocess.run([sys.executable, REFRESHER, "--token-url", state["url"], "--client-id", CLIENT_ID,
+                           "--grant", "refresh_token", "--refresh-file", str(rf), "--out", str(out),
+                           "--cafile", state["cafile"], "--once", *extra], capture_output=True, text=True, timeout=60)
+
+
+def test_user_refresh_rotates_before_writing_the_token(token_server, tmp_path):
+    assert _sign_in(token_server, tmp_path)[0] == 0
+    rt1, tok1 = (tmp_path / "omcp.refresh").read_text(), (tmp_path / "omcp.token").read_text()
+    r = _user_refresh(token_server, tmp_path)
+    assert r.returncode == 0, r.stderr
+    rt2 = (tmp_path / "omcp.refresh").read_text()
+    assert rt2 != rt1 and rt2 == token_server["rt"] and (tmp_path / "omcp.token").read_text() != tok1
+    assert token_server["got"][-1]["refresh_token"] == [rt1] and token_server["got"][-1]["grant_type"] == ["refresh_token"]
+    for s_ in (rt1, rt2):
+        assert s_ not in r.stderr + r.stdout
+    assert not [n for n in os.listdir(tmp_path) if n.endswith(".new")]
+
+
+def test_user_refresh_reused_token_refused(token_server, tmp_path):
+    assert _sign_in(token_server, tmp_path)[0] == 0
+    rt1 = (tmp_path / "omcp.refresh").read_text()
+    assert _user_refresh(token_server, tmp_path).returncode == 0
+    (tmp_path / "omcp.refresh").write_text(rt1)                       # an old copy put back
+    r = _user_refresh(token_server, tmp_path)
+    assert r.returncode == 1 and "invalid_grant (reused)" in r.stderr
+    assert (tmp_path / "omcp.refresh").read_text() == rt1            # nothing written over it
+
+
+def test_user_refresh_one_refresher_at_a_time(token_server, tmp_path):
+    assert _sign_in(token_server, tmp_path)[0] == 0
+    fd = os.open(str(tmp_path / "omcp.refresh.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        n = len(token_server["got"])
+        r = _user_refresh(token_server, tmp_path)
+        assert r.returncode == 2 and "another refresher holds it" in r.stderr and len(token_server["got"]) == n
+    finally:
+        os.close(fd)
+
+
+def test_user_refresh_file_checks(token_server, tmp_path):
+    r = _user_refresh(token_server, tmp_path)
+    assert r.returncode == 1 and "sign in first: --authorize" in r.stderr
+    (tmp_path / "omcp.refresh").write_text("rt-x")
+    os.chmod(tmp_path / "omcp.refresh", 0o644)
+    r = _user_refresh(token_server, tmp_path)
+    assert r.returncode == 1 and "mode 600" in r.stderr and not token_server["got"]
+    out = tmp_path / "t"
+    r = subprocess.run([sys.executable, REFRESHER, "--token-url", token_server["url"], "--client-id", CLIENT_ID,
+                        "--grant", "refresh_token", "--out", str(out), "--once"], capture_output=True, text=True)
+    assert r.returncode == 2 and "need --refresh-file" in r.stderr
 
 
 # ------------------------------------------------ the writer, gateway mode --

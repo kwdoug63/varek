@@ -39,7 +39,12 @@ ontology the agent will use and turn on its **MCP** page. The server's URL
 is shown there and in **MCP Hub → Ontology MCP**. The application needs a
 client that can use the **client credentials grant** (a service user):
 note its client ID and secret. Palantir documents this grant for Ontology
-MCP, for service-to-service clients (a confidential client).
+MCP, for service-to-service clients (a confidential client). If the
+enrollment will not give Ontology MCP a service user's token, use a named
+user's instead (section 3, "A named user's token"): the application then
+needs the authorization code grant, with `offline_access` allowed, and the
+user it acts as should be one made for the agent, with only the access
+below.
 
 **Keep it narrow: it is the outer limit.** VAREK decides each call within
 what the token may do; it can refuse more, never allow more. Palantir
@@ -53,8 +58,10 @@ Console, and each should name only what the agent needs:
    operations those resources need (Palantir's scopes for these
    applications start `api:use-`, such as `api:use-ontologies-read`; add a
    write scope only if an action needs it).
-3. **The service user's own permissions** in Foundry: only the objects,
-   actions and queries underneath.
+3. **The service user's own permissions** in Foundry (or the named
+   user's): only the objects, actions and queries underneath. Grant them
+   on a project made for the agent, holding only the test ontology, so
+   anything else the user could reach is not there to reach.
 
 `omcp_measure.py` (step 2) prints the scopes the token carries and names
 any that are not ontology scopes.
@@ -106,6 +113,39 @@ sees the file change, and warden-secrets checks the new token as at the
 start), and records it (`credential_reread`). A new token that fails the
 checks is refused and recorded (`credential_reread_failed`), and the one in
 force stays until it expires.
+
+**A named user's token.** If Ontology MCP refuses the service user's token,
+the refresher keeps a named user's instead, through Palantir's
+authorization code grant (PKCE, with `offline_access` for a refresh token).
+Sign in once, on the host, as root:
+
+```
+sudo python3 /opt/varek/integrations/palantir/omcp_token.py --foundry-host NAME.palantirfoundry.com \
+  --client-id ID --authorize --refresh-file /etc/varek/palantir/omcp.refresh \
+  --out /etc/varek/palantir/omcp.token # end
+```
+
+It prints an address: open it in a browser, sign in as the agent's user,
+approve the application, and paste back the code the page shows (or the
+whole address the browser was sent to; its `state` is checked). The redirect
+URI is Multipass's own page, `https://NAME.palantirfoundry.com/multipass/api/oauth2/callback`,
+unless `--redirect-uri` names the one registered for the application. A
+confidential client adds `--secret-file`. Then keep it current with
+`varek-omcp-token-user.service` in place of `varek-omcp-token.service` (the
+two conflict):
+
+```
+sudo cp /opt/varek/integrations/palantir/varek-omcp-token-user.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now varek-omcp-token-user # end
+```
+
+Palantir rotates the refresh token on every use, and voids the whole grant
+if a used one comes back after a minute. So the refresher writes each new
+refresh token (atomically, mode 600) before the access token, and holds a
+lock beside the file so a second refresher cannot spend it. The refresh file
+is the refresher's alone: name it in no VAREK policy. One unused for 30
+days lapses; sign in again. The policy, the run and the record are the same
+either way: the token is a file credential the agent never holds.
 
 ## 4. Write the policy from the server's own tool list
 
@@ -265,3 +305,13 @@ catch it:
   the name alone for the default port.
 - **The Defense build** refuses a policy with a gateway until the plan's
   step 7.
+- **Responses are not inspected.** VAREK decides what the agent asks for,
+  not what comes back: ontology data a permitted read returns reaches the
+  agent as it is. VAREK's other rules still govern where the agent can send
+  it (files, connections, programs).
+- **Under `--hold-to-plan`** (D11), a plan may name a held write: the step
+  is accepted as held for a person (`plan_step` HELD) and the approver
+  decides the call when it is made. A held call no step names is still put
+  to the approver, then refused as outside the plan if approved (or
+  deferred, under `on outside_plan defer`): name the writes the agent will
+  make in its plan.

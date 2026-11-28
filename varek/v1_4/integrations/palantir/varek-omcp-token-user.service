@@ -1,0 +1,30 @@
+# varek-omcp-token-user.service: keep a named user's Palantir OMCP token current for VAREK (v1.43),
+# for an enrollment that will not give Ontology MCP a service user's token. Sign in once first
+# (README.md, section 3: omcp_token.py --authorize), which writes /etc/varek/palantir/omcp.refresh.
+# Install: copy to /etc/systemd/system/, put FOUNDRY_HOST and OMCP_CLIENT_ID in
+# /etc/varek/palantir/omcp-token.env (root's, mode 600; a confidential client adds --secret-file
+# below), then: systemctl daemon-reload && systemctl enable --now varek-omcp-token-user
+# See integrations/palantir/README.md, section 3. VAREK is not affiliated with Palantir.
+[Unit]
+Description=VAREK: keep a named user's Palantir Ontology MCP token current (omcp_token.py, refresh token)
+After=network-online.target
+Wants=network-online.target
+Conflicts=varek-omcp-token.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/varek/palantir/omcp-token.env
+ExecStart=/usr/bin/python3 /opt/varek/integrations/palantir/omcp_token.py --foundry-host ${FOUNDRY_HOST} --grant refresh_token --refresh-file /etc/varek/palantir/omcp.refresh --out /etc/varek/palantir/omcp.token
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/varek/palantir
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

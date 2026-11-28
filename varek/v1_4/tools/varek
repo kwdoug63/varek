@@ -442,7 +442,8 @@ def summarize(recs):
         elif ev == "plan_gate" and s["plan_gate"] is None:              # v1.35: the plan gate's outcome
             s["plan_gate"] = r
         elif ev == "plan_step":                                         # v1.35: a step it did not find SATISFIED
-            s["plan_steps"].append(r)
+            if r.get("decision") != "HELD":                             # v1.43 (D11): held for a person, accepted
+                s["plan_steps"].append(r)
         elif ev == "on_behalf_of_expired" and s["expired"] is None:    # v1.28.1
             s["expired"] = r
         elif ev == "proxy_close":

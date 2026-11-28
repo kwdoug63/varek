@@ -283,6 +283,70 @@ sys.exit(0 if ok else 1)"
         sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$POL3' --checker '$CERT' '$OUT/d5.log' > '$OUT/d5.audit' 2>&1"
     check "the token is in no record of the D5 run" sh -c "! grep -q '$TOKV' '$OUT/d5.log' '$OUT/d5.out'"
 
+    # v1.43 (D11): under --hold-to-plan, a plan step a step_up rule decides is accepted as held
+    # for a person (plan_step HELD), its call covered by the plan; the approval decides it
+    PLAN11="$OUT/d11.plan"
+    { echo 'plan 1.35'
+      echo "action i1 mcp_call $U method=initialize"
+      echo "action i2 mcp_call $U method=notifications/initialized"
+      echo "action r1 mcp_call $U name=search-osdk-todo-task"
+      echo "action w1 mcp_call $U name=create-osdk-todo-task"
+      echo "action c1 credential omcp"
+      for d in /usr/ /lib/ /lib64/ /etc/ "$X/d5/"; do echo "action f$((n=${n:-0}+1)) file_open $d open=read"; done
+    } > "$PLAN11"
+    "$WARDEN" "$POL3" --check-startup --plan "$PLAN11" > /dev/null 2> "$OUT/d11.check"
+    check "D11: a held write's plan step is accepted as HELD, naming its step_up line" \
+        grep -qE 'plan: mcp_call step ".*#tools/call#create-osdk-todo-task" is HELD: held for a person.*policy line [0-9]+' "$OUT/d11.check"
+    check "D11: the plan with it is authorized" grep -q "plan authorized" "$OUT/d11.check"
+    sed '/create-osdk-todo-task/d' "$PLAN11" > "$OUT/d11b.plan"
+    printf 'action x1 mcp_call %s name=archive-osdk-todo-task\n' "$U" >> "$OUT/d11b.plan"
+    "$WARDEN" "$POL3" --check-startup --plan "$OUT/d11b.plan" > /dev/null 2> "$OUT/d11b.check"
+    check "D11: a step no rule names still refuses the plan (UNKNOWN)" \
+        sh -c "grep -q 'archive-osdk-todo-task\" is UNKNOWN' '$OUT/d11b.check' && grep -q 'plan rejected' '$OUT/d11b.check'"
+    : > "$OUT/got.jsonl"
+    env -i PATH=/usr/bin:/bin OMCP_GATEWAY_URL="http://omcp.example.com/mcp/app1" timeout 180 "$WARDEN" "$POL3" \
+        --plan "$PLAN11" --hold-to-plan --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- \
+        /usr/bin/python3 "$X/d5/demo_d5.py" > "$OUT/d11.out" 2> "$OUT/d11.log" &
+    WP4=$!
+    SOCK=""; for _ in $(seq 60); do SOCK="$(grep -o '/run/varek-approve/[0-9a-f]*\.sock' "$OUT/d11.log" 2>/dev/null | head -1)"; [ -n "$SOCK" ] && [ -S "$SOCK" ] && break; sleep 0.25; done
+    python3 -I - "$SOCK" > "$OUT/d11.apv" 2>&1 <<'PY' &
+import json, socket, sys, time
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(req.encode()); s.shutdown(socket.SHUT_WR)
+    out = b""
+    while True:
+        b = s.recv(65536)
+        if not b: return out.decode()
+        out += b
+done = set()
+while True:
+    try:
+        for l in ask("pending").splitlines():
+            if not l.startswith("{"): continue
+            p = json.loads(l); i = p.get("id"); t = json.dumps(p)
+            if not i or i in done: continue
+            if "create-osdk-todo-task" in t: print("approve", ask(f"approve {i}\nreason d11").split()[0]); done.add(i)
+            elif "modify-osdk-todo-task-status" in t: print("deny", ask(f"deny {i}\nreason d11").split()[0]); done.add(i)
+    except OSError:
+        break
+    time.sleep(0.1)
+PY
+    APV4=$!
+    wait $WP4; wait $APV4 2>/dev/null
+    sed 's/^/     /' "$OUT/d11.out" | cut -c1-170
+    step11() { grep -q "^STEP $1 $2 " "$OUT/d11.out"; }
+    check "D11: under --hold-to-plan, the planned read ran" step11 read ran
+    check "D11: the planned held write: held, approved, and run, with the token (the plan covers it, the approval decides it)" \
+        sh -c "grep -q '^STEP write-approved ran ' '$OUT/d11.out' && grep -c '\"name\": \"create-osdk-todo-task\"' '$OUT/got.jsonl' | grep -qx 1"
+    check "D11: the plan_step record says HELD, with its step_up line; the gate SATISFIED" \
+        rec5x "$OUT/d11.log" "any(r.get('event') == 'plan_step' and r.get('decision') == 'HELD' and r.get('label') == 'w1' and r.get('policy_line', 0) > 0 for r in R) and any(r.get('event') == 'plan_gate' and r.get('verdict') == 'SATISFIED' for r in R)"
+    check "D11: the unplanned and unnamed calls never reached the server" \
+        sh -c "! grep -qE 'modify-osdk-todo-task-status|delete-osdk-todo-task|archive-osdk-todo-task' '$OUT/got.jsonl'"
+    check "D11: nothing the plan names was refused as outside it" \
+        rec5x "$OUT/d11.log" "not any(r.get('rule') == 'outside_plan' and r.get('mcp_name') in ('search-osdk-todo-task', 'create-osdk-todo-task') for r in R)"
+    check "the audit verifies the D11 run (a held plan step, the plan's hold)" \
+        sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$POL3' --checker '$CERT' '$OUT/d11.log' > '$OUT/d11.audit' 2>&1"
+
     # v1.43 (D2): `varek mcp tools` fetches the tool list inside a VAREK run (initialize,
     # notifications/initialized and tools/list allowed, nothing else; the token held by the run),
     # recorded and audited before anything is written; the same rules as from a saved list

@@ -1709,6 +1709,7 @@ struct plan_step_note {
     int  policy_line;
     char resolved[PATH_MAX];
     char mcp_host[PATH_MAX];    /* v1.35 step 4: an mcp_call step's server, host:port */
+    bool held;                  /* v1.43 (D11): accepted as held for a person (a step_up rule decides it) */
 };
 
 #include "warden_hold.inc.c"         /* v1.35 step 4: a run held to its plan */
@@ -1909,9 +1910,12 @@ static plan_decision_t plan_subagent_decide(const struct warden_plan_ud *u, cons
     return pd;
 }
 
-/* a credential step: named, and released by an allow rule of the subject */
+/* a credential step: named, and released by an allow rule of the subject.
+ * v1.43 (D11): or held for a person, when only a step_up mcp rule of the
+ * subject carries it (D10): the proxy releases it into a call an approver
+ * allowed, and into no other */
 static plan_decision_t plan_cred_decide(const struct policy *p, const plan_spec_action_t *a,
-                                        struct action *act, const char **why) {
+                                        struct action *act, const char **why, bool *held) {
     const char *name = a->target ? a->target : "";
     int subj = act->plan_psubj > 0 ? act->plan_psubj - 1 : 0;
     size_t c = 0;
@@ -1922,6 +1926,14 @@ static plan_decision_t plan_cred_decide(const struct policy *p, const plan_spec_
         if (r->verb == VDP_ALLOW && (r->kind == VDP_KIND_REQUEST || r->kind == VDP_KIND_MCP) &&
             r->cred == (int)c + 1 && r->subj == subj) {
             act->policy_line = r->line;
+            return PLAN_DEC_SATISFIED;
+        }
+    }
+    for (size_t i = 0; i < p->v.n; i++) {
+        const vdp_rule_t *r = &p->v.rules[i];
+        if (r->verb == VDP_STEP_UP && r->kind == VDP_KIND_MCP && r->cred == (int)c + 1 && r->subj == subj) {
+            act->policy_line = r->line;
+            *held = true;
             return PLAN_DEC_SATISFIED;
         }
     }
@@ -1961,6 +1973,22 @@ static void plan_step_log(const plan_spec_action_t *a, const char *target, plan_
     fputs(" step \"", g_log);
     json_escape(g_log, target);
     fprintf(g_log, "\" is %s: %s\n", plan_decision_name(pd), why);
+    fflush(g_log);
+}
+
+/* v1.43 (D11): a step accepted as held for a person: logged, and noted for
+ * its plan_step record (decision HELD) */
+static void plan_step_held(const plan_spec_action_t *a, const struct action *act, struct plan_step_note *nt) {
+    nt->policy_line = act->policy_line;
+    snprintf(nt->resolved, sizeof nt->resolved, "%s", act->resolved[0] ? act->resolved : act->target);
+    snprintf(nt->why, sizeof nt->why, "held for a person: an approver decides the call when it is made "
+             "(policy line %d)", act->policy_line);
+    log_line_start();
+    fputs("[warden] plan: ", g_log);
+    json_escape(g_log, a->kind ? a->kind : "");
+    fputs(" step \"", g_log);
+    json_escape(g_log, nt->resolved);
+    fprintf(g_log, "\" is HELD: %s\n", nt->why);
     fflush(g_log);
 }
 
@@ -2024,7 +2052,7 @@ static plan_decision_t plan_step_decide(const struct warden_plan_ud *u, const pl
         else if (as && ver < 135) why = "an as= field needs `plan 1.35` as the plan's first line";
         else if (as && !(act.plan_psubj = plan_subject(u->policy, as, &why))) { }
         else if (newkind && ver < 135) why = "this kind of step needs `plan 1.35` as the plan's first line";
-        else if (newkind && !strcmp(a->kind, "credential")) pd = plan_cred_decide(u->policy, a, &act, &why);
+        else if (newkind && !strcmp(a->kind, "credential")) pd = plan_cred_decide(u->policy, a, &act, &why, &nt->held);
         else if (newkind && !strcmp(a->kind, "subagent")) pd = plan_subagent_decide(u, a, &act, &why);
         else if (newkind) {                                             /* mcp_call */
             char url[VDP_STR_MAX + 1];
@@ -2046,6 +2074,7 @@ static plan_decision_t plan_step_decide(const struct warden_plan_ud *u, const pl
         }
         if (why || pd != PLAN_DEC_UNKNOWN) {
             if (!why) {                                                 /* a credential or subagent step SATISFIED */
+                if (nt->held) plan_step_held(a, &act, nt);
                 if (g_hold_collect) hold_from_step(a, &act, nt);
                 return pd;
             }
@@ -2153,6 +2182,19 @@ static plan_decision_t plan_step_decide(const struct warden_plan_ud *u, const pl
             if (g_hold_collect) hold_from_step(a, &act, nt);
             return PLAN_DEC_SATISFIED;
         case DEC_DENY:
+            /* v1.43 (D11): a step a step_up rule decides is held for a person,
+             * not refused: the plan is accepted with it, and when the call is
+             * made it is held (or refused with its grant proposed) and decided
+             * by an approver, as any held call is. Its certificate is the
+             * grant's, checked then. The plan covers the call (the hold), the
+             * approval decides it. */
+            if (act.rule_index >= 0 && (size_t)act.rule_index < u->policy->v.n &&
+                u->policy->v.rules[act.rule_index].verb == VDP_STEP_UP && !g_revoked) {
+                nt->held = true;
+                plan_step_held(a, &act, nt);
+                if (g_hold_collect) hold_from_step(a, &act, nt);
+                return PLAN_DEC_SATISFIED;
+            }
             snprintf(nt->why, sizeof nt->why, "the policy refuses it");
             pd = PLAN_DEC_UNSATISFIED;
             break;
@@ -2179,7 +2221,7 @@ static plan_decision_t warden_plan_decider(const plan_spec_action_t *a,
     if (!u || !u->policy || !a) return PLAN_DEC_UNKNOWN;
     struct plan_step_note nt = { .policy_line = -1 };
     plan_decision_t pd = plan_step_decide(u, a, &nt);
-    if (pd != PLAN_DEC_SATISFIED && u->plan_path) emit_plan_step(u->plan_path, a, pd, &nt);
+    if ((pd != PLAN_DEC_SATISFIED || nt.held) && u->plan_path) emit_plan_step(u->plan_path, a, pd, &nt);
     return pd;
 }
 
@@ -5619,7 +5661,8 @@ static int find_program(const char *name, char *out, size_t n) {
  * malformed) is an error and the plan is refused. The lock file and the
  * table are protected from the agent by identity, like the signing key. */
 
-/* v1.35 step 2 (D9): each step the plan gate does not find SATISFIED is a
+/* v1.35 step 2 (D9): each step the plan gate does not find SATISFIED (v1.43,
+ * D11: or accepts as held for a person, decision HELD) is a
  * chained plan_step record, so `varek refusals` and the audit read why a plan
  * was refused from the stream itself (through v1.34 the basic gate's reasons
  * were lines on standard error only). The plan's own text (label, kind,
@@ -5639,8 +5682,9 @@ static void emit_plan_step(const char *plan_path, const plan_spec_action_t *a,
     json_escape(f, a->target ? a->target : "");
     fputs("\",\"resolved\":\"", f);
     json_escape(f, nt->resolved);
-    fprintf(f, "\",\"decision\":\"%s\",\"policy_line\":%d,\"why\":\"", plan_decision_name(pd),
-            nt->policy_line);
+    /* v1.43 (D11): HELD, a step accepted as held for a person */
+    fprintf(f, "\",\"decision\":\"%s\",\"policy_line\":%d,\"why\":\"",
+            nt->held && pd == PLAN_DEC_SATISFIED ? "HELD" : plan_decision_name(pd), nt->policy_line);
     json_escape(f, nt->why);
     fprintf(f, "\",\"timestamp_ns\":%lld}\n", (long long)(ts.tv_sec * 1000000000LL + ts.tv_nsec));
     rec_end(NULL);
