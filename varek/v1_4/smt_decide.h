@@ -227,7 +227,25 @@ typedef struct {
      * part of any decision. */
     bool           su_escalate;
     char           df_until[VDP_DF_UNTIL_MAX + 1];
+    /* v1.46 step 1 (docs/security/v1.46-data-flow.md): the run's labels, as
+     * bits of the policy's label table. lbl_gain: `label=NAME[,NAME...]`, the
+     * labels an allowed call confers (allow path, request and mcp rules
+     * only); lbl_need: `holding=NAME[,NAME...]`, the rule takes part only
+     * while one of them is held. 0: none. */
+    uint64_t       lbl_gain;
+    uint64_t       lbl_need;
 } vdp_rule_t;
+
+/* v1.46 step 1: `label NAME [open]`, at most VDP_MAX_LABELS (D7: one machine
+ * word). NAME is a lowercase letter, then up to 31 lowercase letters, digits
+ * or '_'. A label is sticky (D4) unless `open`. */
+#define VDP_MAX_LABELS 64
+#define VDP_LABEL_OPT_MAX 4          /* names in one label= or holding= */
+typedef struct {
+    char name[33];
+    bool open;
+    int  line;
+} vdp_label_t;
 
 #define VDP_PROXY_MAX_PORTS 16
 #define VDP_PROXY_MAX_PASS  64
@@ -401,6 +419,11 @@ typedef struct {
     size_t        nsubjects;
     vdp_mcpres_t  mcpres[VDP_MAX_MCPRES];
     size_t        nmcpres;
+    /* v1.46 step 1: the label table (label k is bit k) and the sticky ones,
+     * those declared without `open` */
+    vdp_label_t   labels[VDP_MAX_LABELS];
+    size_t        nlabels;
+    uint64_t      sticky;
 } vdp_policy_t;
 
 #define VDP_MAX_HELD_DEFAULT    8
@@ -571,6 +594,19 @@ const char *vdp_verb_name(vdp_verb_t v);   /* v1.42: allow, deny, step_up */
 //       a run without a plan (`--plan`), or not held to it
 //       (`--hold-to-plan`), refuses to start (once). Not part of any decision.
 //
+// v1.46 step 1 (docs/security/v1.46-data-flow.md), each after `require warden 1.46`:
+//   label NAME [open]
+//       declares a label of the run (D1), NAME a lowercase letter, then up to
+//       31 lowercase letters, digits or '_', each once, at most 64 (D7). It is
+//       sticky (D4) unless `open`, which makes it advisory.
+//   label=NAME[,NAME...]   on an allow path, request or mcp rule (D2): a call
+//       it allows confers the labels (the Warden's, from v1.46 step 2).
+//   holding=NAME[,NAME...] on any rule (D3): the rule takes part only while
+//       one of the labels is held (vdp_decide_lbl).
+//       Each names 1 to 4 labels declared on an earlier line, each once, and
+//       is given at most once a rule, anywhere after the rule's third token
+//       (before a step_up or defer rule's own options, or after them).
+//
 // Refused at the end of the file: request or mcp rules or passthrough hosts
 // without `proxy inspect`; a request or mcp rule on a port that is not
 // proxied; a request or mcp rule whose host is, or (a wildcard) covers, a
@@ -584,6 +620,25 @@ int vdp_policy_load(const char *path, vdp_policy_t *p, char *err, size_t errlen)
 vdp_verdict_t vdp_decide_subj(const vdp_policy_t *p, int subj, vdp_kind_t kind, const char *s,
                               uint32_t flags, bool has_flags,
                               int *rule_index, vdp_why_t *why);
+
+/* v1.46 step 1 (docs/security/v1.46-data-flow.md): as vdp_decide_subj, with
+ * the run's labels held (bits of p->labels). A rule takes part only when
+ * (vdp_rule_takes_part):
+ *   - it has no holding=, or one of its holding= labels is held (D3); and
+ *   - it is a deny rule, or not of an egress kind (host, request, mcp), or
+ *     its holding= names every sticky label held (D4: while a sticky label is
+ *     held, only rules that name it decide egress; a deny rule always takes
+ *     part, so no deny line is lost).
+ * The first rule that takes part and holds decides, as before. With held 0
+ * this is vdp_decide_subj, which calls it so. */
+vdp_verdict_t vdp_decide_lbl(const vdp_policy_t *p, int subj, uint64_t held, vdp_kind_t kind,
+                             const char *s, uint32_t flags, bool has_flags,
+                             int *rule_index, vdp_why_t *why);
+bool vdp_rule_takes_part(const vdp_policy_t *p, const vdp_rule_t *r, uint64_t held);
+/* v1.46 step 1: label NAME's index in p->labels, or -1; and a held set
+ * from "NAME[,NAME...]" ("" or "-": none), 0 or -1 (an unknown name) */
+int vdp_label_index(const vdp_policy_t *p, const char *name);
+int vdp_label_set(const vdp_policy_t *p, const char *names, uint64_t *out);
 
 /* v1.31: the object an MCP call is decided on,
  *   <canonical URL>#<method>#<name>
@@ -636,12 +691,18 @@ typedef struct {
     uint32_t off;
     uint32_t nspan;
     uint32_t span[VDP_GLOB_MAX_WILD][2];
+    uint64_t held;              /* v1.46 step 1: the labels held when it was decided */
 } vdp_cert_t;
 
 /* Fill the certificate for a SATISFIED verdict that vdp_decide reached with
  * rule_index on s. 0, or -1 if no witness could be built (which the checker
  * then refuses: the action is not authorized). */
 int vdp_certificate(const vdp_policy_t *p, int rule_index, const char *s, vdp_cert_t *c);
+/* v1.46 step 1: as vdp_certificate, for a verdict vdp_decide_lbl reached
+ * with labels held: the certificate carries the set, and the checker checks
+ * it against the run's own (vdpc_check_lbl). */
+int vdp_certificate_lbl(const vdp_policy_t *p, int rule_index, uint64_t held, const char *s,
+                        vdp_cert_t *c);
 
 /* ------------------------------------------------------------------------ */
 /* v1.42: grants (docs/security/v1.42-step-up-defer.md, "Grants")             */
@@ -837,8 +898,11 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 43     /* the grammar: the highest `require warden` a policy may name
-                                 * (v1.42: step_up rules, max_held, max_pending) */
+#define VDP_WARDEN_MINOR 46     /* the grammar: the highest `require warden` a policy may name
+                                 * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
+                                 * gateway; v1.46 step 1: label, label=, holding=, which the
+                                 * Warden refuses at load until v1.46 step 2 holds the run's
+                                 * labels, so a policy naming them fails closed) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
