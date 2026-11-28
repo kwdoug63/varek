@@ -1117,7 +1117,21 @@ static bool px_hold_take(const struct action *a, decision_t d_raw, int what, uin
     json_escape(f, a->resolved);
     fputs("\",\"proposal\":\"", f);
     json_escape(f, g_prop[k].text);
-    fprintf(f, "\",\"held\":%zu,\"scope\":\"%s\",\"timestamp_ns\":%lld}\n", g_nheld,
+    fputc('"', f);
+    /* v1.43: a held MCP call's arguments, as its approvers see them: their
+     * SHA-256 only (the stream does not keep arguments, v1.31) */
+    if (what == PXH_MCP && len >= sizeof(struct wp_mcpreq)) {
+        const struct wp_mcpreq *mr = (const struct wp_mcpreq *)msg;
+        if (mr->args_shown && mr->args_shown < sizeof mr->args) {
+            unsigned char ad[32];
+            char ah[65];
+            if (vfips_sha256(mr->args, mr->args_shown, ad) == 0) {
+                vfips_bin2hex(ah, sizeof ah, ad, sizeof ad);
+                fprintf(f, ",\"arguments_shown_sha256\":\"%s\",\"arguments_length\":%u", ah, mr->args_len);
+            }
+        }
+    }
+    fprintf(f, ",\"held\":%zu,\"scope\":\"%s\",\"timestamp_ns\":%lld}\n", g_nheld,
             su_scope_run(su) ? "run" : "thread", gr_now_ns());
     rec_end(NULL);
     if (su_scope_run(su) && !was_frozen) frz_record(true, h->prop, 0);   /* v1.42 step 4 */
@@ -1494,7 +1508,18 @@ static void apv_pending(int c, const struct ucred *cr) {
         apv_cat(line, sizeof line, &k, "{\"id\":\"%s\",\"rule_line\":%d,\"approvers\":\"%s\",\"expires_in\":%lld,\"proposal\":\"",
                 pp->id, su->line, su->su_approvers, (pp->expires_ms - now + 999) / 1000);
         apv_cat_json(line, sizeof line, &k, pp->text);
-        apv_cat(line, sizeof line, &k, "\"}\n");
+        apv_cat(line, sizeof line, &k, "\"");
+        /* v1.43: a held MCP call's arguments, to see before answering (not decided on) */
+        int hi = held_find(pp->id);
+        if (hi >= 0 && g_held[hi].what == PXH_MCP && g_held[hi].msg) {
+            const struct wp_mcpreq *mr = (const struct wp_mcpreq *)g_held[hi].msg;
+            if (mr->args_shown && mr->args_shown < sizeof mr->args && memchr(mr->args, 0, sizeof mr->args)) {
+                apv_cat(line, sizeof line, &k, ",\"arguments\":\"");
+                apv_cat_json(line, sizeof line, &k, mr->args);
+                apv_cat(line, sizeof line, &k, "\",\"arguments_length\":%u", mr->args_len);
+            }
+        }
+        apv_cat(line, sizeof line, &k, "}\n");
         apv_send(c, line);
     }
     /* v1.42 step 5b: the outside_plan deferrals, to approvers of the

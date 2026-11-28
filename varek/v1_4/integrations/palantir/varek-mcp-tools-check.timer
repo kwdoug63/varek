@@ -1,0 +1,12 @@
+# varek-mcp-tools-check.timer: run varek-mcp-tools-check.service hourly (v1.43).
+# Install both units in /etc/systemd/system/, then: systemctl enable --now varek-mcp-tools-check.timer
+[Unit]
+Description=VAREK: check the MCP server's tool list hourly
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

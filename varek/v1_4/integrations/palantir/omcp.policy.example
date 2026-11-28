@@ -29,6 +29,7 @@ allow host omcp.example.com:443
 allow mcp https://omcp.example.com/mcp/app1 initialize credential=omcp
 allow mcp https://omcp.example.com/mcp/app1 notifications/initialized credential=omcp
 allow mcp https://omcp.example.com/mcp/app1 tools/list credential=omcp
+allow mcp https://omcp.example.com/mcp/app1 server/discover credential=omcp
 
 # create-osdk-todo-task: no read-only annotation (Create Todo Task)
 step_up mcp https://omcp.example.com/mcp/app1 tools/call create-osdk-todo-task credential=omcp mode=hold timeout=300 approvers=ontology-approvers

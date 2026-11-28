@@ -24,7 +24,7 @@ accepts it and --sse is given, JSON otherwise. Every request is logged as a
 JSON line (method, tool name, headers but never the Authorization value).
 
   v1430_omcp_server.py --port N [--host 127.0.0.1] [--path /mcp/app1]
-      [--token T ...] [--sse] [--page-size N] [--variant base|changed|unnamable]
+      [--token T ...] [--sse] [--page-size N] [--variant base|changed|unnamable|flipped]
       [--log FILE] [--tls CERT KEY]
 
 --variant changed adds an argument to create-osdk-todo-task and a new tool,
@@ -71,6 +71,8 @@ def tool_defs(variant):
          "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}},
                          "required": ["task_id"]}},
     ]
+    if variant == "flipped":                  # v1.43: a read tool the server now says writes
+        t[0]["annotations"] = {"readOnlyHint": False}
     if variant == "changed":
         t[2]["inputSchema"]["properties"]["assigned_to"] = {"type": "string"}
         t.append({"name": "archive-osdk-todo-task", "title": "Archive Todo Task",
@@ -221,7 +223,7 @@ def main():
                    help="a bearer token the server accepts (repeat: any of them; default standin-token)")
     p.add_argument("--sse", action="store_true")
     p.add_argument("--page-size", type=int, default=2)
-    p.add_argument("--variant", choices=("base", "changed", "unnamable"), default="base")
+    p.add_argument("--variant", choices=("base", "changed", "unnamable", "flipped"), default="base")
     p.add_argument("--refuse-as-varek", action="append", metavar="METHOD",
                    help="answer this method as VAREK refuses a call (HTTP 403, a JSON-RPC error)")
     p.add_argument("--log")

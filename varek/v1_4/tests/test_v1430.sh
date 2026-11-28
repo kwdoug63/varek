@@ -236,6 +236,7 @@ while True:
             if not l.startswith("{"): continue
             p = json.loads(l); i = p.get("id"); t = json.dumps(p)
             if not i or i in done: continue
+            print("PENDING " + json.dumps(p), flush=True)
             if "create-osdk-todo-task" in t: print("approve", ask(f"approve {i}\nreason demo").split()[0]); done.add(i)
             elif "modify-osdk-todo-task-status" in t: print("deny", ask(f"deny {i}\nreason demo").split()[0]); done.add(i)
     except OSError:
@@ -265,6 +266,17 @@ PY
         rec5 "any(r.get('mcp_name') == 'create-osdk-todo-task' and r.get('decision_final') == 'ALLOW' and r.get('credential') == 'omcp' and r.get('cert_grant') for r in M)"
     check "single use: the approved write's grant is for one call (count 1; an approver may narrow, never widen)" \
         rec5 "any(r.get('event') == 'grant' and 'create-osdk-todo-task' in r.get('text', '') and any(l.split()[:2] == ['count', '1'] for l in r.get('text', '').splitlines()) for r in R)"
+    check "arguments: the approver sees a held call's arguments in pending (shown, not decided on)" \
+        sh -c "grep '^PENDING ' '$OUT/d5.apv' | grep 'create-osdk-todo-task' | grep -q 'Filed by an agent under VAREK'"
+    check "arguments: the held call's record keeps only the SHA-256 of what the approver saw" \
+        python3 -c "
+import hashlib, json, sys
+P = [json.loads(l[8:]) for l in open('$OUT/d5.apv') if l.startswith('PENDING ') and 'create-osdk-todo-task' in l]
+R = [json.loads(l[l.index('{'):]) for l in open('$OUT/d5.log', errors='replace') if l.startswith('{')]
+H = [r for r in R if r.get('event') == 'step_up' and r.get('state') == 'held' and 'create-osdk-todo-task' in r.get('proposal', '')]
+ok = P and H and H[0].get('arguments_shown_sha256') == hashlib.sha256(P[0]['arguments'].encode()).hexdigest() \
+     and 'Filed by an agent' not in open('$OUT/d5.log', errors='replace').read()
+sys.exit(0 if ok else 1)"
     check "D10: the refused writes' records carry no credential" \
         rec5 "all('credential' not in r for r in M if r.get('decision_final') != 'ALLOW')" 
     check "the audit verifies the D5 run (a credential released only under its rule's grant)" \
@@ -295,6 +307,38 @@ sys.exit(0 if ok else 1)"
         sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$OUT/fetch.log.policy' --checker '$CERT' '$OUT/fetch.log' > '$OUT/fetch.audit' 2>&1"
     check "D2: the token is in no record of the fetch, nor in the policy" \
         sh -c "! grep -qF '$TOKV' '$OUT/fetch.log' '$OUT/fetched.policy' '$OUT/fetch.out'"
+
+    # v1.43: the tool list checked again. --check through a run (the URL and the token from the
+    # file); then a server whose read tool is no longer marked read-only: --check names it, and
+    # `varek run` will not start with the file that still allows it
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools --check "$OUT/fetched.policy" \
+        --trust-bundle "$X/bundle.pem" --dns-server "127.0.0.1:$DP" --log "$OUT/check1.log" > "$OUT/check1.out" 2>&1
+    check "--check through a run, the URL and token from the file: unchanged" grep -q '^unchanged: tools-sha256' "$OUT/check1.out"
+    PS3=$((PS + 2)); U3="https://omcp.example.com:$PS3/mcp/app1"
+    python3 "$HERE/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS3" --token "$TOKV" --variant flipped \
+        --log "$OUT/got5.jsonl" --tls "$X/s.pem" "$X/s.key" > "$OUT/srv5.log" 2>&1 &
+    SRV="$SRV $!"; sleep 0.5
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools "$U3" --from "$OUT/tools.json" --gateway \
+        --credential omcp --credential-from "file:$X/omcp.tok" --opaque -o "$OUT/flip.policy" > /dev/null 2>&1
+    printf 'allow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ readonly\n' >> "$OUT/flip.policy"
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools --check "$OUT/flip.policy" \
+        --trust-bundle "$X/bundle.pem" --dns-server "127.0.0.1:$DP" --log "$OUT/check2.log" > "$OUT/check2.out" 2>&1
+    rc=$?
+    check "--check: a tool the file allows, no longer marked read-only, is named first; exit 1" \
+        sh -c "[ $rc = 1 ] && grep -q 'ALLOWED HERE, NO LONGER MARKED READ-ONLY.*search-osdk-todo-task' '$OUT/check2.out'"
+    VAREK_HOME="$HERE" VAREK_TEST_MCP_TRUST_BUNDLE="$X/bundle.pem" VAREK_TEST_MCP_DNS_SERVER="127.0.0.1:$DP" \
+        python3 "$HERE/tools/varek" run --policy "$OUT/flip.policy" -- /usr/bin/true > "$OUT/run5.out" 2>&1
+    rc=$?
+    check "varek run: will not start with a policy whose server's tool list changed (it names the tool)" \
+        sh -c "[ $rc != 0 ] && grep -q \"tool list has changed since\" '$OUT/run5.out' && grep -q 'search-osdk-todo-task' '$OUT/run5.out'"
+    check "... and the agent never started" sh -c "! grep -q 'supervising' '$OUT/run5.out'"
+    cp "$OUT/fetched.policy" "$OUT/same.policy"
+    printf 'deny path /etc/varek/\nallow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ readonly\n' >> "$OUT/same.policy"
+    VAREK_HOME="$HERE" VAREK_TEST_MCP_TRUST_BUNDLE="$X/bundle.pem" VAREK_TEST_MCP_DNS_SERVER="127.0.0.1:$DP" \
+        python3 "$HERE/tools/varek" run --policy "$OUT/same.policy" --log "$OUT/run6.log" -- /usr/bin/true > "$OUT/run6.out" 2>&1
+    rc=$?
+    check "varek run: with the list unchanged, the run starts and ends (status $rc)" \
+        sh -c "[ $rc = 0 ] && grep -q 'checking https://omcp.example.com:$PS/mcp/app1' '$OUT/run6.out'"
 
     # v1.43 (D4): a file store's token rotated during the run is taken up. A run with a JWT MCP
     # token in a file; the refresher's way (a new file renamed over the old) between the

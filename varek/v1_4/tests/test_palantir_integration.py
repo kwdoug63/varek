@@ -314,12 +314,12 @@ def test_example_decides():
     objs = ["tools/call#search-osdk-todo-task", "tools/call#get-overdue-osdk-todo-tasks",
             "tools/call#create-osdk-todo-task", "tools/call#modify-osdk-todo-task-status",
             "tools/call#delete-osdk-todo-task", "tools/call#export-everything",
-            "initialize#", "notifications/initialized#", "tools/list#"]
+            "initialize#", "notifications/initialized#", "tools/list#", "server/discover#"]
     q = "".join(f"mcp - {hx(canon + '#' + o)}\n" for o in objs)
     r = subprocess.run([VDP, EXAMPLE, "batch"], input=q, capture_output=True, text=True, timeout=30)
     got = [(g["verdict"], g.get("verb")) for g in map(json.loads, r.stdout.splitlines())]
     assert got == [("SATISFIED", "allow")] * 2 + [("UNSATISFIED", "step_up")] * 3 + [("UNKNOWN", None)] + \
-        [("SATISFIED", "allow")] * 3, r.stderr
+        [("SATISFIED", "allow")] * 4, r.stderr
 
 
 # --------------------------------------------------- the client configs --

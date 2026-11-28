@@ -248,3 +248,24 @@ def test_cli_fetch_through_a_run_needs_https_and_a_token_file():
     assert r.returncode == 2 and "cannot be held by a run" in r.stderr
     r = _cli("mcp", "tools", "https://omcp.example.com/mcp", "--direct", "--from", "x.json")
     assert r.returncode == 2 and "--from reads a saved list" in r.stderr
+
+
+def test_allow_read_for_a_server_that_annotates_none():
+    """v1.43: --allow-read names a tool a read when the server annotates it neither
+    way (Palantir's documentation does not say OMCP annotates); refused for one it
+    annotates; recorded in the file; --check fails if the server later says it writes."""
+    import varek_mcp_tools as mt
+    plain = [{"name": "search-osdk-todo-task"}, {"name": "create-osdk-todo-task"}]
+    url = "https://omcp.example.com/mcp/app1"
+    t = mt.write_policy(url, plain, allow_read=["search-osdk-todo-task"])
+    assert f"allow mcp {url} tools/call search-osdk-todo-task" in t
+    assert f"step_up mcp {url} tools/call create-osdk-todo-task" in t
+    assert "# allow-read search-osdk-todo-task" in t
+    assert mt.check_policy(t, plain)[0]
+    later = [{"name": "search-osdk-todo-task", "annotations": {"readOnlyHint": False}}, plain[1]]
+    ok, lines = mt.check_policy(t, later)
+    assert not ok and any("NO LONGER MARKED READ-ONLY" in ln and "search-osdk-todo-task" in ln for ln in lines)
+    with pytest.raises(mt.McpToolsError, match="annotates it"):
+        mt.write_policy(url, later, allow_read=["search-osdk-todo-task"])
+    with pytest.raises(mt.McpToolsError, match="lists no such tool"):
+        mt.write_policy(url, plain, allow_read=["nope"])
