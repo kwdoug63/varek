@@ -240,11 +240,11 @@ The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1
    - approvals as scoped grants, signed where the policy pins keys, that the machine checks and the audit replays;
    - plan approval and standing grants ahead of time;
    - `mode=grant` by default, and `mode=hold` for AARM's test;
-   - approvers from a Unix group, with a webhook carrying each proposed grant.
+   - approvers from a Unix group, with a webhook carrying each proposed grant. Approvers from an identity provider, from chat and on Kubernetes are planned as v1.47.0 (`docs/security/v1.47-approver-identity.md`).
 
    With AARM's conformance tests recorded above, this closes R4 but for a general MODIFY, and the DEFER parts of R1, R3, R5 and R6.
 2. **Recording the original request** (R2): `varek run --intent`, recorded in `run_start` and shown to approvers. Built in v1.42.0.
-3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. This is VAREK's cross-action data-flow candidate (v1.11).
-4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify.
+3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Planned as v1.46.0 (`docs/security/v1.46-data-flow.md`). (Not the roadmap's v1.11, which is the plan gate's bounded sequence fragment.)
+4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify. Planned as v1.48.0 (`docs/security/v1.48-mcp-arguments.md`), for `tools/call` arguments.
 5. **SVID revocation checks** (R6).
 6. **Semantic drift** (R7), if wanted; it needs an embedding model in the decision path.
