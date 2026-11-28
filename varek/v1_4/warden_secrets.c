@@ -286,6 +286,24 @@ int ws_hand_to(ws_t *w, int fd) {
     return r == (ssize_t)sizeof m ? 0 : -1;
 }
 
+int ws_reread(ws_t *w, uint32_t index, int file, int px) {
+    if (w->ctl < 0) { errno = ENOTCONN; return -1; }
+    struct ws_reread m = { .type = WS_MSG_REREAD, .index = index };
+    union { char b[CMSG_SPACE(2 * sizeof(int))]; struct cmsghdr al; } cb;
+    memset(&cb, 0, sizeof cb);
+    struct iovec v = { &m, sizeof m };
+    struct msghdr mh = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = cb.b, .msg_controllen = sizeof cb.b };
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(2 * sizeof(int));
+    int fds[2] = { file, px };
+    memcpy(CMSG_DATA(c), fds, sizeof fds);
+    ssize_t r;
+    while ((r = sendmsg(w->ctl, &mh, MSG_NOSIGNAL)) < 0 && errno == EINTR) { }
+    return r == (ssize_t)sizeof m ? 0 : -1;
+}
+
 int ws_revoke(ws_t *w) {
     if (w->ctl < 0) { errno = ENOTCONN; return -1; }
     struct ws_ready m = { .type = WS_MSG_REVOKE, .n = 0 };

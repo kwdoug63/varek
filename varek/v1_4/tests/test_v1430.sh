@@ -247,6 +247,7 @@ PY
     sed 's/^/     /' "$OUT/d5.out" | cut -c1-170
     step() { grep -q "^STEP $1 $2 " "$OUT/d5.out"; }
     rec5() { RECLOG="$OUT/d5.log" rec "$1"; }
+    rec5x() { RECLOG="$1" rec "$2"; }
     check "D10: the writer's gateway policy loads, with the token on the held rules" \
         sh -c "grep -q 'step_up mcp $U tools/call create-osdk-todo-task credential=omcp mode=hold' '$POL3' && '$HERE/tools/vdp_check' '$POL3' lint > /dev/null"
     check "D5 read: allowed, sent with the token" step read ran
@@ -262,11 +263,105 @@ PY
     check "D10: no request reached the server without the token" got "r.get('status') == 401" 0
     check "D10: the approved write's record carries the credential, under its grant" \
         rec5 "any(r.get('mcp_name') == 'create-osdk-todo-task' and r.get('decision_final') == 'ALLOW' and r.get('credential') == 'omcp' and r.get('cert_grant') for r in M)"
+    check "single use: the approved write's grant is for one call (count 1; an approver may narrow, never widen)" \
+        rec5 "any(r.get('event') == 'grant' and 'create-osdk-todo-task' in r.get('text', '') and any(l.split()[:2] == ['count', '1'] for l in r.get('text', '').splitlines()) for r in R)"
     check "D10: the refused writes' records carry no credential" \
         rec5 "all('credential' not in r for r in M if r.get('decision_final') != 'ALLOW')" 
     check "the audit verifies the D5 run (a credential released only under its rule's grant)" \
         sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$POL3' --checker '$CERT' '$OUT/d5.log' > '$OUT/d5.audit' 2>&1"
     check "the token is in no record of the D5 run" sh -c "! grep -q '$TOKV' '$OUT/d5.log' '$OUT/d5.out'"
+
+    # v1.43 (D2): `varek mcp tools` fetches the tool list inside a VAREK run (initialize,
+    # notifications/initialized and tools/list allowed, nothing else; the token held by the run),
+    # recorded and audited before anything is written; the same rules as from a saved list
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools "$U" --token-file "$X/tok" --gateway \
+        --credential omcp --credential-from "file:$X/omcp.tok" --opaque --timeout 20 \
+        --trust-bundle "$X/bundle.pem" --dns-server "127.0.0.1:$DP" --log "$OUT/fetch.log" \
+        -o "$OUT/fetched.policy" > "$OUT/fetch.out" 2>&1
+    check "D2: the tool list fetched through a VAREK run; the policy says where it is recorded" \
+        sh -c "grep -q '^# fetched through a VAREK run (initialize, tools/list; recorded, audited): $OUT/fetch.log' '$OUT/fetched.policy'"
+    check "D2: the same rules as from the saved list (only the header differs)" \
+        bash -c "diff <(grep -v '^#' '$OUT/fetched.policy') <(grep -v '^#' '$POL3.w') > /dev/null"
+    check "D2: the fetch's run allowed initialize, the notification and tools/list, and nothing else" \
+        python3 -c "
+import json, sys
+R = [json.loads(l[l.index('{'):]) for l in open('$OUT/fetch.log', errors='replace') if l.startswith('{')]
+M = [r for r in R if r.get('action') == 'net.mcp']
+ok = M and all(r.get('decision_final') == 'ALLOW' for r in M) and {r.get('mcp_method') for r in M} == {'initialize', 'notifications/initialized', 'tools/list'}
+sys.exit(0 if ok else 1)"
+    check "D2: the fetch's calls carried the token the run held (the fetch held a placeholder)" \
+        rec5x "$OUT/fetch.log" "all(r.get('credential') == 'fetch' for r in M)"
+    check "D2: the fetch's run passes the audit again, from the policy kept beside its stream" \
+        sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$OUT/fetch.log.policy' --checker '$CERT' '$OUT/fetch.log' > '$OUT/fetch.audit' 2>&1"
+    check "D2: the token is in no record of the fetch, nor in the policy" \
+        sh -c "! grep -qF '$TOKV' '$OUT/fetch.log' '$OUT/fetched.policy' '$OUT/fetch.out'"
+
+    # v1.43 (D4): a file store's token rotated during the run is taken up. A run with a JWT MCP
+    # token in a file; the refresher's way (a new file renamed over the old) between the
+    # agent's first and second calls; then a token for another server, which is refused and
+    # the value in force stays
+    PS2=$((PS + 1)); U2="https://omcp.example.com:$PS2/mcp/app1"
+    jwt() { python3 -c "
+import base64, json, sys, time
+e = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b'=').decode()
+print(e({'alg': 'ES256', 'typ': 'JWT'}) + '.' + e({'aud': sys.argv[1], 'exp': int(time.time()) + int(sys.argv[2]), 'n': sys.argv[3]}) + '.c2ln')
+" "$@"; }
+    TA="$(jwt "$U2" 3600 a)"; TB="$(jwt "$U2" 7200 b)"; TC="$(jwt https://elsewhere.example.com/mcp 7200 c)"
+    EXPB=$(python3 -c "import base64,json,sys; p=sys.argv[1].split('.')[1]; print(json.loads(base64.urlsafe_b64decode(p+'=='))['exp'])" "$TB")
+    python3 "$HERE/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS2" --token "$TA" --token "$TB" \
+        --log "$OUT/got3.jsonl" --tls "$X/s.pem" "$X/s.key" > "$OUT/srv3.log" 2>&1 &
+    SRV="$SRV $!"
+    rot() { printf '%s\n' "$1" > "$X/rot.tok.new"; chmod 600 "$X/rot.tok.new"; mv "$X/rot.tok.new" "$X/rot.tok"; }
+    rot "$TA"
+    mkdir -p "$X/rot"; chmod 755 "$X/rot"
+    cat > "$X/rot/agent.py" <<PY
+import os, sys, time
+sys.path.insert(0, "$X/d5/clients")
+import omcp_agent
+for i in (1, 2, 3):
+    if i > 1:
+        for _ in range(600):
+            if os.path.exists("$X/rot/go%d" % i): break
+            time.sleep(0.1)
+    rc = omcp_agent.main(["call", "search-osdk-todo-task", "{}"])
+    print("CALL %d rc=%d" % (i, rc), flush=True)
+PY
+    chmod 644 "$X/rot/agent.py"
+    POL4="$OUT/rot.policy"
+    printf '%s\n' "require warden 1.43" "proxy on" "proxy ports 80 443 $PS2" \
+        "credential omcp from file:$X/rot.tok audience=$U2" "mcp gateway $U2" "allow host omcp.example.com:$PS2" \
+        "allow mcp $U2 initialize credential=omcp" "allow mcp $U2 notifications/initialized credential=omcp" \
+        "allow mcp $U2 tools/call search-osdk-todo-task credential=omcp" \
+        "allow path /usr/ readonly" "allow path /lib readonly" "allow path /etc/ readonly" \
+        "allow path $X/d5/ readonly" "allow path $X/rot/ readonly" > "$POL4"
+    sleep 0.3
+    env -i PATH=/usr/bin:/bin OMCP_GATEWAY_URL="http://omcp.example.com/mcp/app1" timeout 120 "$WARDEN" "$POL4" \
+        --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- /usr/bin/python3 -u "$X/rot/agent.py" \
+        > "$OUT/rot.out" 2> "$OUT/rot.log" &
+    WP4=$!
+    waitfor() { for _ in $(seq 300); do grep -q "^CALL $1 " "$OUT/rot.out" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+    waitfor 1 && rot "$TB" && sleep 5 && touch "$X/rot/go2"
+    waitfor 2 && rot "$TC" && sleep 5 && touch "$X/rot/go3"
+    wait $WP4
+    sed 's/^/     /' "$OUT/rot.out"
+    check "D4: three calls through the gateway, each run" sh -c "[ \$(grep -c '^CALL [123] rc=0' '$OUT/rot.out') = 3 ]"
+    check "D4: the calls carried the start's token, then the rotated one, which stayed after the refused rotation" \
+        python3 -c "import json,sys; L=[json.loads(l) for l in open('$OUT/got3.jsonl')]; S=[r.get('token') for r in L if r.get('name')=='search-osdk-todo-task']; sys.exit(S != [0, 1, 1])"
+    check "D4: the token rotated during the run was taken up, recorded with its new expiry" \
+        sh -c "grep '\"event\":\"credential_reread\"' '$OUT/rot.log' | grep -q '\"credential\":\"omcp\".*\"expires\":$EXPB'"
+    check "D4: a rotated token for another server was refused, recorded, and the value in force stayed" \
+        sh -c "grep '\"event\":\"credential_reread_failed\"' '$OUT/rot.log' | grep -q 'audience'"
+    check "D4: each change taken up or refused once (not retried until the file changes again)" \
+        sh -c "[ \$(grep -c '\"event\":\"credential_reread' '$OUT/rot.log') = 2 ]"
+    check "the audit verifies the rotation run" \
+        sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$POL4' --checker '$CERT' '$OUT/rot.log' > '$OUT/rot.audit' 2>&1"
+    check "no token is in a record of the rotation run" \
+        sh -c "! grep -qF -e '$TA' -e '$TB' -e '$TC' '$OUT/rot.log' '$OUT/rot.out'"
+    # the audit refuses a re-read it should not accept (the stream re-chained, as tests/v1270_forge.py does)
+    (cd "$HERE/tests" && python3 v1270_forge.py "$OUT/rot.log" "$OUT/rot_forged.log" \
+        "[r for r in recs if isinstance(r, dict) and r.get('event') == 'credential_reread'][0]['expires'] = 1") > /dev/null 2>&1
+    check "the audit refuses a re-read whose MCP token expired before it" \
+        sh -c "! python3 '$HERE/tools/varek_audit.py' --policy '$POL4' --checker '$CERT' '$OUT/rot_forged.log' > '$OUT/rot_forged.audit' 2>&1 && grep -q 'without an expiry after it' '$OUT/rot_forged.audit'"
 
     # a server whose certificate the bundle does not vouch for: 502, nothing sent
     kill $SRV 2>/dev/null; sleep 0.3

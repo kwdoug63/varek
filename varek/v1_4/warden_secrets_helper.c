@@ -225,10 +225,12 @@ static const char *mcp_token_check(unsigned idx, int64_t *exp) {
     return bad;
 }
 
-static void report(unsigned idx, bool ok, const char *version, size_t len, const char *why) {
+static size_t chomp(const unsigned char *b, size_t n);   /* below */
+
+static void report_as(uint32_t type, unsigned idx, bool ok, const char *version, size_t len, const char *why) {
     struct ws_result r;
     memset(&r, 0, sizeof r);
-    r.type = WS_MSG_RESULT;
+    r.type = type;
     r.index = idx;
     r.exp = -1;
     /* v1.31: an MCP token is checked before it is reported fetched; one
@@ -254,6 +256,76 @@ static void report(unsigned idx, bool ok, const char *version, size_t len, const
     for (char *c = r.version; *c; c++) if (*c < 0x20 || *c > 0x7e || *c == '"' || *c == '\\') *c = '?';
     for (char *c = r.why; *c; c++) if (*c < 0x20 || *c > 0x7e || *c == '"' || *c == '\\') *c = '?';
     ctl_send(&r, sizeof r);
+}
+
+static void report(unsigned idx, bool ok, const char *version, size_t len, const char *why) {
+    report_as(WS_MSG_RESULT, idx, ok, version, len, why);
+}
+
+/* v1.43 (D4): a file store's token, rotated during the run. file: opened by
+ * the Warden (root) after the start's checks, which are made again here on
+ * the open file; px: a socket to warden-proxy. The value is checked as at
+ * the start (report_as: an MCP token's audience and expiry too), sent to the
+ * proxy only if good, and cleared here either way; then the answer. */
+static void reread_file(unsigned idx, int file, int px) {
+    static unsigned char fbuf[WS_MAX_VALUE + 2];
+    const char *bad = NULL;
+    char version[160] = "";
+    size_t fl = 0;
+    struct stat st;
+    if (fstat(file, &st) < 0) bad = "the file could not be examined";
+    else if (!S_ISREG(st.st_mode)) bad = "it is not a regular file";
+    else if (st.st_uid != 0) bad = "it is not root's";
+    else if (st.st_mode & 077) bad = "a group or other user can read or write it";
+    else if (st.st_size > WS_MAX_VALUE + 1) bad = "the value is longer than 8192 bytes";
+    else {
+        ssize_t r;
+        while (fl < sizeof fbuf && (r = read(file, fbuf + fl, sizeof fbuf - fl)) != 0) {
+            if (r < 0) { if (errno == EINTR) continue; bad = "the file could not be read"; break; }
+            fl += (size_t)r;
+        }
+        if (!bad && fl > WS_MAX_VALUE + 1) bad = "the value is longer than 8192 bytes";
+    }
+    if (!bad) bad = value_store(idx, fbuf, chomp(fbuf, fl));
+    OPENSSL_cleanse(fbuf, sizeof fbuf);
+    if (bad) {
+        if (idx < WS_MAX_CREDS) { OPENSSL_cleanse(g_arena + (size_t)idx * WS_MAX_VALUE, WS_MAX_VALUE); g_val[idx].len = 0; }
+        report_as(WS_MSG_REREAD_DONE, idx, false, NULL, 0, bad);
+        return;
+    }
+    snprintf(version, sizeof version, "inode:%lu mtime:%lld", (unsigned long)st.st_ino, (long long)st.st_mtime);
+    /* an MCP token's checks: report_as clears the value and says why when one fails */
+    if (g_mcpcred[idx].aud[0]) {
+        int64_t exp;
+        const char *mb = mcp_token_check(idx, &exp);
+        if (mb) {
+            OPENSSL_cleanse(g_arena + g_val[idx].off, WS_MAX_VALUE);
+            g_val[idx].len = 0;
+            report_as(WS_MSG_REREAD_DONE, idx, false, NULL, 0, mb);
+            return;
+        }
+    }
+    static struct ws_value wv;
+    memset(&wv, 0, sizeof wv);
+    wv.type = WS_MSG_VALUE;
+    wv.index = idx;
+    wv.len = (uint32_t)g_val[idx].len;
+    memcpy(wv.value, g_arena + g_val[idx].off, g_val[idx].len);
+    ssize_t w;
+    while ((w = send(px, &wv, sizeof wv, MSG_NOSIGNAL)) < 0 && errno == EINTR) { }
+    OPENSSL_cleanse(&wv, sizeof wv);
+    size_t len = g_val[idx].len;
+    if (w != (ssize_t)sizeof wv) {
+        OPENSSL_cleanse(g_arena + g_val[idx].off, WS_MAX_VALUE);
+        g_val[idx].len = 0;
+        report_as(WS_MSG_REREAD_DONE, idx, false, NULL, 0, "the value could not be handed to the proxy");
+        return;
+    }
+    /* report_as checks an MCP token again (from the arena) and records its
+     * expiry; then the value goes from here, as at the start */
+    report_as(WS_MSG_REREAD_DONE, idx, true, version, len, NULL);
+    OPENSSL_cleanse(g_arena + g_val[idx].off, WS_MAX_VALUE);
+    g_val[idx].len = 0;
 }
 
 /* ---- local files (as root) ---- */
@@ -2463,16 +2535,33 @@ int main(int argc, char **argv) {
         if (pr < 0) break;
         if (pr == 0) { leases_renew(); continue; }
         struct ws_ready m;
-        union { char b[CMSG_SPACE(sizeof(int))]; struct cmsghdr al; } cb;
+        union { char b[CMSG_SPACE(2 * sizeof(int))]; struct cmsghdr al; } cb;
         struct iovec v = { &m, sizeof m };
         struct msghdr mh = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = cb.b, .msg_controllen = sizeof cb.b };
         ssize_t r = recvmsg(g_ctl, &mh, MSG_CMSG_CLOEXEC);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;
-        int fd = -1;
-        for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
-            if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(sizeof(int)))
+        int fd = -1, fd2 = -1;
+        for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c)) {
+            if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+            if (c->cmsg_len == CMSG_LEN(sizeof(int))) memcpy(&fd, CMSG_DATA(c), sizeof fd);
+            else if (c->cmsg_len == CMSG_LEN(2 * sizeof(int))) {
                 memcpy(&fd, CMSG_DATA(c), sizeof fd);
+                memcpy(&fd2, CMSG_DATA(c) + sizeof(int), sizeof fd2);
+            }
+        }
+        /* v1.43 (D4): a file store's token rotated during the run */
+        if (r == (ssize_t)sizeof m && m.type == WS_MSG_REREAD) {
+            uint32_t ix = m.n;
+            if (fd >= 0 && fd2 >= 0 && !failed && ix < su.ncreds && cr[ix].store == STORE_FILE)
+                reread_file(ix, fd, fd2);
+            else
+                report_as(WS_MSG_REREAD_DONE, ix, false, NULL, 0, "not a file credential of this run");
+            if (fd >= 0) close(fd);
+            if (fd2 >= 0) close(fd2);
+            continue;
+        }
+        if (fd2 >= 0) close(fd2);
         if (r == (ssize_t)sizeof m && m.type == WS_MSG_REVOKE && fd < 0) {
             arena_clear();
             leases_revoke();

@@ -211,11 +211,14 @@ CRED_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CRED_STORE = re.compile(r"^(?:file:/\S+|vault:\S+|awssm:\S+)$")
 
 
-def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=False, credential=None):
+def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=False, credential=None,
+                 fetched_in=None, fetched_direct=False):
     """The policy text. gateway: v1.43's gateway mode (`mcp gateway URL`, no
     TLS interception) in place of inspecting mode. credential: (NAME,
     STORE:REF, opaque) for a v1.31 MCP token the run holds, released into
-    the allowed calls; the agent holds only its placeholder."""
+    the allowed calls; the agent holds only its placeholder. fetched_in: the
+    verdict stream of the VAREK run the tool list was fetched in (v1.43, D2);
+    fetched_direct: fetched straight from the server, unrecorded."""
     host, port = _host_port(url)
     if gateway and not url.startswith("https://"):
         raise McpToolsError(f"{url}: a gateway's server is reached over https://")
@@ -242,9 +245,14 @@ def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=Fals
         f"# tools-sha256 {fingerprint(tools)}",
         f"# {len(rows)} tools: {n['allow']} allowed (the server marks them read-only), "
         f"{n['step_up']} held for an approver, {n['refuse']} refused (no exact rule possible)",
+        *([f"# fetched through a VAREK run (initialize, tools/list; recorded, audited): {fetched_in}"]
+          if fetched_in else ["# fetched directly (--direct): the fetch was not decided or recorded by VAREK"]
+          if fetched_direct else []),
         "# A person reviews this file before it is used. `varek mcp tools --check FILE` fails",
         "# when the server's tool list changes.",
     ]
+    out.append("# Each approval of a held call is for that one call (count 1). VAREK decides the")
+    out.append("# tool, not its arguments: keep any standing grant for a write tool to count 1.")
     if not approvers:
         out.append("# No --approvers group: root alone approves each held call (v1.42).")
     if gateway:

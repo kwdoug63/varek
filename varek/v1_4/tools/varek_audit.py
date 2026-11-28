@@ -2905,6 +2905,7 @@ class CredentialsCheck:
         self.refused_swaps = 0
         self.rp = self.rl = None
         self.failed_renewal = set()
+        self.cur_exp = {}                    # v1.43 (D4): an MCP token's expiry after a re-read
 
     def after(self, line):
         return self.rline is not None and line > self.rline
@@ -2986,6 +2987,35 @@ class CredentialsCheck:
                 elif e["failed"]:
                     notes.append(f"{e['failed']} Vault lease(s) could not be revoked (they end at their "
                                  f"duration)")
+        elif ev in ("credential_reread", "credential_reread_failed"):
+            # v1.43 (D4): a file store's token rotated during the run, taken
+            # up by the helper and the proxy (or not, and the value in force
+            # stays): only a file credential, never after the run's revocation;
+            # a re-read MCP token (not opaque) lives past its re-read
+            c = self.names.get(e.get("credential"))
+            if c is None or c[1] != "file":
+                problems.append(f"{ev} for {e.get('credential')!r}, which is not one of the policy's file "
+                                f"credentials")
+            elif self.after(line):
+                problems.append(f"{ev} for {c[0]} after the run was revoked")
+            elif ev == "credential_reread_failed":
+                if not isinstance(e.get("why"), str):
+                    problems.append(f"credential_reread_failed for {c[0]} without why")
+                else:
+                    notes.append(f"credential {c[0]}: a changed file was not taken up ({e['why']}); the value "
+                                 f"in force stayed")
+            elif not isinstance(e.get("version"), str) or type(e.get("length")) is not int or e["length"] < 1:
+                problems.append(f"credential_reread for {c[0]} without its new version and length")
+            else:
+                ad = self.auds.get(c[0])
+                if ad is not None and not ad[1]:
+                    if type(e.get("expires")) is not int or type(e.get("timestamp_ns")) is not int or \
+                            e["expires"] * 1000000000 <= e["timestamp_ns"]:
+                        problems.append(f"credential_reread for MCP token {c[0]} without an expiry after it")
+                        return
+                    self.cur_exp[c[0]] = e["expires"]
+                elif "expires" in e:
+                    problems.append(f"credential_reread for {c[0]} records an expiry, but it is not a JWT MCP token")
         elif ev in ("lease_renewed", "lease_renewal_failed"):
             c = self.names.get(e.get("credential"))
             if c is None or c[1] != "vault":
@@ -3046,6 +3076,7 @@ class CredentialsCheck:
             rs = self.rs
             ex = next((e.get("expires") for e in (rs.get("credentials") if isinstance(rs.get("credentials"), list) else []) if isinstance(e, dict)
                        and e.get("name") == rec.get("credential") and "audience" in e), None)
+            ex = self.cur_exp.get(rec.get("credential"), ex)              # v1.43 (D4): after a re-read, its expiry
             if type(ex) is int and type(rec.get("timestamp_ns")) is int and rec["timestamp_ns"] >= (ex + 1) * 1000000000:
                 problems.append(f"seq {rec.get('seq')}: MCP token {rec.get('credential')} released after its expiry")
             key = (rec.get("proxy_conn"), rec.get("request_seq"))

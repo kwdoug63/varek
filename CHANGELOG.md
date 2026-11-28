@@ -20,6 +20,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   approved; and `integrations/palantir/` (the token refresher, client
   configurations, the recorded run's agent and the runbook). The live run
   waits on a Palantir enrollment.
+- v1.43.0, before release (November 28, 2026): a file credential replaced
+  during a run is taken up within seconds, with the start's checks, and
+  recorded (`credential_reread`, `credential_reread_failed`; the audit
+  checks both); `varek mcp tools` fetches the tool list inside a recorded,
+  audited VAREK run (`--direct` for the old fetch); the runbook says each
+  approval is for one call and standing grants for write tools should be
+  too; MCP clients checked with the gateway's `http://` address.
 - `varek export --format secops` (`tools/varek_secops.py`, v1.44.0 step 1):
   a run's OCSF events, audited, sent to a Google Security Operations
   instance as UDM events through the Chronicle API's `events:import`, the

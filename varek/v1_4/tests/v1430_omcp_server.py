@@ -24,7 +24,7 @@ accepts it and --sse is given, JSON otherwise. Every request is logged as a
 JSON line (method, tool name, headers but never the Authorization value).
 
   v1430_omcp_server.py --port N [--host 127.0.0.1] [--path /mcp/app1]
-      [--token T] [--sse] [--page-size N] [--variant base|changed|unnamable]
+      [--token T ...] [--sse] [--page-size N] [--variant base|changed|unnamable]
       [--log FILE] [--tls CERT KEY]
 
 --variant changed adds an argument to create-osdk-todo-task and a new tool,
@@ -152,7 +152,10 @@ def make_handler(st):
             if self.path != a.path:
                 self._log({"path": self.path, "status": 404})
                 return self._send(404, {"error": "not found"})
-            if self.headers.get("Authorization") != f"Bearer {a.token}":
+            # v1.43 (D4): any of the tokens given; the log says which (its index)
+            got = self.headers.get("Authorization") or ""
+            ti = next((i for i, t in enumerate(a.token) if got == f"Bearer {t}"), None)
+            if ti is None:
                 self._log({"status": 401, "headers": hdrs})
                 return self._send(401, {"error": "unauthorized"}, {
                     "WWW-Authenticate": 'Bearer realm="omcp-standin"'})
@@ -162,7 +165,11 @@ def make_handler(st):
                 return self._send(400, {"jsonrpc": "2.0", "id": None,
                                         "error": {"code": -32700, "message": "parse error"}})
             method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
-            self._log({"method": method, "name": params.get("name"), "headers": hdrs})
+            if method in (a.refuse_as_varek or ()):  # as VAREK's proxy refuses a call no rule allows
+                self._log({"method": method, "refused": True})
+                return self._send(403, {"jsonrpc": "2.0", "id": rid, "error": {
+                    "code": -32000, "message": "VAREK: this call was refused: no mcp rule allows it"}})
+            self._log({"method": method, "name": params.get("name"), "headers": hdrs, "token": ti})
             sse = a.sse and "text/event-stream" in (self.headers.get("Accept") or "")
             sess = self.headers.get("Mcp-Session-Id")
 
@@ -175,8 +182,10 @@ def make_handler(st):
 
             if method == "initialize":
                 pv = params.get("protocolVersion")
-                if pv not in PROTOCOLS:
-                    return err(-32602, f"unsupported protocol version {pv}", 400)
+                if not isinstance(pv, str):
+                    return err(-32602, "no protocol version", 400)
+                if pv not in PROTOCOLS:           # negotiated, as the spec says: the newest we have not after it
+                    pv = max([v for v in PROTOCOLS if v <= pv] or [min(PROTOCOLS)])
                 sid = uuid.uuid4().hex
                 st.sessions.add(sid)
                 return ok({"protocolVersion": pv, "capabilities": {"tools": {"listChanged": False}},
@@ -208,13 +217,17 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--path", default="/mcp/app1")
-    p.add_argument("--token", default="standin-token")
+    p.add_argument("--token", action="append",
+                   help="a bearer token the server accepts (repeat: any of them; default standin-token)")
     p.add_argument("--sse", action="store_true")
     p.add_argument("--page-size", type=int, default=2)
     p.add_argument("--variant", choices=("base", "changed", "unnamable"), default="base")
+    p.add_argument("--refuse-as-varek", action="append", metavar="METHOD",
+                   help="answer this method as VAREK refuses a call (HTTP 403, a JSON-RPC error)")
     p.add_argument("--log")
     p.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"))
     a = p.parse_args()
+    a.token = a.token or ["standin-token"]
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(State(a)))
     if a.tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

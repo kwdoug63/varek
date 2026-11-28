@@ -38,6 +38,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -3656,6 +3657,125 @@ Add --show-commands to any command to print the underlying tool calls.
 """
 
 
+MCP_FETCH_PY = r"""# varek mcp tools: the fetch, run under the Warden (v1.43, D2)
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import varek_mcp_tools as m
+try:
+    r = m.fetch_tools(os.environ["VAREK_MCP_GATEWAY"], os.environ.get("VAREK_CRED_FETCH") or None)
+except m.McpToolsError as e:
+    print(json.dumps({"error": str(e)}))
+    sys.exit(3)
+print(json.dumps({"tools": r["tools"]}))
+"""
+
+
+def mcp_fetch_through_run(args):
+    """v1.43 (D2): the server's tool list, fetched inside a VAREK run whose
+    policy allows initialize, notifications/initialized and tools/list and
+    nothing else, through the gateway (verified TLS to the server; the token,
+    if any, held by the run, never by the fetch), recorded and audited before
+    anything is written from it. (tools, the verdict stream)."""
+    sp = urllib.parse.urlsplit(args.url)
+    if sp.scheme != "https":
+        raise CliError("through a run, the server is reached over https:// (VAREK's gateway)",
+                       fix="--direct for an http:// server")
+    if os.environ.get("VAREK_MCP_TOKEN") and not args.token_file:
+        raise CliError("a token in VAREK_MCP_TOKEN cannot be held by a run",
+                       fix="--token-file FILE (root's, mode 600, in directories only root can write); or --direct")
+    if os.geteuid() != 0:
+        raise CliError("fetching the tool list through a VAREK run needs root",
+                       fix="run it with sudo; or --direct to fetch it without a run (not decided or recorded)")
+    if not os.access(warden_bin(), os.X_OK):
+        raise CliError(f"no Warden at {warden_bin()}", fix="install VAREK, or --direct")
+    try:
+        host, port = varek_mcp_tools._host_port(args.url)
+    except varek_mcp_tools.McpToolsError as e:
+        raise CliError(str(e))
+    cfg = config_or_defaults()
+    d = tempfile.mkdtemp(prefix="varek-mcp-tools-")
+    try:
+        os.chmod(d, 0o755)
+        shutil.copy(tool("varek_mcp_tools.py"), os.path.join(d, "varek_mcp_tools.py"))
+        with open(os.path.join(d, "fetch.py"), "w", encoding="utf-8") as f:
+            f.write(MCP_FETCH_PY)
+        for n in ("fetch.py", "varek_mcp_tools.py"):
+            os.chmod(os.path.join(d, n), 0o644)
+        cred = " credential=fetch" if args.token_file else ""
+        lines = ["require warden 1.43", "proxy on", "proxy ports 80 443" + ("" if port == 443 else f" {port}")]
+        if args.token_file:
+            lines.append(f"credential fetch from file:{os.path.abspath(args.token_file)} audience={args.url} opaque")
+        lines += [f"mcp gateway {args.url}", f"allow host {host}:{port}",
+                  f"allow mcp {args.url} initialize{cred}", f"allow mcp {args.url} notifications/initialized{cred}",
+                  f"allow mcp {args.url} tools/list{cred}"]
+        # VAREK's own files first (the first rule that names a path decides): the signing key's directory
+        for kd in dict.fromkeys(["/etc/varek"] + ([os.path.dirname(os.path.abspath(cfg["sign_key"]))]
+                                                  if cfg["sign_key"] else [])):
+            lines.append(f"deny path {kd}/")
+        lines += ["allow path /usr/ readonly", "allow path /lib readonly", "allow path /etc/ readonly",
+                  f"allow path {d} readonly", f"allow path {d}/ readonly"]   # the directory (Python lists it) and its files
+        pre = os.path.realpath(sys.base_prefix)
+        if not pre.startswith(("/usr/", "/lib")) and pre not in ("/usr", "/"):
+            lines.append(f"allow path {pre}/ readonly")
+        pol = os.path.join(d, "fetch.policy")
+        with open(pol, "w", encoding="utf-8") as f:
+            f.write("# varek mcp tools: the fetch's policy (v1.43, D2)\n" + "\n".join(lines) + "\n")
+        os.makedirs(cfg["log_dir"], exist_ok=True)
+        stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        log = args.log or os.path.join(cfg["log_dir"], f"mcp-tools-{stamp}.log")
+        try:
+            lfd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+        except OSError as e:
+            raise CliError(f"cannot make the verdict stream {log}: {e.strerror}",
+                           fix="give it a new file with --log")
+        argv = [warden_bin(), pol]
+        if args.trust_bundle:
+            argv += ["--trust-bundle", os.path.abspath(args.trust_bundle)]
+        if args.dns_server:
+            argv += ["--dns-server", args.dns_server]
+        if cfg["sign_key"] and not _key_is_v140(cfg["sign_key"]):
+            argv += ["--sign-key", cfg["sign_key"]]
+        argv += ["--", os.path.realpath(sys.executable), "-I", os.path.join(d, "fetch.py")]
+        gw = f"http://{host}{sp.path or '/'}"
+        env = {"PATH": "/usr/bin:/bin", "VAREK_MCP_GATEWAY": gw}
+        print(_paint("2", f"[varek] fetching the tool list through a VAREK run ({gw} -> {args.url}); "
+                          f"verdicts -> {log}"), file=sys.stderr)
+        try:
+            r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=lfd, env=env, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise CliError("the fetch did not end in 180 s", fix=f"see {log}")
+        finally:
+            os.close(lfd)
+        out = r.stdout.decode("utf-8", "replace").strip().splitlines()
+        try:
+            got = json.loads(out[-1]) if out else {}
+        except ValueError:
+            got = {}
+        if r.returncode != 0 or "tools" not in got:
+            why = got.get("error") or f"the run ended with status {r.returncode}"
+            raise CliError(f"the fetch through VAREK failed: {why}", fix=f"see the run's records in {log}")
+        aud = [sys.executable, tool("varek_audit.py"), "--policy", pol, "--checker", tool("vdp_cert_check")]
+        pub = _pubkey(cfg, _log_format(log))
+        if pub:
+            aud += ["--pubkey", pub]
+        a = subprocess.run(aud + [log], capture_output=True, text=True)
+        if a.returncode != 0:
+            raise CliError("the audit of the fetch's run failed; nothing written",
+                           fix=f"{log}: " + " ".join(l.strip() for l in a.stdout.splitlines() if "PROBLEM" in l)[:300])
+        tools = got["tools"]
+        if not isinstance(tools, list):
+            raise CliError("the fetch's answer is not a tool list")
+        # the fetch's policy beside its stream, so anyone can audit the run again
+        try:
+            shutil.copy(pol, log + ".policy")
+            os.chmod(log + ".policy", 0o640)
+        except OSError:
+            pass
+        return tools, log
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def cmd_mcp_tools(args):
     """v1.43 step 3: an MCP server's rules from its own tool list (varek_mcp_tools.py)."""
     if bool(args.credential) != bool(args.credential_from):
@@ -3664,14 +3784,19 @@ def cmd_mcp_tools(args):
         raise CliError("--opaque needs --credential")
     if args.check and (args.gateway or args.credential):
         raise CliError("--check compares tool lists; --gateway and --credential are for writing")
+    if args.direct and args.from_:
+        raise CliError("--direct fetches; --from reads a saved list", fix="give one")
+    if (args.trust_bundle or args.dns_server or args.log) and (args.direct or args.from_):
+        raise CliError("--trust-bundle, --dns-server and --log are for a fetch through a run")
+    run_log = None
     token = None
-    if args.token_file:
+    if args.token_file and (args.direct or not args.url.startswith("https://")):
         try:
             with open(args.token_file, encoding="utf-8") as f:
                 token = f.read().strip()
         except OSError as e:
             raise CliError(f"cannot read --token-file: {e.strerror}")
-    elif os.environ.get("VAREK_MCP_TOKEN"):
+    elif os.environ.get("VAREK_MCP_TOKEN") and args.direct:
         token = os.environ["VAREK_MCP_TOKEN"].strip()
     try:
         if args.check:
@@ -3682,8 +3807,10 @@ def cmd_mcp_tools(args):
                 raise CliError(f"{args.check} was written for {rec}, not {args.url}")
         if args.from_:
             tools = varek_mcp_tools.load_tools(args.from_)
-        else:
+        elif args.direct:
             tools = varek_mcp_tools.fetch_tools(args.url, token)["tools"]
+        else:
+            tools, run_log = mcp_fetch_through_run(args)
         if args.check:
             ok_, lines = varek_mcp_tools.check_policy(text, tools)
             for ln in lines:
@@ -3691,7 +3818,8 @@ def cmd_mcp_tools(args):
             return 0 if ok_ else 1
         cred = (args.credential, args.credential_from, args.opaque) if args.credential else None
         text = varek_mcp_tools.write_policy(args.url, tools, approvers=args.approvers, timeout=args.timeout,
-                                            gateway=args.gateway, credential=cred)
+                                            gateway=args.gateway, credential=cred, fetched_in=run_log,
+                                            fetched_direct=bool(args.direct))
     except varek_mcp_tools.McpToolsError as e:
         raise CliError(str(e))
     except OSError as e:
@@ -4064,6 +4192,13 @@ def build_parser():
                    help="where the token is kept: file:/PATH (root's, mode 600), vault:PATH#KEY or awssm:NAME")
     x.add_argument("--opaque", action="store_true",
                    help="the token is not a JWT whose aud names the server (omcp_measure.py says which)")
+    x.add_argument("--direct", action="store_true",
+                   help="fetch the tool list straight from the server, not through a VAREK run (then the "
+                        "fetch is neither decided nor recorded; for an http:// server, or with no Warden here)")
+    x.add_argument("--trust-bundle", metavar="PEM",
+                   help="through a run: verify the server against this CA bundle (the Warden's --trust-bundle)")
+    x.add_argument("--log", help="through a run: its verdict stream (default: the log directory)")
+    x.add_argument("--dns-server", help=argparse.SUPPRESS)          # tests: the Warden's --dns-server
     x.add_argument("-o", "--output", help="write the rules here (default: standard output)")
     x.add_argument("--force", action="store_true", help="write over --output")
     x.add_argument("--check", metavar="FILE", help="exit 1 if the server's tool list differs from the one FILE "
