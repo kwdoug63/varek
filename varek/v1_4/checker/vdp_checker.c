@@ -1984,6 +1984,11 @@ static bool part(const vdpc_rule_t *e, uint64_t held, uint64_t sticky) {
     if (egress && !deny && ((held & sticky) & ~e->lbl_need) != 0) return false;
     return true;
 }
+int vdpc_rule_takes_part(const vdpc_policy_t *p, size_t i, uint64_t held) {
+    if (i >= p->n) return -1;
+    return part(&p->rules[i], held, p->sticky) ? 1 : 0;
+}
+
 /* what check_rules wants of the deciding rule: an allow rule, one a grant
  * may be under (a step_up rule, or v1.42 step 5 a defer rule with
  * escalate), or a defer rule */

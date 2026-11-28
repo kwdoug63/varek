@@ -102,7 +102,12 @@ static bool syn_qualifies(const struct policy *p, const char *name) {
         vdp_why_t why;
         /* v1.31: by any subject's rules */
         for (size_t sj = 0; sj <= p->v.nsubjects; sj++) {
-            if (vdp_decide_subj(&p->v, (int)sj, VDP_KIND_HOST, s, 0, false, &ri, &why) != VDP_SATISFIED || ri < 0)
+            /* v1.46 step 2: with the run's labels as they are now. Either answer
+             * is safe: a synthetic name is reached only through the proxy, which
+             * decides each request with the set; any other keeps its addresses,
+             * and each connect is decided with the set. */
+            if (vdp_decide_lbl(&p->v, (int)sj, lbl_held_for(p), VDP_KIND_HOST, s, 0, false, &ri, &why) != VDP_SATISFIED ||
+                ri < 0)
                 continue;
             bool proxied = false;
             for (size_t j = 0; j < npp; j++) if (pp[j] == ports[k]) proxied = true;

@@ -110,6 +110,23 @@ static void notify_end_all(void);
 static int grant_policy_check(const struct policy *p, const char *path) {
     /* v1.42 step 7: each notify= URL one warden-notify can post to */
     if (nt_policy_check(p, path) < 0) return -1;
+    /* v1.46 step 2: the run's labels are held and recorded; their release by
+     * a person (a grant under a step_up rule with holding=) is step 4. A
+     * grant is decided with no label held, so a policy with labels and a
+     * rule a grant may be under (step_up, a defer rule with escalate, or
+     * `on unknown defer escalate`) is refused: it fails closed. */
+    if (p->v.nlabels) {
+        int gl = p->v.unk_line;
+        for (size_t i = 0; i < p->v.n && !gl; i++)
+            if (p->v.rules[i].verb == VDP_STEP_UP || (p->v.rules[i].verb == VDP_DEFER && p->v.rules[i].su_escalate))
+                gl = p->v.rules[i].line;
+        if (gl) {
+            fprintf(stderr, "[warden] policy %s:%d: a rule a grant may be under (step_up, or escalate), with "
+                    "labels (`label`): their release by a person is v1.46 step 4, which this Warden does not "
+                    "have yet; refusing to start\n", path, gl);
+            return -1;
+        }
+    }
     /* v1.42 step 5: a marker the agent could write would let it release
      * its own deferred calls */
     for (size_t i = 0; i < p->v.n; i++) {
@@ -170,14 +187,18 @@ static bool grant_applies(const struct live_grant *g, const struct action *a) {
 }
 
 /* policy_decide's procedure call: the run's live grants that apply take
- * part (vdp_decide_grant); *grant is 1 + the live grant's index, 0: none. */
-static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a, int subj, vdp_kind_t kind,
-                                  const char *s, uint32_t flags, bool has_flags, int *ri, vdp_why_t *why,
-                                  int *grant, int *grant_rule) {
+ * part (vdp_decide_grant); *grant is 1 + the live grant's index, 0: none.
+ * v1.46 step 2: decided with the run's labels held (vdp_decide_lbl). A
+ * grant is decided with none: a policy with labels and a step_up rule is
+ * refused at start until v1.46 step 4, so no grant is live while a label
+ * is held (and were one, it would not take part). */
+static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a, int subj, uint64_t held,
+                                  vdp_kind_t kind, const char *s, uint32_t flags, bool has_flags, int *ri,
+                                  vdp_why_t *why, int *grant, int *grant_rule) {
     *grant = 0;
     *grant_rule = -1;
-    if (!g_nlive || p != g_gr_p)
-        return vdp_decide_subj(&p->v, subj, kind, s, flags, has_flags, ri, why);
+    if (!g_nlive || p != g_gr_p || held)
+        return vdp_decide_lbl(&p->v, subj, held, kind, s, flags, has_flags, ri, why);
     const vdp_grant_t *gs[GRANT_MAX];
     int map[GRANT_MAX];
     size_t n = 0;

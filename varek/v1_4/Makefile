@@ -336,7 +336,7 @@ test-v1430: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_ch
 # label, label= and holding=, the decision with labels held and its
 # certificates, in the decision procedure, the certificate checker and the
 # oracle; the Warden refuses a policy with labels until step 2 (no root)
-test-v1460: warden tools/vdp_check tools/vdp_cert_check
+test-v1460: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/v1281_sub
 	@./tests/test_v1460.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
