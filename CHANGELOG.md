@@ -27,6 +27,25 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   audited VAREK run (`--direct` for the old fetch); the runbook says each
   approval is for one call and standing grants for write tools should be
   too; MCP clients checked with the gateway's `http://` address.
+- v1.43.0, before release (November 28, 2026, second pass): policies written
+  by `varek mcp tools` allow MCP's `server/discover`; `varek run` checks a
+  written policy's tool list before starting (`--skip-mcp-check` to skip),
+  `--check` names a tool no longer marked read-only, and an hourly systemd
+  timer runs `--check`; `--allow-read TOOL` for a server that marks no tool
+  read-only; `varek pending` shows a held MCP call's arguments (never decided
+  on), and the record keeps only their SHA-256 and length; the measurement
+  reports annotation counts and the token's scopes; a 24-hour soak harness
+  (`tests/soak_v1430/`); VS Code checked in source against the gateway
+  address.
+- v1.43.0, before release (November 28, 2026, D11): under `--hold-to-plan`, a
+  plan step a `step_up` rule decides is accepted as held for a person
+  (`plan_step` decision `HELD`, its line named) and its call joins the run's
+  hold, so an approved write in the plan runs; the audit, `varek` and the
+  CycloneDX evidence read `HELD`. `omcp_token.py` keeps a named user's token
+  too (`--authorize` once, PKCE and `offline_access`, then `--grant
+  refresh_token`, `varek-omcp-token-user.service`), for an enrollment that
+  will not give Ontology MCP a service user's token; refresh tokens rotate,
+  the new one written first, one refresher per file.
 - `varek export --format secops` (`tools/varek_secops.py`, v1.44.0 step 1):
   a run's OCSF events, audited, sent to a Google Security Operations
   instance as UDM events through the Chronicle API's `events:import`, the

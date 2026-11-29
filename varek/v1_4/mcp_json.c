@@ -259,7 +259,7 @@ static int aud(struct mj *p) {
     return 0;
 }
 
-enum { M_OTHER = 0, M_JSONRPC, M_METHOD, M_ID, M_PARAMS, M_NAME, M_URI, M_META, M_TP, M_ALG, M_AUD, M_EXP };
+enum { M_OTHER = 0, M_JSONRPC, M_METHOD, M_ID, M_PARAMS, M_NAME, M_URI, M_META, M_TP, M_ALG, M_AUD, M_EXP, M_ARGS };
 
 /* What member name sb is, at this level */
 static int member_kind(const struct mj *p, int cap) {
@@ -275,6 +275,7 @@ static int member_kind(const struct mj *p, int cap) {
         if (IS("name")) return M_NAME;
         if (IS("uri")) return M_URI;
         if (IS("_meta")) return M_META;
+        if (IS("arguments")) return M_ARGS;                 /* v1.43: shown to an approver */
     } else if (cap == CAP_META) {
         if (IS("traceparent")) return M_TP;
     } else if (cap == CAP_JHDR) {
@@ -348,6 +349,11 @@ static int object(struct mj *p, int cap) {
             if (p->sl >= sizeof o->name || memchr(p->sb, 0, p->sl)) { rc = fail(p, "a name over 4,095 bytes or holding a NUL"); break; }
             memcpy(o->name, p->sb, p->sl + 1);
             o->has_name = true;
+        } else if (mk == M_ARGS) {                         /* v1.43: read as any value; where it is kept */
+            if (value(p, CAP_NONE) < 0) { rc = -1; break; }
+            o->has_args = true;
+            o->args_off = vst;
+            o->args_len = p->i - vst;
         } else if (mk == M_META && c == '{') {
             if (object(p, CAP_META) < 0) { rc = -1; break; }
         } else if (mk == M_TP && c == '"') {

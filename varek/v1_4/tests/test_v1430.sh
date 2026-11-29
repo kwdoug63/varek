@@ -236,6 +236,7 @@ while True:
             if not l.startswith("{"): continue
             p = json.loads(l); i = p.get("id"); t = json.dumps(p)
             if not i or i in done: continue
+            print("PENDING " + json.dumps(p), flush=True)
             if "create-osdk-todo-task" in t: print("approve", ask(f"approve {i}\nreason demo").split()[0]); done.add(i)
             elif "modify-osdk-todo-task-status" in t: print("deny", ask(f"deny {i}\nreason demo").split()[0]); done.add(i)
     except OSError:
@@ -265,11 +266,86 @@ PY
         rec5 "any(r.get('mcp_name') == 'create-osdk-todo-task' and r.get('decision_final') == 'ALLOW' and r.get('credential') == 'omcp' and r.get('cert_grant') for r in M)"
     check "single use: the approved write's grant is for one call (count 1; an approver may narrow, never widen)" \
         rec5 "any(r.get('event') == 'grant' and 'create-osdk-todo-task' in r.get('text', '') and any(l.split()[:2] == ['count', '1'] for l in r.get('text', '').splitlines()) for r in R)"
+    check "arguments: the approver sees a held call's arguments in pending (shown, not decided on)" \
+        sh -c "grep '^PENDING ' '$OUT/d5.apv' | grep 'create-osdk-todo-task' | grep -q 'Filed by an agent under VAREK'"
+    check "arguments: the held call's record keeps only the SHA-256 of what the approver saw" \
+        python3 -c "
+import hashlib, json, sys
+P = [json.loads(l[8:]) for l in open('$OUT/d5.apv') if l.startswith('PENDING ') and 'create-osdk-todo-task' in l]
+R = [json.loads(l[l.index('{'):]) for l in open('$OUT/d5.log', errors='replace') if l.startswith('{')]
+H = [r for r in R if r.get('event') == 'step_up' and r.get('state') == 'held' and 'create-osdk-todo-task' in r.get('proposal', '')]
+ok = P and H and H[0].get('arguments_shown_sha256') == hashlib.sha256(P[0]['arguments'].encode()).hexdigest() \
+     and 'Filed by an agent' not in open('$OUT/d5.log', errors='replace').read()
+sys.exit(0 if ok else 1)"
     check "D10: the refused writes' records carry no credential" \
         rec5 "all('credential' not in r for r in M if r.get('decision_final') != 'ALLOW')" 
     check "the audit verifies the D5 run (a credential released only under its rule's grant)" \
         sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$POL3' --checker '$CERT' '$OUT/d5.log' > '$OUT/d5.audit' 2>&1"
     check "the token is in no record of the D5 run" sh -c "! grep -q '$TOKV' '$OUT/d5.log' '$OUT/d5.out'"
+
+    # v1.43 (D11): under --hold-to-plan, a plan step a step_up rule decides is accepted as held
+    # for a person (plan_step HELD), its call covered by the plan; the approval decides it
+    PLAN11="$OUT/d11.plan"
+    { echo 'plan 1.35'
+      echo "action i1 mcp_call $U method=initialize"
+      echo "action i2 mcp_call $U method=notifications/initialized"
+      echo "action r1 mcp_call $U name=search-osdk-todo-task"
+      echo "action w1 mcp_call $U name=create-osdk-todo-task"
+      echo "action c1 credential omcp"
+      for d in /usr/ /lib/ /lib64/ /etc/ "$X/d5/"; do echo "action f$((n=${n:-0}+1)) file_open $d open=read"; done
+    } > "$PLAN11"
+    "$WARDEN" "$POL3" --check-startup --plan "$PLAN11" > /dev/null 2> "$OUT/d11.check"
+    check "D11: a held write's plan step is accepted as HELD, naming its step_up line" \
+        grep -qE 'plan: mcp_call step ".*#tools/call#create-osdk-todo-task" is HELD: held for a person.*policy line [0-9]+' "$OUT/d11.check"
+    check "D11: the plan with it is authorized" grep -q "plan authorized" "$OUT/d11.check"
+    sed '/create-osdk-todo-task/d' "$PLAN11" > "$OUT/d11b.plan"
+    printf 'action x1 mcp_call %s name=archive-osdk-todo-task\n' "$U" >> "$OUT/d11b.plan"
+    "$WARDEN" "$POL3" --check-startup --plan "$OUT/d11b.plan" > /dev/null 2> "$OUT/d11b.check"
+    check "D11: a step no rule names still refuses the plan (UNKNOWN)" \
+        sh -c "grep -q 'archive-osdk-todo-task\" is UNKNOWN' '$OUT/d11b.check' && grep -q 'plan rejected' '$OUT/d11b.check'"
+    : > "$OUT/got.jsonl"
+    env -i PATH=/usr/bin:/bin OMCP_GATEWAY_URL="http://omcp.example.com/mcp/app1" timeout 180 "$WARDEN" "$POL3" \
+        --plan "$PLAN11" --hold-to-plan --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- \
+        /usr/bin/python3 "$X/d5/demo_d5.py" > "$OUT/d11.out" 2> "$OUT/d11.log" &
+    WP4=$!
+    SOCK=""; for _ in $(seq 60); do SOCK="$(grep -o '/run/varek-approve/[0-9a-f]*\.sock' "$OUT/d11.log" 2>/dev/null | head -1)"; [ -n "$SOCK" ] && [ -S "$SOCK" ] && break; sleep 0.25; done
+    python3 -I - "$SOCK" > "$OUT/d11.apv" 2>&1 <<'PY' &
+import json, socket, sys, time
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(req.encode()); s.shutdown(socket.SHUT_WR)
+    out = b""
+    while True:
+        b = s.recv(65536)
+        if not b: return out.decode()
+        out += b
+done = set()
+while True:
+    try:
+        for l in ask("pending").splitlines():
+            if not l.startswith("{"): continue
+            p = json.loads(l); i = p.get("id"); t = json.dumps(p)
+            if not i or i in done: continue
+            if "create-osdk-todo-task" in t: print("approve", ask(f"approve {i}\nreason d11").split()[0]); done.add(i)
+            elif "modify-osdk-todo-task-status" in t: print("deny", ask(f"deny {i}\nreason d11").split()[0]); done.add(i)
+    except OSError:
+        break
+    time.sleep(0.1)
+PY
+    APV4=$!
+    wait $WP4; wait $APV4 2>/dev/null
+    sed 's/^/     /' "$OUT/d11.out" | cut -c1-170
+    step11() { grep -q "^STEP $1 $2 " "$OUT/d11.out"; }
+    check "D11: under --hold-to-plan, the planned read ran" step11 read ran
+    check "D11: the planned held write: held, approved, and run, with the token (the plan covers it, the approval decides it)" \
+        sh -c "grep -q '^STEP write-approved ran ' '$OUT/d11.out' && grep -c '\"name\": \"create-osdk-todo-task\"' '$OUT/got.jsonl' | grep -qx 1"
+    check "D11: the plan_step record says HELD, with its step_up line; the gate SATISFIED" \
+        rec5x "$OUT/d11.log" "any(r.get('event') == 'plan_step' and r.get('decision') == 'HELD' and r.get('label') == 'w1' and r.get('policy_line', 0) > 0 for r in R) and any(r.get('event') == 'plan_gate' and r.get('verdict') == 'SATISFIED' for r in R)"
+    check "D11: the unplanned and unnamed calls never reached the server" \
+        sh -c "! grep -qE 'modify-osdk-todo-task-status|delete-osdk-todo-task|archive-osdk-todo-task' '$OUT/got.jsonl'"
+    check "D11: nothing the plan names was refused as outside it" \
+        rec5x "$OUT/d11.log" "not any(r.get('rule') == 'outside_plan' and r.get('mcp_name') in ('search-osdk-todo-task', 'create-osdk-todo-task') for r in R)"
+    check "the audit verifies the D11 run (a held plan step, the plan's hold)" \
+        sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$POL3' --checker '$CERT' '$OUT/d11.log' > '$OUT/d11.audit' 2>&1"
 
     # v1.43 (D2): `varek mcp tools` fetches the tool list inside a VAREK run (initialize,
     # notifications/initialized and tools/list allowed, nothing else; the token held by the run),
@@ -295,6 +371,38 @@ sys.exit(0 if ok else 1)"
         sh -c "python3 '$HERE/tools/varek_audit.py' --policy '$OUT/fetch.log.policy' --checker '$CERT' '$OUT/fetch.log' > '$OUT/fetch.audit' 2>&1"
     check "D2: the token is in no record of the fetch, nor in the policy" \
         sh -c "! grep -qF '$TOKV' '$OUT/fetch.log' '$OUT/fetched.policy' '$OUT/fetch.out'"
+
+    # v1.43: the tool list checked again. --check through a run (the URL and the token from the
+    # file); then a server whose read tool is no longer marked read-only: --check names it, and
+    # `varek run` will not start with the file that still allows it
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools --check "$OUT/fetched.policy" \
+        --trust-bundle "$X/bundle.pem" --dns-server "127.0.0.1:$DP" --log "$OUT/check1.log" > "$OUT/check1.out" 2>&1
+    check "--check through a run, the URL and token from the file: unchanged" grep -q '^unchanged: tools-sha256' "$OUT/check1.out"
+    PS3=$((PS + 2)); U3="https://omcp.example.com:$PS3/mcp/app1"
+    python3 "$HERE/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS3" --token "$TOKV" --variant flipped \
+        --log "$OUT/got5.jsonl" --tls "$X/s.pem" "$X/s.key" > "$OUT/srv5.log" 2>&1 &
+    SRV="$SRV $!"; sleep 0.5
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools "$U3" --from "$OUT/tools.json" --gateway \
+        --credential omcp --credential-from "file:$X/omcp.tok" --opaque -o "$OUT/flip.policy" > /dev/null 2>&1
+    printf 'allow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ readonly\n' >> "$OUT/flip.policy"
+    VAREK_HOME="$HERE" python3 "$HERE/tools/varek" mcp tools --check "$OUT/flip.policy" \
+        --trust-bundle "$X/bundle.pem" --dns-server "127.0.0.1:$DP" --log "$OUT/check2.log" > "$OUT/check2.out" 2>&1
+    rc=$?
+    check "--check: a tool the file allows, no longer marked read-only, is named first; exit 1" \
+        sh -c "[ $rc = 1 ] && grep -q 'ALLOWED HERE, NO LONGER MARKED READ-ONLY.*search-osdk-todo-task' '$OUT/check2.out'"
+    VAREK_HOME="$HERE" VAREK_TEST_MCP_TRUST_BUNDLE="$X/bundle.pem" VAREK_TEST_MCP_DNS_SERVER="127.0.0.1:$DP" \
+        python3 "$HERE/tools/varek" run --policy "$OUT/flip.policy" -- /usr/bin/true > "$OUT/run5.out" 2>&1
+    rc=$?
+    check "varek run: will not start with a policy whose server's tool list changed (it names the tool)" \
+        sh -c "[ $rc != 0 ] && grep -q \"tool list has changed since\" '$OUT/run5.out' && grep -q 'search-osdk-todo-task' '$OUT/run5.out'"
+    check "... and the agent never started" sh -c "! grep -q 'supervising' '$OUT/run5.out'"
+    cp "$OUT/fetched.policy" "$OUT/same.policy"
+    printf 'deny path /etc/varek/\nallow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ readonly\n' >> "$OUT/same.policy"
+    VAREK_HOME="$HERE" VAREK_TEST_MCP_TRUST_BUNDLE="$X/bundle.pem" VAREK_TEST_MCP_DNS_SERVER="127.0.0.1:$DP" \
+        python3 "$HERE/tools/varek" run --policy "$OUT/same.policy" --log "$OUT/run6.log" -- /usr/bin/true > "$OUT/run6.out" 2>&1
+    rc=$?
+    check "varek run: with the list unchanged, the run starts and ends (status $rc)" \
+        sh -c "[ $rc = 0 ] && grep -q 'checking https://omcp.example.com:$PS/mcp/app1' '$OUT/run6.out'"
 
     # v1.43 (D4): a file store's token rotated during the run is taken up. A run with a JWT MCP
     # token in a file; the refresher's way (a new file renamed over the old) between the

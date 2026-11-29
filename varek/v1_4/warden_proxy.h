@@ -181,6 +181,7 @@ enum { WP_MCP_UNREADABLE = 0, WP_MCP_OK = 1, WP_MCP_HEADERS = 2, WP_MCP_OVER = 3
  * token, or one in a JWT's form whose parts cannot be read */
 enum { WP_TOK_NONE = 0, WP_TOK_PLACEHOLDER = 1, WP_TOK_JWT = 2, WP_TOK_OPAQUE = 3, WP_TOK_MALFORMED = 4 };
 #define WP_AUD_MAX 8
+#define WP_ARGS_MAX 1536
 struct wp_mcpreq {
     uint32_t type;               /* WP_MSG_MCPREQ */
     uint32_t ok;
@@ -204,6 +205,11 @@ struct wp_mcpreq {
     uint8_t  token_sha256[32];   /* of the token (WP_TOK_JWT, _OPAQUE, _MALFORMED) */
     char     token_why[72];      /* WP_TOK_MALFORMED: why */
     uint8_t  token_sin_sha256[32]; /* v1.31 review: WP_TOK_JWT: of its signing input (header.payload) */
+    /* v1.43: params.arguments as written, at most WP_ARGS_MAX - 1 bytes, each
+     * byte under 0x20 made a space; for an approver of a held call to see,
+     * never decided on (args_len: their whole length; 0: none) */
+    uint32_t args_len, args_shown;
+    char     args[WP_ARGS_MAX];
     char     aud[WP_AUD_MAX][512];
 };
 /* v1.31: Warden -> proxy, the decision on an MCP call. Allowed: the head

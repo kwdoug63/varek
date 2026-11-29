@@ -151,6 +151,17 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
             char jwhy[72];
             if (mj_call(json ? json : (const uint8_t *)"", (size_t)jl, c, jwhy, sizeof jwhy) < 0)
                 snprintf(why, sizeof why, "not one JSON-RPC call: %s", jwhy);
+            else if (c->has_args && json) {
+                /* v1.43: the arguments, for an approver to see (never decided on) */
+                size_t n = c->args_len < WP_ARGS_MAX - 1 ? c->args_len : WP_ARGS_MAX - 1;
+                for (size_t q = 0; q < n; q++) {
+                    uint8_t b = json[c->args_off + q];
+                    m.args[q] = (char)(b < 0x20 ? ' ' : b);
+                }
+                m.args[n] = '\0';
+                m.args_len = c->args_len > UINT32_MAX ? UINT32_MAX : (uint32_t)c->args_len;
+                m.args_shown = (uint32_t)n;
+            }
             if (json != h->mbody) free(json);
         }
     }

@@ -253,6 +253,28 @@ def main():
           f"{mcp.get('session_id_issued')}, {len(tools)} tools")
     for x in tools:
         print(f"  {x['name']}  annotations={x['annotations']}  args={x['arguments']}")
+    # v1.43: what decides how `varek mcp tools` will write the policy, and how narrow the token is
+    ro = [x["name"] for x in tools if (x.get("annotations") or {}).get("readOnlyHint") is True]
+    wr = [x["name"] for x in tools if (x.get("annotations") or {}).get("readOnlyHint") is False
+          or (x.get("annotations") or {}).get("destructiveHint") is True]
+    none = [x["name"] for x in tools if not x.get("annotations") or
+            not {"readOnlyHint", "destructiveHint"} & set(x["annotations"])]
+    print(f"Annotations: {len(ro)} read-only, {len(wr)} writing or destructive, {len(none)} neither.")
+    if none:
+        print("  Neither: `varek mcp tools` holds these for an approver. For the reads among them, a person can")
+        print("  name each one with --allow-read TOOL (README.md, section 4): " + ", ".join(none[:12])
+              + (" ..." if len(none) > 12 else ""))
+    sc = t.get("scp") or t.get("scope") or t.get("granted_scope")
+    if sc:
+        scs = sc if isinstance(sc, list) else str(sc).split()
+        print(f"Token scopes ({len(scs)}): {' '.join(scs)}")
+        wide = [x for x in scs if not x.startswith(("api:use-ontologies", "api:ontologies", "offline_access"))]
+        if wide:
+            print("  Not ontology scopes: " + " ".join(wide) + ". Check each is one this application needs;")
+            print("  narrow its OAuth scopes in Developer Console if not (README.md, section 1).")
+    else:
+        print("Token scopes: not stated in the token or the answer; check the application's OAuth scopes in")
+        print("  Developer Console (README.md, section 1).")
     print(f"Saved {out} (no token or secret in it).")
 
 

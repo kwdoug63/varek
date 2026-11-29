@@ -43,6 +43,10 @@ typedef struct {
     bool   notification;            /* no "id" */
     char   id[MJ_ID_MAX];           /* the id's JSON text as written (a string with its quotes, or a number) */
     char   traceparent[MJ_TP_MAX];  /* params._meta.traceparent, if a string of 1 to 63 bytes 0x21-0x7e */
+    /* v1.43: params.arguments, as written: body[args_off, args_off + args_len)
+     * (shown to an approver; never part of a decision) */
+    bool   has_args;
+    size_t args_off, args_len;
 } mj_call_t;
 
 /* Read the call in body[0, n). 0, or -1 with the reason in why (a short

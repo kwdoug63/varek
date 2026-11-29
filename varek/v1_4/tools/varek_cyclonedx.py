@@ -565,7 +565,8 @@ def attestation(records, authorized, refused, dist, policy, run_start, run_end,
     meta = meta or {}
     hold = (meta.get("run_start") or {}).get("hold")
     hold = hold if isinstance(hold, dict) else None
-    nsteps = sum(1 for _, e in meta.get("plan_events", []) if e.get("event") == "plan_step")
+    nsteps = sum(1 for _, e in meta.get("plan_events", []) if e.get("event") == "plan_step" and
+                 e.get("decision") != "HELD")                       # v1.43 (D11): a held step is accepted
     outside = [r for r in records if r.get("rule") == "outside_plan"]
     # step 9 (review): said from the records alone: the agent started only when the gate passed (and under
     # the flow gate its breaker); an unreadable plan by the parser's error; a hold only once the gate passed

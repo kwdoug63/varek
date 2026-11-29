@@ -43,7 +43,9 @@ MAX_NAME = 4095
 BAD_NAME = re.compile(r"[\s#*?\[\]\\]")
 HEADER_HASH = re.compile(r"^# tools-sha256 ([0-9a-f]{64})$", re.M)
 HEADER_URL = re.compile(r"^# varek mcp tools: (\S+)$", re.M)
+HEADER_READS = re.compile(r"^# allow-read (\S+)$", re.M)
 RULE_TOOL = re.compile(r"^(?:allow|step_up) mcp (\S+) tools/call (\S+)", re.M)
+RULE_ALLOWED = re.compile(r"^allow mcp \S+ tools/call (\S+)", re.M)
 
 
 class McpToolsError(Exception):
@@ -174,12 +176,16 @@ def name_problem(name):
     return None
 
 
-def classify(t):
-    """('allow'|'step_up'|'refuse', reason)."""
+def classify(t, allow_read=()):
+    """('allow'|'step_up'|'refuse', reason). allow_read: tools a person named
+    reads (--allow-read), allowed only while the server annotates them neither
+    way (v1.43: for a server that annotates none)."""
     p = name_problem(t.get("name"))
     if p:
         return "refuse", p
     ann = t.get("annotations") or {}
+    if t.get("name") in allow_read and "readOnlyHint" not in ann and "destructiveHint" not in ann:
+        return "allow", "a person named it a read (--allow-read); the server does not annotate it"
     if ann.get("readOnlyHint") is True and ann.get("destructiveHint") is not True:
         return "allow", "the server marks it read-only"
     if ann.get("destructiveHint") is True:
@@ -212,7 +218,7 @@ CRED_STORE = re.compile(r"^(?:file:/\S+|vault:\S+|awssm:\S+)$")
 
 
 def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=False, credential=None,
-                 fetched_in=None, fetched_direct=False):
+                 fetched_in=None, fetched_direct=False, allow_read=()):
     """The policy text. gateway: v1.43's gateway mode (`mcp gateway URL`, no
     TLS interception) in place of inspecting mode. credential: (NAME,
     STORE:REF, opaque) for a v1.31 MCP token the run holds, released into
@@ -234,7 +240,18 @@ def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=Fals
         cred_line = f"credential {name} from {store} audience={url}" + (" opaque" if opaque else "")
         cred_opt = f" credential={name}"
     now = now or _dt.datetime.now(_dt.timezone.utc)
-    rows = sorted(((t, *classify(t)) for t in tools), key=lambda x: str(x[0].get("name")))
+    allow_read = sorted(set(allow_read or ()))
+    byname = {t.get("name"): t for t in tools}
+    for n in allow_read:
+        if n not in byname:
+            raise McpToolsError(f"--allow-read {n}: the server lists no such tool")
+        ann = byname[n].get("annotations") or {}
+        if "readOnlyHint" in ann or "destructiveHint" in ann:
+            raise McpToolsError(f"--allow-read {n}: the server annotates it ({json.dumps(ann)}); --allow-read is "
+                                f"only for a tool it does not annotate")
+        if name_problem(n):
+            raise McpToolsError(f"--allow-read {n}: {name_problem(n)}")
+    rows = sorted(((t, *classify(t, allow_read)) for t in tools), key=lambda x: str(x[0].get("name")))
     n = {"allow": 0, "step_up": 0, "refuse": 0}
     for _, v, _ in rows:
         n[v] += 1
@@ -248,6 +265,9 @@ def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=Fals
         *([f"# fetched through a VAREK run (initialize, tools/list; recorded, audited): {fetched_in}"]
           if fetched_in else ["# fetched directly (--direct): the fetch was not decided or recorded by VAREK"]
           if fetched_direct else []),
+        *([f"# allow-read {','.join(allow_read)}",
+           "#   (a person named these reads; the server annotates none of them, and --check fails if it",
+           "#   later says one writes)"] if allow_read else []),
         "# A person reviews this file before it is used. `varek mcp tools --check FILE` fails",
         "# when the server's tool list changes.",
     ]
@@ -278,6 +298,9 @@ def write_policy(url, tools, approvers=None, timeout=300, now=None, gateway=Fals
         f"allow mcp {url} initialize{cred_opt}",
         f"allow mcp {url} notifications/initialized{cred_opt}",
         f"allow mcp {url} tools/list{cred_opt}",
+        # the 2026-07-28 revision's discovery call, which some clients (Claude Code) make first:
+        # what initialize answers, without a session; allowed, as initialize is
+        f"allow mcp {url} server/discover{cred_opt}",
         "",
     ]
     for t, verdict, why in rows:
@@ -304,16 +327,25 @@ def check_policy(text, tools):
     if m.group(1) == now:
         return True, [f"unchanged: tools-sha256 {now}"]
     named = {name for _, name in RULE_TOOL.findall(text)}
+    allowed = set(RULE_ALLOWED.findall(text))
+    hr = HEADER_READS.search(text)
+    reads = set(hr.group(1).split(",")) if hr else set()
     current = {t.get("name"): t for t in tools}
     lines = [f"changed: the file records {m.group(1)}, the server's list is {now}"]
-    added = sorted(n for n in current if n not in named and classify(current[n])[0] != "refuse")
+    added = sorted(n for n in current if n not in named and classify(current[n], reads)[0] != "refuse")
     removed = sorted(n for n in named if n not in current)
+    # v1.43: a tool this file allows that the server no longer marks read-only: the
+    # file still allows it, by name, until it is rewritten (the case that matters)
+    flipped = sorted(n for n in allowed if n in current and classify(current[n], reads)[0] != "allow")
+    if flipped:
+        lines.append("  ALLOWED HERE, NO LONGER MARKED READ-ONLY (still allowed until this file is rewritten): "
+                     + ", ".join(flipped))
     if added:
         lines.append("  new tools (no rule; refused until the file is rewritten): " + ", ".join(added))
     if removed:
         lines.append("  tools the server no longer lists: " + ", ".join(removed))
-    if not added and not removed:
-        lines.append("  the same names: a tool's annotations or arguments changed")
+    if not added and not removed and not flipped:
+        lines.append("  the same names: a tool's annotations, description or arguments changed")
     return False, lines
 
 

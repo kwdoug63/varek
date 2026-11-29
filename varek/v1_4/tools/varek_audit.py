@@ -1281,7 +1281,9 @@ def check_plan_gate(meta, records, problems, plan_file=None, complete=True):
     verdict, once per gate, before any decision record. A refused plan
     starts no agent (no decision record follows), and is refused for a step
     it records (or a plan that could not be read); an authorized one records
-    no step. A held run passed the plan gate, on the plan it is held to, the
+    no step refused. v1.43 (D11): a step a step_up rule decides is recorded
+    HELD (held for a person, decided by an approver when it is made), with
+    its deciding line; it is no reason for a refusal. A held run passed the plan gate, on the plan it is held to, the
     same file by its SHA-256. With plan_file, the plan's SHA-256 is that
     file's. Returns the plan gate's record (or None)."""
     rs = meta.get("run_start", {})
@@ -1295,9 +1297,11 @@ def check_plan_gate(meta, records, problems, plan_file=None, complete=True):
         if not isinstance(r.get("plan"), str) or not r.get("plan"):
             problems.append(f"{where} names no plan")
         if r.get("event") == "plan_step":
-            if r.get("decision") not in ("UNSATISFIED", "UNKNOWN"):
+            if r.get("decision") not in ("UNSATISFIED", "UNKNOWN", "HELD"):
                 problems.append(f"{where}: step {r.get('label')!r} recorded as {r.get('decision')!r} (a "
-                                f"plan_step is a step not SATISFIED)")
+                                f"plan_step is a step not SATISFIED, or held for a person)")
+            if r.get("decision") == "HELD" and not (isinstance(r.get("policy_line"), int) and r["policy_line"] > 0):
+                problems.append(f"{where}: step {r.get('label')!r} held for a person names no step_up line")
             if not (isinstance(r.get("label"), str) and isinstance(r.get("kind"), str) and
                     isinstance(r.get("why"), str) and isinstance(r.get("policy_line"), int)):
                 problems.append(f"{where}: a plan_step without its label, kind, deciding line and reason")
@@ -1333,13 +1337,14 @@ def check_plan_gate(meta, records, problems, plan_file=None, complete=True):
             problems.append("a plan_step record names a plan other than the gate's")
         if isinstance(gate.get("actions"), int) and len(steps) > gate["actions"]:
             problems.append(f"{len(steps)} plan_step records for a plan of {gate['actions']} step(s)")
-        if gate.get("verdict") == "SATISFIED" and steps:
-            problems.append(f"the plan was authorized, and {len(steps)} of its steps are recorded as not "
+        refused_steps = [x for x in steps if x.get("decision") != "HELD"]
+        if gate.get("verdict") == "SATISFIED" and refused_steps:
+            problems.append(f"the plan was authorized, and {len(refused_steps)} of its steps are recorded as not "
                             f"SATISFIED")
         if gate.get("verdict") in ("UNSATISFIED", "UNKNOWN"):
             # the reason: a step, the parser's error, the plan's structure (step 9: why, a cycle), or
             # under the flow gate its flow axis (its steps all SATISFIED)
-            if not steps and "error" not in gate and gate.get("why") not in GATE_WHYS and \
+            if not refused_steps and "error" not in gate and gate.get("why") not in GATE_WHYS and \
                     not (gate.get("gate") == "flow" and gate.get("node_axis") == "SATISFIED"):
                 problems.append("the plan was refused, and no step of it is recorded as the reason")
     for g, r in gates.items():
@@ -5812,11 +5817,15 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     if plan_gate is not None:                                                             # v1.35 step 7
         hold_ = meta.get("run_start", {}).get("hold")
         nout = k["hold"].nout
-        nsteps = sum(1 for _, e in meta.get("plan_events", []) if e.get("event") == "plan_step")
+        nsteps = sum(1 for _, e in meta.get("plan_events", []) if e.get("event") == "plan_step" and
+                     e.get("decision") != "HELD")
+        nheld = sum(1 for _, e in meta.get("plan_events", []) if e.get("event") == "plan_step" and
+                    e.get("decision") == "HELD")
         print(f"varek_audit: plan: {plan_gate.get('plan')} ({plan_gate.get('actions')} steps"
               f"{', SHA-256 ' + plan_gate['plan_sha256'] if isinstance(plan_gate.get('plan_sha256'), str) else ''}): "
               f"{plan_gate.get('verdict')}"
-              f"{f', {nsteps} step(s) not SATISFIED' if nsteps else ''}; "
+              f"{f', {nsteps} step(s) not SATISFIED' if nsteps else ''}"
+              f"{f', {nheld} held for a person' if nheld else ''}; "
               f"{f'held to it, {nout} call(s) refused outside it' if isinstance(hold_, dict) and gate_passed(plan_gate) else 'to be held to it, but refused' if isinstance(hold_, dict) else 'not held to it'}")
     for n_ in cnotes:
         print(f"varek_audit: note: {n_}")

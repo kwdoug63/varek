@@ -1,0 +1,14 @@
+# varek-mcp-tools-check.service: is the MCP server's tool list still the one the policy was written from?
+# (v1.43; integrations/palantir/README.md, section 7). Run by varek-mcp-tools-check.timer. It fetches
+# the list through a VAREK run, with the token the policy holds, and fails when the list has changed;
+# the journal says what changed (a tool the policy allows that is no longer read-only first).
+# `varek run` makes the same check before each run; this one catches a change during a long run.
+# Point OnFailure= at your alerting. VAREK is not affiliated with Palantir.
+[Unit]
+Description=VAREK: check the MCP server's tool list against /etc/varek/omcp.policy
+After=network-online.target varek-omcp-token.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/varek mcp tools --check /etc/varek/omcp.policy
