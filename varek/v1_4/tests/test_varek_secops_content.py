@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """v1.44 step 2 (docs/security/v1.39-security-operations.md, section 6, G6):
-Google SecOps' content in integrations/secops, the four YARA-L rules and the
+Google SecOps' content in integrations/secops, the YARA-L rules (four; v1.46
+step 6, a fifth: varek_label_egress_refused) and the
 dashboard, reads only what the export (tools/varek_secops.py) writes. Every
 UDM field and additional key a rule or a panel reads is one the export
 writes, every value a rule compares with is one it writes, and each rule's
@@ -21,7 +22,8 @@ import varek_secops as so  # noqa: E402
 
 SECOPS = os.path.join(HERE, "integrations", "secops")
 RULES = os.path.join(SECOPS, "rules")
-NAMES = ("varek_action_refused", "varek_audit_failed", "varek_dry_run_let_through", "varek_approval_timeout")
+NAMES = ("varek_action_refused", "varek_audit_failed", "varek_dry_run_let_through", "varek_approval_timeout",
+         "varek_label_egress_refused")                                         # v1.46 step 6
 REF = re.compile(r'\$e\.([a-z_]+(?:\.[a-z_]+)*)(?:\["([a-z_]+)"\])?')
 
 
@@ -78,11 +80,19 @@ def samples(tmp_path):
     net.update(class_uid=4001, class_name="Network Activity", activity_id=1, type_uid=400101,
                type_name="Network Activity: Open", dst_endpoint={"hostname": "api.example.test", "port": 443})
     net.pop("file", None)
+    # v1.46 step 6: a send refused while phi was held; a send refused with no label held; a write refused
+    # while phi was held (not a send)
+    lnet = json.loads(json.dumps(net))
+    lnet["unmapped"]["varek"].update(labels="phi", label_seq=1, egress=True)
+    unet = json.loads(json.dumps(net))
+    unet["unmapped"]["varek"].update(labels="", label_seq=0, egress=True)
+    lfile = json.loads(json.dumps(next(e for e in evs if e["unmapped"]["varek"].get("decision_final") == "DENY")))
+    lfile["unmapped"]["varek"].update(labels="phi", label_seq=1)
     failed = ocsf.audit_event(ex, False, "signed", ["PROBLEM: record 7: the hash chain breaks"])
     passed = ocsf.audit_event(ex, True, "signed", [])
     for a in (failed, passed):
         assert a["metadata"]["correlation_uid"] == v142.RUN and a.get("device")
-    return [so.udm(e) for e in evs + [dry, net, failed, passed]]
+    return [so.udm(e) for e in evs + [dry, net, lnet, unet, lfile, failed, passed]]
 
 
 def flat(u, prefix=""):
@@ -116,6 +126,8 @@ def holds(line, u):
     m = re.match(r'^\$e\.([a-z_.]+)(?:\["([a-z_]+)"\])?\s*(!=|=)\s*"([^"]*)"$', line)
     assert m, f"a condition this test can't read: {line}"
     vals = values(u, m.group(1), m.group(2))
+    if m.group(1) == "additional.fields" and not vals:
+        vals = [""]                                     # as YARA-L reads a key the event lacks (v1.46 step 6)
     return (m.group(4) in vals) if m.group(3) == "=" else (m.group(4) not in vals)
 
 
@@ -145,7 +157,8 @@ def test_each_rule_has_its_sections():
     sev = {n: dict(re.match(r'^(\w+) = "(.*)"$', ln).groups() for ln in sections(rule_text(n))["meta"])["severity"]
            for n in NAMES}
     assert sev == {"varek_action_refused": "Medium", "varek_audit_failed": "High",      # as Sentinel's rules
-                   "varek_dry_run_let_through": "Informational", "varek_approval_timeout": "Medium"}
+                   "varek_dry_run_let_through": "Informational", "varek_approval_timeout": "Medium",
+                   "varek_label_egress_refused": "High"}
 
 
 def test_the_content_reads_only_what_the_export_writes(tmp_path):
@@ -153,7 +166,7 @@ def test_the_content_reads_only_what_the_export_writes(tmp_path):
     paths = {p for u in events for p, _ in flat(u) if not p.startswith("additional.")}
     keys = {k for u in events for k in (u.get("additional") or {})}
     texts = [(n, rule_text(n)) for n in NAMES] + panels()
-    assert len(texts) == 12                              # 4 rules, the dashboard's 8 panels
+    assert len(texts) == 13                              # 5 rules, the dashboard's 8 panels
     for name, text in texts:
         refs = REF.findall(text)
         assert refs, name
@@ -186,6 +199,12 @@ def test_each_rule_catches_what_it_is_for_and_nothing_else(tmp_path):
     late = got["varek_approval_timeout"]
     assert sorted(a(u, "varek_event") for u in late) == ["defer_end", "step_up_end"]
     assert {a(u, "varek_ending") for u in late} == {"timeout"}
+    # v1.46 step 6: a send refused while a label was held, and nothing else
+    lab = got["varek_label_egress_refused"]
+    assert [(a(u, "varek_labels"), a(u, "varek_egress")) for u in lab] == [("phi", "true")]
+    assert values(lab[0], "target.hostname") == ["api.example.test"]
+    assert any(a(u, "varek_egress") == "true" and not a(u, "varek_labels") for u in refused)     # unlabelled: not it
+    assert any(a(u, "varek_labels") == "phi" and not a(u, "varek_egress") for u in refused)      # a write: not it
     ends = [u for u in events if a(u, "varek_event") in ("step_up_end", "defer_end")]
     endings = {"approved", "denied", "abandoned", "resolved", "escalated", "timeout"}
     assert {a(u, "varek_ending") for u in ends} >= endings              # the others aren't caught

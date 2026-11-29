@@ -66,8 +66,12 @@ def test_the_template_table_rule_and_rows_agree():
     assert dcr["properties"]["dataFlows"][0]["outputStream"] == "Custom-VarekOCSF_CL"
     assert dcr["kind"] == "Direct"                                 # its own logs ingestion endpoint
     py = {"string": str, "int": int, "long": int, "boolean": bool, "dynamic": dict}
-    for ev in (DENIED, {"class_uid": 6002, "time": 1, "metadata": {},
-                        "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
+    labelled = json.loads(json.dumps(DENIED))                     # v1.46 step 6: a send refused, phi held
+    labelled["unmapped"]["varek"].update(labels="phi", label_seq=1, egress=True)
+    lr = sen.row(labelled)
+    assert lr["Labels"] == "phi" and lr["Egress"] is True and "Labels" not in sen.row(DENIED)
+    for ev in (DENIED, labelled, {"class_uid": 6002, "time": 1, "metadata": {},
+                                  "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
         for k, v in sen.row(ev).items():
             assert k in tcols, k
             if tcols[k] in py:
@@ -75,7 +79,7 @@ def test_the_template_table_rule_and_rows_agree():
     content = json.load(open(os.path.join(SENTINEL, "sentinel-content.json")))
     queries = [r["properties"]["query"] for r in content["resources"] if r.get("kind") == "Scheduled"]
     queries += [i["content"]["query"] for i in content["variables"]["workbook"]["items"] if i["type"] == 3]
-    assert len(queries) == 12                                     # 4 analytics rules (v1.42: 4), the workbook's 8
+    assert len(queries) == 13                                     # 5 analytics rules (v1.46: 5), the workbook's 8
     made = {"DecidedBy", "Refused", "FirstSeen", "LastSeen", "Targets", "Verdicts", "Problems", "AuditMode",
             "LetThrough", "Decisions", "Runs", "Last", "Count", "Name", "Value", "Column", "Audit", "Start", "End",
             "Policy", "TimeRange", "Run", "Expired", "Waited", "Waits"}   # the queries' own names
@@ -103,7 +107,7 @@ def test_the_rules_judge_each_row_when_it_arrives():
     # export 23 minutes late).
     content = json.load(open(os.path.join(SENTINEL, "sentinel-content.json")))
     rules = [r["properties"] for r in content["resources"] if r.get("kind") == "Scheduled"]
-    assert len(rules) == 4                 # v1.42: an approval nobody gave in time
+    assert len(rules) == 5                 # v1.42: an approval nobody gave in time; v1.46: a send held in
     for r in rules:
         assert r["queryFrequency"] == "PT5M" and r["queryPeriod"] == "P1D", r["displayName"]
         first = r["query"].split("\n")[1]
@@ -117,7 +121,7 @@ def test_the_rules_judge_each_row_when_it_arrives():
         if inc["createIncident"]:          # a run's repeated alerts join its run's incident
             g = inc["groupingConfiguration"]
             assert g["enabled"] is True and "RunId" in g["groupByCustomDetails"], r["displayName"]
-    assert sum(r["incidentConfiguration"]["createIncident"] for r in rules) == 3   # the dry run's: no incident
+    assert sum(r["incidentConfiguration"]["createIncident"] for r in rules) == 4   # the dry run's: no incident (v1.46: 4)
 
 def test_batches_and_the_url():
     rows = [{"x": "a" * 100}] * 50

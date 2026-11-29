@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT
+// VAREK for Google Security Operations (v1.46; integrations/secops/README.md).
+// A send refused while the run held labelled data: a connect, a request or
+// an MCP call the policy kept in (a sticky label's rule, D4), or one whose
+// approval was not given. One detection per run, host and labels within the
+// hour. Sentinel's "VAREK: a send refused while holding labelled data"
+// (High); Splunk's macro varek_label_egress_refused.
+rule varek_label_egress_refused {
+  meta:
+    author = "Sober Agentic Infrastructure, Inc."
+    description = "An agent's send VAREK refused while the run held labelled data (v1.46 data flow)"
+    severity = "High"
+    priority = "High"
+    reference = "https://github.com/kwdoug63/varek/tree/main/varek/v1_4/integrations/secops"
+
+  events:
+    $e.metadata.vendor_name = "Sober Agentic Infrastructure"
+    $e.metadata.product_name = "VAREK"
+    $e.security_result.action = "BLOCK"
+    $e.additional.fields["varek_mode"] != "dry_run"
+    $e.additional.fields["varek_egress"] = "true"
+    $e.additional.fields["varek_labels"] != ""
+    $run = $e.additional.fields["varek_run"]
+    $host = $e.principal.hostname
+    $labels = $e.additional.fields["varek_labels"]
+
+  match:
+    $run, $host, $labels over 1h
+
+  outcome:
+    $risk_score = 75
+    $refused = count_distinct($e.metadata.product_log_id)
+    $agent = array_distinct($e.principal.application)
+    $decided_by = array_distinct($e.security_result.rule_name)
+    $hosts_reached = array_distinct($e.target.hostname)
+    $first_seen = min($e.metadata.event_timestamp.seconds)
+    $last_seen = max($e.metadata.event_timestamp.seconds)
+
+  condition:
+    $e
+}

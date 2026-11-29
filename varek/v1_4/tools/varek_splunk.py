@@ -14,8 +14,9 @@ An HEC event carries:
   * event: the OCSF event, as read, so nothing the OCSF export says is lost
     (the Splunk app, integrations/splunk/varek, names its fields: the
     decision, the verdict, the policy line and its text, the run, ...);
-  * fields, indexed: varek_run, varek_decision, ocsf_class_uid, for
-    searches that do not read every event (tstats).
+  * fields, indexed: varek_run, varek_decision, ocsf_class_uid (v1.46:
+    varek_labels and varek_egress, when the event has them), for searches
+    that do not read every event (tstats).
 
 Usage:
     varek_splunk.py [EVENTS | -] [--hec URL] [--token-env ENVVAR] [--index NAME]
@@ -96,7 +97,10 @@ def hec_event(ev, index=None):
            "event": ev}
     fields = {"varek_run": _get(ev, "metadata", "correlation_uid"),
               "varek_decision": v.get("decision_final"),
-              "ocsf_class_uid": str(ev["class_uid"])}
+              "ocsf_class_uid": str(ev["class_uid"]),
+              # v1.46 step 6: the labels held, and whether the call sends (macro varek_label_egress_refused)
+              "varek_labels": v.get("labels") if isinstance(v.get("labels"), str) else None,
+              "varek_egress": "true" if v.get("egress") is True else None}
     fields = {k: x for k, x in fields.items() if x not in (None, "")}
     if fields:
         out["fields"] = fields

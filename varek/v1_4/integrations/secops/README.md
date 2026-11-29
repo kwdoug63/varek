@@ -22,9 +22,10 @@ What's here:
 | `rules/varek_audit_failed.yaral` | A run's audit failed (High): its verdict stream doesn't verify |
 | `rules/varek_dry_run_let_through.yaral` | A dry run let through what its policy refuses (Informational) |
 | `rules/varek_approval_timeout.yaral` | v1.42: a `step_up` approval or a deferral nobody gave in time (Medium) |
+| `rules/varek_label_egress_refused.yaral` | v1.46: a send refused while the run held labelled data (High) |
 | `varek-dashboard.json` | A draft of the dashboard: refusals by policy line, agent and run, over time and the latest; dry runs; failed audits; approvals timed out |
 
-These are Sentinel's four analytics rules and its workbook's panels, in
+These are Sentinel's five analytics rules and its workbook's panels, in
 YARA-L (`integrations/sentinel/`).
 
 ## 1. An identity to send as
@@ -72,6 +73,7 @@ Each rule reads only what the export writes (G6): UDM fields, and the
 | `varek_audit_failed` | `varek_event` `audit`, `varek_audit_passed` `false` | each failed audit | run, host, the audit's mode and problems |
 | `varek_dry_run_let_through` | `varek_mode` `dry_run`, `varek_decision` `DENY` | run, host, deciding line, over 1 h | calls let through; agent, the line's text, files and hosts reached |
 | `varek_approval_timeout` | `varek_event` `step_up_end` or `defer_end`, `varek_ending` `timeout` | run, host, policy line, over 1 h | approvals timed out; which kind, agent, policy; first and last seen |
+| `varek_label_egress_refused` | `security_result.action` `BLOCK`, `varek_egress` `true`, `varek_labels` not empty | run, host, labels, over 1 h | sends refused; agent, the deciding lines, hosts reached; first and last seen |
 
 **To install a rule:**
 

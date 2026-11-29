@@ -100,8 +100,9 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 
 **v1.42.0:** the user's **original request** (`varek run --intent FILE` or `--intent-text`) is recorded in `run_start`, its SHA-256 and its text (or a file beside the stream), shown to approvers by `varek pending` and carried in the export. It is context for people, never for a decision.
 
-**Missing:**
-- the policy engine does not receive **data classifications accessed** at runtime. Data-flow labels are checked on the plan's edges before the run (`--flow-policy`), not across calls during it.
+**v1.46 (built, released with v1.46.0; `docs/security/v1.46-data-flow.md`):** the policy engine receives the **data classifications accessed at runtime**. A rule with `label=` confers its labels when a call it allows reads (an open, a request, an MCP call). The run holds them from then on, and every later decision is made with the set: the procedure decides with it, the certificate carries it, the checker checks it, and the audit replays it from the stream. Each decision record names the labels it was decided with, and each export carries them.
+
+**Missing until v1.46.0:** the claim. It's made once v1.46.0's release runs AARM's tests for it (v1.46 step 7), as v1.42.0's were.
 
 **Tests:**
 - `make test-v1350`: plans and holding a run to one;
@@ -118,10 +119,13 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 
 **v1.42.0:** **DEFER** on missing context: `defer ... until=FILE` waits for a marker the approvers' side writes; `on unknown defer escalate` turns a call no rule names into an approval; `on outside_plan defer` waits for a plan extension (`varek plan extend`), decided by the plan gate. **STEP_UP** puts a context-dependent allow to a person, as AARM's test expects (STEP_UP or ALLOW).
 
-**Missing:**
-- **context-dependent deny across calls** (for example, a send after a read of sensitive data), outside the plan gate.
+**v1.46 (built, released with v1.46.0):** a **context-dependent deny across calls**:
+- While a sticky label is held, a send (a connect, a request, an MCP call) is decided only by rules that name it in `holding=`. So a send after a read of sensitive data is refused, unless the policy names its destination as an exception, or a person approves that one send (a grant under `step_up ... holding=`, which names the labels it releases).
+- Writes alike: `deny path / write holding=phi`.
 
-**Tests:** `make test-v1350`, `make test-v1130` to `test-v1150` (the decision procedure and the checker), `make test-v1310` (MCP arguments).
+**Missing until v1.46.0:** the claim, as for R2.
+
+**Tests:** `make test-v1350`, `make test-v1130` to `test-v1150` (the decision procedure and the checker), `make test-v1310` (MCP arguments), `make test-v1460` (sections 5 to 8: the labels, the replay, release by a person, writes).
 
 ### R4: Five authorization decisions (MUST)
 
@@ -244,7 +248,7 @@ The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1
 
    With AARM's conformance tests recorded above, this closes R4 but for a general MODIFY, and the DEFER parts of R1, R3, R5 and R6.
 2. **Recording the original request** (R2): `varek run --intent`, recorded in `run_start` and shown to approvers. Built in v1.42.0.
-3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Planned as v1.46.0 (`docs/security/v1.46-data-flow.md`). (Not the roadmap's v1.11, which is the plan gate's bounded sequence fragment.)
+3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Built for v1.46.0 (`docs/security/v1.46-data-flow.md`, steps 1 to 6). It's claimed once v1.46.0's release runs AARM's tests (step 7). This is not the roadmap's v1.11, the plan gate's bounded sequence fragment: that checks a plan's edges before the run, this every call during it.
 4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify. Planned as v1.48.0 (`docs/security/v1.48-mcp-arguments.md`), for `tools/call` arguments.
 5. **SVID revocation checks** (R6).
 6. **Semantic drift** (R7), if wanted; it needs an embedding model in the decision path.

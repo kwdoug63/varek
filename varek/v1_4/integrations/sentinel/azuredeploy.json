@@ -204,6 +204,16 @@
               "description": "an audit event's result"
             },
             {
+              "name": "Labels",
+              "type": "string",
+              "description": "v1.46: the labels the run held when the call was decided (phi,pci)"
+            },
+            {
+              "name": "Egress",
+              "type": "boolean",
+              "description": "v1.46: the call sends (a connect, a request, an MCP call)"
+            },
+            {
               "name": "OcsfEvent",
               "type": "dynamic",
               "description": "the whole OCSF 1.9.0 event"
@@ -340,6 +350,14 @@
               },
               {
                 "name": "AuditPassed",
+                "type": "boolean"
+              },
+              {
+                "name": "Labels",
+                "type": "string"
+              },
+              {
+                "name": "Egress",
                 "type": "boolean"
               },
               {

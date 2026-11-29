@@ -1,6 +1,6 @@
 # VAREK — Threat Model
 
-Version: current as of v1.42.0 (released November 2026) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.42.0 (released November 2026), with v1.46's data flow (trust boundary 24, built for v1.46.0) · MIT · github.com/kwdoug63/varek
 
 This document states what VAREK defends, against whom, and what it explicitly
 does not defend. It is deliberately conservative: where a guarantee is
@@ -269,6 +269,20 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   of the object has a backslash (CommonMark's escape), so no emphasis,
   link, heading, table, code span or autolink can form. Any other
   receiver gets the v1.42 line.
+- **Trust boundary 24 (v1.46.0):** the run's labels
+  (`docs/security/v1.46-data-flow.md`). The set is the Warden's, one per run,
+  shared by the agent, its sub-agents and its confined subjects (D1).
+  - **What confers a label:** only a rule the policy names (`label=`), on an
+    object the kernel resolved: an open that can read, a proxy request, an
+    MCP call over HTTP. Nothing the agent says confers or clears a label,
+    and a held label is never dropped.
+  - **What releases one:** only a person, one call at a time. A grant under
+    a `step_up ... holding=` rule names the labels it releases (its
+    `holding` line), and applies only while the run holds exactly those.
+    The approver is shown how each label was acquired.
+  - **What the policy author is trusted with:** labelling the right sources,
+    and naming each label's legitimate destinations. A sticky label left
+    unnamed refuses every send, which lint reports.
 
 ## 3. Adversary models
 
@@ -926,6 +940,27 @@ Model-B techniques below, with the residual limits stated honestly.
   - *They reach the security tools* (v1.42 step 8): each of those records
     is an OCSF event of its own, sent on by every export, and Sentinel
     raises an incident for an approval nobody gave in time.
+- **Data flow across calls (v1.46.0, trust boundary 24).** Once a call
+  allowed by a rule with `label=` has read labelled data, the run holds
+  the label until it ends.
+  - *A send can't carry it out unnamed.* While a sticky label is held, a
+    send (a connect, a request, an MCP call) is decided only by rules whose
+    `holding=` names every sticky label held. A deny rule always takes part
+    (D4). Writes are refused alike where the policy says
+    `deny path ... write holding=` (D5).
+  - *The decision proves it.* The procedure decides with the run's set, the
+    certificate carries it, and the checker refuses a certificate whose set
+    isn't the run's, or whose rule takes no part with it.
+  - *The record proves it.* Each decision names the set it was decided
+    with, and each label its conferring call. The audit replays them, and
+    re-checks every certificate with the replayed set. It refuses a label
+    dropped, moved or edited, a decision made with fewer labels than the
+    replay gives, and a send allowed by a rule that takes no part.
+  - *A release is a person's, per call* (D6), and named: the grant's
+    `holding` line, checked by both parsers and the checker.
+  - *The security tools see it* (v1.46 step 6): labels on every exported
+    decision, `label` records as events, and a rule in each SIEM for a send
+    refused while holding labelled data.
 
 The per-class status of every known bypass class is maintained in
 `docs/security/bypass-classes.md`.
@@ -948,7 +983,21 @@ are claimed as solved.
    VAREK's enforcement layer and out of scope. Defense in depth (Landlock,
    capability drops, namespaces, seccomp) reduces but does not eliminate exposure.
 4. **Covert/side channels.** VAREK bounds explicit data flow across mediated
-   actions; it does not claim to close timing or other covert channels.
+   actions; it does not claim to close timing or other covert channels. From
+   v1.46.0 it bounds explicit flow across runtime calls too (labels), within
+   these limits:
+   - **Unmediated channels:** the agent's standard output and error go to
+     whatever started it, outside the Warden. A framework that reads them
+     and sends them on sends outside VAREK. A model provider's API called
+     through the Warden is a send like any other, and needs a `holding=`
+     rule to receive labelled data.
+   - **Coarse, by design:** labels are the run's (D1). One read labels
+     everything after it, and over-tainting is the cost; implicit flows
+     don't arise.
+   - **Within a run only:** a file written while a label is held doesn't
+     carry the label to a later run (D5 (b), not built).
+   - **Static:** a label comes from where data was read (a path, a URL, a
+     tool), not from what it contains. VAREK reads no content.
 5. **Availability under forced UNKNOWN.** An adversary who can force decision
    timeouts forces UNKNOWN — which is safe (fail closed) but is an availability
    concern, not an authorization breach. Bounded deterministically in v1.9.1.

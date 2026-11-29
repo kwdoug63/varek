@@ -89,6 +89,13 @@
 #      what was written before goes on; each write decided while phi is held
 #      is recorded with it; the audit passes.
 #
+# Step 6, exports and documents (section 9, as root):
+#   9. Run A exported as OCSF (every event valid OCSF 1.9.0): its label
+#      record an Application Lifecycle event naming the label, the set held,
+#      the policy line and the object; the send refused while phi was held
+#      with labels phi and egress, the one before it with none; SecOps,
+#      Splunk, Sentinel and OpenTelemetry carry both.
+#
 # Usage: ./test_v1460.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -746,6 +753,38 @@ check "each write decided while phi is held is recorded with it (the refused one
   "[r for r in rs if r.get('resolved') == '$W/out/b.txt' and r['labels'] == 'phi' and r['decision_final'] == 'DENY' and r['policy_line'] == $LB + 4] and [r for r in rs if r.get('resolved') == '$W/scratch/c.txt' and r['labels'] == 'phi' and r['decision_final'] == 'ALLOW']"
 aud "$W/pw.txt" "$W/rw.log" && pass "the audit passes the run (a write clause in its re-checks)" \
   || flunk "audit w: $(grep PROBLEM "$W/rw.log.audit" | head -2)"
+
+echo "== 9. step 6: the exports carry the labels (as root) =="
+python3 "$HERE/tools/varek_ocsf.py" --log "$W/ra.log" --policy "$W/pa.txt" --checker "$CERT" --output "$W/ra.ocsf" > "$W/ra.ocsf.out" 2>&1 \
+  && python3 "$HERE/tests/ocsf_validate.py" "$W/ra.ocsf" > "$W/ra.ocsf.val" 2>&1 \
+  && pass "run A exported as OCSF, every event valid OCSF 1.9.0" || flunk "ocsf a: $(tail -2 "$W/ra.ocsf.out" "$W/ra.ocsf.val")"
+check "the label record is an Application Lifecycle event: phi, held phi, its policy line and object" python3 -c "
+import json, sys
+es = [json.loads(l) for l in open(sys.argv[1])]
+l = [e for e in es if e['unmapped']['varek'].get('event') == 'label']
+v = l[0]['unmapped']['varek'] if len(l) == 1 else {}
+sys.exit(0 if l and l[0]['class_uid'] == 6002 and l[0]['activity_id'] == 99 and v['labels'] == 'phi' and v['held'] == 'phi'
+         and v['policy_line'] == $LB + 2 and v['object'] == sys.argv[2] and 'phi' in l[0]['message'] else 1)" "$W/ra.ocsf" "$W/data/p.csv"
+check "... the send refused while phi was held carries labels phi and egress; one before it, labels none" python3 -c "
+import json, sys
+es = [json.loads(l) for l in open(sys.argv[1])]
+d = [e for e in es if e['unmapped']['varek'].get('decision_final') and e.get('dst_endpoint', {}).get('port') == int(sys.argv[2])]
+got = [(e['unmapped']['varek']['decision_final'], e['unmapped']['varek'].get('labels'), e['unmapped']['varek'].get('egress')) for e in d]
+sys.exit(0 if ('ALLOW', '', True) in got and ('DENY', 'phi', True) in got else 1)" "$W/ra.ocsf" "$P2"
+check "... SecOps (varek_labels, varek_egress), Splunk (indexed), Sentinel (Labels, Egress) and OpenTelemetry (varek.labels) name them" python3 -c "
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import varek_secops, varek_splunk, varek_sentinel, varek_otel
+es = [json.loads(l) for l in open(sys.argv[1])]
+e = [e for e in es if e['unmapped']['varek'].get('decision_final') == 'DENY' and e['unmapped']['varek'].get('labels') == 'phi'
+     and e['unmapped']['varek'].get('egress')][0]
+u = varek_secops.udm(e)['additional']
+h = varek_splunk.hec_event(e)['fields']
+r = varek_sentinel.row(e)
+o = {a['key']: a['value'] for a in varek_otel.log_record(e)['attributes']}
+ok = (u['varek_labels'], u['varek_egress']) == ('phi', 'true') and (h['varek_labels'], h['varek_egress']) == ('phi', 'true') \\
+     and (r['Labels'], r['Egress']) == ('phi', True) and o['varek.labels'] == {'stringValue': 'phi'} and o['varek.egress'] == {'boolValue': True}
+sys.exit(0 if ok else 1)" "$W/ra.ocsf" "$HERE/tools"
 fi
 
 echo

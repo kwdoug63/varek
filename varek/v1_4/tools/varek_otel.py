@@ -163,6 +163,8 @@ def log_record(ev, line=None, full_event=True, observed_ns=None):
         "varek.policy.sha256": pol.get("uid"),
         "varek.report_id": v.get("report_id"), "varek.seq": v.get("seq"),
         "varek.mode": v.get("mode"),
+        "varek.labels": v.get("labels") if isinstance(v.get("labels"), str) and v.get("labels") else None,   # v1.46 step 6
+        "varek.egress": True if v.get("egress") is True else None,
         "varek.agent": agent.get("name"), "varek.agent.type": agent.get("type"),
         "process.pid": _get(ev, "actor", "process", "pid") or None,
         "user.id": _get(ev, "actor", "user", "uid"),
