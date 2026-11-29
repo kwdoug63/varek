@@ -416,7 +416,8 @@ def policy_rules(checker, policy):
         f = ln.split()
         if len(f) != 11:
             raise ValueError(f"unexpected checker output {ln!r}")
-        out.append({"kind": f[0], "allow": f[1] == "a", "step_up": f[1] == "s", "defer": f[1] == "f", "name": f[2] == "n", "mask": f[3],
+        out.append({"kind": f[0], "allow": f[1] == "a", "step_up": f[1] == "s", "defer": f[1] == "f", "name": f[2] == "n",
+                    "mask": f[3].lstrip("~"), "neg": f[3].startswith("~"),       # v1.46 step 5: ~HEX, a write clause
                      "value": f[4], "wild": f[5] == "w", "line": int(f[6]), "names": int(f[7]),
                      "rate": int(f[8]), "max_body": int(f[9]),
                      "c": "" if f[10] == "=" else bytes.fromhex(f[10]).decode("latin-1")})
@@ -1794,6 +1795,8 @@ def path_rule_writable(r):
     if r["kind"] != "p" or not (r["allow"] or r.get("step_up") or r.get("defer")):    # v1.42: a step_up rule writes under a grant (step 5: a defer rule under its marker)
         return False
     mask, value = int(r["mask"], 16), int(r["value"], 16)      # the checker prints them in hex
+    if r.get("neg"):                                            # v1.46 step 5: a write clause writes
+        return True
     for c in (1, 2, O_TRUNC, O_CREAT, 1 | O_TRUNC, 2 | O_TRUNC, 1 | O_CREAT, 2 | O_CREAT,
               O_CREAT | O_TRUNC, 1 | O_CREAT | O_TRUNC, 2 | O_CREAT | O_TRUNC):
         f = (c & ~mask) | value
@@ -5634,7 +5637,7 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         sec["prules"].append(f"checker failed on the policy's rules: {e}")
         prules = []
-    rules = [[r["kind"], "a" if r["allow"] else "d", "n" if r["name"] else "-", r["mask"], r["value"]]
+    rules = [[r["kind"], "a" if r["allow"] else "d", "n" if r["name"] else "-", r["mask"], r["value"], r.get("neg", False)]
              for r in prules]
     wild_policy = bool(policy_wildcards(prules))
     # v1.26: the proxy's ports (None: off); the stub also runs with the proxy
@@ -5949,7 +5952,7 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
             for (seq, rule, resolved, flv), row in zip(loop.view_recs.contexts(), spool_words(out)):
                 for i, r in enumerate(rules):
                     if i < len(row) and row[i] == "1" and r[0] == "p" and \
-                            (flv & int(r[3], 16)) == int(r[4], 16):
+                            ((flv & int(r[3], 16)) == int(r[4], 16)) != r[5]:      # v1.46 step 5: r[5] a write clause
                         if r[1] != "a":                      # v1.42: or a step_up rule ('s')
                             sec["views"].append(f"seq {seq}: a {rule} served, but policy "
                                                 f"rule {i} denies {resolved}")

@@ -247,6 +247,7 @@ typedef struct {
     const char *c;
     size_t      clen;
     uint32_t    mask, value;
+    bool        neg;                  /* v1.46 step 5: the flag atom negated (`write`) */
     bool        portless;             /* host: no port, so every port matches */
     bool        name;                 /* host (v1.24): a host name rule */
     bool        wild;                 /* host (v1.25): a wildcard rule, held as a glob */

@@ -827,7 +827,7 @@ static int parse_version(const char *s, int *maj, int *mn) {
 /* Is t a flag clause (syntactically)? Used to tell a matcher keyword from a
  * v1.13 constant that happens to be spelt like one. */
 static bool is_flag_clause(const char *t) {
-    return !strcmp(t, "readonly") || !strcmp(t, "access=ro") || !strcmp(t, "access=wo") ||
+    return !strcmp(t, "readonly") || !strcmp(t, "write") || !strcmp(t, "access=ro") || !strcmp(t, "access=wo") ||
            !strcmp(t, "access=rw") || ((t[0] == '+' || t[0] == '-') && vdp_flag_bit(t + 1));
 }
 
@@ -2484,6 +2484,21 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 rc = perr(err, errlen, path, lineno, "flag clause '%s' on a non-path rule", t); goto out;
             }
             uint32_t mask, value;
+            /* v1.46 step 5 (D5): `write`, the opens readonly refuses: its
+             * clause negated, so no other clause may join it */
+            if (!strcmp(t, "write")) {
+                if (!(req_maj > 1 || (req_maj == 1 && req_min >= 46))) {
+                    rc = perr(err, errlen, path, lineno, "the write flag needs `require warden 1.46` before it"); goto out;
+                }
+                if (r->b.mask || r->b.neg) {
+                    rc = perr(err, errlen, path, lineno, "write takes no other flag clause on its rule"); goto out;
+                }
+                r->b.mask = K_O_ACCMODE | K_O_CREAT | K_O_TRUNC;
+                r->b.value = 0;
+                r->b.neg = true;
+                continue;
+            }
+            if (r->b.neg) { rc = perr(err, errlen, path, lineno, "write takes no other flag clause on its rule"); goto out; }
             if (!strcmp(t, "readonly")) {
                 /* access=ro alone is NOT read-only on Linux: O_RDONLY|O_TRUNC
                  * truncates and O_RDONLY|O_CREAT creates. readonly also
@@ -2706,7 +2721,7 @@ static bool str_holds(const vdp_str_atom_t *a, const char *s, size_t sl) {
 }
 
 static inline bool bv_holds(const vdp_bv_atom_t *b, uint32_t f) {
-    return (f & b->mask) == b->value;
+    return ((f & b->mask) == b->value) != b->neg;      /* v1.46 step 5: `write` negates readonly's */
 }
 
 static int popcount32(uint32_t x) { return __builtin_popcount(x); }
@@ -3221,20 +3236,21 @@ static unsigned char fresh_byte(const struct dset *D, const char *pre, size_t pl
 static int bv_first_possible(const vdp_policy_t *p, size_t i, const int *J, size_t nj,
                              uint32_t *fout) {
     const vdp_bv_atom_t *bi = &p->rules[i].b;
-    uint32_t free_bits = 0;
+    /* v1.46 step 5: a negated B_i (write) fixes no bit: its own are enumerated, each f filtered by it */
+    uint32_t free_bits = bi->neg ? bi->mask : 0, base = bi->neg ? 0 : bi->value;
     for (size_t k = 0; k < nj; k++) {
         const vdp_bv_atom_t *bj = &p->rules[J[k]].b;
         if (bj->mask == 0) return 0;                     /* B_j always holds */
         /* If B_i's fixed bits already contradict B_j, B_j can never hold. */
         uint32_t ov = bi->mask & bj->mask;
-        if ((bi->value & ov) != (bj->value & ov)) continue;
-        free_bits |= bj->mask & ~bi->mask;
+        if (!bi->neg && !bj->neg && (bi->value & ov) != (bj->value & ov)) continue;
+        free_bits |= bi->neg ? bj->mask : bj->mask & ~bi->mask;
     }
     if (popcount32(free_bits) > VDP_MAX_ENUM_BITS) return -1;
     uint32_t sub = 0;
     for (;;) {
-        uint32_t f = bi->value | sub;
-        bool ok = (f & K_O_ACCMODE) != K_O_ACCMODE;       /* in the fragment */
+        uint32_t f = base | sub;
+        bool ok = (f & K_O_ACCMODE) != K_O_ACCMODE && bv_holds(bi, f);    /* in the fragment, and B_i */
         for (size_t k = 0; k < nj && ok; k++)
             if (bv_holds(&p->rules[J[k]].b, f)) ok = false;
         if (ok) { *fout = f; return 1; }
@@ -3685,7 +3701,8 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
         const vdp_rule_t *r = &p->rules[j];
         if (r->kind != kind || r->subj != ri->subj || !shadows(p, r, ri)) continue;
         uint32_t ov = bi->mask & r->b.mask;
-        if ((bi->value & ov) != (r->b.value & ov)) continue;
+        /* (v1.46 step 5: a negated atom may hold with anything; each candidate is decided exactly below) */
+        if (!bi->neg && !r->b.neg && (bi->value & ov) != (r->b.value & ov)) continue;
         cvar[nc] = 0;
         cand[nc++] = (int)j;
         if (r->s.qmode == VDP_Q_DENY) { cvar[nc] = 1; cand[nc++] = (int)j; }
@@ -3743,11 +3760,13 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
     struct ldfa *comp[RA_MAX];
     size_t m = 0;
     comp[m++] = &L[0];
-    uint32_t free_bits = 0;
+    /* v1.46 step 5: with a negated atom on either side neither shortcut holds: B_i's own bits are
+     * enumerated (each f filtered by B_i), and B_j is never taken to hold whenever B_i does */
+    uint32_t free_bits = bi->neg ? bi->mask : 0;
     for (size_t x = 0; x < nj; x++) {
         const vdp_bv_atom_t *bj = &p->rules[cand[J[x]]].b;
-        if ((bj->mask & ~bi->mask) == 0) comp[m++] = &L[J[x]];
-        else free_bits |= bj->mask & ~bi->mask;
+        if (!bi->neg && !bj->neg && (bj->mask & ~bi->mask) == 0) comp[m++] = &L[J[x]];
+        else free_bits |= bi->neg ? bj->mask : bj->mask & ~bi->mask;
     }
     char wb[VDP_STR_MAX + 1];
     size_t wl = 0;
@@ -3769,8 +3788,8 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
     if (!sets || !setf) goto out;
     uint32_t sub = 0;
     for (;;) {
-        uint32_t f = bi->value | sub;
-        if ((f & K_O_ACCMODE) != K_O_ACCMODE) {
+        uint32_t f = (bi->neg ? 0 : bi->value) | sub;
+        if ((f & K_O_ACCMODE) != K_O_ACCMODE && bv_holds(bi, f)) {
             uint64_t s[4] = { 0, 0, 0, 0 };
             for (size_t x = 0; x < nj; x++)
                 if (bv_holds(&p->rules[cand[J[x]]].b, f)) s[x >> 6] |= 1ull << (x & 63);
@@ -4166,6 +4185,7 @@ bool vdp_rule_may_write(const vdp_rule_t *r) {
         1u, 2u, K_O_TRUNC, K_O_CREAT, 1u | K_O_TRUNC, 2u | K_O_TRUNC, 1u | K_O_CREAT, 2u | K_O_CREAT,
         K_O_CREAT | K_O_TRUNC, 1u | K_O_CREAT | K_O_TRUNC, 2u | K_O_CREAT | K_O_TRUNC,
     };
+    if (r->b.neg) return true;                   /* v1.46 step 5: `write` holds only on writes */
     for (size_t k = 0; k < sizeof cand / sizeof cand[0]; k++) {
         uint32_t f = (cand[k] & ~r->b.mask) | r->b.value;
         if ((f & K_O_ACCMODE) == 1u || (f & K_O_ACCMODE) == 2u || (f & (K_O_TRUNC | K_O_CREAT)))

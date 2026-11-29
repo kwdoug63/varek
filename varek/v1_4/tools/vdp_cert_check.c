@@ -388,8 +388,10 @@ args_ok:;
         for (size_t i = 0; i < pol.n; i++) {
             vdpc_rule_info_t ri;
             vdpc_rule_info(&pol, i, &ri);
-            printf("%c %c %c %x %x %c %d %u %u %u ", ri.kind == VDPC_PATH ? 'p' : ri.kind == VDPC_HOST ? 'h' : ri.kind == VDPC_REQUEST ? 'r' : ri.kind == VDPC_MCP ? 'm' : 'e',
-                   ri.allow ? 'a' : ri.step_up ? 's' : ri.defer ? 'f' : 'd', ri.name ? 'n' : '-', (unsigned)ri.mask, (unsigned)ri.value,
+            /* v1.46 step 5: a negated flag atom (write) prints its mask as ~HEX */
+            printf("%c %c %c %s%x %x %c %d %u %u %u ", ri.kind == VDPC_PATH ? 'p' : ri.kind == VDPC_HOST ? 'h' : ri.kind == VDPC_REQUEST ? 'r' : ri.kind == VDPC_MCP ? 'm' : 'e',
+                   ri.allow ? 'a' : ri.step_up ? 's' : ri.defer ? 'f' : 'd', ri.name ? 'n' : '-', ri.neg ? "~" : "",
+                   (unsigned)ri.mask, (unsigned)ri.value,
                    ri.wild ? 'w' : '-', ri.line, (unsigned)ri.names, (unsigned)ri.rate,
                    (unsigned)ri.max_body);
             for (size_t k = 0; k < ri.clen; k++) printf("%02x", (unsigned char)ri.c[k]);
