@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # soak.sh — the shared soak of v1.28.1, v1.29.0, v1.31.0 and, from v1.42.0,
-# its approvals: four runs of the Warden side by side for 24 hours, then
-# soak_check.py judges them.
+# its approvals and, from v1.46.0, data flow: five runs of the Warden side by
+# side for 24 hours, then soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
 #      Warden verified, the egress proxy in inspecting mode: two confined MCP
@@ -24,6 +24,12 @@
 #      and one a standing grant allows (signed by the run's approver key,
 #      --grants); every tenth turn a read a defer rule holds until its
 #      timeout (its marker never written): refused.
+#   E  (v1.46.0) data flow: each turn the agent reads a file a label=phi rule
+#      allows (the run holds phi from its first turn), then connects to a
+#      host an allow host rule naming no label allows: refused while phi is
+#      held (D4); every tenth turn it connects to a host a step_up rule under
+#      holding=phi holds (mode=hold) until soak_approver.py approves the
+#      grant it proposes, which releases phi for that one send.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -34,7 +40,7 @@
 # --check-only redoes the steps after the runs (C's draft, then soak_check.py)
 # on a finished soak's DIR.
 #
-# It writes DIR/{a,b,c}/ and, at the end, DIR/report.txt. It holds the
+# It writes DIR/{a,b,c,d,e}/ and, at the end, DIR/report.txt. It holds the
 # terminal for the whole run: start it with setsid nohup (see README.md).
 set -u
 
@@ -95,7 +101,7 @@ finish() {
 # --interval and --sign-key
 if [ "$CHECK_ONLY" = 1 ]; then
     [ -n "$OUT" ] && [ -s "$OUT/a/verdicts.log" ] && [ -s "$OUT/b/verdicts.log" ] && [ -s "$OUT/c/verdicts.log" ] &&
-        [ -s "$OUT/d/verdicts.log" ] ||
+        [ -s "$OUT/d/verdicts.log" ] && [ -s "$OUT/e/verdicts.log" ] ||
         { echo "soak.sh: --check-only needs --out DIR of a soak whose runs finished"; exit 2; }
     echo "soak.sh: the steps after the runs again, on $OUT (--check-only)"
     rm -f "$OUT/c/draft.txt" "$OUT/c/draft.log" "$OUT/c/draft.jsonl" "$OUT/c/draft.err"
@@ -107,12 +113,13 @@ fi
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
     echo "soak.sh: $OUT is not empty: give the soak a directory of its own (--out)"; exit 2
 fi
-mkdir -p "$OUT/a" "$OUT/b/work" "$OUT/b/outside" "$OUT/c/work" "$OUT/d/grants" "$OUT/as"
-chmod 755 "$OUT" "$OUT/a" "$OUT/b" "$OUT/c" "$OUT/d" "$OUT/d/grants" "$OUT/as"
+mkdir -p "$OUT/a" "$OUT/b/work" "$OUT/b/outside" "$OUT/c/work" "$OUT/d/grants" "$OUT/e" "$OUT/as"
+chmod 755 "$OUT" "$OUT/a" "$OUT/b" "$OUT/c" "$OUT/d" "$OUT/d/grants" "$OUT/e" "$OUT/as"
 chmod 1777 "$OUT/b/outside"                  # its owner's rights would let the agent write: only the policy refuses
 chown nobody "$OUT/b/work" "$OUT/c/work"
 mkdir -p "$AG/bin" "$AG/srv" "$AG/proj" "$S"; chmod 755 "$AG" "$AG/bin" "$AG/srv" "$AG/proj"; chmod 700 "$S"
-cp "$HERE/agent_a.py" "$HERE/build_agent.py" "$HERE/agent_d.py" "$AG/"; chmod 644 "$AG/agent_a.py" "$AG/build_agent.py" "$AG/agent_d.py"
+cp "$HERE/agent_a.py" "$HERE/build_agent.py" "$HERE/agent_d.py" "$HERE/agent_e.py" "$AG/"
+chmod 644 "$AG/agent_a.py" "$AG/build_agent.py" "$AG/agent_d.py" "$AG/agent_e.py"
 cp "$HERE/fs_server.py" "$HERE/gh_server.py" "$AG/srv/"; chmod 755 "$AG/srv/fs_server.py" "$AG/srv/gh_server.py"
 for n in coder tester; do cp "$V14/tests/v1281_sub" "$AG/bin/$n"; chmod 755 "$AG/bin/$n"; done
 echo "project file a" > "$AG/proj/a"; echo "project file b" > "$AG/proj/b"
@@ -283,8 +290,41 @@ DOPTS=(--grants "$OUT/d/grants")
 "$V14/warden" "$POLD" "${DOPTS[@]}" --check-startup > "$OUT/d/check.out" 2>&1 ||
     { cat "$OUT/d/check.out"; echo "soak.sh: run D's Warden would not start"; exit 1; }
 
-# --- the four runs -------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- run E (v1.46.0): data flow -------------------------------------------------
+# the labelled file, and two listeners on this host's address (so a refused
+# send is the Warden's, not a port with nothing on it): ES, the send an allow
+# host rule naming no label allows; EG, the send a step_up rule under phi holds
+mkdir -p "$AG/e"; chmod 755 "$AG/e"
+echo "run E's labelled file" > "$AG/e/phi"; chmod 644 "$AG/e/phi"
+ES=$((48000 + RANDOM % 5000)); EG=$((ES + 1))
+python3 -c "
+import socket, sys, threading, time
+for p in (int(sys.argv[2]), int(sys.argv[3])):
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((sys.argv[1], p)); s.listen(64)
+    threading.Thread(target=lambda s=s: [c.close() for c, _ in iter(s.accept, None)], daemon=True).start()
+while True: time.sleep(3600)" "$HOSTIP" "$ES" "$EG" > "$OUT/e/listen.out" 2>&1 &
+PIDS="$PIDS $!"
+for _ in $(seq 50); do python3 -c "import socket; socket.create_connection(('$HOSTIP', $EG), 0.2)" 2>/dev/null && break; sleep 0.1; done
+POLE="$OUT/e/policy.txt"
+{
+    echo "# the shared soak, run E (soak.sh): v1.46.0's data flow"
+    echo "require warden 1.46"
+    echo "label phi"
+    for d in $SL; do echo "allow path $d readonly"; done
+    echo "allow path exact /etc/ld.so.cache readonly"
+    echo "allow path exact $AG/agent_e.py readonly"
+    echo "allow path exact $AG/e/phi readonly label=phi"
+    echo "allow host $HOSTIP:$ES"
+    echo "step_up host $HOSTIP:$EG holding=phi mode=hold timeout=$HT"
+} > "$POLE"
+chmod 644 "$POLE"
+EOPTS=()
+[ -n "$KEY" ] && EOPTS+=(--sign-key "$KEY")
+"$V14/warden" "$POLE" "${EOPTS[@]}" --check-startup > "$OUT/e/check.out" 2>&1 ||
+    { cat "$OUT/e/check.out"; echo "soak.sh: run E's Warden would not start"; exit 1; }
+
+# --- the five runs -------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
@@ -305,21 +345,30 @@ python3 "$HERE/soak_approver.py" --log "$OUT/d/verdicts.log" --pid "$WD" --out "
     > "$OUT/d/approver.out" 2>&1 &
 WAP=$!
 PIDS="$PIDS $WAP"
+( cd "$AG" && exec env -i PATH=/usr/bin:/bin "$V14/warden" "$POLE" "${EOPTS[@]}" -- \
+    /usr/bin/python3 "$AG/agent_e.py" --interval "$INTERVAL" --seconds "$SECS" --dir "$AG" --host "$HOSTIP" --send "$ES" --grant "$EG" ) \
+    > "$OUT/e/agent.jsonl" 2> "$OUT/e/verdicts.log" &
+WE=$!
+python3 "$HERE/soak_approver.py" --log "$OUT/e/verdicts.log" --pid "$WE" --out "$OUT/e/approvals.jsonl" \
+    > "$OUT/e/approver.out" 2>&1 &
+WEP=$!
+PIDS="$PIDS $WEP"
 # the OCSF export follows A's stream until its run_end
 python3 "$V14/tools/varek_ocsf.py" --follow "$OUT/a/verdicts.log" --policy "$POLA" --checker "$V14/tools/vdp_cert_check" \
     -o "$OUT/a/events.jsonl" > "$OUT/a/ocsf.out" 2>&1 &
 WO=$!
 # each process's memory, every ten turns (and once at the start)
 SAMPLE=$(python3 -c "print(max(int(10 * float('$INTERVAL')), 30))")
-( printf 't\twarden_a\tproxy_a\tsecrets_a\tfs\tgh\twarden_b\twarden_c\twarden_d\n'
+( printf 't\twarden_a\tproxy_a\tsecrets_a\tfs\tgh\twarden_b\twarden_c\twarden_d\twarden_e\n'
   sleep 5
   rss() { [ -n "$1" ] && ps -o rss= -p "$1" 2>/dev/null | tr -d ' '; }
-  while kill -0 "$WA" 2>/dev/null || kill -0 "$WB" 2>/dev/null || kill -0 "$WC" 2>/dev/null || kill -0 "$WD" 2>/dev/null; do
+  while kill -0 "$WA" 2>/dev/null || kill -0 "$WB" 2>/dev/null || kill -0 "$WC" 2>/dev/null || kill -0 "$WD" 2>/dev/null ||
+        kill -0 "$WE" 2>/dev/null; do
       px=$(pgrep -fx 'warden-proxy [0-9]+:[0-9]+' | head -1); sx=$(pgrep -fx 'warden-secrets [0-9]+:[0-9]+' | head -1)
       fs=$(pgrep -f "^/usr/bin/python3 $AG/srv/fs_server.py\$" | head -1); gh=$(pgrep -f "^/usr/bin/python3 $AG/srv/gh_server.py " | head -1)
       wb=$(pgrep -f "^$V14/warden $OUT/b/lib/" | head -1); wc=$(pgrep -f "^$V14/warden $OUT/c/narrow.txt" | head -1)
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WA")" "$(rss "$px")" "$(rss "$sx")" \
-          "$(rss "$fs")" "$(rss "$gh")" "$(rss "$wb")" "$(rss "$wc")" "$(rss "$WD")"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WA")" "$(rss "$px")" "$(rss "$sx")" \
+          "$(rss "$fs")" "$(rss "$gh")" "$(rss "$wb")" "$(rss "$wc")" "$(rss "$WD")" "$(rss "$WE")"
       sleep "$SAMPLE"
   done ) > "$OUT/rss.tsv" &
 PIDS="$PIDS $!"
@@ -327,8 +376,9 @@ wait "$WA"; RA=$?
 wait "$WB"; RB=$?
 wait "$WC"; RC=$?
 wait "$WD"; RD=$?
-wait "$WAP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD)"
+wait "$WE"; RE=$?
+wait "$WAP" "$WEP" 2>/dev/null
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE)"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 
