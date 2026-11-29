@@ -1,6 +1,6 @@
 # VAREK and the AARM specification: a mapping
 
-Status: draft, current as of v1.42.0 (November 2026): STEP_UP and DEFER built (`docs/security/v1.42-step-up-defer.md`), and AARM's conformance tests for R1 to R6 run in `mode=hold` (`make test-v1420`, section 15; the results below). **VAREK does not claim AARM conformance.** This page maps each AARM requirement to what VAREK does today, with the code and the test behind each claim. It also names what is missing.
+Status: draft, current as of v1.46.0 (November 2026): STEP_UP and DEFER built in v1.42.0 (`docs/security/v1.42-step-up-defer.md`), data flow across calls in v1.46.0 (`docs/security/v1.46-data-flow.md`), and AARM's conformance tests for R1 to R6 run in `mode=hold` (`make test-v1420`, section 15, and `make test-v1460`, section 11, for R2 and R3's data flow; the results below). **VAREK does not claim AARM conformance.** This page maps each AARM requirement to what VAREK does today, with the code and the test behind each claim. It also names what is missing.
 
 ## The specification, and the version checked
 
@@ -30,11 +30,11 @@ This page is none of those. It is VAREK's own reading, so that a reader can chec
 
 ## Summary
 
-| | Requirement | Level | VAREK v1.41.0, and v1.42.0 |
+| | Requirement | Level | VAREK v1.41.0, v1.42.0 and v1.46.0 |
 |---|---|---|---|
 | R1 | Pre-execution interception | MUST | **Met for ALLOW and DENY.** v1.42.0: STEP_UP and DEFER held at the kernel or the proxy (`mode=hold`). |
-| R2 | Context accumulation | MUST | **Partly.** v1.42.0 records the original request. |
-| R3 | Policy evaluation with intent alignment | MUST | **Partly.** v1.42.0: DEFER on missing context, STEP_UP where a person decides. |
+| R2 | Context accumulation | MUST | **v1.42.0: partly,** the original request recorded. **v1.46.0: met,** the data classifications accessed at runtime (the run's labels) in every decision. |
+| R3 | Policy evaluation with intent alignment | MUST | **v1.42.0: partly,** DEFER on missing context, STEP_UP where a person decides. **v1.46.0: met,** an allowed send denied after sensitive data was read, or put to a person. |
 | R4 | Five authorization decisions | MUST | **v1.41.0: not met** (ALLOW and DENY; MODIFY only for credentials). **v1.42.0: four of five,** adding STEP_UP and DEFER; MODIFY still only for credentials. |
 | R5 | Tamper-evident receipts | MUST | **Largely met;** v1.42.0 adds approval and deferral receipts. |
 | R6 | Identity binding | MUST | **Largely met;** v1.42.0 keeps it across a deferral. |
@@ -45,6 +45,8 @@ This page is none of those. It is VAREK's own reading, so that a reader can chec
 **Partial conformance, as the paper allows a claim of it (v1.41.0):** R1 (ALLOW and DENY), R5, R6, R8 and R9 met or largely met; R2 and R3 in part; R4 and R7 not met.
 
 **v1.42.0** (`docs/security/v1.42-step-up-defer.md`) adds STEP_UP and DEFER, the largest gap, and runs AARM's minimum test for each of R1 to R6 in `mode=hold` (`make test-v1420`, section 15; [the results](#against-aarms-conformance-tests)). Every one passes but those two the table marks: R3's "an allowed action denied after sensitive data was read" (no data flow across runtime calls), and R2's "all prior actions and data classifications" (in part). R4 stays four of five decisions: MODIFY is only the credential swap. So v1.42.0 still makes a claim of partial conformance only, now R1, R4 but for MODIFY, R5 and R6 met or largely met, and R2 and R3 in part. It is VAREK's own reading, as above: not the CSA's evidence package.
+
+**v1.46.0** (`docs/security/v1.46-data-flow.md`) adds data flow across calls, and runs AARM's tests for R2 and R3 in `mode=hold` (`make test-v1460`, section 11): the policy engine receives the data classifications accessed, a context entry tampered with is detected, and an allowed action is denied after sensitive data was read. Each passes. With them every minimum test for R1 to R6 passes but R4's MODIFY, which is still only the credential swap (v1.48.0 plans one for MCP arguments). So v1.46.0 makes a claim of partial conformance: R1 to R3, R5, R6, R8 and R9 met or largely met, R4 four of five decisions, R7 not met. It is VAREK's own reading, as above, not the CSA's conformance.
 
 ## How VAREK is built, against AARM's four architectures
 
@@ -91,7 +93,7 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 
 ### R2: Context accumulation (MUST)
 
-**Partly.** What VAREK keeps per session:
+**Met in v1.46.0; partly before.** What VAREK keeps per session:
 - **the plan** the run is held to, and the steps taken (`--plan`, `--hold-to-plan`; plan 1.35 from the framework, v1.35);
 - **refusals counted per session** across plans: `session_refusal_budget`, which ends the session at its limit (v1.19);
 - **the on-behalf-of chain:** the verified user, any `act` actors, and the agent;
@@ -100,11 +102,12 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 
 **v1.42.0:** the user's **original request** (`varek run --intent FILE` or `--intent-text`) is recorded in `run_start`, its SHA-256 and its text (or a file beside the stream), shown to approvers by `varek pending` and carried in the export. It is context for people, never for a decision.
 
-**v1.46 (built, released with v1.46.0; `docs/security/v1.46-data-flow.md`):** the policy engine receives the **data classifications accessed at runtime**. A rule with `label=` confers its labels when a call it allows reads (an open, a request, an MCP call). The run holds them from then on, and every later decision is made with the set: the procedure decides with it, the certificate carries it, the checker checks it, and the audit replays it from the stream. Each decision record names the labels it was decided with, and each export carries them.
+**v1.46.0 (`docs/security/v1.46-data-flow.md`):** the policy engine receives the **data classifications accessed at runtime**. A rule with `label=` confers its labels when a call it allows reads (an open, a request, an MCP call). The run holds them from then on, and every later decision is made with the set: the procedure decides with it, the certificate carries it, the checker checks it, and the audit replays it from the stream. Each decision record names the labels it was decided with, and each export carries them.
 
-**Missing until v1.46.0:** the claim. It's made once v1.46.0's release runs AARM's tests for it (v1.46 step 7), as v1.42.0's were.
+**Met in v1.46.0,** AARM's tests for it run in `mode=hold` (`make test-v1460`, section 11; [the results](#against-aarms-conformance-tests)).
 
 **Tests:**
+- `make test-v1460`: the labels, the replay, release by a person, writes, robustness, and AARM's tests (sections 5 to 11);
 - `make test-v1350`: plans and holding a run to one;
 - `make test-v1190`: the session's refusal budget;
 - `make test-v1200`: plan step fields;
@@ -112,20 +115,20 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 
 ### R3: Policy evaluation with intent alignment (MUST)
 
-**Partly.**
+**Met in v1.46.0; partly before.**
 - **Static policy:** forbidden actions are refused at once (deny rules, the SMT decision, and a certificate the checker verifies before any ALLOW).
 - **Intent:** with `--hold-to-plan`, a call the policy allows but no plan step covers is refused as `outside_plan`. That is VAREK's form of the intent check: the plan is the agent's declared intent, generated from its framework.
 - **Parameter validation:** paths, hosts, flags, and MCP arguments.
 
 **v1.42.0:** **DEFER** on missing context: `defer ... until=FILE` waits for a marker the approvers' side writes; `on unknown defer escalate` turns a call no rule names into an approval; `on outside_plan defer` waits for a plan extension (`varek plan extend`), decided by the plan gate. **STEP_UP** puts a context-dependent allow to a person, as AARM's test expects (STEP_UP or ALLOW).
 
-**v1.46 (built, released with v1.46.0):** a **context-dependent deny across calls**:
+**v1.46.0:** a **context-dependent deny across calls**:
 - While a sticky label is held, a send (a connect, a request, an MCP call) is decided only by rules that name it in `holding=`. So a send after a read of sensitive data is refused, unless the policy names its destination as an exception, or a person approves that one send (a grant under `step_up ... holding=`, which names the labels it releases).
 - Writes alike: `deny path / write holding=phi`.
 
-**Missing until v1.46.0:** the claim, as for R2.
+**Met in v1.46.0,** as for R2.
 
-**Tests:** `make test-v1350`, `make test-v1130` to `test-v1150` (the decision procedure and the checker), `make test-v1310` (MCP arguments), `make test-v1460` (sections 5 to 8: the labels, the replay, release by a person, writes).
+**Tests:** `make test-v1350`, `make test-v1130` to `test-v1150` (the decision procedure and the checker), `make test-v1310` (MCP arguments), `make test-v1460` (sections 5 to 11: the labels, the replay, release by a person, writes, robustness, and AARM's tests).
 
 ### R4: Five authorization decisions (MUST)
 
@@ -215,17 +218,17 @@ v1.42.0 adds STEP_UP and DEFER (`docs/security/v1.42-step-up-defer.md`), with ap
 
 ## Against AARM's conformance tests
 
-The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1.42.0. For R1 to R6, each v1.42.0 result is a check in `make test-v1420`'s section 15, run in `mode=hold`, named by its requirement (`R1: ...`). One run makes all the decisions but MODIFY in turn: an allowed read, a denied one, one a `step_up` rule holds until it is approved, one a `defer` rule holds until its marker comes, and one no rule names, deferred and escalated (`on unknown defer escalate`). It is signed, with the user's request (`--intent`). Two shorter runs time out a STEP_UP and a DEFER, and kill the Warden while a call is held. Results recorded at the release, November 26, 2026 (Linux 6.18, x86-64), and in CI on each run of the suite.
+The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1.42.0. For R1 to R6, each v1.42.0 result is a check in `make test-v1420`'s section 15, run in `mode=hold`, named by its requirement (`R1: ...`). One run makes all the decisions but MODIFY in turn: an allowed read, a denied one, one a `step_up` rule holds until it is approved, one a `defer` rule holds until its marker comes, and one no rule names, deferred and escalated (`on unknown defer escalate`). It is signed, with the user's request (`--intent`). Two shorter runs time out a STEP_UP and a DEFER, and kill the Warden while a call is held. Results recorded at the release, November 26, 2026 (Linux 6.18, x86-64), and in CI on each run of the suite. v1.46.0 adds the data-flow tests for R2 and R3, each a check in `make test-v1460`'s section 11, also in `mode=hold`: a send allowed before a read of a file labelled `phi` and refused at once after it, a send a `step_up ... holding=phi` rule holds until it is approved, and the label record edited or dropped. Recorded at its release, November 29, 2026 (Linux 6.18, x86-64), and in CI.
 
-| Test | VAREK v1.41.0 | v1.42.0, `make test-v1420` section 15 (`mode=hold`) |
+| Test | VAREK v1.41.0 | v1.42.0, `make test-v1420` section 15, and v1.46.0, `make test-v1460` section 11 (`mode=hold`) |
 |---|---|---|
 | R1: a DENY policy's action doesn't execute; a denial receipt | Yes | PASS: the read refused; its record names the deny rule and line, and the audit verifies it |
 | R1: a DEFER condition suspends the action | No | PASS: the read under the `defer` rule waits in the kernel, nothing decided for it, until its marker comes |
 | R1: the control plane unavailable, the action fails | Yes (the agent is killed with its Warden) | PASS: the Warden killed while the call is held; the call is not carried out |
-| R2: the policy engine receives all prior actions and data classifications | Partly (the plan's progress, the session's refusals; no runtime classification) | Partly, as before; the approver also sees the user's original request (`--intent`) beside the held call: PASS |
-| R2: tampering with a prior context entry detected | Yes (the hash chain) | PASS: a record before the hold edited in place breaks the chain; with the chain made again, the signatures fail |
+| R2: the policy engine receives all prior actions and data classifications | Partly (the plan's progress, the session's refusals; no runtime classification) | v1.42.0: partly; the approver also sees the user's original request (`--intent`) beside the held call: PASS. v1.46.0: PASS: the labelled read's label record, every decision after it made with `phi` (its record and certificate naming it), and an unlabelled read conferring nothing |
+| R2: tampering with a prior context entry detected | Yes (the hash chain) | PASS: a record before the hold edited in place breaks the chain; with the chain made again, the signatures fail. v1.46.0: with the chain made again, the audit's replay refuses the label record edited, or dropped |
 | R3: a forbidden action denied at once | Yes | PASS: no proposal, no hold |
-| R3: an allowed action denied after sensitive data was read | No (data flow is checked on the plan, not across runtime calls) | No, as before (v1.11's candidate) |
+| R3: an allowed action denied after sensitive data was read | No (data flow is checked on the plan, not across runtime calls) | v1.42.0: no. v1.46.0: PASS: the send allowed twice before the read is refused at once after it (no proposal, no hold), decided with `phi` held; the send a `step_up ... holding=phi` rule names is held, approved under `phi` and goes on |
 | R3: a context-dependent allow gives STEP_UP or ALLOW | Partly (ALLOW through the plan) | PASS: STEP_UP, held; approved, ALLOW under the grant |
 | R3: ambiguous context gives DEFER | No | PASS: a read no rule names (UNKNOWN) is deferred and escalated to a person; approved, it is allowed under the `on unknown` line |
 | R4: each of five decisions | No (two, and a narrow MODIFY) | Four in one run (ALLOW, DENY, STEP_UP, DEFER): PASS; MODIFY only for credentials (`make test-v1280`) |
@@ -248,7 +251,7 @@ The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1
 
    With AARM's conformance tests recorded above, this closes R4 but for a general MODIFY, and the DEFER parts of R1, R3, R5 and R6.
 2. **Recording the original request** (R2): `varek run --intent`, recorded in `run_start` and shown to approvers. Built in v1.42.0.
-3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Built for v1.46.0 (`docs/security/v1.46-data-flow.md`, steps 1 to 6). It's claimed once v1.46.0's release runs AARM's tests (step 7). This is not the roadmap's v1.11, the plan gate's bounded sequence fragment: that checks a plan's edges before the run, this every call during it.
+3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Released in v1.46.0 (`docs/security/v1.46-data-flow.md`), with AARM's tests for both recorded above. This is not the roadmap's v1.11, the plan gate's bounded sequence fragment: that checks a plan's edges before the run, this every call during it.
 4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify. Planned as v1.48.0 (`docs/security/v1.48-mcp-arguments.md`), for `tools/call` arguments.
 5. **SVID revocation checks** (R6).
 6. **Semantic drift** (R7), if wanted; it needs an embedding model in the decision path.
