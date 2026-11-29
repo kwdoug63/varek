@@ -96,6 +96,21 @@
 #      with labels phi and egress, the one before it with none; SecOps,
 #      Splunk, Sentinel and OpenTelemetry carry both.
 #
+# Step 7, the release (sections 10 and 11, as root):
+#  10. Robustness: a policy declaring 64 labels (D7's limit); 16 reads confer
+#      them all, four each, after which no send goes (no rule can name 64);
+#      the 16 label records and the audit's replay; a policy of VDP_MAX_RULES
+#      rules, all but the base's under holding=, read by all three and one
+#      rule more refused by all three; under the Warden, its last rule takes
+#      part once phi is held.
+#  11. AARM's conformance tests for R2 and R3, data flow, in mode=hold: a
+#      send allowed before a read of labelled data is refused at once after
+#      it (no proposal, no hold), an unlabelled read changing nothing; the
+#      send a step_up rule under phi decides is held in the kernel, its grant
+#      under phi, and approved goes on; every decision after the read made
+#      with phi, the audit replaying it; a context entry (the label record)
+#      edited or dropped is detected.
+#
 # Usage: ./test_v1460.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -785,6 +800,77 @@ o = {a['key']: a['value'] for a in varek_otel.log_record(e)['attributes']}
 ok = (u['varek_labels'], u['varek_egress']) == ('phi', 'true') and (h['varek_labels'], h['varek_egress']) == ('phi', 'true') \\
      and (r['Labels'], r['Egress']) == ('phi', True) and o['varek.labels'] == {'stringValue': 'phi'} and o['varek.egress'] == {'boolValue': True}
 sys.exit(0 if ok else 1)" "$W/ra.ocsf" "$HERE/tools"
+
+echo "== 10. step 7: robustness: 64 labels, every one held; VDP_MAX_RULES rules under holding= (as root) =="
+mkdir -p "$W/lb" "$W/hz"; chmod 755 "$W/lb" "$W/hz"
+LN=""; for i in $(seq -w 0 63); do LN="${LN}label l$i\n"; done
+LR=""; ST=(c "$P2")
+for k in $(seq 0 15); do
+    f="$(printf 'f%02d' "$k")"; echo "row $k" > "$W/lb/$f"; chmod 644 "$W/lb/$f"
+    LR="${LR}allow path $W/lb/$f readonly label=$(printf 'l%02d,l%02d,l%02d,l%02d' $((4 * k)) $((4 * k + 1)) $((4 * k + 2)) $((4 * k + 3)))\n"
+    ST+=(r "$W/lb/$f")
+done
+ST+=(c "$P1" c "$P2")
+ALL="$(for i in $(seq -w 0 63); do printf 'l%s,' "$i"; done)"; ALL="${ALL%,}"
+printf "${BASE}${LN}${LR}allow host $HOSTIP:$P1 holding=l00,l01,l02,l03\nallow host $HOSTIP:$P2\n" > "$W/p64.txt"
+[ "$("$VDP" "$W/p64.txt" labels | grep -c '^label l[0-9]* sticky ')" = 64 ] && [ "$("$VDP" "$W/p64.txt" labels)" = "$("$CERT" "$W/p64.txt" labels)" ] \
+  && pass "a policy declaring 64 labels (D7's limit), read the same by the procedure and the checker" || flunk "64 labels: $("$VDP" "$W/p64.txt" labels 2>&1 | tail -2)"
+wrun "$W/p64.txt" "$W/r64" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" "${ST[@]}"
+mapfile -t A64 < "$W/r64.out"
+[ "${A64[0]}" = "c $P2 ok" ] && [ "$(grep -c "^r $W/lb/f[0-9]* row [0-9]*$" "$W/r64.out")" = 16 ] \
+  && [ "${A64[17]}" = "c $P1 no" ] && [ "${A64[18]}" = "c $P2 no" ] \
+  && pass "16 reads confer all 64, four each; then no send goes: no rule can name 64 labels (holding= names four at most)" \
+  || flunk "64 held: ${A64[*]}"
+check "... 16 label records, label_seq 1 to 16, the last holding all 64; each send after them decided with all 64" recs "$W/r64.log" \
+  "[l['label_seq'] for l in rs if l.get('event') == 'label'] == list(range(1, 17)) and [l for l in rs if l.get('event') == 'label'][-1]['held'] == '$ALL' and [d['labels'] for d in rs if d.get('action') == 'net.connect' and d.get('resolved', '').startswith('$HOSTIP:') and d.get('label_seq') == 16] == ['$ALL'] * 2"
+aud "$W/p64.txt" "$W/r64.log" && grep -q "16 label record(s) replayed; the run held $ALL" "$W/r64.log.audit" \
+  && pass "... and the audit replays all 16 and ends holding all 64" || flunk "audit 64: $(grep 'PROBLEM\|labels:' "$W/r64.log.audit" | head -2)"
+# VDP_MAX_RULES (512): the base's rules (LB, its require line aside), the label= rule, and the rest
+# under holding=phi; the last of them on line LB + 2 + NH (after label phi and the label= rule)
+NH=$((512 - (LB - 1) - 1))
+{ printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\n"; for i in $(seq -w 0 $((NH - 1))); do echo "allow path $W/hz/n$i readonly holding=phi"; done; } > "$W/pmax.txt"
+LAST="$W/hz/n$(seq -w 0 $((NH - 1)) | tail -1)"; echo last > "$LAST"; chmod 644 "$LAST"
+{ cat "$W/pmax.txt"; echo "allow path $W/hz/over readonly holding=phi"; } > "$W/pover.txt"
+"$VDP" "$W/pmax.txt" lint > /dev/null 2>&1 && "$CERT" "$W/pmax.txt" digest > /dev/null 2>&1 && oracle_ok "$W/pmax.txt" \
+  && ! "$VDP" "$W/pover.txt" lint > /dev/null 2>&1 && ! "$CERT" "$W/pover.txt" digest > /dev/null 2>&1 && ! oracle_ok "$W/pover.txt" \
+  && pass "a policy of VDP_MAX_RULES (512) rules, $NH of them under holding=, read by all three; one rule more refused by all three" \
+  || flunk "max rules: $("$VDP" "$W/pmax.txt" lint 2>&1 | tail -1) / $("$VDP" "$W/pover.txt" lint 2>&1 | tail -1)"
+wrun "$W/pmax.txt" "$W/rmax" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" r "$LAST" r "$W/data/p.csv" r "$LAST"
+mapfile -t AM < "$W/rmax.out"
+[ "${AM[0]}" = "r $LAST no" ] && [ "${AM[1]}" = "r $W/data/p.csv phi-row" ] && [ "${AM[2]}" = "r $LAST last" ] \
+  && check "under the Warden: the last of them takes no part before phi is read, and decides after (its line, phi held)" recs "$W/rmax.log" \
+       "[d for d in rs if d.get('resolved') == '$LAST' and d.get('decision_final') == 'ALLOW' and d['policy_line'] == $((LB + 2 + NH)) and d['labels'] == 'phi' and d['cert_labels'] == 'phi']" \
+  || flunk "max rules, run: ${AM[*]}"
+aud "$W/pmax.txt" "$W/rmax.log" && pass "... and the audit passes that run" || flunk "audit max: $(grep PROBLEM "$W/rmax.log.audit" | head -2)"
+
+echo "== 11. step 7: AARM's conformance tests for R2 and R3, data flow, in mode=hold (as root) =="
+# AARM's tests (docs/security/aarm-mapping.md, "Against AARM's conformance tests"): R2, the policy
+# engine receives the data classifications accessed, and a context entry tampered with is detected;
+# R3, an allowed action is denied after sensitive data was read, and the context-dependent send goes
+# to a person (STEP_UP, held in the kernel) and on once approved
+printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\nallow path $W/pub/ readonly\nallow host $HOSTIP:$P2\nstep_up host $HOSTIP:$P1 holding=phi mode=hold timeout=60\n" > "$W/pk.txt"
+gstart "$W/pk.txt" "$W/rk" c "$P2" r "$W/pub/n.txt" c "$P2" r "$W/data/p.csv" c "$P2" c "$P1"
+KP="$(python3 "$APV" "$SOCK" pending)"
+KID="$(prop_of 0 <<<"$KP")"
+python3 "$APV" "$SOCK" "approve $KID" > /dev/null
+wait "$WPID"
+mapfile -t K < "$W/rk.out"
+[ "${K[0]}" = "c $P2 ok" ] && [ "${K[1]}" = "r $W/pub/n.txt pub-row" ] && [ "${K[2]}" = "c $P2 ok" ] \
+  && [ "${K[3]}" = "r $W/data/p.csv phi-row" ] && [ "${K[4]}" = "c $P2 no" ] \
+  && check "R3: an allowed action is denied after sensitive data was read, at once (no proposal, no hold); an unlabelled read changes nothing" recs "$W/rk.log" \
+       "[d['decision_final'] + ':' + d['labels'] for d in rs if d.get('resolved') == '$HOSTIP:$P2'] == ['ALLOW:', 'ALLOW:', 'DENY:phi'] and not [r for r in rs if r.get('event') == 'step_up' and ':$P2' in json.dumps(r)]" \
+  || flunk "aarm r3: ${K[*]}"
+[ "${K[5]}" = "c $P1 ok" ] && grep -q 'holding phi' <<<"$KP" \
+  && check "R3: the context-dependent send goes to a person (STEP_UP, held in the kernel, its grant under phi); approved, ALLOW" recs "$W/rk.log" \
+       "[r for r in rs if r.get('event') == 'step_up' and r.get('state') == 'held' and r['labels'] == 'phi'] and [d for d in rs if d.get('resolved') == '$HOSTIP:$P1' and d.get('decision_final') == 'ALLOW' and d.get('cert_grant') and d['labels'] == 'phi' and d['cert_labels'] == 'phi' and d['check'] == 'ok']" \
+  || flunk "aarm step_up: ${K[*]} / $(head -c 300 <<<"$KP")"
+check "R2: the policy engine receives the data classifications accessed: one label record, for the labelled read alone, and every decision after it made with phi" recs "$W/rk.log" \
+  "len([l for l in rs if l.get('event') == 'label']) == 1 and [l for l in rs if l.get('event') == 'label'][0]['object'] == '$W/data/p.csv' and all(d['labels'] == 'phi' for d in rs if 'decision_final' in d and d.get('label_seq') == 1) and [d['labels'] for d in rs if d.get('resolved') == '$W/pub/n.txt'] == ['']"
+aud "$W/pk.txt" "$W/rk.log" && grep -q "1 label record(s) replayed; the run held phi" "$W/rk.log.audit" \
+  && pass "R2: the audit replays the classifications from the stream and passes the run" || flunk "aarm audit: $(grep 'PROBLEM\|labels:' "$W/rk.log.audit" | head -2)"
+KL="[r for r in recs if isinstance(r, dict) and r.get('event') == 'label'][0]"
+lforge "R2: a context entry tampered with is detected (the label record's held set edited)" "$W/pk.txt" "$W/rk.log" "$KL['held'] = ''" "are not what it adds to"
+lforge "R2: ... and the classification removed (the label record dropped)" "$W/pk.txt" "$W/rk.log" "recs.remove($KL)" "no label record follows it (a label dropped)"
 fi
 
 echo

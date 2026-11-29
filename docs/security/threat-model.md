@@ -1,6 +1,6 @@
 # VAREK — Threat Model
 
-Version: current as of v1.42.0 (released November 2026), with v1.46's data flow (trust boundary 24, built for v1.46.0) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.46.0 (released November 2026) · MIT · github.com/kwdoug63/varek
 
 This document states what VAREK defends, against whom, and what it explicitly
 does not defend. It is deliberately conservative: where a guarantee is
@@ -271,7 +271,9 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   receiver gets the v1.42 line.
 - **Trust boundary 24 (v1.46.0):** the run's labels
   (`docs/security/v1.46-data-flow.md`). The set is the Warden's, one per run,
-  shared by the agent, its sub-agents and its confined subjects (D1).
+  shared by the agent, its sub-agents and its confined subjects (D1). Under
+  the node agent, each container's supervisor is a run of its own, begun
+  with none held.
   - **What confers a label:** only a rule the policy names (`label=`), on an
     object the kernel resolved: an open that can read, a proxy request, an
     MCP call over HTTP. Nothing the agent says confers or clears a label,

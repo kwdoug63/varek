@@ -1121,10 +1121,11 @@ static const char *node_policy_why(const struct policy *p) {
     /* v1.36 step 4 (D1, D2): credentials are carried (node_creds_check);
      * step 5 (D3, D4): sub-agents and confined MCP servers (sub_setup_node);
      * step 6 (D5): the on-behalf-of chain (node_obo) */
-    /* v1.46 step 2: each container's supervisor is its own process, so its
-     * labels are its own run's; the node agent carries them once they are
-     * tested per container run (v1.46 step 7) */
-    if (p->v.nlabels) return "labels (`label`, v1.46)";
+    /* v1.46 step 7: labels are carried. Each container's supervisor is its
+     * own process, forked from the listener, which decides no call; so a
+     * container's labels are its own run's (D1), begun empty (the listener's
+     * fork clears them all the same: node_listen) */
+    (void)p;
     return NULL;
 }
 
@@ -2119,6 +2120,14 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             if (g_node_live[i].tie >= 0) close(g_node_live[i].tie);
         }
         g_node_nlive = 0;
+        /* v1.46 step 7 (D1): the container's run holds no label at its start,
+         * whatever the listener's memory holds */
+        g_lbl_held = 0;
+        g_lbl_nrec = 0;
+        for (int i = 0; i < VDP_MAX_LABELS; i++) {
+            free(g_lbl_acq[i].object);
+            g_lbl_acq[i] = (__typeof__(g_lbl_acq[i])){ 0 };
+        }
         sigaction(SIGCHLD, &(struct sigaction){ .sa_handler = SIG_DFL }, NULL);
         if (tie) {
             close(tp[0]);

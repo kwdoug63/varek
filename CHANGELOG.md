@@ -9,9 +9,45 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+---
+
+## [1.46.0] - 2026-11-29 — Data flow across calls
+
+A run now carries labels, the classes of data it has read, and every later
+decision is made with them. A rule with `label=` confers its labels when it
+allows a call that reads (an open, a request, an MCP call); the run holds
+them to its end; and while a sticky label is held, a send (a connect, a
+request, an MCP call) is decided only by rules whose `holding=` names it, so
+the send allowed before a read of sensitive data is refused after it. A
+person may release a label for one send (a grant's `holding` line), and
+`deny path / write holding=phi` keeps writes in. The procedure decides with
+the set, the certificate carries it, the checker checks it and the audit
+replays it from the stream. AARM's R2 and R3 tests run in `mode=hold` and
+pass. The grammar is 1.46. v1.43 and v1.44's work (Palantir Ontology MCP and
+Google Security Operations) is released here as previews, built against
+stand-ins, supported once each partner's check passes; 1.43.0 to 1.45.0
+were not released. See `RELEASE-v1.46.0.md`.
+
 ### Added
 
-- v1.43.0, Palantir Ontology MCP (`docs/security/v1.43-palantir-ontology-mcp.md`),
+- v1.46.0, data flow across calls (`docs/security/v1.46-data-flow.md`):
+  `label NAME [open]`, `label=` and `holding=` in the decision procedure,
+  the certificate checker and the cross-check's oracle (`--fuzz-v146`); the
+  run's labels held by the Warden, each conferred one recorded (`label`) and
+  each decision naming its set (`labels`, `label_seq`, `cert_labels`); the
+  audit's replay, each re-check made with the replayed set; release by a
+  person (a grant's `holding NAMES` line, `varek pending` naming how each
+  label was acquired, `varek policy suggest --label`); `write` on path
+  rules; the labels in the OCSF events and the SecOps, Splunk, Sentinel and
+  OpenTelemetry exports, with the rule *a send refused while holding
+  labelled data* in each; the threat model's trust boundary 24.
+- v1.46.0, the release: the node agent carries labels, a run per container
+  (`make test-v1340`, section 17); `make test-v1460`'s robustness section
+  (64 labels all held; `VDP_MAX_RULES` rules under `holding=`) and AARM's
+  tests for R2 and R3 in `mode=hold`; `make latency-v1460`
+  (`tests/latency_v1.46.0.txt`; `tests/v1290_lat open N PATH PRE` opens PRE
+  first); the shared soak's run E (`tests/soak_shared/agent_e.py`).
+- Preview, from v1.43.0's work: Palantir Ontology MCP (`docs/security/v1.43-palantir-ontology-mcp.md`),
   built against a stand-in: `mcp gateway URL` (gateway mode: MCP calls decided
   without TLS interception, the proxy speaking verified TLS to the server);
   `varek mcp tools` (a policy from the server's own tool list, read-only tools
@@ -20,14 +56,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   approved; and `integrations/palantir/` (the token refresher, client
   configurations, the recorded run's agent and the runbook). The live run
   waits on a Palantir enrollment.
-- v1.43.0, before release (November 28, 2026): a file credential replaced
+- Preview, from v1.43.0's work: before release (November 28, 2026): a file credential replaced
   during a run is taken up within seconds, with the start's checks, and
   recorded (`credential_reread`, `credential_reread_failed`; the audit
   checks both); `varek mcp tools` fetches the tool list inside a recorded,
   audited VAREK run (`--direct` for the old fetch); the runbook says each
   approval is for one call and standing grants for write tools should be
   too; MCP clients checked with the gateway's `http://` address.
-- v1.43.0, before release (November 28, 2026, second pass): policies written
+- Preview, from v1.43.0's work: before release (November 28, 2026, second pass): policies written
   by `varek mcp tools` allow MCP's `server/discover`; `varek run` checks a
   written policy's tool list before starting (`--skip-mcp-check` to skip),
   `--check` names a tool no longer marked read-only, and an hourly systemd
@@ -37,7 +73,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   reports annotation counts and the token's scopes; a 24-hour soak harness
   (`tests/soak_v1430/`); VS Code checked in source against the gateway
   address.
-- v1.43.0, before release (November 28, 2026, D11): under `--hold-to-plan`, a
+- Preview, from v1.43.0's work: before release (November 28, 2026, D11): under `--hold-to-plan`, a
   plan step a `step_up` rule decides is accepted as held for a person
   (`plan_step` decision `HELD`, its line named) and its call joins the run's
   hold, so an approved write in the plan runs; the audit, `varek` and the
@@ -46,14 +82,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   refresh_token`, `varek-omcp-token-user.service`), for an enrollment that
   will not give Ontology MCP a service user's token; refresh tokens rotate,
   the new one written first, one refresher per file.
-- `varek export --format secops` (`tools/varek_secops.py`, v1.44.0 step 1):
+- Preview, from v1.44.0's work: `varek export --format secops`
+  (`tools/varek_secops.py`, v1.44.0 step 1):
   a run's OCSF events, audited, sent to a Google Security Operations
   instance as UDM events through the Chronicle API's `events:import`, the
   credential the VM's service account or a key file's (signed through
   `cryptography`), never the command line. Built against a stand-in
   (`tests/test_varek_secops.py`); the fields and limits are checked in
   Google's development instance before v1.44.0 ships.
-- `integrations/secops/` (v1.44.0 step 2): four YARA-L rules, Sentinel's four
+- Preview, from v1.44.0's work: `integrations/secops/` (v1.44.0 step 2): four YARA-L rules, Sentinel's four
   (an agent's action refused, a run's audit failed, a dry run's let-through,
   an approval nobody gave in time), a draft of the dashboard, and the README.
   `tests/test_varek_secops_content.py` checks that they read only what the
@@ -62,6 +99,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+- Versions 1.46.0: the Warden (`VDP_WARDEN_REL_MINOR` 46), the plan adapter,
+  both charts, the charts' and the certification READMEs and script,
+  SECURITY.md's support table (1.46.x the latest, 1.42.x until 1.47.0),
+  funding.json and the RHEL 9 guide.
 - `tests/arm64_sweep.sh --deps` installs its Python packages with
   `--require-hashes`, from `tools/requirements-sweep.txt`, now compiled from
   `tools/requirements-sweep.in` (uv, for Python 3.9 and later) with every

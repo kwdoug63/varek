@@ -6,6 +6,9 @@
 //                            refused in the kernel when enforcing (EPERM),
 //                            sent to the Warden and let through in a dry run
 //   v1290_lat open N PATH    open(PATH, O_RDONLY) and close
+//   v1290_lat open N PATH PRE  the same, after opening PRE once (v1.46: a
+//                            file a label= rule allows, so every timed call
+//                            is decided with its labels held)
 //
 // Prints "KIND p50 p90 ok" (microseconds, and how many calls succeeded).
 #define _GNU_SOURCE
@@ -32,12 +35,16 @@ static int one(const char *kind, const char *path) {
 
 int main(int argc, char **argv) {
     if (argc < 3 || (strcmp(argv[1], "unlisted") && (strcmp(argv[1], "open") || argc < 4))) {
-        fprintf(stderr, "usage: v1290_lat unlisted N | open N PATH\n");
+        fprintf(stderr, "usage: v1290_lat unlisted N | open N PATH [PRE]\n");
         return 2;
     }
     int n = atoi(argv[2]);
     const char *path = argc > 3 ? argv[3] : NULL;
     if (n < 10) n = 10;
+    if (argc > 4 && !strcmp(argv[1], "open") && !one("open", argv[4])) {
+        fprintf(stderr, "v1290_lat: could not open %s first\n", argv[4]);
+        return 1;
+    }
     double *t = calloc((size_t)n, sizeof *t);
     if (!t) return 1;
     for (int i = 0; i < 100; i++) one(argv[1], path);

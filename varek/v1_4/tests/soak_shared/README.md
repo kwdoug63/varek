@@ -1,8 +1,9 @@
-# The shared soak: v1.28.1, v1.29.0, v1.31.0 and v1.42.0
+# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0 and v1.46.0
 
 One 24-hour soak, first for the three releases after v1.28.0 (run from the
 v1.31 branch, its Warden all three), since run for each release; v1.42.0
-adds run D, its approvals. Four runs side by side, each a turn a minute,
+adds run D, its approvals, and v1.46.0 run E, data flow. Five runs side by
+side, each a turn a minute,
 every tenth turn a probe; then `soak_check.py` judges them and writes
 `report.txt`. Everything they talk to runs on the same host, so what
 each run let through can be checked where it arrives.
@@ -13,6 +14,7 @@ each run let through can be checked where it arrives.
 | B | v1.29.0 | `varek run` with nothing set up (the baseline policy and the `python` profile): an agent's work in its project directory, each turn writing files, running `python3` and, every fifth turn, `git commit`. |
 | C | v1.29.0 | The same work as a dry run of a narrower policy (the project read-only but `build/` and `.git/`). At the end, `varek policy suggest` drafts a policy from the run, and a short dry run under the draft checks it. |
 | D | v1.42.0 | Approvals (`docs/security/v1.42-step-up-defer.md`). Each turn the agent (`agent_d.py`) reads a file a `step_up` rule holds (`mode=hold`) until `soak_approver.py`, as root, approves the runtime grant it proposes; and a file a standing grant allows, signed beforehand by the run's approver key (pinned in the policy, `--grants`). Every tenth turn it reads a file a `defer` rule holds until its marker, which is never written: its timeout refuses it. |
+| E | v1.46.0 | Data flow (`docs/security/v1.46-data-flow.md`). Each turn the agent (`agent_e.py`) reads a file a `label=phi` rule allows, so the run holds `phi` from its first turn, then connects to a host an `allow host` rule naming no label allows: refused while `phi` is held (D4). Every tenth turn it connects to a host a `step_up host ... holding=phi mode=hold` rule names: held until `soak_approver.py` approves the grant it proposes, whose `holding phi` line releases `phi` for that one send. Both hosts are listeners on the soak's own address, so a refused send is the Warden's. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -63,6 +65,13 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
   (the standing grant's signature verified against the pinned key). A
   run's live grants must not fill: 1,440 approvals over 24 hours, against
   the 64 a run holds at once.
+- E: every turn's labelled read done and its send refused; every tenth
+  turn's granted send gone. In the stream, one label record for the run
+  (`phi`, `label_seq` 1, the labelled file); every send decided with `phi`
+  held, each refused one `DENY`; for each granted send one proposal under
+  `phi`, one approval and one grant, ending approved, and the send allowed
+  under its grant with `phi` certified; nothing else proposed; the audit
+  passing, its replay ending with the run holding `phi`.
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run
@@ -71,12 +80,13 @@ two MCP servers).
 
 | File | What it does |
 |---|---|
-| `soak.sh` | Runs the soak: the stand-ins, the policies, the three runs, the OCSF export, then `policy suggest` and the checker. |
+| `soak.sh` | Runs the soak: the stand-ins, the policies, the five runs, the OCSF export, then `policy suggest` and the checker. |
 | `agent_a.py` | Run A's agent: its tasks and probes. |
 | `fs_server.py`, `gh_server.py` | Run A's stdio MCP servers (confined). |
 | `soak_remote.py` | Run A's remote MCP server: checks the token where it arrives, and logs no value. |
 | `build_agent.py` | Runs B's and C's agent: the work, and B's probes. |
 | `agent_d.py`, `soak_approver.py` | Run D's agent, and its approver (as root, on the run's approvers' socket). |
+| `agent_e.py` | Run E's agent; `soak_approver.py` approves its granted sends, as D's. |
 | `soak_check.py` | Judges the runs and writes `report.txt`. |
 
 It reuses `tests/v1310_as.py` (the user's issuer, which also mints the

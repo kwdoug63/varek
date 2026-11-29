@@ -1,6 +1,6 @@
 # VAREK — Trusted Computing Base
 
-Version: current as of v1.42.0 (released November 2026), with v1.46's labels (built for v1.46.0) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.46.0 (released November 2026) · MIT · github.com/kwdoug63/varek
 
 A SATISFIED verdict is only as sound as the components that produce and enforce
 it. This document lists every component in the verification-and-enforcement

@@ -937,9 +937,11 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * host in FIPS mode), the verdict stream in format chain-2 (SHA-384, ECDSA
  * P-384), libsodium no longer used, and the Defense build (make DEFENSE=1);
  * the grammar stays 1.35; v1.42.0: STEP_UP and DEFER, approvals as grants,
- * the grammar 1.42 with it; v1.43 (in progress): `mcp gateway`, the grammar
- * 1.43, the release number moved when v1.43.0 is tagged) */
-#define VDP_WARDEN_REL_MINOR 42
+ * the grammar 1.42 with it; v1.43 and v1.44's work, released in v1.46.0
+ * as previews: `mcp gateway` (the grammar 1.43) and the export to Google
+ * Security Operations; v1.46.0: data flow across calls, the run's labels,
+ * the grammar 1.46 with it; 1.43.0 to 1.45.0 were not released) */
+#define VDP_WARDEN_REL_MINOR 46
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test

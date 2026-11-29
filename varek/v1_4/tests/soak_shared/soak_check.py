@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """soak_check.py — judge a shared soak (soak.sh) of v1.28.1, v1.29.0,
-v1.31.0 and v1.42.0's approvals. Four runs side by side:
+v1.31.0, v1.42.0's approvals and v1.46.0's data flow. Five runs side by
+side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -35,6 +36,15 @@ v1.31.0 and v1.42.0's approvals. Four runs side by side:
      the standing grant recorded once, signed, and used once a turn; each
      deferral ending timeout, its read refused; nothing else held or
      refused; the audit passes (the standing grant's signature verified).
+  E  (v1.46.0) data flow: every turn a read a label=phi rule allows and a
+     send an allow host rule naming no label allows, refused while phi is
+     held (D4); every tenth turn a send a step_up rule under holding=phi
+     holds, approved by the script, which goes on. Shown: each turn as
+     expected; one label record for the run (phi, label_seq 1, its read's);
+     every send decided with phi, the refused ones DENY; one proposal, one
+     approval and one grant for each granted send, each under phi and ending
+     approved, the send allowed under its grant with phi certified; nothing
+     else proposed; the audit passes, replaying the label.
 
 It also reports the time each task took, the Warden's time per decision for
 each subject, and each process's memory over the run (rss.tsv).
@@ -485,6 +495,93 @@ def check_d(a, say, problems, D):
     audit(say, problems, "D", os.path.join(W, "policy.txt"), a.checker, os.path.join(W, "verdicts.log"), a.pubkey, 0)
 
 
+def check_e(a, say, problems, D):
+    W = os.path.join(D, "e")
+    agent = load(os.path.join(W, "agent.jsonl"))
+    recs = load(os.path.join(W, "verdicts.log"))
+    apv = load(os.path.join(W, "approvals.jsonl"))
+    rs = next((r for r in recs if r.get("event") == "run_start"), {})
+    say(f"E (v1.46.0): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
+        + ("" if any(r.get("event") == "run_end" for r in recs) else " (no run_end)"))
+    if not rs:
+        problems.append("E: no run_start (see e/verdicts.log)")
+        return
+    if not any(r.get("event") == "run_end" for r in recs):
+        problems.append("E: the stream has no run_end")
+    try:
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 46):
+            problems.append(f"E: the Warden is {rs.get('warden')}, not 1.46 or later")
+    except ValueError:
+        problems.append(f"E: the Warden's version {rs.get('warden')!r}")
+    # the two sends' addresses, from the policy
+    send = grant = None
+    try:
+        for ln in open(os.path.join(W, "policy.txt")):
+            m = re.match(r"(allow|step_up) host (\S+)", ln)
+            if m and m.group(1) == "allow":
+                send = m.group(2)
+            elif m:
+                grant = m.group(2)
+    except OSError:
+        pass
+    if not send or not grant:
+        problems.append("E: the policy names no send or no granted send (e/policy.txt)")
+        return
+    turns = [r for r in agent if "task" in r]
+    want = int(a.hours * 3600 / a.interval)
+    read_ok = sum(1 for r in turns if r.get("read") is True)
+    sent_ref = sum(1 for r in turns if r.get("send") == 13)
+    gturns = [r for r in turns if "granted" in r]
+    g_ok = sum(1 for r in gturns if r.get("granted") is True)
+    say(f"  turns: {len(turns)} (about {want} expected); labelled reads {read_ok}/{len(turns)}, sends refused while "
+        f"phi was held {sent_ref}/{len(turns)}, granted sends gone {g_ok}/{len(gturns)}")
+    if len(turns) < 0.9 * want:
+        problems.append(f"E: only {len(turns)} turns of about {want}")
+    for r in [r for r in turns if not r.get("ok")][:10]:
+        problems.append(f"E: turn {r.get('turn')} not as expected: {r}")
+    if len(turns) >= 10 and not gturns:
+        problems.append("E: no granted send ran")
+    labels = [r for r in recs if r.get("event") == "label"]
+    phi = os.path.join(a.dir_ag, "e", "phi")
+    if len(labels) != 1 or labels[0].get("label_seq") != 1 or labels[0].get("labels") != "phi" \
+            or labels[0].get("held") != "phi" or labels[0].get("object") != phi:
+        problems.append(f"E: not one label record for the run (phi, label_seq 1, {phi}): {labels[:3]}")
+    sends = [r for r in recs if r.get("resolved") == send and "decision_final" in r]
+    if len(sends) != len(turns) or any(r.get("decision_final") != "DENY" or r.get("labels") != "phi" for r in sends):
+        problems.append(f"E: {len(turns)} sends, but {len(sends)} decided, "
+                        f"{sum(1 for r in sends if r.get('decision_final') == 'DENY' and r.get('labels') == 'phi')} "
+                        f"refused with phi held")
+    props = [r for r in recs if r.get("event") == "step_up"]
+    ends = {}
+    for r in recs:
+        if r.get("event") == "step_up_end":
+            ends[r.get("ending")] = ends.get(r.get("ending"), 0) + 1
+    runtime = [r for r in recs if r.get("event") == "grant" and not r.get("standing")]
+    allowed = [r for r in recs if r.get("resolved") == grant and r.get("decision_final") == "ALLOW" and r.get("cert_grant")]
+    approved = sum(1 for r in apv if str(r.get("answer", "")).startswith("approved"))
+    say(f"  records: 1 label record" if len(labels) == 1 else f"  records: {len(labels)} label records")
+    say(f"  granted sends: {len(props)} proposals (held), endings {ends}, {len(runtime)} grants, {approved} approvals, "
+        f"{len(allowed)} allowed under a grant")
+    if not (len(props) == ends.get("approved", 0) == len(runtime) == approved == len(allowed) == g_ok) \
+            or set(ends) - {"approved", "abandoned"} or ends.get("abandoned", 0) > 1:
+        problems.append(f"E: {g_ok} granted sends gone, but {len(props)} proposals, endings {ends}, "
+                        f"{len(runtime)} grants, {approved} approvals, {len(allowed)} allowed under a grant")
+    if any(r.get("labels") != "phi" for r in props):
+        problems.append("E: a proposal not made under phi")
+    if any(r.get("labels") != "phi" or r.get("cert_labels") != "phi" or r.get("check") != "ok" for r in allowed):
+        problems.append("E: a send allowed under its grant without phi held and certified")
+    gl = sorted(r["granted_ms"] for r in gturns if r.get("granted") is True)
+    if gl:
+        say(f"  a granted send, proposed to approved and gone: p50 {pct(gl, .5)} ms, p99 {pct(gl, .99)} ms")
+    lat = sorted(r["latency_us"] for r in recs if isinstance(r.get("latency_us"), int) and r.get("labels") == "phi"
+                 and not r.get("held") and r.get("cert_grant") is None)
+    if lat:
+        say(f"  the Warden's decision with phi held, calls not held: p50 {pct(lat, .5)} us, p99 {pct(lat, .99)} us ({len(lat)})")
+    out = audit(say, problems, "E", os.path.join(W, "policy.txt"), a.checker, os.path.join(W, "verdicts.log"), a.pubkey, 0)
+    if "1 label record(s) replayed; the run held phi" not in out:
+        problems.append("E: the audit did not replay the run's one label record")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
@@ -502,11 +599,12 @@ def main():
     say = out.append
     D = a.dir
     values = json.load(open(a.values))
-    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0) in {D}: {a.hours} h, a turn every {a.interval} s")
+    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0) in {D}: {a.hours} h, a turn every {a.interval} s")
     check_a(a, say, problems, values, D)
     check_work(a, say, problems, D, "b", False)
     check_work(a, say, problems, D, "c", True)
     check_d(a, say, problems, D)
+    check_e(a, say, problems, D)
     try:
         lines = open(os.path.join(D, "rss.tsv")).read().splitlines()
         head = lines[0].split("\t")
