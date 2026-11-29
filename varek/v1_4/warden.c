@@ -582,7 +582,7 @@ static int policy_load(const char *path, struct policy *p) {
         if (vdpc_rule_info(&p->c, i, &ci) < 0 || ci.allow != (r->verb == VDP_ALLOW) ||
             ci.kind != kind_to_c[r->kind] || ci.match != op_to_match[r->s.op] ||
             ci.clen != r->s.len || memcmp(ci.c, r->s.c, r->s.len) != 0 ||
-            ci.mask != r->b.mask || ci.value != r->b.value || ci.line != r->line ||
+            ci.mask != r->b.mask || ci.value != r->b.value || ci.neg != r->b.neg || ci.line != r->line ||
             ci.portless != r->s.portless || ci.name != r->s.name || ci.wild != r->s.wild ||
             ci.names != r->names || ci.rate != r->rate || ci.max_body != r->max_body ||
             /* v1.28: the credential a request rule carries, and where */

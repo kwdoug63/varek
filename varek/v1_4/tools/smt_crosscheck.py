@@ -86,7 +86,7 @@ NOTSLASH = ANY - {ord("/")}
 
 
 def is_flag_clause(t):
-    return (t in ("readonly", "access=ro", "access=wo", "access=rw")
+    return (t in ("readonly", "write", "access=ro", "access=wo", "access=rw")
             or (t[:1] in ("+", "-") and t[1:] in FLAG_BITS))
 
 
@@ -1144,6 +1144,7 @@ def parse_lines(raw_lines, path):
                 if glob_tokens > GLOB_MAX_TOTAL:
                     raise PolicyError(f"{path}:{lineno}: glob tokens over the policy total")
             mask = value = 0
+            neg = False                              # v1.46 step 5: a write clause
             budgets = {}
             ack = False
             subagent = ""                  # v1.28.1
@@ -1189,6 +1190,16 @@ def parse_lines(raw_lines, path):
                     continue
                 if kind != "path":
                     raise PolicyError(f"{path}:{lineno}: flag clause on {kind}")
+                # v1.46 step 5: write, the opens readonly refuses (its atom negated), alone on its rule
+                if t == "write":
+                    if req < (1, 46):
+                        raise PolicyError(f"{path}:{lineno}: write before 1.46")
+                    if mask or neg:
+                        raise PolicyError(f"{path}:{lineno}: write with another flag clause")
+                    mask, value, neg = ACC | FLAG_BITS["O_CREAT"] | FLAG_BITS["O_TRUNC"], 0, True
+                    continue
+                if neg:
+                    raise PolicyError(f"{path}:{lineno}: write with another flag clause")
                 if t == "readonly":
                     m, v = ACC | FLAG_BITS["O_CREAT"] | FLAG_BITS["O_TRUNC"], 0
                 elif t in ("access=ro", "access=wo", "access=rw"):
@@ -1220,7 +1231,7 @@ def parse_lines(raw_lines, path):
                     legacy_name = legacy_name or nf != 0
                     portless = host_portless(const)
             r = {"verb": verb, "kind": kind, "op": op, "c": const, "rx": grx, "gtoks": gtoks,
-                 "mask": mask, "value": value, "line": lineno, "portless": portless, "name": name,
+                 "mask": mask, "value": value, "neg": neg, "line": lineno, "portless": portless, "name": name,
                  "wild": wild, "subagent": subagent, "subj": rsubj}
             r["lang"] = atom_rx(rx, r)
             rules.append(r)
@@ -1379,7 +1390,18 @@ def str_atom(rx, r, s):
 def bv_atom(r, f):
     if r["mask"] == 0:
         return smt.BoolVal(True, ctx=CTX)
-    return (f & smt.BitVecVal(r["mask"], 32, ctx=CTX)) == smt.BitVecVal(r["value"], 32, ctx=CTX)
+    eq = (f & smt.BitVecVal(r["mask"], 32, ctx=CTX)) == smt.BitVecVal(r["value"], 32, ctx=CTX)
+    return smt.Not(eq) if r.get("neg") else eq          # v1.46 step 5: write
+
+
+def flags_hold(r, f):
+    """v1.46 step 5: rule r's flag atom on a concrete f (negated for write)"""
+    return ((f & r["mask"]) == r["value"]) != bool(r.get("neg"))
+
+
+def flags_of(r):
+    """a flags value on which rule r's atom holds (for write: O_WRONLY)"""
+    return 1 if r.get("neg") else r["value"]
 
 
 def fires_first(rx, rules, idx, s, f):
@@ -2488,7 +2510,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
             for relax in ("star", "segs"):
                 sp = find_spans(rr["gtoks"], sval, relax)
                 if sp is not None:
-                    fv = 0 if rr["base"] != "path" else rr["value"]
+                    fv = 0 if rr["base"] != "path" else flags_of(rr)
                     add(rr["kind"], sval, fv, fr, wit_str(sp), "reject", f"witness wrong ({relax})")
                     stats["certs_forged"] += 1
     # Deny claims, kind confusion, and witnesses wrong in one specific way.
@@ -2546,7 +2568,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 continue
             fv = fval if kbase(kind) == "path" else 0
             hold = [i for i, rr in enumerate(rules) if rr["kind"] == kind
-                    and (fv & rr["mask"]) == rr["value"] and rx.matches(rr["lang"], sval)]
+                    and flags_hold(rr, fv) and rx.matches(rr["lang"], sval)]
             if len(hold) < 2 or (kbase(kind) == "path" and ((fv & ~KNOWN) or (fv & ACC) == ACC)):
                 continue
             for fr in hold[1:]:
@@ -2758,7 +2780,8 @@ def label_base_rule(rng, proxied=False):
     if kind == "path":
         m, c = rng.choice([(None, "/a/"), (None, "/a/b"), (None, "/b/"), (None, "/"), ("exact", "/a/b"),
                            ("glob", "/a/**"), ("glob", "/*/b"), ("suffix", ".pem"), ("contains", "/x")])
-        fl = rng.choice([[], [], ["readonly"], ["access=rw"], ["+O_CREAT"], ["-O_TRUNC"]])
+        fl = rng.choice([[], [], ["readonly"], ["access=rw"], ["+O_CREAT"], ["-O_TRUNC"], ["write"], ["write"],
+                         ["write", "readonly"] if rng.random() < 0.3 else ["write"]])     # v1.46 step 5
         line = " ".join([verb, kind] + ([m] if m else []) + [c] + fl + opts)
     elif kind == "host":
         c = rng.choice(["api.example.com:443", "api.example.com", "a.b:80", "1.2.3.4:5", "*.example.com"])

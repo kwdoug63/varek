@@ -76,6 +76,19 @@
 #      held with holding=phi, never active, with a step_up rule beside it,
 #      and --label NAME=DIR a read under DIR with label=NAME.
 #
+# Step 5, writes (sections 4c and 8, the second as root):
+#   4c. The write flag (an open readonly refuses: access=wo, access=rw, or a
+#      read with O_CREAT or O_TRUNC) read by all three parsers on path rules,
+#      alone on its rule, after require warden 1.46; refused before 1.46, with
+#      another flag clause, twice, or on a host rule. While phi is held,
+#      `deny path / write holding=phi` refuses each open that writes and no
+#      read (O_RDONLY|O_APPEND included); an exception before it allows; with
+#      no label held, the old rule decides; the checker lists it as ~MASK.
+#   8. Under the Warden: a write allowed before phi is read is refused after
+#      it (a new file, an append), the scratch exception allows, a read of
+#      what was written before goes on; each write decided while phi is held
+#      is recorded with it; the audit passes.
+#
 # Usage: ./test_v1460.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -345,6 +358,31 @@ gc4 "refuses a grant without a holding line with phi held"           "host - $HA
 gc4 "refuses a certificate whose labels are not the run's"           "host - $HA 1 - grant=0:0:- labels=phi cert-labels=" "the certificate's labels are not the run's"
 gc4 "accepts the grant under both with both held"                    "host - $HB 2 - grant=2:0:- labels=phi,pci" '"check":"ok"'
 gc4 "refuses it with phi alone"                                      "host - $HB 2 - grant=2:0:- labels=phi" "the grant's labels (holding) are not the run's"
+
+echo "== 4c. step 5: the write flag (the grammar, the decision) =="
+accepted "write on a path rule (deny ... write holding=)" "${R}label phi\nallow path /run/scratch/ holding=phi\ndeny path / write holding=phi\nallow path /tmp/\n"
+accepted "write on an allow rule, with a matcher" "${R}allow path glob /srv/**/out.txt write\n"
+refused "write before 1.46"                 'require warden 1.45\nallow path /x write\n'        "the write flag needs \`require warden 1.46\`"
+refused "write with readonly"               "${R}allow path /x write readonly\n"                  "write takes no other flag clause"
+refused "write after +O_CREAT"              "${R}allow path /x +O_CREAT write\n"                  "write takes no other flag clause"
+refused "write twice"                       "${R}allow path /x write write\n"                     "write takes no other flag clause"
+refused "write on a host rule"              "${R}allow host a.example.com:443 write\n"            "flag clause 'write' on a non-path rule"
+printf "${R}label phi\nallow path /run/scratch/ holding=phi\ndeny path / write holding=phi\nallow path /tmp/\n" > "$T/w5.txt"
+HF="$(hx /tmp/f)"; HS="$(hx /run/scratch/f)"
+wq() { printf 'path %s %s %s\n' "$1" "$2" "$3" | "$VDP" "$T/w5.txt" batch; }
+w5() {   # w5 LABEL FLAGS HEX LABELS WANT: the decision's verdict and line
+    local o; o="$(wq "$2" "$3" "$4")"
+    grep -q "$5" <<<"$o" && pass "$1" || flunk "$1: $o"
+}
+w5 "no label held: every open of /tmp/f is the old rule's (writes too)" 0x2 "$HF" "" '"verdict":"SATISFIED","rule":2'
+w5 "phi held: a read is still allowed (paths aren't egress)"           0x0 "$HF" labels=phi '"verdict":"SATISFIED","rule":2'
+w5 "phi held: O_RDONLY|O_APPEND writes nothing, and is allowed"        0x400 "$HF" labels=phi '"verdict":"SATISFIED","rule":2'
+for f in 0x1 0x2 0x40 0x200; do
+    w5 "phi held: an open that writes ($f) is refused by the write deny" "$f" "$HF" labels=phi '"verdict":"UNSATISFIED","rule":1,"line":4'
+done
+w5 "phi held: the exception before it allows writes under /run/scratch/" 0x41 "$HS" labels=phi '"verdict":"SATISFIED","rule":0'
+o="$("$CERT" "$T/w5.txt" rules | sed -n 2p)"
+[ "$(cut -d' ' -f1,2,4 <<<"$o")" = "p d ~243" ] && pass "the checker's rules list the write clause as ~MASK" || flunk "rules: $o"
 
 echo "== 5. step 2: the Warden holds the run's labels (as root) =="
 if [ "$(id -u)" != 0 ]; then
@@ -676,6 +714,38 @@ o="$(python3 "$HERE/tools/varek" policy suggest "$W/rg.log" --label sec="$W/othe
 grep -q "^label sec " <<<"$o" && grep -q "^allow path exact $W/other/x.txt readonly label=sec " <<<"$o" \
   && pass "policy suggest --label sec=DIR: a refused read under DIR suggested with label=sec, sec declared" \
   || flunk "suggest --label: $(grep -E 'sec|other' <<<"$o" | head -3)"
+
+echo "== 8. step 5: writes while a label is held (as root) =="
+mkdir -p "$W/out" "$W/scratch"; chmod 777 "$W/out" "$W/scratch"
+cat > "$W/a/wr.py" <<'PY'
+import sys
+def w(p, mode):
+    try:
+        open(p, mode).write("x"); return "ok"
+    except OSError:
+        return "no"
+out, scratch, data = sys.argv[1:4]
+print("before", w(out + "/a.txt", "w"), flush=True)
+print("read", open(data).read().strip(), flush=True)
+print("after", w(out + "/b.txt", "w"), w(out + "/a.txt", "a"), flush=True)
+print("scratch", w(scratch + "/c.txt", "w"), flush=True)
+try:
+    print("reread", open(out + "/a.txt").read().strip(), flush=True)
+except OSError:
+    print("reread no", flush=True)
+PY
+chmod 644 "$W/a/wr.py"
+printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\nallow path $W/scratch/ holding=phi\ndeny path / write holding=phi\nallow path $W/out/\n" > "$W/pw.txt"
+wrun "$W/pw.txt" "$W/rw" -- /usr/bin/python3 "$W/a/wr.py" "$W/out" "$W/scratch" "$W/data/p.csv"
+mapfile -t WR < "$W/rw.out"
+[ "${WR[0]}" = "before ok" ] && pass "no label held: a write the old allow rule allows goes" || flunk "write before: ${WR[*]}"
+[ "${WR[2]}" = "after no no" ] && pass "phi held: \`deny path / write holding=phi\` refuses a new file and an append" || flunk "write after: ${WR[*]}"
+[ "${WR[3]}" = "scratch ok" ] && pass "... the exception before it (holding=phi) allows writes in the scratch directory" || flunk "scratch: ${WR[*]}"
+[ "${WR[4]}" = "reread x" ] && pass "... and a read of what was written before is still allowed" || flunk "reread: ${WR[*]}"
+check "each write decided while phi is held is recorded with it (the refused ones by line $LB + 4)" recs "$W/rw.log" \
+  "[r for r in rs if r.get('resolved') == '$W/out/b.txt' and r['labels'] == 'phi' and r['decision_final'] == 'DENY' and r['policy_line'] == $LB + 4] and [r for r in rs if r.get('resolved') == '$W/scratch/c.txt' and r['labels'] == 'phi' and r['decision_final'] == 'ALLOW']"
+aud "$W/pw.txt" "$W/rw.log" && pass "the audit passes the run (a write clause in its re-checks)" \
+  || flunk "audit w: $(grep PROBLEM "$W/rw.log.audit" | head -2)"
 fi
 
 echo

@@ -149,6 +149,7 @@ enum { VDP_Q_ALLOW = 1, VDP_Q_DENY = 2 };
 typedef struct {
     uint32_t mask;      /* 0 = no constraint */
     uint32_t value;     /* value & ~mask == 0 */
+    bool     neg;       /* v1.46 step 5: holds where (f & mask) == value does not (`write`) */
 } vdp_bv_atom_t;
 
 enum { VDP_SU_GRANT = 0, VDP_SU_HOLD = 1 };          /* su_mode */
@@ -483,6 +484,10 @@ const char *vdp_verb_name(vdp_verb_t v);   /* v1.42: allow, deny, step_up */
 // constant can contain neither whitespace nor a leading '#'.
 // flag-clause (path rules only):
 //   readonly                              (access=ro -O_CREAT -O_TRUNC)
+//   write                                 v1.46 step 5 (after `require warden
+//                                          1.46`): an open readonly refuses:
+//                                          access=wo, access=rw, or a read with
+//                                          O_CREAT or O_TRUNC; alone on its rule
 //   access=ro | access=wo | access=rw     (the O_ACCMODE bits only; note that
 //                                          O_RDONLY|O_TRUNC truncates and
 //                                          O_RDONLY|O_CREAT creates on Linux)

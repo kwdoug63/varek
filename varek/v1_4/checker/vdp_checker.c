@@ -107,6 +107,7 @@ struct vdpc_rule {
     size_t   npre, nsuf, minlen;
     bool     fixed;
     uint32_t mask, value;             /* flag atom (f & mask) == value */
+    bool     neg;                     /* v1.46 step 5: `write`, the atom negated */
     int      line;
     bool     portless;                /* host: no port, so every port matches */
     bool     name;                    /* host (v1.24): a host name rule */
@@ -337,7 +338,7 @@ static int up_parse(const char *v, char host[254], unsigned *port) {
 static bool is_ws(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; }
 
 static bool is_clause(const char *t) {
-    return !strcmp(t, "readonly") || !strcmp(t, "access=ro") || !strcmp(t, "access=wo") ||
+    return !strcmp(t, "readonly") || !strcmp(t, "write") || !strcmp(t, "access=ro") || !strcmp(t, "access=wo") ||
            !strcmp(t, "access=rw") || ((t[0] == '+' || t[0] == '-') && flag_named(t + 1));
 }
 
@@ -1378,6 +1379,16 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
         }
         if (r->kind != VDPC_PATH) return fail(err, en, name, ln, "flag clause on a non-path rule");
         uint32_t m, v;
+        /* v1.46 step 5: write, what readonly refuses (its atom negated), alone on its rule */
+        if (!strcmp(t, "write")) {
+            if (!ver_ge(req_maj, req_min, 1, 46)) return fail(err, en, name, ln, "write before 1.46");
+            if (r->mask || r->neg) return fail(err, en, name, ln, "write with another flag clause");
+            r->mask = ACCMODE | 0100 | 01000;
+            r->value = 0;
+            r->neg = true;
+            continue;
+        }
+        if (r->neg) return fail(err, en, name, ln, "write with another flag clause");
         if (!strcmp(t, "readonly"))       { m = ACCMODE | 0100 | 01000; v = 0; }
         else if (!strcmp(t, "access=ro")) { m = ACCMODE; v = 0; }
         else if (!strcmp(t, "access=wo")) { m = ACCMODE; v = 1; }
@@ -1863,7 +1874,7 @@ static bool str_holds(const vdpc_rule_t *r, const char *s, size_t sl) {
     return false;
 }
 
-static bool flag_holds(const vdpc_rule_t *r, uint32_t f) { return (f & r->mask) == r->value; }
+static bool flag_holds(const vdpc_rule_t *r, uint32_t f) { return ((f & r->mask) == r->value) != r->neg; }
 
 int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     if (i >= p->n) return -1;
@@ -1884,6 +1895,7 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     o->c = r->c;
     o->clen = r->clen;
     o->mask = r->mask;
+    o->neg = r->neg;                          /* v1.46 step 5 */
     o->value = r->value;
     o->portless = r->portless;
     o->name = r->name;
