@@ -34,6 +34,29 @@
 #      labels decided with random held sets, against the procedure and the
 #      checker (both parsers, every verdict and every certificate).
 #
+# Step 2, the Warden holds the run's labels (section 5, as root):
+#   5. Before a labelled read the old allow host rule decides and a
+#      holding=phi exception takes no part; after it, the old rule takes no
+#      part (D4) and the exception decides; the label record follows the
+#      read's own, once; each decision names the set it was decided with
+#      (labels, label_seq, cert_labels); an open label changes nothing and an
+#      open for writing only confers nothing; a sub-agent's read and a
+#      confined stdio MCP server's read label the run (D1); at the egress
+#      proxy a request rule and an MCP call confer, and with two sticky labels
+#      held a rule naming one alone is refused; a policy without labels
+#      records as before.
+#
+# Step 3, the audit replays the labels (section 6, as root):
+#   6. The audit passes each run of section 5, its label records replayed,
+#      and a run whose only route to a name is a holding= rule; it refuses
+#      each forgery for its own reason: a label record dropped, moved before
+#      its read, naming another call, or its set edited; a decision's labels
+#      edited, made with fewer labels than the replay gives, or naming a label
+#      record not written yet; a certificate's labels dropped; a send D4
+#      refused rewritten as allowed by the old rule (the checker refuses its
+#      certificate with the replayed set); labels in a run whose policy
+#      declares none.
+#
 # Usage: ./test_v1460.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -327,9 +350,6 @@ check "each decision names the labels it was decided with: none before, then phi
   "[d for d in rs if d.get('resolved') == '$HOSTIP:$P2' and d['labels'] == '' and d['label_seq'] == 0 and d['decision_final'] == 'ALLOW'] and [d for d in rs if d.get('resolved') == '$HOSTIP:$P2' and d['labels'] == 'phi' and d['label_seq'] == 1 and d['decision_final'] == 'DENY' and d['rule'] == 'default_deny_unknown']"
 check "... and the exception's certificate carries phi, which the checker accepted" recs "$W/ra.log" \
   "[d for d in rs if d.get('resolved') == '$HOSTIP:$P1' and d['decision_final'] == 'ALLOW' and d['cert_labels'] == 'phi' and d['check'] == 'ok' and d['policy_line'] == $LB + 3]"
-python3 "$HERE/tools/varek_audit.py" --policy "$W/pa.txt" --checker "$CERT" "$W/ra.log" > "$W/ra.audit" 2>&1; arc=$?
-grep -q "does not replay them yet (v1.46 step 3), so the run is not verified" "$W/ra.audit" && [ "$arc" != 0 ] \
-  && pass "the audit does not pass a run with labels until step 3 replays them (fails closed)" || flunk "audit: $(tail -3 "$W/ra.audit")"
 
 # B: an open label changes nothing for egress; an open for writing only confers nothing
 printf "${BASE}label phi\nlabel pub open\nallow path $W/pub/ readonly label=pub\nallow path $W/wo/ label=phi\nallow host $HOSTIP:$P2\n" > "$W/pb.txt"
@@ -422,6 +442,66 @@ printf "${BASE}allow host $HOSTIP:$P2\n" > "$W/pe.txt"
 wrun "$W/pe.txt" "$W/re" -- /usr/bin/python3 "$W/a/ag.py" "$HOSTIP" c "$P2"
 grep -qx "c $P2 ok" "$W/re.out" && check "a policy without labels: no record names labels" recs "$W/re.log" \
   "not [r for r in rs if 'labels' in r or 'label_seq' in r or r.get('event') == 'label']" || flunk "no labels: $(cat "$W/re.out")"
+
+echo "== 6. step 3: the audit replays the labels (as root) =="
+aud() { python3 "$HERE/tools/varek_audit.py" --policy "$1" --checker "$CERT" "$2" > "$2.audit" 2>&1; }
+for x in a b d; do
+    aud "$W/p$x.txt" "$W/r$x.log" && grep -q "varek_audit: labels: [0-9]* label record(s) replayed" "$W/r$x.log.audit" \
+      && pass "the audit passes run $x, its labels replayed ($(grep -o '[0-9]* label record(s) replayed; the run held [a-z0-9_,]*' "$W/r$x.log.audit"))" \
+      || flunk "audit $x: $(grep PROBLEM "$W/r$x.log.audit" | head -2)"
+done
+for x in c s; do
+    [ -f "$W/r$x.log" ] || continue
+    aud "$W/p$x.txt" "$W/r$x.log" && pass "the audit passes run $x (a $([ $x = c ] && echo sub-agent || echo confined server)'s read labels the run)" \
+      || flunk "audit $x: $(grep PROBLEM "$W/r$x.log.audit" | head -2)"
+done
+aud "$W/pe.txt" "$W/re.log" && ! grep -q "varek_audit: labels:" "$W/re.log.audit" \
+  && pass "... and a run without labels, as before" || flunk "audit e: $(grep PROBLEM "$W/re.log.audit" | head -2)"
+# F: a name only a holding= rule allows, looked up and reached once phi is held
+printf "${BASE}label phi\nproxy inspect\nproxy ports $HP\nallow path $W/data/ readonly label=phi\nallow host api.example.com holding=phi\nallow request GET $U/ok* holding=phi\n" > "$W/pf.txt"
+cat > "$W/a/rf.py" <<'PY'
+import sys
+print("read", open(sys.argv[1]).read().strip(), flush=True)
+sys.argv = [sys.argv[0]] + sys.argv[2:]
+exec(open(sys.argv[0].replace("rf.py", "px.py")).read())
+PY
+chmod 644 "$W/a/rf.py"
+wrun "$W/pf.txt" "$W/rf" --dns-server "127.0.0.1:$DP" --trust-bundle "$TB" -- /usr/bin/python3 "$W/a/rf.py" "$W/data/p.csv" "$HP" /ok
+mapfile -t F < "$W/rf.out"
+[ "${F[0]}" = "read phi-row" ] && [ "${F[1]}" = "/ok 200" ] && aud "$W/pf.txt" "$W/rf.log" \
+  && pass "a name only a holding=phi rule allows: looked up and reached once phi is held, and the audit passes" \
+  || flunk "holding-only name: ${F[*]} / $(grep PROBLEM "$W/rf.log.audit" 2>/dev/null | head -2)"
+# forgeries of run A, each refused for its own reason (the chain recomputed)
+lforge() {   # lforge LABEL POLICY LOG PYTHON WORDS
+    (cd "$HERE/tests" && python3 v1270_forge.py "$3" "$W/f.log" "$4") > /dev/null 2>&1
+    if aud "$2" "$W/f.log"; then flunk "forged: $1 (the audit passed it)"
+    elif grep -qF -- "$5" "$W/f.log.audit"; then pass "forged: $1"
+    else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$W/f.log.audit" | head -2 | tr '\n' ' '))"; fi
+}
+L="[r for r in recs if isinstance(r, dict) and r.get('event') == 'label'][0]"
+D="[r for r in recs if isinstance(r, dict) and r.get('resolved') == '$W/data/p.csv' and r.get('label_seq') == 1][0]"
+lforge "the label record dropped" "$W/pa.txt" "$W/ra.log" "recs.remove($L)" "no label record follows it (a label dropped)"
+lforge "the label record moved before its read" "$W/pa.txt" "$W/ra.log" \
+  "l = $L; recs.remove(l); recs.insert([i for i, r in enumerate(recs) if isinstance(r, dict) and r.get('resolved') == '$HOSTIP:$P2'][0], l)" \
+  "no allowed call by a label= rule right before it"
+lforge "a label record naming another call" "$W/pa.txt" "$W/ra.log" "$L['decision_seq'] -= 3" "no allowed call by a label= rule right before it"
+lforge "a label record's held set edited" "$W/pa.txt" "$W/ra.log" "$L['held'] = ''" "are not what it adds to"
+lforge "a decision's labels edited (none, after phi)" "$W/pa.txt" "$W/ra.log" "$D['labels'] = ''" "but the replay gives 'phi'"
+lforge "a decision made with fewer labels than the replay gives" "$W/pa.txt" "$W/ra.log" \
+  "$D['labels'] = ''; $D['label_seq'] = 0" "fewer labels than the replay gives"
+lforge "a decision naming a label record not written yet" "$W/pa.txt" "$W/ra.log" "$D['label_seq'] = 2" "which the stream does not hold yet"
+lforge "a certificate's labels dropped" "$W/pa.txt" "$W/ra.log" "$D.pop('cert_labels')" "a certificate whose labels (cert_labels) are not the decision's"
+# the send D4 refused, rewritten as allowed by the old rule (the earlier allowed connect's certificate copied)
+FT="A = [r for r in recs if isinstance(r, dict) and r.get('resolved') == '$HOSTIP:$P2' and r.get('decision_final') == 'ALLOW'][0]
+B = [r for r in recs if isinstance(r, dict) and r.get('resolved') == '$HOSTIP:$P2' and r.get('decision_final') == 'DENY'][0]
+B.update({k: v for k, v in A.items() if k not in ('seq', 'report_id', 'timestamp_ns', 'labels', 'label_seq', 'agent_pid')})
+B['cert_labels'] = 'phi'"
+lforge "a send allowed by a rule D4 skips (phi held)" "$W/pa.txt" "$W/ra.log" "$FT" "certificate for '$HOSTIP:$P2' refused"
+lforge "a decision's labels in a run whose policy declares none" "$W/pe.txt" "$W/re.log" \
+  "[r for r in recs if isinstance(r, dict) and r.get('resolved') == '$HOSTIP:$P2'][0]['labels'] = ''" "a decision names labels, but the policy declares none"
+# run D, two labels: the second label record's labels edited to the first's
+L2="[r for r in recs if isinstance(r, dict) and r.get('event') == 'label'][1]"
+lforge "the second label record's labels edited" "$W/pd.txt" "$W/rd.log" "$L2['labels'] = 'phi'" "are not what it adds to"
 fi
 
 echo
