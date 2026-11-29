@@ -427,6 +427,78 @@ def policy_rules(checker, policy):
     return out
 
 
+def policy_labels(checker, policy):
+    """v1.46 step 3: the policy's labels as the checker reads the file (its
+    "labels" mode), or None when it declares none: {"names": [NAME, ...]
+    (label k is bit k), "index": {NAME: k}, "sticky": MASK, "gain": {LINE:
+    MASK} (label=), "need": {LINE: MASK} (holding=)}"""
+    q = subprocess.run([checker, policy, "labels"], capture_output=True, text=True)
+    if q.returncode != 0:
+        raise ValueError(q.stderr.strip() or "the checker failed")
+    t = {"names": [], "index": {}, "sticky": 0, "gain": {}, "need": {}}
+    for ln in q.stdout.splitlines():
+        f = ln.split()
+        if len(f) == 4 and f[0] == "label" and f[2] in ("open", "sticky") and f[1] not in t["index"]:
+            k = len(t["names"])
+            t["names"].append(f[1])
+            t["index"][f[1]] = k
+            if f[2] == "sticky":
+                t["sticky"] |= 1 << k
+        elif len(f) == 4 and f[0] == "rule" and f[1].isdigit() and f[2].startswith("gain=") and f[3].startswith("need="):
+            for key, v in (("gain", f[2][5:]), ("need", f[3][5:])):
+                m = 0
+                for nm in ([] if v == "-" else v.split(",")):
+                    if nm not in t["index"]:
+                        raise ValueError(f"unexpected checker output {ln!r}")
+                    m |= 1 << t["index"][nm]
+                if m:
+                    t[key][int(f[1])] = m
+        else:
+            raise ValueError(f"unexpected checker output {ln!r}")
+    return t if t["names"] else None
+
+
+def label_names(t, mask):
+    """v1.46 step 3: a set as the Warden records it: the names in the
+    policy's order, comma-separated ("" for none)"""
+    return ",".join(n for k, n in enumerate(t["names"]) if mask >> k & 1) if t else ""
+
+
+def label_mask(t, names):
+    """v1.46 step 3: a recorded set (NAME,NAME... in the policy's order, ""
+    for none) as a mask, or None when it is not one"""
+    if not isinstance(names, str) or t is None:
+        return None
+    if names == "":
+        return 0
+    m, last = 0, -1
+    for nm in names.split(","):
+        k = t["index"].get(nm)
+        if k is None or k <= last:           # unknown, repeated or out of order: not as recorded
+            return None
+        m |= 1 << k
+        last = k
+    return m
+
+
+def takes_part(t, r, held):
+    """v1.46 step 3: does rule r (a policy_rules dict) take part with labels
+    held (D3, D4)? Written from the plan, as the audit's own reading: a rule
+    with holding= takes part only while one of its labels is held; while a
+    sticky label is held, an allow, step_up or defer rule of an egress kind
+    (host, request, mcp) only if its holding= names every sticky label held.
+    A policy without labels: every rule."""
+    if t is None:
+        return True
+    need = t["need"].get(r["line"], 0)
+    if need and not need & held:
+        return False
+    deny = not (r["allow"] or r["step_up"] or r["defer"])
+    if r["kind"] in ("h", "r", "m") and not deny and (held & t["sticky"]) & ~need:
+        return False
+    return True
+
+
 def policy_approvers(checker, policy):
     """v1.42 step 6: the policy's approver keys, and the approvers= group of
     each rule a grant may be under, as the checker reads the file (its
@@ -2038,6 +2110,7 @@ class LaunchesCheck:
         self.nkills = {"envk": 0, "mism": 0}
         self.after = {}                      # pid -> the kills waiting on an allowed call
         self.asked = Spool()
+        self.lt = None                       # v1.46 step 3: the policy's labels, set by start_checks
         for e in self.ex:
             if e.get("why") == "rule":
                 self.asked.add(e["name"].encode("utf-8", "surrogateescape").hex() or "=",
@@ -2083,7 +2156,7 @@ class LaunchesCheck:
             A.append(f"seq {seq}: a launch refused as {rule!r} without the name it was decided on")
         if rule in self.ASKED and isinstance(r.get("resolved"), str) and r["resolved"]:
             self.asked.add(r["resolved"].encode("utf-8", "surrogateescape").hex() or "=",
-                           ("rec", seq, rule, r.get("policy_line")))
+                           ("rec", seq, rule, r.get("policy_line"), r.get("_held", 0)))
         rs = self.rs
         if rule == "deny_only_nonfile_v191":
             C.append(f"seq {seq}: a launch refused as before 1.27, but the policy decides launches")
@@ -2192,16 +2265,24 @@ class LaunchesCheck:
             return
         rules = self.rules
         exec_rules = [i for i, r in enumerate(rules) if r["kind"] == "e"]
+        lt = self.lt
+        # v1.46 step 3: a set entry is admitted under some set the run may hold (none, or each
+        # label alone: the Warden's launch set); a refused launch is asked with its replayed set
+        sets = [0] + ([1 << k for k in range(len(lt["names"]))] if lt else [])
+
+        def first_under(row, held):
+            i = next((i for i in exec_rules if i < len(row) and row[i] == "1" and takes_part(lt, rules[i], held)), None)
+            return rules[i] if i is not None else None
         for ctx, row in zip(self.asked.contexts(), spool_words(out)):
-            first = next((i for i in exec_rules if i < len(row) and row[i] == "1"), None)
-            fr = rules[first] if first is not None else None
             if ctx[0] == "set":                              # a set entry admitted by a rule
                 _, name, line = ctx
-                if fr is None or not fr["allow"] or fr["line"] != line:
+                if not any(fr is not None and fr["allow"] and fr["line"] == line
+                           for fr in (first_under(row, h) for h in sets)):
                     B.append(f"run_start's launch set holds {name!r} as admitted by line "
                              f"{line!r}, which does not allow it")
                 continue
-            _, seq, rule, line = ctx
+            _, seq, rule, line, held = ctx
+            fr = first_under(row, held)
             if rule == "default_deny_unknown" and fr is not None:
                 B.append(f"seq {seq}: a launch refused as matching no rule, but line {fr['line']} matches it")
             elif rule == "policy_match" and (fr is None or fr["allow"] or fr["line"] != line):
@@ -2354,7 +2435,7 @@ def check_proxy_start(meta, proxy_ports, problems, upstream=None, inspect=False)
                         f"mode, an unprivileged user, ports {proxy_ports})")
 
 
-def check_handoff_rules(checker, policy, rules, handoffs, problems):
+def check_handoff_rules(checker, policy, rules, handoffs, problems, lt=None):
     """v1.26 (step 8): a connect was handed to the proxy only as the Warden
     decides: over its candidates (the address, then name:port for each name
     it belongs to), the first host rule (policy order) that holds on any of
@@ -2371,8 +2452,8 @@ def check_handoff_rules(checker, policy, rules, handoffs, problems):
         return
     hosts = [i for i, r in enumerate(rules) if r["kind"] == "h"]
     best = None                           # (rule index, candidate index)
-    for (seq, ci, last), row in zip(handoffs.contexts(), spool_words(out)):
-        first = next((i for i in hosts if row[i] == "1"), None)
+    for (seq, ci, last, held), row in zip(handoffs.contexts(), spool_words(out)):
+        first = next((i for i in hosts if row[i] == "1" and takes_part(lt, rules[i], held)), None)   # v1.46 step 3
         if first is not None and (best is None or first < best[0]):
             best = (first, ci)
         if not last:
@@ -3184,7 +3265,7 @@ class CredentialsCheck:
         return self.carried, self.refused_swaps, self.rline is not None
 
 
-def check_dialed_denies(checker, policy, rules, dialed, problems):
+def check_dialed_denies(checker, policy, rules, dialed, problems, lt=None):
     """v1.26 review: the Warden dials no address a rule denies: for each
     address a proxied connection dialed (addr:port), the first host rule that
     holds on it must not be a deny. Asked of the checker; dialed is their
@@ -3196,8 +3277,8 @@ def check_dialed_denies(checker, policy, rules, dialed, problems):
         problems.append(f"checker failed on the addresses dialed: {err.strip()}")
         return
     hosts = [i for i, r in enumerate(rules) if r["kind"] == "h"]
-    for (seq, d), row in zip(dialed.contexts(), spool_words(out)):
-        first = next((i for i in hosts if row[i] == "1"), None)
+    for (seq, d, held), row in zip(dialed.contexts(), spool_words(out)):
+        first = next((i for i in hosts if row[i] == "1" and takes_part(lt, rules[i], held)), None)   # v1.46 step 3
         if first is not None and not rules[first]["allow"]:
             problems.append(f"seq {seq}: a proxied connection dialed {d}, which policy line "
                             f"{rules[first]['line']} denies")
@@ -3322,7 +3403,7 @@ class RequestsCheck:
                 obj = rec["resolved"] if rec.get("action") == "net.mcp" else rec["target"]
                 self.refused.add(obj.encode().hex(),
                                  {k: rec.get(k) for k in ("seq", "rule", "policy_line", "obo", "action",
-                                                          "body_len", "body_declared")})
+                                                          "body_len", "body_declared", "_held")})
 
     def ev(self, e):
         event = e.get("event")
@@ -3522,7 +3603,7 @@ def check_mcp_call(rec, rules, st, conn, problems):
         problems.append(f"seq {seq}: an MCP call decision {dfin!r} with rule {rule!r}, which the Warden does not write")
 
 
-def check_refused_requests(checker, policy, rules, refused, problems):
+def check_refused_requests(checker, policy, rules, refused, problems, lt=None):
     """v1.26.1 (step 7): each refused request is asked of the policy again.
     The first request rule (policy order) that holds on its object decides:
     policy_match must be a deny rule at its policy_line; default_deny_unknown
@@ -3546,7 +3627,8 @@ def check_refused_requests(checker, policy, rules, refused, problems):
         seq, rule, line = rec.get("seq"), rec["rule"], rec.get("policy_line")
         ks = expected_subject(rec.get("obo"), confined)
         kind = "m" if rec.get("action") == "net.mcp" else "r"
-        reqs = [i for i, r in enumerate(rules) if r["kind"] == kind and forl.get(r["line"], 0) == ks]
+        reqs = [i for i, r in enumerate(rules) if r["kind"] == kind and forl.get(r["line"], 0) == ks
+                and takes_part(lt, r, rec.get("_held") or 0)]       # v1.46 step 3: with the replayed labels
         first = next((i for i in reqs if row[i] == "1"), None)
         fr = rules[first] if first is not None else None
         if rule == "default_deny_unknown":
@@ -3854,7 +3936,7 @@ class ProxiedCheck:
             problems.append(f"seq {seq}: a proxied connection dialed {cd[0]}, a special or synthetic address")
             return
         # v1.26 review: asked of the policy below (no deny on it)
-        self.dialed_out.add(dl.encode().hex(), (seq, dl))
+        self.dialed_out.add(dl.encode().hex(), (seq, dl, rec.get("_held", 0)))
         last = self.res.of(name)
         if last is None or str(cd[0]) not in set(_addrs(last, "addresses")) | set(_addrs(last, "grace")):
             problems.append(f"seq {seq}: a proxied connection dialed {cd[0]}, which the latest "
@@ -5033,20 +5115,13 @@ class MainLoop:
         self.certs, self.view_recs, self.others, self.handoff_cands = Spool(), Spool(), Spool(), Spool()
         self.nothers = 0                 # connects decided over candidates
         self.grants = None               # v1.42: the run's GrantsCheck
-        self.labels_noted = False        # v1.46 step 2: a run with labels is noted once, not verified
+        self.lt = None                   # v1.46 step 3: the policy's labels (policy_labels), or None
 
     def rec(self, rec, pos):
         a, meta, problems = self.a, self.meta, self.problems
         prules, names_policy, dry_run = self.prules, self.names_policy, self.dry_run
         stub_policy, stub_addr, proxy_ports = self.stub_policy, self.stub_addr, self.proxy_ports
         launches_policy, openas_policy, exact_grace = self.launches_policy, self.openas_policy, self.exact_grace
-        # v1.46 step 2: a run holds labels and records them; their replay, and
-        # the re-check of each decision with the replayed set, is v1.46 step 3.
-        # Until then a run whose decisions carry labels is not verified.
-        if "labels" in rec and not self.labels_noted:
-            self.labels_noted = True
-            problems.append(f"seq {rec.get('seq')}: this run's policy declares labels (v1.46); this audit does not "
-                            f"replay them yet (v1.46 step 3), so the run is not verified")
         allowed = rec.get("decision_final") == "ALLOW" or rec.get("kernel_verdict") == "ALLOW"
         if not allowed:
             if rec.get("rule") == "certificate_refused":
@@ -5129,7 +5204,8 @@ class MainLoop:
                 if tgt[0] not in SYN_NET and isinstance(rec.get("candidates"), list):
                     cands = [c for c in rec["candidates"] if isinstance(c, str)]
                     for ci, c in enumerate(cands):      # asked of the policy below (check_handoff_rules)
-                        self.handoff_cands.add(c.encode().hex(), (rec.get("seq"), ci, ci == len(cands) - 1))
+                        self.handoff_cands.add(c.encode().hex(), (rec.get("seq"), ci, ci == len(cands) - 1,
+                                                                  rec.get("_held", 0)))
             self.handoffs += 1
             return
         if rec.get("action") == "file.open" and (rec.get("rule") in VIEW_RULES or
@@ -5326,8 +5402,10 @@ class MainLoop:
             problems.append(f"seq {rec.get('seq')}: an ALLOW under a grant without its grant or its certificate's "
                             f"second half")
             return
+        # v1.46 step 3: checked with the labels the replay gives (LabelsCheck), not the record's
+        lab = f" labels={label_names(self.lt, rec.get('_held', 0)) or '-'}" if self.lt else ""
         self.certs.add(f"{'mcp' if is_mcp else 'request' if is_req else 'exec' if is_exec else 'host' if is_conn_like else 'path'} "
-                       f"{fl} {hx} {cr} {cw}" + (f" @{ks}" if ks else "") + gpart, (rec.get("seq"), rec.get("resolved")))
+                       f"{fl} {hx} {cr} {cw}" + (f" @{ks}" if ks else "") + gpart + lab, (rec.get("seq"), rec.get("resolved")))
         if is_conn and ("candidates" in rec or "candidates_sha256" in rec):
             try:
                 oc = check_names(rec, pos, self.res, problems, exact_grace=exact_grace)
@@ -5336,7 +5414,110 @@ class MainLoop:
                 return
             self.nothers += 1
             for c in oc:                         # asked of the policy below: no earlier rule holds on it
-                self.others.add(c.encode().hex() or "=", (rec.get("seq"), cr, ks, c))
+                self.others.add(c.encode().hex() or "=", (rec.get("seq"), cr, ks, c, rec.get("_held", 0)))
+
+
+class LabelsCheck:
+    """v1.46 step 3 (docs/security/v1.46-data-flow.md): the run's labels,
+    replayed from the stream. Each `label` record must follow, at once (a
+    checkpoint may come between), the decision that conferred it: an ALLOW,
+    its certificate accepted, by an allow rule whose label= names the labels
+    newly held, of a call that confers (an open that can read, a request, an
+    MCP call); and each such decision must be followed by its label record
+    (none dropped). Each decision names the set it was decided with
+    (labels) and how many label records there were then (label_seq): the
+    set must be the replay's at that point, and only a connect (recorded once
+    dialed) may name an earlier point than the stream's. The replayed set is
+    left on each record (_held) for the checks that ask the policy again
+    (the certificates, refused requests, a connect's candidates, ...)."""
+
+    CONFER = ("file.open", "net.request", "net.mcp")
+    LATE = ("net.connect", "net.proxy")          # recorded once dialed
+
+    def __init__(self, t, problems):
+        self.t, self.p = t, problems
+        self.sets = [0]                          # the set after k label records
+        self.pending = None                      # the decision whose label record comes next
+        self.n = 0                               # label records replayed
+
+    def _dropped(self):
+        if self.pending is not None:
+            seq, new = self.pending[0], self.pending[1]
+            self.p.append(f"seq {seq}: an allowed call conferred {label_names(self.t, new)!r}, but no label record "
+                          f"follows it (a label dropped)")
+            self.pending = None
+
+    def rec(self, r):
+        self._dropped()
+        held = self.sets[-1]
+        r["_held"] = held
+        seq = r.get("seq")
+        if self.t is None:
+            if any(k in r for k in ("labels", "label_seq", "cert_labels")):
+                self.p.append(f"seq {seq}: a decision names labels, but the policy declares none")
+            return
+        ls, k = r.get("labels"), r.get("label_seq")
+        lm = label_mask(self.t, ls)
+        if lm is None or type(k) is not int:
+            self.p.append(f"seq {seq}: a decision without the labels it was decided with (labels, label_seq)")
+            return
+        if not 0 <= k < len(self.sets):
+            self.p.append(f"seq {seq}: a decision made after label record {k}, which the stream does not hold yet")
+            return
+        r["_held"] = self.sets[k]
+        if lm != self.sets[k]:
+            self.p.append(f"seq {seq}: a decision made with labels {ls!r}, but the replay gives "
+                          f"{label_names(self.t, self.sets[k])!r} after {k} label record(s)")
+        elif k < len(self.sets) - 1 and r.get("action") not in self.LATE:
+            self.p.append(f"seq {seq}: a decision made with the labels of label record {k}, but the run held "
+                          f"{label_names(self.t, held)!r} by then (fewer labels than the replay gives)")
+        if ("cert_witness" in r) != ("cert_labels" in r) or \
+                ("cert_labels" in r and label_mask(self.t, r["cert_labels"]) != lm):
+            self.p.append(f"seq {seq}: a certificate whose labels (cert_labels) are not the decision's")
+        # does it confer? as the Warden's lbl_confer
+        gain = self.t["gain"].get(r.get("policy_line"), 0)
+        if not gain or r.get("decision_final") != "ALLOW" or r.get("check") != "ok" or r.get("enforced") is False \
+                or "cert_grant" in r or r.get("cert_defer") or r.get("action") not in self.CONFER:
+            return
+        if r["action"] == "file.open":
+            fl = r.get("open_flags")
+            if not isinstance(fl, str) or not fl.startswith("0x") or int(fl, 16) & 3 == 1:
+                return                           # an open for writing only confers nothing
+        new = gain & ~held
+        if new:
+            self.pending = (seq, new, r.get("policy_line"), r["action"], r.get("resolved"))
+
+    def ev(self, e):
+        ev = e.get("event")
+        if ev == "checkpoint":
+            return
+        if ev != "label":
+            self._dropped()
+            return
+        self.n += 1
+        if self.t is None:
+            self.p.append("a label record, but the policy declares no labels")
+            return
+        held = self.sets[-1]
+        new, after = label_mask(self.t, e.get("labels")), label_mask(self.t, e.get("held"))
+        pd, self.pending = self.pending, None
+        if e.get("label_seq") != len(self.sets):
+            self.p.append(f"label record {e.get('label_seq')!r}: not the next ({len(self.sets)}): one dropped or "
+                          f"moved")
+        if not new or new & held or after != held | new:
+            self.p.append(f"label record {e.get('label_seq')!r}: labels {e.get('labels')!r} and held "
+                          f"{e.get('held')!r} are not what it adds to {label_names(self.t, held)!r}")
+        if pd is None or e.get("decision_seq") != pd[0]:
+            self.p.append(f"label record {e.get('label_seq')!r}: no allowed call by a label= rule right before it "
+                          f"(decision_seq {e.get('decision_seq')!r}) confers it")
+        elif new != pd[1] or e.get("policy_line") != pd[2] or e.get("action") != pd[3] or e.get("object") != pd[4]:
+            self.p.append(f"label record {e.get('label_seq')!r}: not what the call at seq {pd[0]} confers (its "
+                          f"labels, rule, action or object)")
+        self.sets.append(held | (new or 0))
+
+    def finish(self):
+        self._dropped()
+        return self.n
 
 
 # v1.36 (D9): the sections of the report's problems, in the order the checks
@@ -5353,7 +5534,7 @@ SECTIONS = (
     "pcreds", "cred_head", "cred_time", "cred_between", "cred_expiry", "cred_unrecorded", "cred_recs",
     "cred_events", "cred_closes", "cred_dns",
     "pident", "chain_head", "chain_settled", "chain_recs", "chain_results", "chain_ended", "chain_end",
-    "reqplan", "pconf", "subjects", "tokens",
+    "reqplan", "pconf", "subjects", "tokens", "plabels", "labels",
     "launches_head", "launches_a", "launches_b", "launches_c", "launches_d", "launches_e", "launches_f",
     "launches_h",
     "end_proxy", "end_proxied", "end_ids")
@@ -5654,7 +5835,18 @@ def start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_
     k["chain"] = ChainCheck(ident, rs, run, sec)
     k["subjects"] = SubjectsCheck(confined6, forl6, sec["subjects"])
     k["launches"] = LaunchesCheck(a.checker, a.policy, prules, rs, sec) if launches_policy and prules else None
-    recs = [lambda r, pos, line: k["execset"].rec(r),
+    # v1.46 step 3: the run's labels, replayed first, so every check after it reads each record's set (_held)
+    try:
+        k["lt"] = policy_labels(a.checker, a.policy)
+    except (OSError, ValueError) as e:
+        sec["plabels"].append(f"checker failed on the policy's labels: {e}")
+        k["lt"] = None
+    k["labels"] = LabelsCheck(k["lt"], sec["labels"])
+    k["loop"].lt = k["lt"]
+    if k["launches"] is not None:
+        k["launches"].lt = k["lt"]
+    recs = [lambda r, pos, line: k["labels"].rec(r),
+            lambda r, pos, line: k["execset"].rec(r),
             lambda r, pos, line: k["changes"].rec(r),
             lambda r, pos, line: k["dry"].rec(r),
             lambda r, pos, line: k["hold"].rec(r),
@@ -5670,7 +5862,8 @@ def start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_
         recs.append(lambda r, pos, line: k["noexec"].rec(r))
     if k["launches"] is not None:
         recs.append(lambda r, pos, line: k["launches"].rec(r))
-    evs = [lambda e, before, line: k["execset"].ev(e),
+    evs = [lambda e, before, line: k["labels"].ev(e),
+           lambda e, before, line: k["execset"].ev(e),
            lambda e, before, line: k["grants"].ev(e),                     # v1.42
            lambda e, before, line: k["dry"].ev(e),
            lambda e, before, line: k["dns"].ev(e),
@@ -5693,6 +5886,7 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     check_exec_set(meta, launches_policy, sec["execset"], k["execset"].boot, k["execset"].bad,
                    k["execset"].results)
     k["changes"].finish()
+    nlabels = k["labels"].finish()                                       # v1.46 step 3
     check_open_as(meta, openas_policy, sec["openas"])                     # v1.29
     check_baseline(meta, a.policy, sec["baseline"])
     k["grants"].finish(complete)                                          # v1.42
@@ -5757,9 +5951,10 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
                 # v1.31: a rule's subject, by its policy line
                 rline = [r["line"] for r in prules]
                 for_lines = loop.for_lines
-                for (seq, cr, ksub, c), row in zip(loop.others.contexts(), spool_words(out)):
+                for (seq, cr, ksub, c, held), row in zip(loop.others.contexts(), spool_words(out)):
                     early = [i for i in range(min(cr, len(row))) if kinds[i] == "h" and row[i] == "1"
-                             and (for_lines.get(rline[i], 0) if i < len(rline) else 0) == ksub]
+                             and (for_lines.get(rline[i], 0) if i < len(rline) else 0) == ksub
+                             and (i >= len(prules) or takes_part(loop.lt, prules[i], held))]     # v1.46 step 3
                     if early:
                         sec["others"].append(f"seq {seq}: rule {early[0]} holds on candidate "
                                              f"{c!r}, before the rule that decided the connect")
@@ -5768,15 +5963,15 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
                       passthrough is not None)
     check_trust(meta, passthrough, sec["trust"], prules, proxy_ports)
     if prules:
-        check_handoff_rules(a.checker, a.policy, prules, loop.handoff_cands, sec["handoff"])
+        check_handoff_rules(a.checker, a.policy, prules, loop.handoff_cands, sec["handoff"], k["lt"])
     # v1.26 (step 6): the Warden's decisions on what the proxy read
     proxied = k["proxied"].n
     if prules:
-        check_dialed_denies(a.checker, a.policy, prules, k["dialed"], sec["dialed"])
+        check_dialed_denies(a.checker, a.policy, prules, k["dialed"], sec["dialed"], k["lt"])
     pcloses = k["closes"].finish(complete)                                              # step 7
     nreq = k["requests"].n                                                               # v1.26.1
     if nreq:
-        check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"])   # step 7
+        check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"], k["lt"])   # step 7
     ncarried, nswap_refused, revoked = k["creds"].finish(complete)                     # v1.28
     per_sub = k["chain"].finish()                                                        # v1.28.1
     try:                                                                                   # v1.35 step 4b
@@ -5806,6 +6001,9 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
           f"{questions} stub questions ({budget_hits} over a budget), "
           f"{checked} certificates "
           f"re-checked, {loop.refused} refused in-line")
+    if k["lt"]:                                                                           # v1.46 step 3
+        print(f"varek_audit: labels: {nlabels} label record(s) replayed; the run held "
+              f"{label_names(k['lt'], k['labels'].sets[-1]) or 'none'} at its end")
     if k["creds"].creds or revoked:                                                       # v1.28
         print(f"varek_audit: credentials: {len(k['creds'].creds)} named, {ncarried} requests carried one, "
               f"{nswap_refused} swaps refused{', the run was revoked' if revoked else ''}")
