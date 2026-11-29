@@ -144,6 +144,14 @@
 #      stream under that id; a bundle outside the runtime's directory, or
 #      named through a link: refused; the state's annotations not its
 #      bundle's config.json's: refused in its supervisor.
+# v1.46 step 7 (docs/security/v1.46-data-flow.md, D1):
+#  17. labels per container run: --oci-filter carries a policy declaring
+#      labels; in a container, a read whose rule has label=phi confers phi
+#      (its label record right after its decision, the read itself decided
+#      with none held) and the connect after it is refused, as the rule
+#      allowing it names no label (D4), where the same policy without
+#      label= lets it through; the audit replays it; a second container
+#      under the same node agent begins its run with none held.
 #
 #   test_v1340.sh VDP_CHECK VDP_CERT_CHECK WARDEN [VAREK_INIT]
 set -u
@@ -1463,6 +1471,48 @@ check "... its own container ended (it is confirmed that container's)" alive imp
 none_unconfirmed() { ! cat "$B"/[a-z]*.log 2>/dev/null | grep -F "a connection refused: the process the state names" |
                      grep -v "is not container v1340-victim's" | grep -q .; }
 check "every other container was confirmed by its cgroup and its bundle (none refused for them)" none_unconfirmed
+
+echo "== 17. labels per container run (v1.46 step 7, D1) =="
+# a policy declaring labels is 1.46, so it decides launches: section 6's node agent, its
+# directory of policies and its launcher
+if ! type lbundle > /dev/null 2>&1; then
+    skip "labels per container run (need the launcher, as section 6)"
+else
+    LP='require warden 1.46\nlabel phi\nallow path /data/allowed readonly%s\nallow path /data/rootonly readonly\nallow path /proc/self/status readonly\nallow host 127.0.0.1:9\n'
+    # shellcheck disable=SC2059
+    printf "$(printf "$LP" ' label=phi')" > "$P/lbl.policy"
+    # shellcheck disable=SC2059
+    printf "$(printf "$LP" '')" > "$P/nolbl.policy"
+    chmod 644 "$P/lbl.policy" "$P/nolbl.policy"
+    check "--oci-filter carries a policy declaring labels" sh -c "'$WARDEN' '$P/lbl.policy' --oci-filter > '$B/f/lbl.json'"
+    "$WARDEN" "$P/nolbl.policy" --oci-filter > "$B/f/nolbl.json" 2>/dev/null
+    lbundle lone "$B/s/l.sock" "$B/f/lbl.json" lbl "/varek/init -- /probe"
+    run lone
+    check "the labelled read allowed" said lone "read_allowed: ok allowed content"
+    grep -qx "read_allowed: ok allowed content" "$B/lone.out" || diag lone l
+    check "the connect after it refused: the rule naming no label takes no part while phi is held (D4)" said lone "connect: EACCES"
+    check "its label record right after the read's decision: label_seq 1, phi, held phi; the read decided with none" rec l lone \
+        '[l for l in R if l.get("event") == "label" and l["labels"] == "phi" and l["held"] == "phi" and l["label_seq"] == 1 and l["action"] == "file.open" and l["object"] == "/data/allowed" and [d for d in R if d.get("seq") == l["decision_seq"] and d.get("resolved") == "/data/allowed" and d["decision_final"] == "ALLOW" and d["labels"] == "" and R.index(d) + 1 == R.index(l)]]'
+    check "... one label record in its run" rec l lone 'len([l for l in R if l.get("event") == "label"]) == 1'
+    check "the connect decided with phi held, and refused" rec l lone \
+        'any(r.get("action") == "net.connect" and r.get("decision_final") == "DENY" and r.get("labels") == "phi" and r.get("label_seq") == 1 for r in R)'
+    if [ -n "$CERT" ]; then
+        LPC="$(stream l lone | sed 's/\.jsonl$/.policy/')"
+        check "the audit replays its labels and accepts the stream" sh -c \
+            "python3 '$HERE/tools/varek_audit.py' --policy '$LPC' --checker '$CERT' '$(stream l lone)' | grep -q '1 label record(s) replayed; the run held phi'"
+    fi
+    lbundle ltwo "$B/s/l.sock" "$B/f/lbl.json" lbl "/varek/init -- /probe"
+    run ltwo
+    check "a second container under the same node agent: its run begins with none held" rec l ltwo \
+        '[l for l in R if l.get("event") == "label"][0]["label_seq"] == 1 and [d for d in R if d.get("resolved") == "/data/allowed"][0]["labels"] == ""'
+    check "... its own connect refused the same" said ltwo "connect: EACCES"
+    lbundle lctl "$B/s/l.sock" "$B/f/nolbl.json" nolbl "/varek/init -- /probe"
+    run lctl
+    check "the same policy without label= on the read: the connect let through (refused by no one listening)" sh -c \
+        "grep -qx 'read_allowed: ok allowed content' '$B/lctl.out' && grep -q '^connect: ' '$B/lctl.out' && ! grep -qx 'connect: EACCES' '$B/lctl.out'"
+    check "... decided ALLOW with none held, no label record" rec l lctl \
+        'any(r.get("action") == "net.connect" and r.get("decision_final") == "ALLOW" and r.get("labels") == "" for r in R) and not [l for l in R if l.get("event") == "label"]'
+fi
 
 echo
 [ "$fail" = 0 ] && echo "test_v1340: PASS ($skips skipped)" || echo "test_v1340: FAIL"
