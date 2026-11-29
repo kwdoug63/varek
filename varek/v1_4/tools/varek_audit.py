@@ -5439,6 +5439,7 @@ class LabelsCheck:
         self.sets = [0]                          # the set after k label records
         self.pending = None                      # the decision whose label record comes next
         self.n = 0                               # label records replayed
+        self.acq = {}                            # v1.46 step 4: label bit -> the label record that brought it
 
     def _dropped(self):
         if self.pending is not None:
@@ -5487,12 +5488,39 @@ class LabelsCheck:
         if new:
             self.pending = (seq, new, r.get("policy_line"), r["action"], r.get("resolved"))
 
+    def _proposal(self, e):
+        """v1.46 step 4 (D6): a proposal names the labels it would release (the
+        run's set as it is made, its grant's holding line) and the label
+        records that brought each"""
+        pid = e.get("id")
+        held = self.sets[-1]
+        text = e.get("proposal") if isinstance(e.get("proposal"), str) else ""
+        hl = [ln[8:] for ln in text.splitlines() if ln.startswith("holding ")]
+        if self.t is None:
+            if "labels" in e or hl:
+                self.p.append(f"proposal {pid!r}: names labels, but the policy declares none")
+            return
+        lm = label_mask(self.t, e.get("labels"))
+        if lm is None or lm != held:
+            self.p.append(f"proposal {pid!r}: labels {e.get('labels')!r}, but the run held "
+                          f"{label_names(self.t, held)!r} when it was made")
+            return
+        if (hl[0] if len(hl) == 1 else "") != label_names(self.t, held) or len(hl) > 1:
+            self.p.append(f"proposal {pid!r}: its grant's holding line is not the labels it releases "
+                          f"({label_names(self.t, held) or 'none'})")
+        want = [self.acq[k] for k in range(len(self.t["names"])) if held >> k & 1]
+        if e.get("label_seqs") != want:
+            self.p.append(f"proposal {pid!r}: label_seqs {e.get('label_seqs')!r}, but the label records that "
+                          f"brought its labels are {want}")
+
     def ev(self, e):
         ev = e.get("event")
         if ev == "checkpoint":
             return
         if ev != "label":
             self._dropped()
+            if ev == "step_up" and e.get("state") in ("proposed", "held") and isinstance(e.get("proposal"), str):
+                self._proposal(e)
             return
         self.n += 1
         if self.t is None:
@@ -5513,6 +5541,9 @@ class LabelsCheck:
         elif new != pd[1] or e.get("policy_line") != pd[2] or e.get("action") != pd[3] or e.get("object") != pd[4]:
             self.p.append(f"label record {e.get('label_seq')!r}: not what the call at seq {pd[0]} confers (its "
                           f"labels, rule, action or object)")
+        for k in range(len(self.t["names"])):
+            if (new or 0) >> k & 1:
+                self.acq[k] = len(self.sets)
         self.sets.append(held | (new or 0))
 
     def finish(self):

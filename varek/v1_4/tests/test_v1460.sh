@@ -14,8 +14,8 @@
 #      name, 65 labels, an undeclared or repeated name in an option, an
 #      option given twice, label= on a rule that confers nothing); the
 #      grammar is 1.46; the Warden compares the two readings and loads a
-#      policy that declares labels (step 2), refusing one with a rule a grant
-#      may be under (step_up, escalate) until step 4; lint's notes.
+#      policy that declares labels (step 2), with a rule a grant may be under
+#      (step_up, escalate) too (step 4); lint's notes.
 #   2. The decision with labels held (vdp_decide_lbl): a holding= rule takes
 #      part only while one of its labels is held, for every kind; while a
 #      sticky label is held only the egress rules (host, request, mcp) that
@@ -56,6 +56,25 @@
 #      refused rewritten as allowed by the old rule (the checker refuses its
 #      certificate with the replayed set); labels in a run whose policy
 #      declares none.
+#
+# Step 4, release by a person (sections 4b and 7, the second as root):
+#   4b. A grant's `holding NAME[,NAME...]` line read by both parsers, each
+#      malformed one refused by both (given twice, a label the policy lacks,
+#      a name twice, none, under a policy without labels); a grant applies
+#      only while the run holds exactly the labels it names (one without the
+#      line releases none, one under phi does not apply once pci is held too);
+#      the checker accepts each grant's certificate with the run's set and
+#      refuses it with another.
+#   7. A send a step_up rule with holding=phi refuses, phi held, is proposed
+#      under phi (its holding line), and varek pending shows how phi was
+#      acquired (its rule, its object, its label record); approved, the send
+#      goes once, the label still held; a grant approved under phi does not
+#      apply once pci is held too (the send is proposed again under both);
+#      mode=hold alike; the records (each proposal's labels and label_seqs)
+#      and the audit, which refuses a proposal's labels, label_seqs or holding
+#      line edited; varek policy suggest writes a send refused while phi was
+#      held with holding=phi, never active, with a step_up rule beside it,
+#      and --label NAME=DIR a read under DIR with label=NAME.
 #
 # Usage: ./test_v1460.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
 set -u
@@ -149,8 +168,8 @@ grep -q "startup checks passed" <<<"$o" && ! grep -q "differently" <<<"$o" \
 for g in "step_up path /srv/ mode=grant" "defer path /srv/ until=/etc/varek/ok escalate" "on unknown defer escalate"; do
     printf "${R}label phi\nallow path /data/ readonly label=phi\n%s\n" "$g" > "$T/w4.txt"
     o="$("$WARDEN" "$T/w4.txt" --check-startup 2>&1)"
-    grep -q ":4: a rule a grant may be under (step_up, or escalate), with labels" <<<"$o" && grep -q "v1.46 step 4" <<<"$o" \
-      && pass "... and refuses one with labels and \`${g%% path*}\` until step 4 (a grant is decided with no label held)" \
+    grep -q "startup checks passed" <<<"$o" && ! grep -q "a rule a grant may be under" <<<"$o" \
+      && pass "... and one with labels and \`${g%% path*}\` (step 4: a grant is decided with the run's labels)" \
       || flunk "labels with $g: $o"
 done
 printf "${R}allow path /tmp/\nallow path /usr/ readonly\n" > "$T/w0.txt"
@@ -266,8 +285,6 @@ ok  "... accepted with no label held"                              "path 0 $O 3 
 rej "... with symbolic flags too"                                  "path - $O 3 - labels=phi" "denied"
 o="$(chk "host - $E 8 - labels=nope")"
 grep -q '"check":"error","why":"bad labels"' <<<"$o" && pass "checker: a label the policy does not declare is an error" || flunk "checker, undeclared label: $o"
-o="$(chk "host - $E 8 - labels=phi grant=0:0:-")"
-grep -q '"check":"error","why":"labels with grants"' <<<"$o" && pass "checker: labels with a grant are an error until step 4" || flunk "checker, labels with grants: $o"
 # openable: a path a holding= rule opens is openable (some held set opens it)
 printf "${R}label k\nallow path /keys/ holding=k\n" > "$T/o.txt"
 o="$(printf '/keys/sign.key\n/other\n' | "$CERT" "$T/o.txt" openable)"
@@ -282,6 +299,52 @@ if python3 -c "import z3" 2>/dev/null; then
 else
     printf '  %-6s %s\n' SKIP "the oracle (z3 not installed: pip install -r tools/requirements-crosscheck.txt)"
 fi
+
+echo "== 4b. step 4: release by a person: grants under labels (the grammar, the decision, certificates) =="
+printf "${R}label phi\nlabel pci\nallow path /data/ readonly label=phi\nstep_up host api.example.com:443 holding=phi mode=grant\nstep_up host both.example.com:443 holding=phi,pci mode=grant\n" > "$T/gp4.txt"
+gtxt() { printf "grant\nstep_up line %s\nallow host %s\n%bcount 1\n" "$1" "$2" "$3"; }
+gtxt 5 api.example.com:443 "holding phi\n" > "$T/g4a.txt"         # grant 0: released under phi
+gtxt 5 api.example.com:443 "" > "$T/g4b.txt"                      # grant 1: no holding line
+gtxt 6 both.example.com:443 "holding pci,phi\n" > "$T/g4c.txt"    # grant 2: under phi and pci (any order)
+for g in g4a g4b g4c; do
+    "$VDP" "$T/gp4.txt" grant "$T/$g.txt" > /dev/null 2>&1 && "$CERT" "$T/gp4.txt" grant "$T/$g.txt" > /dev/null 2>&1 \
+      || flunk "a grant both parsers read: $g"
+done
+pass "both parsers read a grant with a holding line (and without one), under a policy with labels"
+gbad() {   # gbad LABEL HOLDING-LINES POLICY WHY: both parsers refuse the grant, the procedure saying WHY
+    printf "grant\nstep_up line 5\nallow host api.example.com:443\n${2}count 1\n" > "$T/gx.txt"
+    local o; o="$("$VDP" "${3:-$T/gp4.txt}" grant "$T/gx.txt" 2>&1)"
+    if ! "$VDP" "${3:-$T/gp4.txt}" grant "$T/gx.txt" > /dev/null 2>&1 && ! "$CERT" "${3:-$T/gp4.txt}" grant "$T/gx.txt" > /dev/null 2>&1 \
+       && grep -q -- "$4" <<<"$o"; then pass "both parsers refuse a grant with $1"; else flunk "grant with $1: $o"; fi
+}
+gbad "holding twice"                 'holding phi\nholding pci\n'  "" "\`holding\` given twice"
+gbad "a label the policy lacks"      'holding nope\n'              "" "no label of the policy has that name"
+gbad "a label named twice"           'holding phi,phi\n'           "" "a label named twice"
+gbad "holding with no name"          'holding\n'                   "" "need: holding NAME"
+gbad "an empty name"                 'holding phi,\n'              "" "need: holding NAME"
+printf "${R}allow path /x readonly\nallow path /y readonly\nallow path /z readonly\nstep_up host api.example.com:443 mode=grant\n" > "$T/gp0.txt"
+gbad "holding under a policy without labels" 'holding phi\n' "$T/gp0.txt" "a policy that declares no labels"
+HA="$(hx api.example.com:443)"; HB="$(hx both.example.com:443)"
+gq4() { printf 'host - %s %s\n' "$1" "$2" | "$VDP" "$T/gp4.txt" batch "$T/g4a.txt" "$T/g4b.txt" "$T/g4c.txt"; }
+o="$(gq4 "$HA" labels=phi)"
+grep -q '"verdict":"SATISFIED".*"grant":0' <<<"$o" && pass "phi held: the grant released under phi allows the call" || flunk "grant under phi: $o"
+o="$(gq4 "$HA" labels=)"
+grep -q '"verdict":"UNKNOWN"' <<<"$o" && pass "... no label held: its step_up rule takes no part, and no grant applies" || flunk "no labels: $o"
+o="$(gq4 "$HB" labels=phi,pci)"
+grep -q '"verdict":"SATISFIED".*"grant":2' <<<"$o" && pass "phi and pci held: the grant released under both allows the call" || flunk "both: $o"
+o="$(gq4 "$HB" labels=phi)"
+grep -q '"verdict":"UNSATISFIED"' <<<"$o" && ! grep -q '"grant"' <<<"$o" \
+  && pass "... phi alone held: the grant released under both does not apply (its holding is not the run's set)" || flunk "phi only: $o"
+printf 'host - %s labels=phi\n' "$HA" | "$VDP" "$T/gp4.txt" batch "$T/g4b.txt" | grep -q '"verdict":"UNSATISFIED"' \
+  && pass "phi held: a grant without a holding line does not apply (it releases no label)" || flunk "no holding line"
+gc4() { printf '%s\n' "$2" | "$CERT" "$T/gp4.txt" batch "$T/g4a.txt" "$T/g4b.txt" "$T/g4c.txt" | grep -q "$3" \
+          && pass "checker: $1" || flunk "checker: $1"; }
+gc4 "accepts the grant's certificate with phi held"                 "host - $HA 1 - grant=0:0:- labels=phi" '"check":"ok"'
+gc4 "refuses it with no label held (the grant's labels not the run's)" "host - $HA 1 - grant=0:0:- labels=" "the grant's labels (holding) are not the run's"
+gc4 "refuses a grant without a holding line with phi held"           "host - $HA 1 - grant=1:0:- labels=phi" "the grant's labels (holding) are not the run's"
+gc4 "refuses a certificate whose labels are not the run's"           "host - $HA 1 - grant=0:0:- labels=phi cert-labels=" "the certificate's labels are not the run's"
+gc4 "accepts the grant under both with both held"                    "host - $HB 2 - grant=2:0:- labels=phi,pci" '"check":"ok"'
+gc4 "refuses it with phi alone"                                      "host - $HB 2 - grant=2:0:- labels=phi" "the grant's labels (holding) are not the run's"
 
 echo "== 5. step 2: the Warden holds the run's labels (as root) =="
 if [ "$(id -u)" != 0 ]; then
@@ -331,7 +394,7 @@ chmod 644 "$W/a/ag.py"
 recs() { python3 -c "import json,sys; rs=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{')]; sys.exit(0 if $2 else 1)" "$1"; }
 check() { if "${@:2}"; then pass "$1"; else flunk "$1"; fi; }
 wrun() { local pol="$1" out="$2"; shift 2; env -i PATH=/usr/bin:/bin timeout 120 "$WARDEN" "$pol" "$@" > "$out.out" 2> "$out.log"; }
-BASE="${R}allow path /usr/ readonly\nallow path /lib readonly\nallow path /lib64 readonly\nallow path /etc/ readonly\nallow path $W/a/ readonly\n"
+BASE="${R}allow path /usr/ readonly\nallow path /lib/ readonly\nallow path /lib64/ readonly\nallow path /etc/ readonly\nallow path $W/a/ readonly\n"
 LB="$(printf '%b' "$BASE" | wc -l)"     # the lines before the test's own
 
 # A: a labelled read, then a send; the exception; D4 on an old allow host rule
@@ -502,6 +565,117 @@ lforge "a decision's labels in a run whose policy declares none" "$W/pe.txt" "$W
 # run D, two labels: the second label record's labels edited to the first's
 L2="[r for r in recs if isinstance(r, dict) and r.get('event') == 'label'][1]"
 lforge "the second label record's labels edited" "$W/pd.txt" "$W/rd.log" "$L2['labels'] = 'phi'" "are not what it adds to"
+
+echo "== 7. step 4: release by a person, the Warden (as root) =="
+APV="$W/a/apv.py"
+cat > "$APV" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.argv[2].encode()); s.shutdown(socket.SHUT_WR)
+out = b""
+while True:
+    b = s.recv(65536)
+    if not b: break
+    out += b
+sys.stdout.write(out.decode())
+PY
+mkdir -p "$W/m" "$W/pci" "$W/other"; echo "pci-row" > "$W/pci/c.csv"; echo o > "$W/other/x.txt"
+chmod 755 "$W/m" "$W/pci" "$W/other"; chmod 644 "$APV" "$W/pci/c.csv" "$W/other/x.txt"
+# the agent: g FILE...: steps as ag.py's, and "wait FILE": until FILE exists (the test's go-ahead)
+cat > "$W/a/ag4.py" <<'PY'
+import os, socket, sys, time
+host, steps = sys.argv[1], sys.argv[2:]
+i = 0
+while i < len(steps):
+    op, arg = steps[i], steps[i + 1]; i += 2
+    if op == "wait":
+        for _ in range(120):
+            if os.path.exists(arg): break
+            time.sleep(0.25)
+        print("waited", flush=True); continue
+    try:
+        if op == "c": socket.create_connection((host, int(arg)), 5).close(); r = "ok"
+        elif op == "r": r = open(arg).read().strip()
+    except OSError:
+        r = "no"
+    print(op, arg, r, flush=True)
+PY
+chmod 644 "$W/a/ag4.py"
+gstart() {   # gstart POLICY OUT STEPS...: the Warden in the background; SOCK once a proposal is open
+    local pol="$1" out="$2"; shift 2
+    env -i PATH=/usr/bin:/bin timeout 120 "$WARDEN" "$pol" -- /usr/bin/python3 "$W/a/ag4.py" "$HOSTIP" "$@" > "$out.out" 2> "$out.log" &
+    WPID=$!
+    SOCK=""
+    for _ in $(seq 80); do
+        SOCK="$(grep -o '/run/varek-approve/[0-9a-f]*\.sock' "$out.log" 2>/dev/null | head -1)"
+        [ -n "$SOCK" ] && grep -q '"event":"step_up"' "$out.log" && break
+        sleep 0.25
+    done
+}
+prop_of() { python3 -c "import json,sys; ps=[json.loads(l) for l in sys.stdin if l.startswith('{')]; print(ps[int(sys.argv[1])]['id'] if len(ps) > int(sys.argv[1]) else '')" "${1:-0}"; }
+# G: phi read; the send its step_up rule refuses is proposed under phi; approved, it goes once
+rm -f "$W/m/go"
+printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\nallow path $W/m/ readonly\nstep_up host $HOSTIP:$P1 holding=phi mode=grant timeout=60\n" > "$W/pg.txt"
+gstart "$W/pg.txt" "$W/rg" r "$W/data/p.csv" c "$P1" wait "$W/m/go" c "$P1" c "$P1" r "$W/other/x.txt"
+python3 "$APV" "$SOCK" pending > "$W/pend.txt"
+GID="$(prop_of 0 < "$W/pend.txt")"
+python3 -c "
+import json, sys
+p = json.loads(open(sys.argv[1]).readline())
+r = p['releases']
+sys.exit(0 if '\nholding phi\n' in p['proposal'] and len(r) == 1 and r[0]['label'] == 'phi' and r[0]['label_seq'] == 1 and r[0]['rule_line'] == $LB + 2 and r[0]['object'] == sys.argv[2] else 1)" "$W/pend.txt" "$W/data/p.csv" \
+  && pass "phi held: the refused send is proposed under phi (its holding line), and pending shows how phi was acquired" \
+  || flunk "proposal under phi: $(head -c 600 "$W/pend.txt")"
+o="$(python3 "$APV" "$SOCK" "approve $GID")"; touch "$W/m/go"; chmod 644 "$W/m/go"
+wait "$WPID"
+mapfile -t G < "$W/rg.out"
+[ "${G[1]}" = "c $P1 no" ] && [ "${G[3]}" = "c $P1 ok" ] && [ "${G[4]}" = "c $P1 no" ] \
+  && pass "approved, the send goes once, the label still held (the next is refused again)" || flunk "grant under phi: $o / ${G[*]}"
+check "... the proposal's record names phi and the label record behind it; the send under the grant carries phi" recs "$W/rg.log" \
+  "[r for r in rs if r.get('event') == 'step_up' and r.get('state') == 'proposed' and r['labels'] == 'phi' and r['label_seqs'] == [1]] and [r for r in rs if r.get('cert_grant') and r.get('decision_final') == 'ALLOW' and r['labels'] == 'phi' and r['cert_labels'] == 'phi' and r['check'] == 'ok']"
+aud "$W/pg.txt" "$W/rg.log" && pass "the audit passes the run (the grant's certificate checked with phi held)" \
+  || flunk "audit g: $(grep PROBLEM "$W/rg.log.audit" | head -2)"
+# H: approved under phi, then pci gained before the send: the grant does not release pci
+rm -f "$W/m/go"
+printf "${BASE}label phi\nlabel pci\nallow path $W/data/ readonly label=phi\nallow path $W/pci/ readonly label=pci\nallow path $W/m/ readonly\nstep_up host $HOSTIP:$P1 holding=phi,pci mode=grant timeout=60\n" > "$W/ph.txt"
+rm -f "$W/m/done"
+gstart "$W/ph.txt" "$W/rh" r "$W/data/p.csv" c "$P1" wait "$W/m/go" r "$W/pci/c.csv" c "$P1" wait "$W/m/done"
+HID="$(python3 "$APV" "$SOCK" pending | prop_of 0)"
+python3 "$APV" "$SOCK" "approve $HID" > /dev/null; touch "$W/m/go"; chmod 644 "$W/m/go"
+for _ in $(seq 40); do grep -q "c $P1" <(tail -1 "$W/rh.out") 2>/dev/null && [ "$(grep -c "^c $P1" "$W/rh.out")" = 2 ] && break; sleep 0.25; done
+P2ND="$(python3 "$APV" "$SOCK" pending)"
+touch "$W/m/done"; chmod 644 "$W/m/done"
+wait "$WPID"
+mapfile -t HH < "$W/rh.out"
+[ "${HH[4]}" = "c $P1 no" ] && grep -q 'holding phi,pci' <<<"$P2ND" \
+  && pass "a grant released under phi does not apply once pci is held too: the send is refused, and proposed again under both" \
+  || flunk "pci gained after approval: ${HH[*]} / $(head -c 300 <<<"$P2ND")"
+aud "$W/ph.txt" "$W/rh.log" && pass "... and the audit passes that run" || flunk "audit h: $(grep PROBLEM "$W/rh.log.audit" | head -2)"
+# I: mode=hold: the send waits in the kernel, approved under phi it goes on
+printf "${BASE}label phi\nallow path $W/data/ readonly label=phi\nstep_up host $HOSTIP:$P1 holding=phi mode=hold timeout=60\n" > "$W/pi.txt"
+gstart "$W/pi.txt" "$W/ri" r "$W/data/p.csv" c "$P1"
+IID="$(python3 "$APV" "$SOCK" pending | prop_of 0)"
+python3 "$APV" "$SOCK" "approve $IID" > /dev/null
+wait "$WPID"
+grep -qx "c $P1 ok" "$W/ri.out" && check "mode=hold: the held send, approved under phi, goes on; its held record names phi" recs "$W/ri.log" \
+  "[r for r in rs if r.get('event') == 'step_up' and r.get('state') == 'held' and r['labels'] == 'phi' and r['label_seqs'] == [1]]" \
+  || flunk "hold under phi: $(cat "$W/ri.out")"
+aud "$W/pi.txt" "$W/ri.log" && pass "... and the audit passes it" || flunk "audit i: $(grep PROBLEM "$W/ri.log.audit" | head -2)"
+# forgeries of run G
+L1="[r for r in recs if isinstance(r, dict) and r.get('event') == 'step_up' and r.get('state') == 'proposed'][0]"
+lforge "a proposal's labels edited" "$W/pg.txt" "$W/rg.log" "$L1['labels'] = ''" "but the run held 'phi' when it was made"
+lforge "a proposal's label_seqs edited" "$W/pg.txt" "$W/rg.log" "$L1['label_seqs'] = [7]" "label_seqs [7], but the label records"
+lforge "a proposal's holding line dropped" "$W/pg.txt" "$W/rg.log" "$L1['proposal'] = $L1['proposal'].replace('holding phi\\n', '')" \
+  "its grant's holding line is not the labels it releases"
+# varek policy suggest: run A's send refused while phi was held, and a read under --label
+o="$(python3 "$HERE/tools/varek" policy suggest "$W/ra.log" 2>/dev/null)"
+grep -q "^# allow host $HOSTIP:$P2 holding=phi    # NOT SUGGESTED: refused while the run held data labelled phi" <<<"$o" && \
+  grep -q "^# step_up host $HOSTIP:$P2 holding=phi mode=hold    # ALTERNATIVE" <<<"$o" \
+  && pass "policy suggest: a send refused while phi was held, written with holding=phi and never active, a step_up rule beside it" \
+  || flunk "suggest held: $(grep "$P2" <<<"$o" | head -3)"
+o="$(python3 "$HERE/tools/varek" policy suggest "$W/rg.log" --label sec="$W/other" 2>/dev/null)"
+grep -q "^label sec " <<<"$o" && grep -q "^allow path exact $W/other/x.txt readonly label=sec " <<<"$o" \
+  && pass "policy suggest --label sec=DIR: a refused read under DIR suggested with label=sec, sec declared" \
+  || flunk "suggest --label: $(grep -E 'sec|other' <<<"$o" | head -3)"
 fi
 
 echo

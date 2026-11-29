@@ -612,10 +612,6 @@ args_ok:;
         }
         char why[240];
         int ok;
-        if (gs && (held || cheld)) {
-            printf("{\"check\":\"error\",\"why\":\"labels with grants\"}\n");   /* v1.46 step 4 */
-            continue;
-        }
         if (gs) {
             /* grant=G:RULE:WITNESS */
             uint32_t gi = 0, gr = 0;
@@ -632,7 +628,8 @@ args_ok:;
                 continue;
             } else gc.r = (int)gr;
             if (parse_witness(e2 + 1, &gc) < 0) { printf("{\"check\":\"error\",\"why\":\"bad grant witness\"}\n"); continue; }
-            ok = vdpc_check_grant(&pol, &grants[gi], (int)subj, kind, s, sl, flags, has_flags, &c, &gc, why, sizeof why);
+            ok = vdpc_check_grant_lbl(&pol, &grants[gi], (int)subj, held, kind, s, sl, flags, has_flags, &c, &gc,
+                                      why, sizeof why);      /* v1.46 step 4: with the run's labels */
         } else if (dfr)
             ok = vdpc_check_defer_lbl(&pol, (int)subj, held, kind, s, sl, flags, has_flags, &c, why, sizeof why);
         else

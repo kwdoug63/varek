@@ -2050,7 +2050,16 @@ int vdpc_check_defer_lbl(const vdpc_policy_t *p, int subj, uint64_t held, int ki
 int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, int kind,
                      const char *s, size_t sl, uint32_t f, bool has_flags,
                      const vdpc_cert_t *su, const vdpc_cert_t *gc, char *why, size_t wn) {
+    return vdpc_check_grant_lbl(p, g, subj, 0, kind, s, sl, f, has_flags, su, gc, why, wn);
+}
+
+int vdpc_check_grant_lbl(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, uint64_t held, int kind,
+                         const char *s, size_t sl, uint32_t f, bool has_flags,
+                         const vdpc_cert_t *su, const vdpc_cert_t *gc, char *why, size_t wn) {
     if (!check_call(p, subj, kind, s, sl, &f, &has_flags, why, wn)) return 0;
+    if (!check_held(p, held, su, why, wn)) return 0;
+    /* v1.46 step 4 (D6): a grant releases the labels it names, and no other */
+    if (g && g->held != held) return reject(why, wn, "the grant's labels (holding) are not the run's");
     if (g && g->su_unknown) {
         /* v1.42 step 5: under `on unknown defer escalate`: a ground call no
          * rule of the policy (of its kind and subject) holds on */
@@ -2059,15 +2068,15 @@ int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, in
         if (su->r >= 0) return reject(why, wn, "the certificate names a rule, under `on unknown`");
         for (size_t j = 0; j < p->n; j++) {
             const vdpc_rule_t *e = &p->rules[j];
-            if (e->kind == kind && e->subj == subj && part(e, 0, 0) && flag_holds(e, f) && str_holds(e, s, sl))
+            if (e->kind == kind && e->subj == subj && part(e, held, p->sticky) && flag_holds(e, f) && str_holds(e, s, sl))
                 return reject(why, wn, "a rule of the policy holds, under `on unknown`");
         }
     } else {
         if (!g || g->su_rule < 0 || (size_t)g->su_rule >= p->n || !rule_wanted(&p->rules[g->su_rule], WANT_GRANTABLE))
             return reject(why, wn, "the grant is under no step_up rule");
         if (su->r != g->su_rule) return reject(why, wn, "the certificate names another step_up rule than the grant's");
-        if (!check_held(p, 0, su, why, wn)) return 0;
-        if (!check_rules(p->rules, p->n, subj, 0, 0, kind, s, sl, f, has_flags, su, WANT_GRANTABLE, why, wn)) return 0;
+        if (!check_rules(p->rules, p->n, subj, held, p->sticky, kind, s, sl, f, has_flags, su, WANT_GRANTABLE, why, wn))
+            return 0;
     }
     char w2[200] = "";
     if (!check_rules(g->rules, g->n, 0, 0, 0, kind, s, sl, f, has_flags, gc, WANT_ALLOW, w2, sizeof w2)) {
@@ -2346,6 +2355,18 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
         } else if (!strcmp(tok[0], "until")) {
             if ((seen & 16) || nt != 2 || !grant_time_ok(tok[1])) rc = fail(err, en, "grant", ln, "bad until");
             seen |= 16;
+        } else if (!strcmp(tok[0], "holding")) {      /* v1.46 step 4: NAME[,NAME...], each declared, once */
+            if ((seen & 32) || nt != 2 || !p->nlabels) rc = fail(err, en, "grant", ln, "bad holding");
+            for (const char *q = tok[1]; rc == 0;) {
+                const char *e = strchr(q, ',');
+                size_t l = e ? (size_t)(e - q) : strlen(q);
+                int k = l ? label_named(p, q, l) : -1;
+                if (k < 0 || (g->held >> k & 1)) { rc = fail(err, en, "grant", ln, "bad holding"); break; }
+                g->held |= (uint64_t)1 << k;
+                if (!e) break;
+                q = e + 1;
+            }
+            seen |= 32;
         } else {
             rc = fail(err, en, "grant", ln, "unknown grant line");
         }

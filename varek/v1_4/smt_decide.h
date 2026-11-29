@@ -717,6 +717,13 @@ int vdp_certificate_lbl(const vdp_policy_t *p, int rule_index, uint64_t held, co
  *     for [user=U] [subagent=S] [run=ID]           optional, once
  *     count N                        at least one of count and until
  *     until YYYY-MM-DDTHH:MM:SSZ
+ *     holding NAME[,NAME...]         v1.46 step 4: optional, once: the run's
+ *                                    labels the approver releases the call
+ *                                    under, each declared and named once
+ *
+ * v1.46 step 4: a grant applies only while the run holds exactly the labels
+ * its holding line names (none, without the line): a label the run gains
+ * after the approval is one the approver did not release (D6).
  *
  * Blank lines and '#' comments are allowed; nothing else. The allow rules
  * are of the step_up rule's kind and are read as the policy's own would be
@@ -741,6 +748,7 @@ typedef struct {
     char       run[65];         /* for run=, "" : any */
     uint32_t   count;           /* calls it allows; 0: no count */
     int64_t    until;           /* seconds since the epoch, UTC; 0: no time limit */
+    uint64_t   held;            /* v1.46 step 4: `holding`, the labels it is approved under (0: none) */
 } vdp_grant_t;
 
 /* Parse a grant's text against policy p (which holds the step_up rule).
@@ -766,6 +774,13 @@ vdp_verdict_t vdp_decide_grant(const vdp_policy_t *p, const vdp_grant_t *const *
                                int subj, vdp_kind_t kind, const char *s,
                                uint32_t flags, bool has_flags,
                                int *rule_index, vdp_why_t *why, int *grant, int *grant_rule);
+/* v1.46 step 4: as vdp_decide_grant, with the run's labels held: the
+ * policy's half is decided by vdp_decide_lbl, and a grant takes part only
+ * when its holding set is exactly held. vdp_decide_grant is this with held 0. */
+vdp_verdict_t vdp_decide_grant_lbl(const vdp_policy_t *p, const vdp_grant_t *const *gs, size_t ng,
+                                   int subj, uint64_t held, vdp_kind_t kind, const char *s,
+                                   uint32_t flags, bool has_flags,
+                                   int *rule_index, vdp_why_t *why, int *grant, int *grant_rule);
 
 /* The certificate's second half, for an ALLOW under grant g: grant_rule's
  * witness on s, as vdp_certificate's. */
