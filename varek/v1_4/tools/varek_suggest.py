@@ -29,6 +29,15 @@ nothing.
     or changes a rule of the policy: the suggestions follow it, so a deny
     rule above still wins.
   - The output is deterministic for a given stream.
+  - v1.46 step 4 (labels, docs/security/v1.46-data-flow.md): a send (a
+    connect, a request, an MCP call) refused while the run held a sticky
+    label is suggested on its own, its rule naming the labels in holding=,
+    and never active: allowing it would let the labelled data out to that
+    destination on every call, which only a person decides (D6). A
+    `step_up ... holding=` rule, approved per call, is offered beside it.
+    `--label NAME=DIR` writes label=NAME on each suggested read under DIR,
+    declaring NAME when the policy does not (a policy of `require warden
+    1.46` or later).
 """
 
 import datetime as _dt
@@ -186,9 +195,25 @@ def _name_of(rec, asked):
     return r if isinstance(r, str) else ""
 
 
-def collect(records, keep=None):
+def policy_labels(vdp, path):
+    """v1.46 step 4: (the policy's labels in order, the sticky ones) by its
+    labels mode, ([], set()) for a policy without labels"""
+    r = subprocess.run([vdp, path, "labels"], capture_output=True, text=True)
+    names, sticky = [], set()
+    for ln in r.stdout.splitlines():
+        f = ln.split()
+        if len(f) == 4 and f[0] == "label":
+            names.append(f[1])
+            if f[2] == "sticky":
+                sticky.add(f[1])
+    return names, sticky
+
+
+def collect(records, keep=None, sticky=frozenset()):
     """(run_start, the run's refusals the policy made, the notes) from records
-    (v1.31: those keep(record) accepts: one subject's)"""
+    (v1.31: those keep(record) accepts: one subject's). v1.46 step 4: a send
+    refused while sticky labels were held is an item of its own, its held
+    sticky labels (in the policy's order, as recorded) its "held"."""
     rs, run = None, None
     items, notes = {}, {}
     written = set()
@@ -256,10 +281,13 @@ def collect(records, keep=None):
             kind, subj, query = "mcp", r["resolved"], ("mcp", None)
         else:
             continue
-        key = (kind, subj)
+        held = ""
+        if kind in ("host", "request", "mcp") and isinstance(r.get("labels"), str) and r["labels"]:
+            held = ",".join(n for n in r["labels"].split(",") if n in sticky)
+        key = (kind, subj, held)
         it = items.setdefault(key, {"kind": kind, "subj": subj, "n": 0, "pids": set(), "who": set(),
                                     "first": None, "last": None, "flags": set(), "queries": [],
-                                    "deny_line": None, "action": set()})
+                                    "deny_line": None, "action": set(), "held": held})
         it["n"] += 1
         it["action"].add(act)
         if isinstance(r.get("agent_pid"), int):
@@ -312,6 +340,9 @@ def _under(s, d):
 def why_not(it, home, written, cwd=None):
     """None, or why this suggestion is written commented out"""
     s, kind = it["subj"], it["kind"]
+    if it.get("held"):                                                   # v1.46 step 4 (D6)
+        return (f"refused while the run held data labelled {it['held']}: allowing it lets that data out to it "
+                f"on every call; a person releases it per call (the step_up rule below)")
     if it["deny_line"]:
         return f"a deny rule of the policy (line {it['deny_line']}) refuses it; the policy's deny stays"
     if kind in ("read", "write", "exec") and CREDENTIAL_RX.search(s):
@@ -339,11 +370,21 @@ def why_not(it, home, written, cwd=None):
     return None
 
 
-def rule_text(it, for_name=None):
+def rule_text(it, for_name=None, labels=None):
     """the rule for an item, or None when no policy line can hold it
-    (v1.31: written for=NAME for a confined subject)"""
+    (v1.31: written for=NAME for a confined subject; v1.46 step 4: holding=
+    for a send refused while labels were held, label=NAME for a read under
+    one of labels {NAME: DIR})"""
     t = _rule_text(it)
-    return t if t is None or not for_name else f"{t} for={for_name}"
+    if t is None:
+        return None
+    if it.get("held"):
+        t += f" holding={it['held']}"
+    if labels and it["kind"] == "read":
+        names = [n for n, d in sorted(labels.items()) if _under(it["subj"], d.rstrip("/"))]
+        if names:
+            t += f" label={','.join(names[:4])}"
+    return t if not for_name else f"{t} for={for_name}"
 
 
 MCP_WORD_RX = re.compile(r"[\x21-\x7e]+")
@@ -421,10 +462,12 @@ def _batch(vdp, path, queries, subj=0):
     return out
 
 
-def suggest(records, policy_text, policy_path, policy_sha, vdp, for_name=None):
+def suggest(records, policy_text, policy_path, policy_sha, vdp, for_name=None, labels=None):
     """The draft's text, and how many rules it suggests (active, commented).
     v1.31: for one subject: the agent's (for_name None), or the confined
-    subject for_name's, each rule written for=NAME."""
+    subject for_name's, each rule written for=NAME. v1.46 step 4: labels
+    {NAME: DIR} (--label NAME=DIR): label=NAME on each suggested read under
+    DIR."""
     confined = confined_subjects(vdp, policy_path)
     if for_name is not None and for_name not in confined:
         raise ValueError(f"{for_name} is not an MCP server or confined sub-agent of the run's policy"
@@ -436,7 +479,16 @@ def suggest(records, policy_text, policy_path, policy_sha, vdp, for_name=None):
             k = subject_of(r, confined)
             if k != want:
                 others[k] = others.get(k, 0) + 1
-    rs, items, notes, written = collect(records, keep=lambda r: subject_of(r, confined) == want)
+    declared, sticky = policy_labels(vdp, policy_path)                    # v1.46 step 4
+    labels = labels or {}
+    for n in labels:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", n):
+            raise ValueError(f"--label {n}=...: a label's name is a lowercase letter, then up to 31 lowercase "
+                             f"letters, digits or '_'")
+    m = re.search(r"^\s*require\s+warden\s+1\.(\d+)\b", policy_text, re.M)
+    if labels and (m is None or int(m.group(1)) < 46):
+        raise ValueError("--label needs a policy of `require warden 1.46` or later: labels are v1.46's")
+    rs, items, notes, written = collect(records, keep=lambda r: subject_of(r, confined) == want, sticky=sticky)
     if rs is None:
         raise ValueError("the stream has no run_start")
     home = agent_home(rs)
@@ -454,15 +506,19 @@ def suggest(records, policy_text, policy_path, policy_sha, vdp, for_name=None):
         out.append("")
     run = rs.get("run", "?")
     out.append(f"# ---- suggested by varek policy suggest from run {run} ----")
+    for n in sorted(labels):                                                 # v1.46 step 4: --label
+        if n not in declared:
+            out.append(f"label {n}    # --label {n}={labels[n]}: reads under it confer {n}; while the run holds "
+                       f"it, only sends a rule names in holding= leave")
     rules = []                                    # (index in out, item, rule) of active rules
     n_active = n_commented = 0
     for kind, title in SECTIONS:
-        its = sorted((it for it in items.values() if it["kind"] == kind), key=lambda i: i["subj"])
+        its = sorted((it for it in items.values() if it["kind"] == kind), key=lambda i: (i["subj"], i["held"]))
         if not its:
             continue
         out.append(f"# {title}")
         for it in its:
-            rt = rule_text(it, for_name)
+            rt = rule_text(it, for_name, labels)
             if rt is None:
                 out.append(f"# (not written: {it['subj'][:200]!r} cannot be a policy constant) # {_comment(it)}")
                 n_commented += 1
@@ -470,6 +526,10 @@ def suggest(records, policy_text, policy_path, policy_sha, vdp, for_name=None):
             why = why_not(it, home, written, cwd)
             if why:
                 out.append(f"# {rt}    # NOT SUGGESTED: {why}; {_comment(it)}")
+                if it.get("held"):                                          # v1.46 step 4 (D6)
+                    su = rt.replace("allow ", "step_up ", 1) + " mode=hold"
+                    out.append(f"# {su}    # ALTERNATIVE (not active): each such send held for a person's "
+                               f"approval, which names the labels it releases")
                 n_commented += 1
                 continue
             rules.append((len(out), it, rt))

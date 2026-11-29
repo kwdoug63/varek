@@ -2916,6 +2916,27 @@ void vdp_grant_free(vdp_grant_t *g) {
     g->n = 0;
 }
 
+/* v1.46 step 4: a grant's `holding` value: NAME[,NAME...], each a label the
+ * policy declares, named once; NULL, or the reason */
+static const char *grant_holding(const vdp_policy_t *p, const char *v, uint64_t *out) {
+    *out = 0;
+    if (!p->nlabels) return "`holding` in a grant under a policy that declares no labels";
+    for (const char *q = v;;) {
+        const char *e = strchr(q, ',');
+        size_t l = e ? (size_t)(e - q) : strlen(q);
+        char nm[40];
+        if (l == 0 || l >= sizeof nm) return "need: holding NAME[,NAME...] (a name the policy declares, each once)";
+        memcpy(nm, q, l);
+        nm[l] = '\0';
+        int k = vdp_label_index(p, nm);
+        if (k < 0) return "holding: no label of the policy has that name";
+        if (*out >> k & 1) return "holding: a label named twice";
+        *out |= (uint64_t)1 << k;
+        if (!e) return NULL;
+        q = e + 1;
+    }
+}
+
 int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_grant_t *g,
                     char *err, size_t errlen) {
     memset(g, 0, sizeof *g);
@@ -2949,7 +2970,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     for (size_t i = 0; i < p->proxy_npass; i++) { MADD("proxy passthrough host %s\n", p->proxy_pass[i]); hdr++; }
 
     int rc = 0, ln = 0, nallow = 0;
-    bool seen_grant = false, seen_for = false, seen_count = false, seen_until = false;
+    bool seen_grant = false, seen_for = false, seen_count = false, seen_until = false, seen_holding = false;
     size_t pos = 0;
     while (rc == 0 && pos < len) {
         size_t end = pos;
@@ -3027,10 +3048,16 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
                 rc = perr(err, errlen, "grant", ln, "need: until YYYY-MM-DDTHH:MM:SSZ"); break;
             }
             seen_until = true;
+        } else if (!strcmp(tok[0], "holding")) {      /* v1.46 step 4 */
+            if (seen_holding) { rc = perr(err, errlen, "grant", ln, "`holding` given twice"); break; }
+            seen_holding = true;
+            const char *bad = nt == 2 ? grant_holding(p, tok[1], &g->held) : "need: holding NAME[,NAME...]";
+            if (bad) { rc = perr(err, errlen, "grant", ln, "%s", bad); break; }
         } else if (!strcmp(tok[0], "grant")) {
             rc = perr(err, errlen, "grant", ln, "`grant` given twice");
         } else {
-            rc = perr(err, errlen, "grant", ln, "unknown line '%s' (a grant holds step_up line, allow rules, for, count and until)", tok[0]);
+            rc = perr(err, errlen, "grant", ln, "unknown line '%s' (a grant holds step_up line, allow rules, for, count, "
+                      "until and holding)", tok[0]);
         }
     }
 #undef MADD
@@ -3087,6 +3114,13 @@ vdp_verdict_t vdp_decide_grant(const vdp_policy_t *p, const vdp_grant_t *const *
                                int subj, vdp_kind_t kind, const char *s,
                                uint32_t flags, bool has_flags,
                                int *rule_index, vdp_why_t *why, int *grant, int *grant_rule) {
+    return vdp_decide_grant_lbl(p, gs, ng, subj, 0, kind, s, flags, has_flags, rule_index, why, grant, grant_rule);
+}
+
+vdp_verdict_t vdp_decide_grant_lbl(const vdp_policy_t *p, const vdp_grant_t *const *gs, size_t ng,
+                                   int subj, uint64_t held, vdp_kind_t kind, const char *s,
+                                   uint32_t flags, bool has_flags,
+                                   int *rule_index, vdp_why_t *why, int *grant, int *grant_rule) {
     int dummy_idx, dg, dgr; vdp_why_t dummy_why;
     if (!rule_index) rule_index = &dummy_idx;
     if (!why) why = &dummy_why;
@@ -3094,13 +3128,14 @@ vdp_verdict_t vdp_decide_grant(const vdp_policy_t *p, const vdp_grant_t *const *
     if (!grant_rule) grant_rule = &dgr;
     *grant = -1;
     *grant_rule = -1;
-    vdp_verdict_t v = vdp_decide_subj(p, subj, kind, s, flags, has_flags, rule_index, why);
+    vdp_verdict_t v = vdp_decide_lbl(p, subj, held, kind, s, flags, has_flags, rule_index, why);
     /* v1.42 step 5: or no rule holds (a ground call), under `on unknown defer escalate` */
     bool unk = v == VDP_UNKNOWN && *why == VDP_WHY_NO_RULE && p->unk_line && (kind != VDP_KIND_PATH || has_flags);
     if (!unk && (v != VDP_UNSATISFIED || *rule_index < 0 || !vdp_rule_grantable(&p->rules[*rule_index]))) return v;
     for (size_t k = 0; k < ng; k++) {
         const vdp_grant_t *g = gs[k];
         if (!g || (unk ? !g->su_unknown : g->su_rule != *rule_index)) continue;
+        if (g->held != held) continue;          /* v1.46 step 4: approved under exactly the labels held */
         int gr = -1;
         vdp_why_t gw;
         if (decide_rules(g->rules, g->n, 0, 0, 0, kind, s, flags, has_flags, &gr, &gw) == VDP_SATISFIED) {

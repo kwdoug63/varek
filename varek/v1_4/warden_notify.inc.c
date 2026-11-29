@@ -197,6 +197,19 @@ static size_t nt_body(char *b, size_t n, const struct proposal *pp, const vdp_ru
     shown[sk] = '\0';
     apv_cat(b, n, &k, "{\"text\":\"VAREK run %s asks for approval: ", g_run_id);
     apv_cat_json(b, n, &k, shown);
+    /* v1.46 step 4 (D6): the labels the call would be released under ('_' is
+     * the one punctuation mark a label's name holds: escaped for Teams) */
+    if (pp->held) {
+        char hl[VDP_MAX_LABELS * 34], he[sizeof hl * 2];
+        lbl_str(hl, sizeof hl, pp->held);
+        size_t hk = 0;
+        for (const char *c = hl; *c && hk + 3 < sizeof he; c++) {
+            if (fmt == NT_TEAMS && (*c == '_' || *c == ',')) he[hk++] = '\\';
+            he[hk++] = *c;
+        }
+        he[hk] = '\0';
+        apv_cat(b, n, &k, ", releasing data labelled %s", he);
+    }
     apv_cat(b, n, &k, " (proposal %s, policy line %d, ", pp->id, su->line);
     if (su->su_approvers[0]) apv_cat(b, n, &k, "approvers %s", su->su_approvers);
     else apv_cat(b, n, &k, "root approves");
@@ -211,6 +224,11 @@ static size_t nt_body(char *b, size_t n, const struct proposal *pp, const vdp_ru
     apv_cat(b, n, &k, ",\"subagent\":");
     if (pp->subagent[0]) { apv_cat(b, n, &k, "\""); apv_cat_json(b, n, &k, pp->subagent); apv_cat(b, n, &k, "\""); }
     else apv_cat(b, n, &k, "null");
+    if (pp->held) {                                  /* v1.46 step 4 */
+        char hl[VDP_MAX_LABELS * 34];
+        lbl_str(hl, sizeof hl, pp->held);
+        apv_cat(b, n, &k, ",\"labels\":\"%s\"", hl);
+    }
     apv_cat(b, n, &k, ",\"until\":\"%s\",\"expires\":\"%s\"}}", ut, ex);
     return k >= n - 1 ? 0 : k;
 }

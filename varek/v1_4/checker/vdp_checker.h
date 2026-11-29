@@ -290,6 +290,7 @@ typedef struct {
     size_t       n;
     int          su_rule;             /* the step_up rule's index in the policy (-1: su_unknown) */
     bool         su_unknown;          /* v1.42 step 5: under the `on unknown defer escalate` line */
+    uint64_t     held;                /* v1.46 step 4: `holding NAME[,...]`, the labels it is approved under */
 } vdpc_grant_t;
 int  vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_grant_t *g,
                      char *err, size_t errlen);
@@ -304,6 +305,13 @@ void vdpc_grant_free(vdpc_grant_t *g);
 int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, int kind,
                      const char *s, size_t sl, uint32_t flags, bool has_flags,
                      const vdpc_cert_t *su, const vdpc_cert_t *gc, char *why, size_t whylen);
+/* v1.46 step 4: as vdpc_check_grant, with the run's labels held: the
+ * policy's half is checked as vdpc_check_lbl checks it (su carrying the
+ * same set), and the grant's holding set must be exactly held.
+ * vdpc_check_grant is this with held 0. */
+int vdpc_check_grant_lbl(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, uint64_t held, int kind,
+                         const char *s, size_t sl, uint32_t flags, bool has_flags,
+                         const vdpc_cert_t *su, const vdpc_cert_t *gc, char *why, size_t whylen);
 /* v1.42 step 5: a grant under a defer rule with escalate checks as one
  * under a step_up rule; one under the `on unknown defer escalate` line has
  * no rule of the policy holding on the call (a ground call; su names no

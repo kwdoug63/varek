@@ -24,7 +24,8 @@
 //           <path|host|exec|request|mcp> <flags|-> <hex-encoded string, or '=' if empty> [@<subject>]
 //       flags is a decimal or 0x-hex 32-bit value, or '-' for symbolic flags.
 //       v1.46 step 1: a token labels=NAME[,NAME...] after the string decides
-//       the query with those labels held (vdp_decide_lbl; not with grants).
+//       the query with those labels held (vdp_decide_lbl; with grants,
+//       vdp_decide_grant_lbl: v1.46 step 4).
 //       Writes one JSON line per query: {"verdict","rule","line","why"}, and
 //       for a SATISFIED verdict (v1.15) its certificate's witness "w" in the
 //       vdp_cert_check input form ('-', 'c:<offset>' or 'g:<a>-<b>,...';
@@ -124,10 +125,6 @@ static int do_batch(void) {
             printf("{\"error\":\"bad labels\"}\n");
             continue;
         }
-        if (held && g_ngrants) {                 /* grants under labels: v1.46 step 4 */
-            printf("{\"error\":\"labels with grants\"}\n");
-            continue;
-        }
         vdp_kind_t kind;
         if (!k || !fl || parse_kind(k, &kind) < 0) {
             printf("{\"error\":\"bad query\"}\n");
@@ -152,7 +149,7 @@ static int do_batch(void) {
         int ri, gi = -1, gr = -1;
         vdp_why_t why;
         vdp_verdict_t v = g_ngrants
-            ? vdp_decide_grant(&g_pol, (const vdp_grant_t *const *)g_grants, g_ngrants, (int)subj, kind, s,
+            ? vdp_decide_grant_lbl(&g_pol, (const vdp_grant_t *const *)g_grants, g_ngrants, (int)subj, held, kind, s,
                                flags, has_flags, &ri, &why, &gi, &gr)
             : vdp_decide_lbl(&g_pol, (int)subj, held, kind, s, flags, has_flags, &ri, &why);
         printf("{\"verdict\":\"%s\",\"rule\":%d,\"line\":%d,\"why\":\"%s\"",

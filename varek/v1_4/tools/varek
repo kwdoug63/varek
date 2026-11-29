@@ -1314,8 +1314,14 @@ def cmd_policy_suggest(args):
     with open(pol, encoding="utf-8", errors="surrogateescape") as fh:
         text = fh.read()
     try:
+        labels = {}
+        for lv in args.label or []:                                     # v1.46 step 4
+            n, sep, d = lv.partition("=")
+            if not sep or not d.startswith("/"):
+                raise ValueError(f"--label {lv!r}: need NAME=DIR, DIR an absolute directory")
+            labels[n] = d
         draft, active, commented = varek_suggest.suggest(recs, text, pol, s.get("policy_sha") or "?",
-                                                         tool("vdp_check"), for_name=args.for_)
+                                                         tool("vdp_check"), for_name=args.for_, labels=labels)
     except (ValueError, RuntimeError) as e:
         raise CliError(str(e))
     if args.output:
@@ -2268,6 +2274,18 @@ def cmd_pending(args):
              + (f", approvers {p['approvers']}" if p.get("approvers") else ""))
         for ln in p["proposal"].splitlines():
             info(f"    {_shown(ln)}")
+        # v1.46 step 4 (D6): the labels approving it releases this call under, and how each was acquired
+        rel = p.get("releases") if isinstance(p.get("releases"), list) else []
+        if rel:
+            info("    approving releases this call while the run holds data labelled "
+                 + ", ".join(str(r.get("label")) for r in rel if isinstance(r, dict)) + ":")
+        for r in rel:
+            if isinstance(r, dict):
+                ts = r.get("timestamp_ns")
+                when = (_dt.datetime.fromtimestamp(ts / 1e9, _dt.timezone.utc).isoformat(timespec="seconds")
+                        if isinstance(ts, int) else "?")
+                info(f"        {r.get('label')}: acquired by policy line {r.get('rule_line')} at {when}, from "
+                     f"{_shown(str(r.get('object', '')))} (label record {r.get('label_seq')})")
         if isinstance(p.get("arguments"), str):                         # v1.43: a held MCP call's
             n = p.get("arguments_length")
             cut = f" (the first {len(p['arguments'].encode())} of {n} bytes)" if isinstance(n, int) and \
@@ -3957,6 +3975,8 @@ def build_parser():
     x.add_argument("--force", action="store_true", help="overwrite --output if it exists")
     x.add_argument("--for", dest="for_", metavar="NAME", help="v1.31: rules for this MCP server (or confined "
                    "sub-agent), from its refusals, each written for=NAME")
+    x.add_argument("--label", action="append", metavar="NAME=DIR", help="v1.46: label=NAME on each suggested "
+                   "read under DIR (declared when the policy does not); repeatable")
     x.set_defaults(fn=cmd_policy_suggest)
     x = psub.add_parser("use", help="make a pack or file the active policy (root)")
     x.add_argument("pack")

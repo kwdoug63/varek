@@ -50,6 +50,7 @@ struct proposal {
     int64_t     until;              /* the proposed grant's until (s) */
     uint32_t    count;
     char        user[256], subagent[33];
+    uint64_t    held;               /* v1.46 step 4: the run's labels it would release (its holding line) */
 };
 
 static struct live_grant *g_live[GRANT_MAX];
@@ -110,23 +111,6 @@ static void notify_end_all(void);
 static int grant_policy_check(const struct policy *p, const char *path) {
     /* v1.42 step 7: each notify= URL one warden-notify can post to */
     if (nt_policy_check(p, path) < 0) return -1;
-    /* v1.46 step 2: the run's labels are held and recorded; their release by
-     * a person (a grant under a step_up rule with holding=) is step 4. A
-     * grant is decided with no label held, so a policy with labels and a
-     * rule a grant may be under (step_up, a defer rule with escalate, or
-     * `on unknown defer escalate`) is refused: it fails closed. */
-    if (p->v.nlabels) {
-        int gl = p->v.unk_line;
-        for (size_t i = 0; i < p->v.n && !gl; i++)
-            if (p->v.rules[i].verb == VDP_STEP_UP || (p->v.rules[i].verb == VDP_DEFER && p->v.rules[i].su_escalate))
-                gl = p->v.rules[i].line;
-        if (gl) {
-            fprintf(stderr, "[warden] policy %s:%d: a rule a grant may be under (step_up, or escalate), with "
-                    "labels (`label`): their release by a person is v1.46 step 4, which this Warden does not "
-                    "have yet; refusing to start\n", path, gl);
-            return -1;
-        }
-    }
     /* v1.42 step 5: a marker the agent could write would let it release
      * its own deferred calls */
     for (size_t i = 0; i < p->v.n; i++) {
@@ -188,16 +172,15 @@ static bool grant_applies(const struct live_grant *g, const struct action *a) {
 
 /* policy_decide's procedure call: the run's live grants that apply take
  * part (vdp_decide_grant); *grant is 1 + the live grant's index, 0: none.
- * v1.46 step 2: decided with the run's labels held (vdp_decide_lbl). A
- * grant is decided with none: a policy with labels and a step_up rule is
- * refused at start until v1.46 step 4, so no grant is live while a label
- * is held (and were one, it would not take part). */
+ * v1.46: decided with the run's labels held (vdp_decide_lbl); step 4: a
+ * grant takes part only when its holding line names exactly the labels
+ * held (vdp_decide_grant_lbl). */
 static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a, int subj, uint64_t held,
                                   vdp_kind_t kind, const char *s, uint32_t flags, bool has_flags, int *ri,
                                   vdp_why_t *why, int *grant, int *grant_rule) {
     *grant = 0;
     *grant_rule = -1;
-    if (!g_nlive || p != g_gr_p || held)
+    if (!g_nlive || p != g_gr_p)
         return vdp_decide_lbl(&p->v, subj, held, kind, s, flags, has_flags, ri, why);
     const vdp_grant_t *gs[GRANT_MAX];
     int map[GRANT_MAX];
@@ -205,7 +188,7 @@ static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a
     for (size_t i = 0; i < g_nlive; i++)
         if (grant_applies(g_live[i], a)) { gs[n] = &g_live[i]->v; map[n++] = (int)i; }
     int gi = -1, gr = -1;
-    vdp_verdict_t v = vdp_decide_grant(&p->v, gs, n, subj, kind, s, flags, has_flags, ri, why, &gi, &gr);
+    vdp_verdict_t v = vdp_decide_grant_lbl(&p->v, gs, n, subj, held, kind, s, flags, has_flags, ri, why, &gi, &gr);
     if (v == VDP_SATISFIED && gi >= 0) { *grant = map[gi] + 1; *grant_rule = gr; }
     return v;
 }
@@ -247,8 +230,9 @@ static bool grant_certify(const struct policy *p, struct action *a, int subj, in
             n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "%s%u-%u", k ? "," : "", gc.span[k][0], gc.span[k][1]);
     } else n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "-");
     if (n < sizeof a->gcert) snprintf(a->gcert + n, sizeof a->gcert - n, "\"");
-    if (!vdpc_check_grant(&p->c, &g->c, subj, kind, s, strlen(s), vdp_oflags_from_native((uint32_t)a->open_flags),
-                          has_flags, su, &gc, a->check_why, sizeof a->check_why)) {
+    if (!vdpc_check_grant_lbl(&p->c, &g->c, subj, a->lbl_held, kind, s, strlen(s),
+                              vdp_oflags_from_native((uint32_t)a->open_flags),
+                              has_flags, su, &gc, a->check_why, sizeof a->check_why)) {
         for (char *q = a->check_why; *q; q++)
             if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '\'';
         return false;
@@ -334,10 +318,18 @@ static char *proposal_text(const struct action *a, const vdp_rule_t *su, uint32_
     *until = (int64_t)time(NULL) + timeout;
     char ut[21];
     gr_utc(*until, ut);
-    size_t tl = strlen(rule) + strlen(scope) + 96;
+    /* v1.46 step 4 (D6): the labels the run holds, which the approver
+     * releases this call under (before until, which prop_same leaves out) */
+    char held[VDP_MAX_LABELS * 34 + 16] = "";
+    if (a->lbl_held) {
+        memcpy(held, "holding ", 8);
+        lbl_str(held + 8, sizeof held - 9, a->lbl_held);
+        strcat(held, "\n");
+    }
+    size_t tl = strlen(rule) + strlen(scope) + strlen(held) + 96;
     char *t = malloc(tl);
     if (!t) { *why = "out of memory"; return NULL; }
-    snprintf(t, tl, "grant\nstep_up line %d\n%s\n%s\ncount 1\nuntil %s\n", su->line, rule, scope, ut);
+    snprintf(t, tl, "grant\nstep_up line %d\n%s\n%s\ncount 1\n%suntil %s\n", su->line, rule, scope, held, ut);
     return t;
 }
 
@@ -392,8 +384,8 @@ static int prop_make(const struct action *a, bool dedupe, const char **why, int 
         bool hf = su->kind == VDP_KIND_PATH && a->flags_known;
         int ri = -1, gi = -1, gr = -1;
         vdp_why_t w;
-        if (vdp_decide_grant(&g_gr_p->v, one, 1, act_policy_subject(a), su->kind, obj,
-                             vdp_oflags_from_native((uint32_t)a->open_flags), hf, &ri, &w, &gi, &gr) != VDP_SATISFIED ||
+        if (vdp_decide_grant_lbl(&g_gr_p->v, one, 1, act_policy_subject(a), a->lbl_held, su->kind, obj,
+                                 vdp_oflags_from_native((uint32_t)a->open_flags), hf, &ri, &w, &gi, &gr) != VDP_SATISFIED ||
             gi != 0)
             *why = "the proposal would not allow the call";
         vdp_grant_free(vg);
@@ -423,6 +415,7 @@ static int prop_make(const struct action *a, bool dedupe, const char **why, int 
     pp->expires_ms = gr_now_ms() + (long long)timeout * 1000;
     pp->until = until;
     pp->count = 1;
+    pp->held = a->lbl_held;                          /* v1.46 step 4 */
     if (g_identity.has_user) snprintf(pp->user, sizeof pp->user, "%s", g_identity.sub);
     if (g_sub_on && a->subject > 0 && (size_t)a->subject < g_nsub)
         snprintf(pp->subagent, sizeof pp->subagent, "%s", g_sub[a->subject].name);
@@ -848,6 +841,7 @@ static void stepup_held_record(const struct held_call *h, const vdp_rule_t *su) 
     fprintf(f, "{\"event\":\"step_up\",\"run\":\"%s\",\"id\":\"%s\",\"mode\":\"hold\",\"state\":\"held\","
             "\"rule_line\":%d,\"timeout\":%u,\"approvers\":\"%s\",", g_run_id, h->prop, su->line,
             su->su_timeout ? su->su_timeout : VDP_SU_TIMEOUT_DEFAULT, su->su_approvers);
+    if (pi >= 0) lbl_prop_fields(f, g_prop[pi].held);    /* v1.46 step 4 */
     if (h->what) fprintf(f, "\"proxy_conn\":%llu,", (unsigned long long)h->conn);
     else fprintf(f, "\"agent_pid\":%d,", (int)h->req.pid);
     fprintf(f, "\"action\":\"%s\",\"resolved\":\"", action_kind_name(h->act->kind));
@@ -1073,7 +1067,9 @@ static bool hold_take(pid_t pid, const struct action *a, decision_t d_raw, decis
             g_run_id, h->prop, su->line, su->su_timeout ? su->su_timeout : VDP_SU_TIMEOUT_DEFAULT, su->su_approvers,
             (int)pid, action_kind_name(a->kind));
     json_escape(f, a->resolved);
-    fputs("\",\"proposal\":\"", f);
+    fputs("\",", f);
+    lbl_prop_fields(f, g_prop[k].held);                  /* v1.46 step 4 */
+    fputs("\"proposal\":\"", f);
     json_escape(f, g_prop[k].text);
     fprintf(f, "\",\"held\":%zu,\"scope\":\"%s\",\"timestamp_ns\":%lld}\n", g_nheld,
             su_scope_run(su) ? "run" : "thread", gr_now_ns());
@@ -1136,7 +1132,9 @@ static bool px_hold_take(const struct action *a, decision_t d_raw, int what, uin
             "\"rule_line\":%d,\"timeout\":%u,\"approvers\":\"%s\",\"proxy_conn\":%llu,\"action\":\"%s\",\"resolved\":\"",
             g_run_id, h->prop, su->line, timeout, su->su_approvers, (unsigned long long)conn, action_kind_name(a->kind));
     json_escape(f, a->resolved);
-    fputs("\",\"proposal\":\"", f);
+    fputs("\",", f);
+    lbl_prop_fields(f, g_prop[k].held);                  /* v1.46 step 4 */
+    fputs("\"proposal\":\"", f);
     json_escape(f, g_prop[k].text);
     fputc('"', f);
     /* v1.43: a held MCP call's arguments, as its approvers see them: their
@@ -1247,9 +1245,11 @@ static void step_up_after(uint64_t seq) {
     g_new_prop = -1;
     FILE *f = rec_begin();
     fprintf(f, "{\"event\":\"step_up\",\"run\":\"%s\",\"id\":\"%s\",\"decision_seq\":%" PRIu64 ",\"mode\":\"grant\","
-            "\"state\":\"proposed\",\"rule_line\":%d,\"timeout\":%u,\"approvers\":\"%s\",\"proposal\":\"",
+            "\"state\":\"proposed\",\"rule_line\":%d,\"timeout\":%u,\"approvers\":\"%s\",",
             g_run_id, pp->id, seq, su->line, su->su_timeout ? su->su_timeout : VDP_SU_TIMEOUT_DEFAULT,
             su->su_approvers);
+    lbl_prop_fields(f, pp->held);                    /* v1.46 step 4 */
+    fputs("\"proposal\":\"", f);
     json_escape(f, pp->text);
     fprintf(f, "\",\"timestamp_ns\":%lld}\n", gr_now_ns());
     rec_end(NULL);
@@ -1530,6 +1530,16 @@ static void apv_pending(int c, const struct ucred *cr) {
                 pp->id, su->line, su->su_approvers, (pp->expires_ms - now + 999) / 1000);
         apv_cat_json(line, sizeof line, &k, pp->text);
         apv_cat(line, sizeof line, &k, "\"");
+        /* v1.46 step 4 (D6): the labels the approver would release, and how each was acquired */
+        for (size_t lk = 0, n1 = 0; g_lbl_p && lk < g_lbl_p->v.nlabels; lk++) {
+            if (!(pp->held >> lk & 1)) continue;
+            apv_cat(line, sizeof line, &k, "%s{\"label\":\"%s\",\"label_seq\":%" PRIu64 ",\"rule_line\":%d,"
+                    "\"timestamp_ns\":%lld,\"object\":\"", n1++ ? "," : ",\"releases\":[", g_lbl_p->v.labels[lk].name,
+                    g_lbl_acq[lk].seq, g_lbl_acq[lk].line, g_lbl_acq[lk].ts_ns);
+            apv_cat_json(line, sizeof line, &k, g_lbl_acq[lk].object ? g_lbl_acq[lk].object : "");
+            apv_cat(line, sizeof line, &k, "\"}");
+            if (!(pp->held >> (lk + 1)) || lk + 1 >= g_lbl_p->v.nlabels) apv_cat(line, sizeof line, &k, "]");
+        }
         /* v1.43: a held MCP call's arguments, to see before answering (not decided on) */
         int hi = held_find(pp->id);
         if (hi >= 0 && g_held[hi].what == PXH_MCP && g_held[hi].msg) {

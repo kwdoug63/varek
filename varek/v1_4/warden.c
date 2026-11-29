@@ -509,6 +509,9 @@ static int baseline_parse(const char *buf, size_t len, struct baseline_hdr *b, c
 static const struct policy *g_lbl_p;  /* the run's policy, when it declares labels (policy_load) */
 static uint64_t g_lbl_held;           /* the labels the run holds */
 static uint64_t g_lbl_nrec;           /* label records written (the last one's label_seq) */
+/* v1.46 step 4 (D6): how each label held was acquired, for the approver
+ * who would release it (varek pending, notify=, the proposal's record) */
+static struct { uint64_t seq; int line; long long ts_ns; char *object; } g_lbl_acq[VDP_MAX_LABELS];
 /* The set a decision by p is made with: the run's, for a policy that
  * declares labels (a process holds one run's policy), else none. */
 static uint64_t lbl_held_for(const struct policy *p) { return p && p->v.nlabels ? g_lbl_held : 0; }
@@ -1566,12 +1569,10 @@ static bool certify(const struct policy *p, struct action *a) {
         snprintf(a->gcert + gn, sizeof a->gcert - gn, "\",\"sha256\":\"%s\"}", a->df_sha);
     }
     /* v1.42: an ALLOW under a grant: the checker verifies both halves */
-    /* (a grant is decided with no label held: a policy with labels and a
-     * step_up rule is refused at start until v1.46 step 4) */
     if (a->defer_ok ? !vdpc_check_defer_lbl(&p->c, subj, held, kind, s, strlen(s),
                                             vdp_oflags_from_native((uint32_t)a->open_flags),
                                             has_flags, &cc, a->check_why, sizeof a->check_why) :
-        a->grant > 0 ? held || !grant_certify(p, a, subj, kind, s, has_flags, &cc) :
+        a->grant > 0 ? !grant_certify(p, a, subj, kind, s, has_flags, &cc) :
         !vdpc_check_lbl(&p->c, subj, held, kind, s, strlen(s), vdp_oflags_from_native((uint32_t)a->open_flags), has_flags,
                         &cc, a->check_why, sizeof a->check_why)) {
         for (char *q = a->check_why; *q; q++)          /* recorded inside a JSON string */
@@ -3447,6 +3448,27 @@ static void lbl_names(FILE *f, uint64_t set) {
  * that says so follows the call's own (dseq: its seq; the record is written
  * only when the stream is open). An allowed call confers its labels when
  * the kernel then fails it (ERRNO), as nothing tells what was delivered. */
+/* v1.46 step 4: a set as text (lbl_names' form) into b; "" for none */
+static void lbl_str(char *b, size_t n, uint64_t set) {
+    size_t k = 0;
+    b[0] = '\0';
+    for (size_t i = 0; g_lbl_p && i < g_lbl_p->v.nlabels && k + 34 < n; i++)
+        if (set >> i & 1) k += (size_t)snprintf(b + k, n - k, "%s%s", k ? "," : "", g_lbl_p->v.labels[i].name);
+}
+
+/* v1.46 step 4: a proposal's labels, as record fields: the set it releases
+ * and the label records that brought each ("labels":"..","label_seqs":[..],) */
+static void lbl_prop_fields(FILE *f, uint64_t set) {
+    if (!g_lbl_p) return;
+    fputs("\"labels\":\"", f);
+    lbl_names(f, set);
+    fputs("\",\"label_seqs\":[", f);
+    bool first = true;
+    for (size_t k = 0; k < g_lbl_p->v.nlabels; k++)
+        if (set >> k & 1) { fprintf(f, "%s%" PRIu64, first ? "" : ",", g_lbl_acq[k].seq); first = false; }
+    fputs("],", f);
+}
+
 static void lbl_confer(const struct action *a, decision_t d_final, uint64_t dseq, bool write) {
     const struct policy *p = g_lbl_p;
     if (!p || d_final != DEC_ALLOW || !a->certified || a->dry || a->grant > 0 || a->defer_ok ||
@@ -3466,9 +3488,16 @@ static void lbl_confer(const struct action *a, decision_t d_final, uint64_t dseq
     if (!gain) return;
     g_lbl_held |= gain;
     g_lbl_nrec++;
-    if (!write || !g_log) return;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
+    for (size_t k = 0; k < p->v.nlabels; k++)        /* v1.46 step 4: what brought each label */
+        if (gain >> k & 1) {
+            g_lbl_acq[k].seq = g_lbl_nrec;
+            g_lbl_acq[k].line = r->line;
+            g_lbl_acq[k].ts_ns = (long long)(ts.tv_sec * 1000000000LL + ts.tv_nsec);
+            g_lbl_acq[k].object = strdup(a->resolved);
+        }
+    if (!write || !g_log) return;
     FILE *f = rec_begin();
     fprintf(f, "{\"event\":\"label\",\"run\":\"%s\",\"label_seq\":%" PRIu64 ",\"labels\":\"", g_run_id, g_lbl_nrec);
     lbl_names(f, gain);
