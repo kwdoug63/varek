@@ -43,6 +43,7 @@ It adds:
   | `varek_mode` | `dry_run` for what a dry run let through |
   | `varek_event`, `varek_audit_passed` | lifecycle events (`run_start`, `run_end`, `audit`) and the audit's result |
   | `varek_step_up`, `varek_defer`, `varek_grant`, `varek_state`, `varek_ending`, `varek_approvers` | v1.42: an approval or a deferral (`varek_event` `step_up`, `step_up_end`, `grant`, `defer`, `defer_end`, `notify`), its id, its state or ending, and the approvers' group; `varek_target` is the call it is about |
+  | `varek_labels`, `varek_egress`, `varek_held`, `varek_label_seq` | v1.46: the labels the run held when the call was decided (indexed), whether the call sends (indexed), and for a `label` record (`varek_event` `label`) the labels it added and the set after |
 
 - **the macros `varek_events`** (`index=varek sourcetype="varek:ocsf"`),
   which the dashboard reads: change it if the events go to another index;
@@ -50,6 +51,9 @@ It adds:
   refusal, not what a dry run let through; **and `varek_approval_expired`**
   (v1.42): an approval nobody gave in time, or a deferral whose context
   never came (`varek_ending=timeout`), as Sentinel's rule of that name;
+  **and `varek_label_egress_refused`** (v1.46): a send (`varek_egress=true`)
+  refused while the run held labelled data (`varek_labels`, indexed by the
+  sender), as Sentinel's rule of that name;
 - **the dashboard *VAREK: the Warden's decisions***.
 
 ## 2. An index and an HEC token

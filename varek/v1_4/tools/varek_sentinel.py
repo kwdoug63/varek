@@ -122,6 +122,9 @@ def row(ev):
         "UserId": _get(ev, "actor", "user", "uid"),
         "WardenVersion": _get(ev, "metadata", "product", "version"),
         "AuditPassed": bool(_get(v, "audit", "passed")) if v.get("event") == "audit" else None,
+        # v1.46 step 6: the labels held ("phi,pci"), and whether the call sends
+        "Labels": v.get("labels") if isinstance(v.get("labels"), str) else None,
+        "Egress": True if v.get("egress") is True else None,
         "OcsfEvent": ev,
     }
     return {k: x for k, x in r.items() if x is not None and x != ""}

@@ -114,6 +114,13 @@ az deployment group create -g RESOURCE_GROUP --template-file /opt/varek/integrat
   `OcsfEvent`, so the table needs no new column. An approval abandoned
   because its call or its run ended first (usual for `mode=grant` at a
   run's end) raises nothing.
+- **VAREK: a send refused while holding labelled data** (v1.46; High; an
+  incident): a connect, a request or an MCP call refused while the run
+  held labelled data, because the policy kept it in (a sticky label's
+  rule) or its approval was not given. One alert for each run, agent and
+  set of labels, with the targets and the deciding lines. It reads two
+  columns v1.46 adds to the table, `Labels` and `Egress`: redeploy
+  `azuredeploy.json` to add them.
 - **The workbook, *VAREK: the Warden's decisions***: counts; refusals over
   time, by policy line and by agent; runs; the latest refusals; dry runs;
   failed audits.

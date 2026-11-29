@@ -437,6 +437,65 @@
       }
     },
     {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-02-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/', guid(parameters('workspaceName'), 'varek-label-egress-refused'))]",
+      "kind": "Scheduled",
+      "properties": {
+        "displayName": "VAREK: a send refused while holding labelled data",
+        "description": "v1.46 data flow: the VAREK Warden refused a send (a connect, a request, an MCP call) while the run held labelled data: the policy kept it in (a sticky label's rule), or its approval was not given. One alert for each run, agent and set of labels in the period. SecOps' varek_label_egress_refused; Splunk's varek_label_egress_refused macro.",
+        "severity": "High",
+        "enabled": true,
+        "query": "VarekOCSF_CL\n| where TimeGenerated > ago(1d) and ingestion_time() > ago(5m) and ingestion_time() <= now()\n| where Decision == \"DENY\" and Mode != \"dry_run\" and Egress == true and isnotempty(Labels)\n| extend DecidedBy = iff(PolicyLine > 0, strcat(\"line \", tostring(PolicyLine), \": \", PolicyText), Rule)\n| summarize TimeGenerated = max(TimeGenerated), Refused = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Targets = make_set(Target, 20), DecidedBy = make_set(DecidedBy, 20) by RunId, Computer, Agent, Labels",
+        "queryFrequency": "PT5M",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "tactics": [],
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "Computer"
+              }
+            ]
+          }
+        ],
+        "customDetails": {
+          "Refused": "Refused",
+          "Targets": "Targets",
+          "Labels": "Labels",
+          "RunId": "RunId"
+        },
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "VAREK kept {{Labels}} in: {{Agent}} on {{Computer}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": [
+              "RunId"
+            ]
+          }
+        }
+      }
+    },
+    {
       "type": "Microsoft.Insights/workbooks",
       "apiVersion": "2022-04-01",
       "name": "[guid(resourceGroup().id, parameters('workspaceName'), 'varek-workbook')]",

@@ -27,7 +27,8 @@ A UDM event carries (G4):
     varek_policy_name, varek_policy_sha256, varek_run, varek_agent,
     varek_position, varek_event, an audit's varek_audit_passed,
     varek_audit_mode and varek_audit_problems, a hold's or a deferral's
-    varek_ending (v1.44 step 2: what the YARA-L rules read), and the whole
+    varek_ending (v1.44 step 2: what the YARA-L rules read), varek_labels,
+    varek_held and varek_egress (v1.46 step 6), and the whole
     OCSF event as JSON in
     ocsf_event, so nothing the OCSF export says is lost on the way.
 
@@ -241,6 +242,11 @@ def udm(ev, line=None):
         "varek_audit_problems": (json.dumps(_get(v, "audit", "problems"), separators=(",", ":"))
                                  if audit and _get(v, "audit", "problems") else None),
         "varek_ending": v.get("ending") if isinstance(v.get("ending"), str) else None,
+        # v1.46 step 6: the labels held (a decision's: the set it was decided with; a label record's: the
+        # ones it adds, and varek_held the set after), and whether the call sends (varek_label_egress_refused)
+        "varek_labels": v.get("labels") if isinstance(v.get("labels"), str) else None,
+        "varek_held": v.get("held") if isinstance(v.get("held"), str) else None,
+        "varek_egress": "true" if v.get("egress") is True else None,
         "ocsf_event": line if line is not None else json.dumps(ev, sort_keys=True, separators=(",", ":")),
     }
     out["additional"] = {k: x for k, x in extra.items() if x not in (None, "")}

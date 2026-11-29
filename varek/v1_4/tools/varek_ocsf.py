@@ -40,6 +40,15 @@ is refused (the agent not started), with the plan's path, SHA-256 and size,
 and each step not SATISFIED with its reason and the policy line's text; a
 call refused as outside a held run's plan names the plan it is held to.
 
+v1.46 step 6 (docs/security/v1.46-data-flow.md): each decision of a policy
+with labels carries the set it was decided with (unmapped.varek.labels, as
+the record names them: "phi,pci", "" for none, with label_seq), and a send
+(a connect, a proxied connection, a request, an MCP call) says so
+(unmapped.varek.egress); a `label` record is an Application Lifecycle event
+of its own (activity Other, unmapped.varek.event "label"), naming the labels
+the run now holds, the policy line and the object that conferred them; a
+proposal names the labels its approval would release (labels, label_seqs).
+
 Usage:
     varek_ocsf.py --log STREAM --policy POLICY --checker vdp_cert_check
         [--pubkey KEY] [--anchor FILE] [--allow-incomplete] [--device NAME]
@@ -117,6 +126,7 @@ O_CREAT = 0o100
 # approvers' webhook, each an Application Lifecycle event of its own
 V142_EVENTS = ("step_up", "step_up_end", "grant", "defer", "defer_end", "run_frozen", "run_thawed",
                "plan_extended", "notify")
+EGRESS = ("net.connect", "net.proxy", "net.request", "net.mcp")    # v1.46 step 6: sends
 
 
 class ExportError(Exception):
@@ -271,6 +281,14 @@ class Exporter:
                                 "check": rec.get("check"), "subject": rec.get("cert_subject", 0)}
         if dry:
             v["mode"] = "dry_run"
+        # v1.46 step 6: the labels it was decided with, and whether it sends
+        if isinstance(rec.get("labels"), str):
+            v["labels"] = rec["labels"]
+            v["label_seq"] = rec.get("label_seq")
+            if "cert_labels" in rec and isinstance(v.get("certificate"), dict):
+                v["certificate"]["labels"] = rec["cert_labels"]
+        if rec.get("action") in EGRESS:
+            v["egress"] = True
         # v1.42 step 8: the proposal or deferral the call is under, and the
         # grant or marker it is allowed by (its certificate's other half)
         for k in ("step_up", "held", "unheld", "defer", "defer_why", "defer_marker"):
@@ -507,7 +525,7 @@ class Exporter:
             v.update({"step_up": rid, "state": rec.get("state"), "step_up_mode": rec.get("mode"),
                       "timeout": rec.get("timeout"), "approvers": rec.get("approvers"),
                       "proposal": rec.get("proposal")})
-            for k in ("scope", "defer", "unheld"):
+            for k in ("scope", "defer", "unheld", "labels", "label_seqs"):     # v1.46 step 4: what it releases
                 if k in rec:
                     v[k] = rec[k]
             if "held" in rec:
@@ -649,6 +667,18 @@ class Exporter:
                 v["notify_helper"] = rec["notify"]
         elif ev_name in V142_EVENTS:                                       # v1.42 step 8
             out_ev = self._v142_event(rec, ev_name)
+        elif ev_name == "label":                                           # v1.46 step 6
+            out_ev = self._life(99, rec, "label")
+            v = out_ev["unmapped"]["varek"]
+            v.update({k: rec.get(k) for k in ("labels", "held", "label_seq", "decision_seq", "policy_line", "action",
+                                               "object")})
+            if isinstance(rec.get("obo"), list):
+                v["obo"] = rec["obo"]
+            self._rule_of(out_ev, rec.get("policy_line"), "label")
+            self._set(out_ev, None, 1, None, 1)
+            out_ev["message"] = (f"the run now holds data labelled {rec.get('labels')} (held: {rec.get('held')}), "
+                                 f"from {rec.get('action')} {rec.get('object')} under policy line "
+                                 f"{rec.get('policy_line')}")
         elif ev_name == "run_end":
             out_ev = self._life(4, rec, "run_end")
             out_ev["unmapped"]["varek"]["exit_status"] = rec.get("exit_status")
