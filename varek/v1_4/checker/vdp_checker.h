@@ -87,8 +87,9 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 46     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
-                                   * v1.46 step 1: label, label=, holding= */
+#define VDPC_GRAMMAR_MINOR 47     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+                                   * v1.46: label, label=, holding=, write; v1.47 step 1: trust
+                                   * approver-issuer, approvers=idp:GROUP, a grant's approver line */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -121,6 +122,12 @@ typedef struct {
     char domain[256], bundle[1025];
     int  line;
 } vdpc_spiffe_t;
+/* v1.47 step 1: `trust approver-issuer URL audience AUD [jwks URL]
+ * [groups=CLAIM]` (smt_decide.h has the form) */
+typedef struct {
+    char iss[256], aud[256], jwks[1025], groups[129];
+    int  line;
+} vdpc_apv_issuer_t;
 /* v1.31: `trust mcp-resource URL [audience AUD]`, and the confined subjects
  * (`mcp server NAME ...`, `subagent=NAME confined`) */
 typedef struct {
@@ -166,13 +173,17 @@ typedef struct {
     uint32_t      unk_timeout;        /* ... its timeout=, 0: not set */
     int           unk_scope;          /* ... scope= (0 thread, 1 run; default run) */
     char          unk_approvers[33];  /* ... approvers= */
+    char          unk_idp[129];       /* ... v1.47 step 1: approvers=idp:GROUP */
     int           op_line;            /* v1.42 step 5b: `on outside_plan defer`'s line, 0: none */
     uint32_t      op_timeout;         /* ... its timeout=, 0: not set */
     int           op_scope;           /* ... scope= (0 thread, 1 run; default run) */
     char          op_approvers[33];   /* ... approvers= */
+    char          op_idp[129];        /* ... v1.47 step 1: approvers=idp:GROUP */
     struct { char key[195]; char group[33]; char name[33]; int line; }
                   approvers[16];      /* v1.42 step 6: `approver key=HEX group=G [name=N]` */
     size_t        napprovers;
+    vdpc_apv_issuer_t apv_issuers[4]; /* v1.47 step 1: `trust approver-issuer` */
+    size_t        napv_issuers;
     vdpc_subject_t subjects[32];      /* v1.31: subject k is subjects[k - 1] */
     size_t        nsubjects;
     vdpc_mcpres_t mcpres[8];          /* v1.31 */
@@ -239,6 +250,7 @@ typedef struct {
     int         su_mode, su_scope;    /* v1.42: mode= (0 grant, 1 hold), scope= (0 thread, 1 run) */
     uint32_t    su_timeout;           /* v1.42: timeout=, 0: not set */
     const char *su_approvers;         /* v1.42: approvers= ("" : none) */
+    const char *su_idp;               /* v1.47 step 1: approvers=idp:GROUP ("" : none) */
     const char *su_notify;            /* v1.42: notify= ("" : none) */
     bool        defer;                /* v1.42 step 5: a defer rule (allow and step_up then false) */
     bool        su_escalate;          /* ... escalate */
@@ -292,6 +304,8 @@ typedef struct {
     int          su_rule;             /* the step_up rule's index in the policy (-1: su_unknown) */
     bool         su_unknown;          /* v1.42 step 5: under the `on unknown defer escalate` line */
     uint64_t     held;                /* v1.46 step 4: `holding NAME[,...]`, the labels it is approved under */
+    char         apv_iss[256], apv_sub[256], apv_group[129]; /* v1.47 step 1: `approver idp:ISS#SUB group=G` */
+    int          apv_line;            /* ... its line, 0: none */
 } vdpc_grant_t;
 int  vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_grant_t *g,
                      char *err, size_t errlen);

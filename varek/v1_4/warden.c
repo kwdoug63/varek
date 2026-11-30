@@ -599,7 +599,9 @@ static int policy_load(const char *path, struct policy *p) {
             /* v1.42 step 5: a defer rule, its marker and escalate */
             ci.defer != (r->verb == VDP_DEFER) || ci.su_escalate != r->su_escalate || strcmp(ci.df_until, r->df_until) ||
             /* v1.46 step 1: the labels it confers and those it takes part under */
-            ci.lbl_gain != r->lbl_gain || ci.lbl_need != r->lbl_need) {
+            ci.lbl_gain != r->lbl_gain || ci.lbl_need != r->lbl_need ||
+            /* v1.47 step 1: an identity provider's group among its approvers */
+            strcmp(ci.su_idp, r->su_idp)) {
             fprintf(stderr, "[warden] policy %s:%d: the decision procedure and the certificate "
                     "checker read this rule differently; refusing to start\n", path, r->line);
             return -1;
@@ -618,9 +620,23 @@ static int policy_load(const char *path, struct policy *p) {
     if (p->v.nlabels) g_lbl_p = p;       /* v1.46 step 2: the run's label table */
     /* v1.42 step 5: and the `on unknown` line */
     if (p->v.unk_line != p->c.unk_line || p->v.unk_timeout != p->c.unk_timeout ||
-        p->v.unk_scope != (uint8_t)p->c.unk_scope || strcmp(p->v.unk_approvers, p->c.unk_approvers)) {
+        p->v.unk_scope != (uint8_t)p->c.unk_scope || strcmp(p->v.unk_approvers, p->c.unk_approvers) ||
+        strcmp(p->v.unk_idp, p->c.unk_idp)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read the "
                 "`on unknown` line differently; refusing to start\n", path);
+        return -1;
+    }
+    /* v1.47 step 1: and the approvers' issuers */
+    bool ai_same = p->v.napv_issuers == p->c.napv_issuers;
+    for (size_t k = 0; ai_same && k < p->v.napv_issuers; k++)
+        ai_same = !strcmp(p->v.apv_issuers[k].iss, p->c.apv_issuers[k].iss) &&
+                  !strcmp(p->v.apv_issuers[k].aud, p->c.apv_issuers[k].aud) &&
+                  !strcmp(p->v.apv_issuers[k].jwks, p->c.apv_issuers[k].jwks) &&
+                  !strcmp(p->v.apv_issuers[k].groups, p->c.apv_issuers[k].groups) &&
+                  p->v.apv_issuers[k].line == p->c.apv_issuers[k].line;
+    if (!ai_same) {
+        fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read the "
+                "`trust approver-issuer` lines differently; refusing to start\n", path);
         return -1;
     }
     /* v1.42 step 6: and the approvers' pinned keys */
@@ -637,7 +653,8 @@ static int policy_load(const char *path, struct policy *p) {
     }
     /* v1.42 step 5b: and the `on outside_plan` line */
     if (p->v.op_line != p->c.op_line || p->v.op_timeout != p->c.op_timeout ||
-        p->v.op_scope != (uint8_t)p->c.op_scope || strcmp(p->v.op_approvers, p->c.op_approvers)) {
+        p->v.op_scope != (uint8_t)p->c.op_scope || strcmp(p->v.op_approvers, p->c.op_approvers) ||
+        strcmp(p->v.op_idp, p->c.op_idp)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read the "
                 "`on outside_plan` line differently; refusing to start\n", path);
         return -1;

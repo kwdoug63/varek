@@ -1125,7 +1125,9 @@ static const char *node_policy_why(const struct policy *p) {
      * own process, forked from the listener, which decides no call; so a
      * container's labels are its own run's (D1), begun empty (the listener's
      * fork clears them all the same: node_listen) */
-    (void)p;
+    /* v1.47 step 1: approvers from an identity provider, until v1.47 step 2
+     * verifies them (and step 5 takes them under the node agent) */
+    if (p->v.napv_issuers) return "approvers from an identity provider (`trust approver-issuer`, v1.47)";
     return NULL;
 }
 

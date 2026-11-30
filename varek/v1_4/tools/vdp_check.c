@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -214,6 +214,28 @@ int main(int argc, char **argv) {
                g->su_line, g->n, g->count, (long long)g->until, g->user, g->subagent, g->run);
         for (size_t i = 0; i < g->n; i++) printf("%s%d", i ? "," : "", g->lines[i]);
         printf("]}\n");
+        return 0;
+    }
+    /* v1.47 step 1: the approvers as this parser read them, the lines
+     * `vdp_cert_check POLICY approvers` prints, so the two can be compared */
+    if (!strcmp(argv[2], "approvers")) {
+        for (size_t k = 0; k < g_pol.napprovers; k++)
+            printf("approver %s %s %s %d\n", g_pol.approvers[k].key, g_pol.approvers[k].group,
+                   g_pol.approvers[k].name[0] ? g_pol.approvers[k].name : "-", g_pol.approvers[k].line);
+        for (size_t i = 0; i < g_pol.n; i++) {
+            const vdp_rule_t *r = &g_pol.rules[i];
+            if (r->verb == VDP_STEP_UP || (r->verb == VDP_DEFER && r->su_escalate))
+                printf("rule %d %s\n", r->line, r->su_approvers[0] ? r->su_approvers : "-");
+        }
+        if (g_pol.unk_line) printf("unknown %d %s\n", g_pol.unk_line, g_pol.unk_approvers[0] ? g_pol.unk_approvers : "-");
+        for (size_t i = 0; i < g_pol.n; i++)
+            if (g_pol.rules[i].su_idp[0]) printf("rule-idp %d %s\n", g_pol.rules[i].line, g_pol.rules[i].su_idp);
+        if (g_pol.unk_idp[0]) printf("unknown-idp %d %s\n", g_pol.unk_line, g_pol.unk_idp);
+        if (g_pol.op_idp[0]) printf("outside-idp %d %s\n", g_pol.op_line, g_pol.op_idp);
+        for (size_t k = 0; k < g_pol.napv_issuers; k++)
+            printf("approver-issuer %d %s %s %s %s\n", g_pol.apv_issuers[k].line, g_pol.apv_issuers[k].iss,
+                   g_pol.apv_issuers[k].aud, g_pol.apv_issuers[k].jwks[0] ? g_pol.apv_issuers[k].jwks : "-",
+                   g_pol.apv_issuers[k].groups);
         return 0;
     }
     /* v1.46 step 1: the labels and the rules that name them, as this parser

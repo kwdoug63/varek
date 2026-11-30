@@ -295,6 +295,18 @@ args_ok:;
                 printf("rule %d %s\n", ri.line, ri.su_approvers && ri.su_approvers[0] ? ri.su_approvers : "-");
         }
         if (pol.unk_line) printf("unknown %d %s\n", pol.unk_line, pol.unk_approvers[0] ? pol.unk_approvers : "-");
+        /* v1.47 step 1: identity providers' groups and the approver issuers */
+        for (size_t i = 0; i < pol.n; i++) {
+            vdpc_rule_info_t ri;
+            vdpc_rule_info(&pol, i, &ri);
+            if (ri.su_idp && ri.su_idp[0]) printf("rule-idp %d %s\n", ri.line, ri.su_idp);
+        }
+        if (pol.unk_idp[0]) printf("unknown-idp %d %s\n", pol.unk_line, pol.unk_idp);
+        if (pol.op_idp[0]) printf("outside-idp %d %s\n", pol.op_line, pol.op_idp);
+        for (size_t k = 0; k < pol.napv_issuers; k++)
+            printf("approver-issuer %d %s %s %s %s\n", pol.apv_issuers[k].line, pol.apv_issuers[k].iss,
+                   pol.apv_issuers[k].aud, pol.apv_issuers[k].jwks[0] ? pol.apv_issuers[k].jwks : "-",
+                   pol.apv_issuers[k].groups);
         vdpc_free(&pol);
         return 0;
     }
