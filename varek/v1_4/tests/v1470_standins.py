@@ -176,6 +176,7 @@ def serve(d):
 
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(os.path.join(d, "tls.pem"))
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     open(os.path.join(d, "port.tmp"), "w").write("%d\n" % srv.server_port)
