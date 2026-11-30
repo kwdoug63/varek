@@ -9,11 +9,6 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
-- The Palantir Ontology MCP preview's 24-hour soak (`tests/soak_v1430/`, D7)
-  passed 19 of 19 checks on November 29, 2026: 1,439 turns through the
-  gateway, 432 probes around it refused, 47 token rotations taken up, the
-  audit passing, memory flat.
-
 ---
 
 ## [1.46.0] - 2026-11-29 — Data flow across calls
@@ -31,7 +26,9 @@ replays it from the stream. AARM's R2 and R3 tests run in `mode=hold` and
 pass. The grammar is 1.46. v1.43 and v1.44's work (Palantir Ontology MCP and
 Google Security Operations) is released here as previews, built against
 stand-ins, supported once each partner's check passes; 1.43.0 to 1.45.0
-were not released. See `RELEASE-v1.46.0.md`.
+were not released. See `RELEASE-v1.46.0.md`. The 24-hour soak passed on
+the release PR's final commit (the shared soak with run E, data flow, and the
+packs on the core build and on the Defense build in FIPS mode).
 
 ### Added
 
@@ -46,6 +43,10 @@ were not released. See `RELEASE-v1.46.0.md`.
   rules; the labels in the OCSF events and the SecOps, Splunk, Sentinel and
   OpenTelemetry exports, with the rule *a send refused while holding
   labelled data* in each; the threat model's trust boundary 24.
+- The Palantir Ontology MCP preview's 24-hour soak (`tests/soak_v1430/`, D7)
+  passed 19 of 19 checks on November 29, 2026, on main at 41340db: 1,439
+  turns through the gateway, 432 probes around it refused, 47 token
+  rotations taken up, the audit passing, memory flat.
 - v1.46.0, the release: the node agent carries labels, a run per container
   (`make test-v1340`, section 17); `make test-v1460`'s robustness section
   (64 labels all held; `VDP_MAX_RULES` rules under `holding=`) and AARM's
