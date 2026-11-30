@@ -93,6 +93,7 @@ struct vdpc_rule {
     int      su_mode, su_scope;       /* v1.42: mode=, scope= */
     uint32_t su_timeout;              /* v1.42: timeout=, 0: not set */
     char     su_approvers[33];        /* v1.42: approvers= */
+    char     su_idp[129];             /* v1.47 step 1: approvers=idp:GROUP */
     char     su_notify[513];          /* v1.42: notify= */
     int      kind;
     int      match;
@@ -910,6 +911,43 @@ static int parse_mcp_rule(const char *name, int ln, char **tok, int nt, int req_
     return 0;
 }
 
+/* v1.42: a Unix group (useradd(8)); v1.47 step 1: an IdP group, 1 to 128
+ * printable bytes but ','. apv_split reads approvers=: one of each at most,
+ * comma-separated; 0, or -1. */
+static bool ugroup_ok(const char *v, size_t vl) {
+    if (vl < 1 || vl > 32 || !(islower((unsigned char)v[0]) || v[0] == '_')) return false;
+    for (size_t i = 1; i < vl; i++)
+        if (!(islower((unsigned char)v[i]) || isdigit((unsigned char)v[i]) || v[i] == '_' || v[i] == '-' ||
+              (v[i] == '$' && i + 1 == vl)))
+            return false;
+    return true;
+}
+static bool igroup_ok(const char *v, size_t vl) {
+    if (vl < 1 || vl > 128) return false;
+    for (size_t i = 0; i < vl; i++)
+        if (v[i] <= ' ' || v[i] > '~' || v[i] == ',') return false;
+    return true;
+}
+static int apv_split(const char *v, char ug[33], char ig[129]) {
+    ug[0] = ig[0] = 0;
+    const char *c = strchr(v, ',');
+    if (c && strchr(c + 1, ',')) return -1;
+    for (int part = 0; part < (c ? 2 : 1); part++) {
+        const char *a = part ? c + 1 : v;
+        size_t al = part || !c ? strlen(a) : (size_t)(c - v);
+        if (al > 4 && !memcmp(a, "idp:", 4)) {
+            if (ig[0] || !igroup_ok(a + 4, al - 4)) return -1;
+            memcpy(ig, a + 4, al - 4);
+            ig[al - 4] = 0;
+        } else {
+            if (ug[0] || !ugroup_ok(a, al)) return -1;
+            memcpy(ug, a, al);
+            ug[al] = 0;
+        }
+    }
+    return 0;
+}
+
 /* v1.28.1: trust issuer URL audience AUD [jwks URL] | trust spiffe DOMAIN bundle PATH */
 static int parse_trust(const char *name, int ln, char **tok, int nt, vdpc_policy_t *p, char *err, size_t en,
                        int req_maj, int req_min) {
@@ -928,6 +966,28 @@ static int parse_trust(const char *name, int ln, char **tok, int nt, vdpc_policy
         memcpy(m->url, tok[2], strlen(tok[2]) + 1);
         if (nt == 5) memcpy(m->aud, tok[4], strlen(tok[4]) + 1);
         m->line = ln;
+        return 0;
+    }
+    if (nt >= 2 && !strcmp(tok[1], "approver-issuer")) {     /* v1.47 step 1 */
+        if (!ver_ge(req_maj, req_min, 1, 47)) return fail(err, en, name, ln, "approver-issuer before 1.47");
+        if (nt < 5 || strcmp(tok[3], "audience")) return fail(err, en, name, ln, "bad trust approver-issuer directive");
+        int i = 5;
+        const char *jw = NULL, *gc = "groups";
+        if (i + 1 < nt && !strcmp(tok[i], "jwks")) { jw = tok[i + 1]; i += 2; }
+        if (i < nt && !strncmp(tok[i], "groups=", 7)) gc = tok[i++] + 7;
+        if (i != nt) return fail(err, en, name, ln, "bad trust approver-issuer directive");
+        if (!https_with_host(tok[2], 255) || strchr(tok[2], '#') || !printable(tok[4], 1, 255) ||
+            (jw && !https_with_host(jw, 1024)) || !igroup_ok(gc, strlen(gc)))
+            return fail(err, en, name, ln, "bad approver issuer, audience, jwks or groups=");
+        for (size_t k = 0; k < p->napv_issuers; k++)
+            if (!strcmp(p->apv_issuers[k].iss, tok[2])) return fail(err, en, name, ln, "approver issuer trusted twice");
+        if (p->napv_issuers == 4) return fail(err, en, name, ln, "more than 4 approver issuers");
+        vdpc_apv_issuer_t *a = &p->apv_issuers[p->napv_issuers++];
+        memcpy(a->iss, tok[2], strlen(tok[2]) + 1);
+        memcpy(a->aud, tok[4], strlen(tok[4]) + 1);
+        if (jw) memcpy(a->jwks, jw, strlen(jw) + 1);
+        memcpy(a->groups, gc, strlen(gc) + 1);
+        a->line = ln;
         return 0;
     }
     if (nt >= 2 && !strcmp(tok[1], "issuer")) {
@@ -1130,12 +1190,10 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
                 if (strcmp(v, "grant") && strcmp(v, "hold")) return fail(err, en, name, ln, "bad mode=");
                 r->su_mode = v[0] == 'h';
             } else if (k == 2) {
-                bool ok = vl >= 1 && vl <= 32 && (islower((unsigned char)v[0]) || v[0] == '_');
-                for (size_t i = 1; ok && i < vl; i++)
-                    ok = islower((unsigned char)v[i]) || isdigit((unsigned char)v[i]) || v[i] == '_' || v[i] == '-' ||
-                         (v[i] == '$' && i + 1 == vl);
-                if (!ok) return fail(err, en, name, ln, "bad approvers=");
-                memcpy(r->su_approvers, v, vl + 1);
+                (void)vl;
+                if (apv_split(v, r->su_approvers, r->su_idp) < 0) return fail(err, en, name, ln, "bad approvers=");
+                if (r->su_idp[0] && !ver_ge(req_maj, req_min, 1, 47))
+                    return fail(err, en, name, ln, "approvers=idp: before 1.47");
             } else if (k == 4) {
                 uint32_t x = 0;
                 bool ok = vl >= 1 && vl <= 4 && v[0] != '0';
@@ -1542,6 +1600,7 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                 uint32_t *tmo = op ? &p->op_timeout : &p->unk_timeout;
                 int *scope = op ? &p->op_scope : &p->unk_scope;
                 char *apv = op ? p->op_approvers : p->unk_approvers;
+                char *idp = op ? p->op_idp : p->unk_idp;
                 if (!ver_ge(req_maj, req_min, 1, 42)) rc = fail(err, en, name, ln, "on unknown/outside_plan before 1.42");
                 else if (*line || *seenl) rc = fail(err, en, name, ln, "on unknown/outside_plan twice");
                 else if (nt == 3 && !strcmp(tok[2], "deny")) *seenl = true;
@@ -1561,12 +1620,10 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                         v++;
                         size_t vl = strlen(v);
                         if (k == 2) {
-                            bool ok = vl >= 1 && vl <= 32 && (islower((unsigned char)v[0]) || v[0] == '_');
-                            for (size_t j = 1; ok && j < vl; j++)
-                                ok = islower((unsigned char)v[j]) || isdigit((unsigned char)v[j]) || v[j] == '_' ||
-                                     v[j] == '-' || (v[j] == '$' && j + 1 == vl);
-                            if (!ok) rc = fail(err, en, name, ln, "bad approvers=");
-                            else memcpy(apv, v, vl + 1);
+                            (void)vl;
+                            if (apv_split(v, apv, idp) < 0) rc = fail(err, en, name, ln, "bad approvers=");
+                            else if (idp[0] && !ver_ge(req_maj, req_min, 1, 47))
+                                rc = fail(err, en, name, ln, "approvers=idp: before 1.47");
                         } else if (k == 4) {
                             uint32_t x = 0;
                             bool ok = vl >= 1 && vl <= 4 && v[0] != '0';
@@ -1687,6 +1744,21 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
         }
         free(heap);
         if (rc < 0) { vdpc_free(p); return -1; }
+    }
+    /* v1.47 step 1: an idp: group needs an approver issuer; an approver
+     * issuer never shares a user-token issuer's audience */
+    {
+        int bad = 0;
+        for (size_t i = 0; i < p->n && !bad; i++) if (p->rules[i].su_idp[0] && !p->napv_issuers) bad = p->rules[i].line;
+        if (!bad && (p->unk_idp[0] || p->op_idp[0]) && !p->napv_issuers) bad = p->unk_idp[0] ? p->unk_line : p->op_line;
+        if (bad) { vdpc_free(p); return fail(err, en, name, bad, "approvers=idp: without trust approver-issuer"); }
+        for (size_t a = 0; a < p->napv_issuers; a++)
+            for (size_t k = 0; k < p->nissuers; k++)
+                if (!strcmp(p->apv_issuers[a].iss, p->issuers[k].iss) && !strcmp(p->apv_issuers[a].aud, p->issuers[k].aud)) {
+                    int l = p->apv_issuers[a].line;
+                    vdpc_free(p);
+                    return fail(err, en, name, l, "approver issuer with a user-token audience");
+                }
     }
     if (p->proxy_nports && !p->proxy) {
         vdpc_free(p);
@@ -1885,6 +1957,7 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     o->su_scope = r->su_scope;
     o->su_timeout = r->su_timeout;
     o->su_approvers = r->su_approvers;
+    o->su_idp = r->su_idp;
     o->su_notify = r->su_notify;
     o->defer = r->defer;                              /* v1.42 step 5 */
     o->su_escalate = r->su_escalate;
@@ -2320,6 +2393,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
             if (*q) *q++ = '\0';
         }
         if (nt == 0) { BADD("\n"); continue; }
+        if (g->apv_line) { rc = fail(err, en, "grant", ln, "a line after the approver line"); break; }
         if (!(seen & 1)) {
             if (nt != 1 || strcmp(tok[0], "grant")) rc = fail(err, en, "grant", ln, "a grant starts with `grant`");
             seen |= 1;
@@ -2379,6 +2453,20 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
                 q = e + 1;
             }
             seen |= 32;
+        } else if (!strcmp(tok[0], "approver")) {     /* v1.47 step 1: approver idp:ISSUER#SUB group=GROUP */
+            const char *iss = nt == 3 && !strncmp(tok[1], "idp:", 4) ? tok[1] + 4 : NULL;
+            const char *sh = iss ? strchr(iss, '#') : NULL;
+            size_t il = sh ? (size_t)(sh - iss) : 0;
+            const char *grp = nt == 3 && !strncmp(tok[2], "group=", 6) ? tok[2] + 6 : NULL;
+            if (!sh || il < 1 || il > 255 || !printable(sh + 1, 1, 255) || !grp || !igroup_ok(grp, strlen(grp))) {
+                rc = fail(err, en, "grant", ln, "bad approver");
+            } else {
+                memcpy(g->apv_iss, iss, il);
+                g->apv_iss[il] = 0;
+                memcpy(g->apv_sub, sh + 1, strlen(sh + 1) + 1);
+                memcpy(g->apv_group, grp, strlen(grp) + 1);
+                g->apv_line = ln;
+            }
         } else {
             rc = fail(err, en, "grant", ln, "unknown grant line");
         }
@@ -2388,6 +2476,13 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     if (rc == 0 && !(seen & 2)) rc = fail(err, en, "grant", ln, "no step_up line");
     if (rc == 0 && nallow == 0) rc = fail(err, en, "grant", ln, "no allow rule");
     if (rc == 0 && !(seen & 24)) rc = fail(err, en, "grant", ln, "neither count nor until");
+    if (rc == 0 && g->apv_line) {             /* v1.47 step 1: its issuer the policy's, its group the line's */
+        const char *want = g->su_unknown ? p->unk_idp : p->rules[g->su_rule].su_idp;
+        size_t k = 0;
+        while (k < p->napv_issuers && strcmp(p->apv_issuers[k].iss, g->apv_iss)) k++;
+        if (k == p->napv_issuers) rc = fail(err, en, "grant", g->apv_line, "approver from an untrusted issuer");
+        else if (!want[0] || strcmp(want, g->apv_group)) rc = fail(err, en, "grant", g->apv_line, "approver of another group");
+    }
     vdpc_policy_t *tmp = rc == 0 ? calloc(1, sizeof *tmp) : NULL;
     if (rc == 0 && !tmp) rc = fail(err, en, "grant", 0, "out of memory");
     if (rc == 0) {

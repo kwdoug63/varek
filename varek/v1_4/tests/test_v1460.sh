@@ -161,7 +161,7 @@ accepted "64 labels, the last usable" "${MANY}allow path /x/ label=l63 holding=l
 accepted "a 32-byte name" "${R}label a2345678901234567890123456789_b\nallow path /x/ label=a2345678901234567890123456789_b\n"
 refused "label before 1.46"                 'require warden 1.43\nlabel phi\n'                       "needs \`require warden 1.46\`"
 refused "holding= before 1.46"              'require warden 1.43\nallow path /x holding=phi\n'      "need \`require warden 1.46\`"
-refused "require warden 1.47 (the grammar is 1.46)" 'require warden 1.47\n'                         "requires Warden 1.47; this is 1.46"
+refused "require warden 1.48 (the grammar is 1.47)" 'require warden 1.48\n'                         "requires Warden 1.48; this is 1.47"
 refused "a name in upper case"              "${R}label Phi\n"                                         "a label's name"
 refused "a name starting with a digit"      "${R}label 0a\n"                                          "a label's name"
 refused "a name with a '-'"                 "${R}label a-b\n"                                         "a label's name"

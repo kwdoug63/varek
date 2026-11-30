@@ -109,6 +109,17 @@ static void notify_end_all(void);
 /* At start: a policy that needs what this build does not carry out is
  * refused (fail closed). 0, or -1 with the reason on stderr. */
 static int grant_policy_check(const struct policy *p, const char *path) {
+    /* v1.47 step 1: an approver from an identity provider is verified from
+     * v1.47 step 2 (docs/security/v1.47-approver-identity.md): until then a
+     * policy naming one is refused, so it fails closed */
+    int idp_line = p->v.napv_issuers ? p->v.apv_issuers[0].line : p->v.unk_idp[0] ? p->v.unk_line
+                 : p->v.op_idp[0] ? p->v.op_line : 0;
+    for (size_t i = 0; !idp_line && i < p->v.n; i++) if (p->v.rules[i].su_idp[0]) idp_line = p->v.rules[i].line;
+    if (idp_line) {
+        fprintf(stderr, "[warden] policy %s:%d: approvers from an identity provider (`trust approver-issuer`, "
+                "approvers=idp:) are verified from v1.47 step 2; refusing to start\n", path, idp_line);
+        return -1;
+    }
     /* v1.42 step 7: each notify= URL one warden-notify can post to */
     if (nt_policy_check(p, path) < 0) return -1;
     /* v1.42 step 5: a marker the agent could write would let it release

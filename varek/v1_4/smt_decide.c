@@ -1097,6 +1097,49 @@ static bool until_path_ok(const char *v) {
     return true;
 }
 
+/* v1.42: a Unix group name, as useradd(8) allows: [a-z_][a-z0-9_-]{0,31},
+ * or ending in '$' */
+static bool unix_group_ok(const char *v, size_t vl) {
+    bool g = vl >= 1 && vl <= 32 && ((v[0] >= 'a' && v[0] <= 'z') || v[0] == '_');
+    for (size_t j = 1; g && j < vl; j++)
+        g = (v[j] >= 'a' && v[j] <= 'z') || (v[j] >= '0' && v[j] <= '9') ||
+            v[j] == '_' || v[j] == '-' || (v[j] == '$' && j == vl - 1);
+    return g;
+}
+
+/* v1.47 step 1: an identity provider's group, as a token's groups claim
+ * names it: 1 to VDP_IDP_GROUP_MAX bytes of 0x21 to 0x7e but ',' */
+static bool idp_group_ok(const char *v, size_t vl) {
+    if (vl < 1 || vl > VDP_IDP_GROUP_MAX) return false;
+    for (size_t j = 0; j < vl; j++)
+        if ((unsigned char)v[j] < 0x21 || (unsigned char)v[j] > 0x7e || v[j] == ',') return false;
+    return true;
+}
+
+/* v1.42: approvers=GROUP; v1.47 step 1: or idp:GROUP, or one of each,
+ * comma-separated. Fills unix and idp ("" : none). NULL, or why not. */
+static const char *approvers_value(const char *v, char unix_g[33], char idp[VDP_IDP_GROUP_MAX + 1]) {
+    unix_g[0] = idp[0] = '\0';
+    const char *bad = "approvers= is a Unix group name ([a-z_][a-z0-9_-]{0,31}), idp:GROUP, or one of each, "
+                      "comma-separated";
+    for (int n = 0;; n++) {
+        const char *e = strchr(v, ',');
+        size_t l = e ? (size_t)(e - v) : strlen(v);
+        if (n == 2) return bad;
+        if (l > 4 && !strncmp(v, "idp:", 4)) {
+            if (idp[0] || !idp_group_ok(v + 4, l - 4)) return bad;
+            memcpy(idp, v + 4, l - 4);
+            idp[l - 4] = '\0';
+        } else {
+            if (unix_g[0] || !unix_group_ok(v, l)) return bad;
+            memcpy(unix_g, v, l);
+            unix_g[l] = '\0';
+        }
+        if (!e) return NULL;
+        v = e + 1;
+    }
+}
+
 /* v1.42: read the options tok[0..n) of a step_up rule (verb VDP_STEP_UP:
  * mode=, approvers=, timeout=, scope=, notify=), a defer rule (VDP_DEFER:
  * until=, approvers=, timeout=, scope=, escalate) or the `on unknown defer`
@@ -1122,14 +1165,10 @@ static const char *su_options(char *const *tok, int n, vdp_verb_t verb, vdp_rule
             else if (!strcmp(v, "hold")) r->su_mode = VDP_SU_HOLD;
             else return "mode= is grant or hold";
         } else if (k == SUO_APPROVERS) {
-            /* a Unix group name, as useradd(8) allows */
-            size_t vl = strlen(v);
-            bool g = vl >= 1 && vl <= 32 && ((v[0] >= 'a' && v[0] <= 'z') || v[0] == '_');
-            for (size_t j = 1; g && j < vl; j++)
-                g = (v[j] >= 'a' && v[j] <= 'z') || (v[j] >= '0' && v[j] <= '9') ||
-                    v[j] == '_' || v[j] == '-' || (v[j] == '$' && j == vl - 1);
-            if (!g) return "approvers= is a Unix group name ([a-z_][a-z0-9_-]{0,31})";
-            memcpy(r->su_approvers, v, vl + 1);
+            /* a Unix group name, as useradd(8) allows; v1.47 step 1: or an
+             * identity provider's group, idp:GROUP, or one of each */
+            const char *bad = approvers_value(v, r->su_approvers, r->su_idp);
+            if (bad) return bad;
         } else if (k == SUO_TIMEOUT) {
             char *end = NULL;
             errno = 0;
@@ -1486,11 +1525,14 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             const char *why = su_options(tok + 3, nt - 3, VDP_DEFER, &o, true);
             if (!why && !o.su_escalate)
                 why = "on unknown defer needs escalate: nothing but a person can resolve an UNKNOWN call";
+            if (!why && o.su_idp[0] && !(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
+                why = "approvers=idp: needs `require warden 1.47` before it";
             if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
             p->unk_line = lineno;
             p->unk_timeout = o.su_timeout;
             p->unk_scope = o.su_scope;
             memcpy(p->unk_approvers, o.su_approvers, sizeof p->unk_approvers);
+            memcpy(p->unk_idp, o.su_idp, sizeof p->unk_idp);
             continue;
         }
         /* v1.42 step 5b: on outside_plan deny | on outside_plan defer [timeout=N] [scope=..] [approvers=G] */
@@ -1514,11 +1556,14 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             if (!why && o.su_escalate)
                 why = "escalate is not taken here: an outside_plan call is resolved by a plan extension, "
                       "`varek plan extend`";
+            if (!why && o.su_idp[0] && !(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
+                why = "approvers=idp: needs `require warden 1.47` before it";
             if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
             p->op_line = lineno;
             p->op_timeout = o.su_timeout;
             p->op_scope = o.su_scope;
             memcpy(p->op_approvers, o.su_approvers, sizeof p->op_approvers);
+            memcpy(p->op_idp, o.su_idp, sizeof p->op_idp);
             continue;
         }
         /* v1.42 step 6: approver key=HEX group=GROUP [name=NAME] */
@@ -1543,14 +1588,9 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                     else memcpy(ap.key, v, VDP_APPROVER_KEY_HEX + 1);
                 } else if (!strncmp(o, "group=", 6) && !sg) {
                     sg = true;
-                    vdp_rule_t tmp;
-                    memset(&tmp, 0, sizeof tmp);
-                    char a[64];
-                    snprintf(a, sizeof a, "approvers=%.40s", o + 6);
-                    char *one[1] = { a };
-                    if (strlen(o + 6) > 32 || su_options(one, 1, VDP_STEP_UP, &tmp, false))
+                    if (!unix_group_ok(o + 6, strlen(o + 6)))
                         why = "group= is a Unix group name ([a-z_][a-z0-9_-]{0,31})";
-                    else memcpy(ap.group, tmp.su_approvers, sizeof ap.group);
+                    else memcpy(ap.group, o + 6, strlen(o + 6) + 1);
                 } else if (!strncmp(o, "name=", 5) && !sn) {
                     sn = true;
                     const char *v = o + 5;
@@ -1721,6 +1761,42 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             if (!(req_maj > 1 || (req_maj == 1 && req_min >= 28))) {
                 rc = perr(err, errlen, path, lineno, "`trust` needs `require warden 1.28` before it");
                 break;
+            }
+            /* v1.47 step 1: trust approver-issuer URL audience AUD [jwks URL] [groups=CLAIM] */
+            if (nt >= 2 && !strcmp(tok[1], "approver-issuer")) {
+                const char *why = NULL;
+                int ix = 5;
+                const char *jw = "", *gc = "groups";
+                if (!(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
+                    why = "`trust approver-issuer` needs `require warden 1.47` before it";
+                else if (nt < 5 || strcmp(tok[3], "audience"))
+                    why = "need: trust approver-issuer <https URL> audience <audience> [jwks <https URL>] "
+                          "[groups=CLAIM]";
+                if (!why && ix + 1 < nt && !strcmp(tok[ix], "jwks")) { jw = tok[ix + 1]; ix += 2; }
+                if (!why && ix < nt && !strncmp(tok[ix], "groups=", 7)) { gc = tok[ix] + 7; ix++; }
+                if (!why && ix != nt)
+                    why = "need: trust approver-issuer <https URL> audience <audience> [jwks <https URL>] "
+                          "[groups=CLAIM]";
+                size_t al = why ? 0 : strlen(tok[4]);
+                bool aok = al >= 1 && al <= 255;
+                for (size_t i = 0; aok && i < al; i++)
+                    aok = (unsigned char)tok[4][i] >= 0x21 && (unsigned char)tok[4][i] <= 0x7e;
+                if (!why && (!https_url_ok(tok[2], 255) || !aok || (jw[0] && !https_url_ok(jw, 1024))))
+                    why = "an issuer and its keys are https:// URLs with a host (at most 255 and 1024 bytes), an "
+                          "audience 1 to 255 printable bytes";
+                if (!why && (!idp_group_ok(gc, strlen(gc)) || strchr(tok[2], '#')))
+                    why = "groups= names a claim, 1 to 128 printable bytes but ','; an issuer has no '#'";
+                for (size_t k = 0; !why && k < p->napv_issuers; k++)
+                    if (!strcmp(p->apv_issuers[k].iss, tok[2])) why = "an approver issuer trusted twice";
+                if (!why && p->napv_issuers >= VDP_MAX_APV_ISSUERS) why = "more than 4 approver issuers";
+                if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
+                vdp_apv_issuer_t *ai = &p->apv_issuers[p->napv_issuers++];
+                snprintf(ai->iss, sizeof ai->iss, "%s", tok[2]);
+                snprintf(ai->aud, sizeof ai->aud, "%s", tok[4]);
+                snprintf(ai->jwks, sizeof ai->jwks, "%s", jw);
+                snprintf(ai->groups, sizeof ai->groups, "%s", gc);
+                ai->line = lineno;
+                continue;
             }
             if (nt >= 2 && !strcmp(tok[1], "issuer")) {
                 if (!((nt == 5 || nt == 7) && !strcmp(tok[3], "audience") && (nt == 5 || !strcmp(tok[5], "jwks")))) {
@@ -2017,6 +2093,8 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             while (nt - k0 > 3 && su_option_kind(tok[nt - 1 - k0]) >= 0) k0++;
             const char *why = su_options(tok + nt - k0, k0, r->verb, r, false);
             if (!why && r->verb == VDP_DEFER && !r->df_until[0]) why = "a defer rule needs until=FILE";
+            if (!why && r->su_idp[0] && !(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
+                why = "approvers=idp: needs `require warden 1.47` before it";
             if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
             nt -= k0;
         }
@@ -2538,6 +2616,21 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             goto out;
         }
     }
+    /* v1.47 step 1: an idp: group needs an issuer to approve from; an
+     * approver issuer is never one user tokens are trusted from with the same
+     * audience (a user's token must not approve) */
+    for (size_t i = 0; rc == 0 && i < p->n; i++)
+        if (p->rules[i].su_idp[0] && !p->napv_issuers)
+            rc = perr(err, errlen, path, p->rules[i].line, "approvers=idp: needs a `trust approver-issuer` line");
+    if (rc == 0 && (p->unk_idp[0] || p->op_idp[0]) && !p->napv_issuers)
+        rc = perr(err, errlen, path, p->unk_idp[0] ? p->unk_line : p->op_line,
+                  "approvers=idp: needs a `trust approver-issuer` line");
+    for (size_t a = 0; rc == 0 && a < p->napv_issuers; a++)
+        for (size_t k = 0; rc == 0 && k < p->nissuers; k++)
+            if (!strcmp(p->apv_issuers[a].iss, p->issuers[k].iss) && !strcmp(p->apv_issuers[a].aud, p->issuers[k].aud))
+                rc = perr(err, errlen, path, p->apv_issuers[a].line, "an approver issuer with the audience user "
+                          "tokens are trusted for (line %d): a user's token could approve; give approvals an "
+                          "audience of their own", p->issuers[k].line);
     if (rc == 0 && p->proxy_nports && !p->proxy)
         rc = perr(err, errlen, path, lineno, "`proxy ports` without `proxy on`");
     if (rc == 0 && p->proxy_up_port && !p->proxy)
@@ -2987,6 +3080,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     int rc = 0, ln = 0, nallow = 0;
     bool seen_grant = false, seen_for = false, seen_count = false, seen_until = false, seen_holding = false;
     size_t pos = 0;
+    int apv_ln = 0;                     /* v1.47 step 1: the approver line's, which is the last */
     while (rc == 0 && pos < len) {
         size_t end = pos;
         while (end < len && text[end] != '\n') end++;
@@ -3005,6 +3099,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
             tok[nt++] = t;
         }
         if (nt == 0) { MADD("\n"); continue; }
+        if (apv_ln) { rc = perr(err, errlen, "grant", ln, "the approver line is a grant's last"); break; }
         if (!seen_grant) {
             if (nt != 1 || strcmp(tok[0], "grant")) { rc = perr(err, errlen, "grant", ln, "a grant starts with the line `grant`"); break; }
             seen_grant = true;
@@ -3068,11 +3163,23 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
             seen_holding = true;
             const char *bad = nt == 2 ? grant_holding(p, tok[1], &g->held) : "need: holding NAME[,NAME...]";
             if (bad) { rc = perr(err, errlen, "grant", ln, "%s", bad); break; }
+        } else if (!strcmp(tok[0], "approver")) {     /* v1.47 step 1: approver idp:ISSUER#SUB group=GROUP */
+            const char *h = nt == 3 && !strncmp(tok[1], "idp:", 4) ? strchr(tok[1] + 4, '#') : NULL;
+            size_t il = h ? (size_t)(h - (tok[1] + 4)) : 0, sl = h ? strlen(h + 1) : 0, gl = 0;
+            bool ok = h && il >= 1 && il < sizeof g->apv_iss && sl >= 1 && sl < sizeof g->apv_sub &&
+                      !strncmp(tok[2], "group=", 6) && idp_group_ok(tok[2] + 6, gl = strlen(tok[2] + 6));
+            for (size_t j = 0; ok && j < sl; j++) ok = (unsigned char)h[1 + j] >= 0x21 && (unsigned char)h[1 + j] <= 0x7e;
+            if (!ok) { rc = perr(err, errlen, "grant", ln, "need: approver idp:ISSUER#SUB group=GROUP"); break; }
+            memcpy(g->apv_iss, tok[1] + 4, il);
+            g->apv_iss[il] = '\0';
+            memcpy(g->apv_sub, h + 1, sl + 1);
+            memcpy(g->apv_group, tok[2] + 6, gl + 1);
+            g->apv_line = apv_ln = ln;
         } else if (!strcmp(tok[0], "grant")) {
             rc = perr(err, errlen, "grant", ln, "`grant` given twice");
         } else {
             rc = perr(err, errlen, "grant", ln, "unknown line '%s' (a grant holds step_up line, allow rules, for, count, "
-                      "until and holding)", tok[0]);
+                      "until, holding and approver)", tok[0]);
         }
     }
 #undef MADD
@@ -3080,6 +3187,19 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     if (rc == 0 && g->su_rule < 0 && !g->su_unknown) rc = perr(err, errlen, "grant", ln, "no `step_up line N`");
     if (rc == 0 && nallow == 0) rc = perr(err, errlen, "grant", ln, "no allow rule");
     if (rc == 0 && !seen_count && !seen_until) rc = perr(err, errlen, "grant", ln, "neither count nor until: a grant is limited");
+    /* v1.47 step 1: an approver from an identity provider is from one of the
+     * policy's approver issuers, of the idp: group its step_up rule (or the
+     * `on unknown` line) names */
+    if (rc == 0 && apv_ln) {
+        const char *want = g->su_unknown ? p->unk_idp : p->rules[g->su_rule].su_idp;
+        bool known = false;
+        for (size_t k = 0; k < p->napv_issuers; k++) known = known || !strcmp(p->apv_issuers[k].iss, g->apv_iss);
+        if (!known) rc = perr(err, errlen, "grant", apv_ln, "the approver's issuer is not a `trust approver-issuer` "
+                              "of the policy");
+        else if (!want[0] || strcmp(want, g->apv_group))
+            rc = perr(err, errlen, "grant", apv_ln, "the approver's group is not the idp: group of the line its "
+                      "`step_up line` names");
+    }
     if (rc == 0 && !(tmp = calloc(1, sizeof *tmp))) rc = perr(err, errlen, "grant", 0, "out of memory");
     if (rc == 0) {
         char e2[512] = "";

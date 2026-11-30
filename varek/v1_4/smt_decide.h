@@ -158,6 +158,7 @@ enum { VDP_SCOPE_THREAD = 0, VDP_SCOPE_RUN = 1 };    /* su_scope */
 #define VDP_SU_TIMEOUT_MAX     3600
 #define VDP_SU_NOTIFY_MAX      512                   /* notify= URL, bytes */
 #define VDP_DF_UNTIL_MAX       255                   /* until= path, bytes (v1.42 step 5) */
+#define VDP_IDP_GROUP_MAX      128                   /* approvers=idp:GROUP, bytes (v1.47 step 1) */
 
 /* v1.42 step 6: an approver's pinned key (`approver key=HEX group=G [name=N]`) */
 #define VDP_MAX_APPROVERS     16
@@ -221,6 +222,12 @@ typedef struct {
     uint8_t        su_scope;
     uint32_t       su_timeout;
     char           su_approvers[33];
+    /* v1.47 step 1 (docs/security/v1.47-approver-identity.md, D2):
+     * `approvers=` may also name an identity provider's group, `idp:GROUP`
+     * (at most one, beside at most one Unix group: `approvers=ops,idp:G`),
+     * after `require warden 1.47` and with a `trust approver-issuer` line.
+     * "" : none. Not part of any decision. */
+    char           su_idp[VDP_IDP_GROUP_MAX + 1];
     char           su_notify[VDP_SU_NOTIFY_MAX + 1];
     /* v1.42 step 5: a defer rule's `until=FILE` (its marker, an absolute
      * path) and `escalate`; its approvers=, timeout= and scope= are the su_
@@ -298,6 +305,24 @@ typedef struct {
     char jwks[1025];            /* "" : the issuer's discovery document */
     int  line;
 } vdp_issuer_t;
+
+/* v1.47 step 1 (docs/security/v1.47-approver-identity.md, D2): the issuers
+ * whose ID tokens may approve, after `require warden 1.47`:
+ *   trust approver-issuer URL audience AUD [jwks URL] [groups=CLAIM]
+ *       URL, AUD and the jwks URL as `trust issuer`'s; CLAIM, the claim
+ *       holding the user's groups ("groups" when not given), 1 to 128 bytes
+ *       of 0x21 to 0x7e. Each issuer once, at most VDP_MAX_APV_ISSUERS. An
+ *       issuer and audience both trusted for user tokens (`trust issuer`)
+ *       are refused, so a user's token can never approve.
+ * Not part of any decision. */
+#define VDP_MAX_APV_ISSUERS 4
+typedef struct {
+    char iss[256];
+    char aud[256];
+    char jwks[1025];            /* "" : the issuer's discovery document */
+    char groups[VDP_IDP_GROUP_MAX + 1];   /* the groups claim's name */
+    int  line;
+} vdp_apv_issuer_t;
 typedef struct {
     char domain[256];
     char bundle[1025];
@@ -398,6 +423,7 @@ typedef struct {
     uint32_t     unk_timeout;
     uint8_t      unk_scope;
     char         unk_approvers[33];
+    char         unk_idp[VDP_IDP_GROUP_MAX + 1];  /* v1.47 step 1: approvers=idp:GROUP */
     /* v1.42 step 5b: `on outside_plan defer [timeout=N] [scope=thread|run]
      * [approvers=GROUP]` (op_line its line; 0: `on outside_plan deny`, the
      * default): under --hold-to-plan, a call the policy allows but no plan
@@ -407,6 +433,7 @@ typedef struct {
     uint32_t     op_timeout;
     uint8_t      op_scope;
     char         op_approvers[33];
+    char         op_idp[VDP_IDP_GROUP_MAX + 1];   /* v1.47 step 1: approvers=idp:GROUP */
     /* v1.42 step 6: `approver key=HEX group=GROUP [name=NAME]`: an
      * approver's signing key, pinned by its value (the uncompressed P-384
      * point, as varek_keygen writes KEY.pub), so the policy's digest covers
@@ -414,6 +441,9 @@ typedef struct {
      * checked against these. Not part of any decision. */
     vdp_approver_t approvers[VDP_MAX_APPROVERS];
     size_t       napprovers;
+    /* v1.47 step 1: `trust approver-issuer ...`, in order */
+    vdp_apv_issuer_t apv_issuers[VDP_MAX_APV_ISSUERS];
+    size_t       napv_issuers;
     /* v1.31: the confined subjects (subject k is subjects[k - 1]) and the
      * MCP resources trusted for the user's token */
     vdp_subject_t subjects[VDP_MAX_SUBJECTS];
@@ -725,6 +755,17 @@ int vdp_certificate_lbl(const vdp_policy_t *p, int rule_index, uint64_t held, co
  *     holding NAME[,NAME...]         v1.46 step 4: optional, once: the run's
  *                                    labels the approver releases the call
  *                                    under, each declared and named once
+ *     approver idp:ISSUER#SUB group=GROUP
+ *                                    v1.47 step 1: optional, once, and the
+ *                                    last line: the identity provider's
+ *                                    subject who approved it. ISSUER is one
+ *                                    of the policy's `trust approver-issuer`
+ *                                    URLs, SUB 1 to 255 bytes of 0x21 to
+ *                                    0x7e, GROUP the step_up rule's (or the
+ *                                    `on unknown` line's) idp: group. The
+ *                                    text as approved, which an approval's
+ *                                    nonce covers (D1), is the grant's text
+ *                                    without this line.
  *
  * v1.46 step 4: a grant applies only while the run holds exactly the labels
  * its holding line names (none, without the line): a label the run gains
@@ -754,6 +795,12 @@ typedef struct {
     uint32_t   count;           /* calls it allows; 0: no count */
     int64_t    until;           /* seconds since the epoch, UTC; 0: no time limit */
     uint64_t   held;            /* v1.46 step 4: `holding`, the labels it is approved under (0: none) */
+    /* v1.47 step 1: `approver idp:ISSUER#SUB group=GROUP`, the grant's last
+     * line: who approved it, from an identity provider ("" : not one). */
+    char       apv_iss[256];
+    char       apv_sub[256];
+    char       apv_group[VDP_IDP_GROUP_MAX + 1];
+    int        apv_line;
 } vdp_grant_t;
 
 /* Parse a grant's text against policy p (which holds the step_up rule).
@@ -918,11 +965,13 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 46     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 47     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
-                                 * gateway; v1.46 step 1: label, label=, holding=, which the
-                                 * Warden refuses at load until v1.46 step 2 holds the run's
-                                 * labels, so a policy naming them fails closed) */
+                                 * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
+                                 * trust approver-issuer, approvers=idp:GROUP and a grant's
+                                 * approver line, which the Warden refuses at load until v1.47
+                                 * step 2 verifies approvers' tokens, so a policy naming them
+                                 * fails closed) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-

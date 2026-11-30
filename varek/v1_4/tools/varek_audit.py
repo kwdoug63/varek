@@ -504,11 +504,13 @@ def policy_approvers(checker, policy):
     """v1.42 step 6: the policy's approver keys, and the approvers= group of
     each rule a grant may be under, as the checker reads the file (its
     "approvers" mode): {"keys": {KEY: (group, name)}, "rules": {LINE: group},
-    "unknown": LINE}, a group "" where the rule names none."""
+    "unknown": LINE}, a group "" where the rule names none. v1.47 step 1:
+    "idp": {LINE: an identity provider's group} (a rule's, or the on unknown
+    or on outside_plan line's), "issuers": {URL: (audience, jwks, claim)}."""
     q = subprocess.run([checker, policy, "approvers"], capture_output=True, text=True)
     if q.returncode != 0:
         raise ValueError(q.stderr.strip() or "the checker failed")
-    out = {"keys": {}, "rules": {}, "unknown": 0}
+    out = {"keys": {}, "rules": {}, "unknown": 0, "idp": {}, "issuers": {}}
     for ln in q.stdout.splitlines():
         f = ln.split()
         if len(f) == 5 and f[0] == "approver":
@@ -517,6 +519,10 @@ def policy_approvers(checker, policy):
             out["rules"][int(f[1])] = "" if f[2] == "-" else f[2]
             if f[0] == "unknown":
                 out["unknown"] = int(f[1])
+        elif len(f) == 3 and f[0] in ("rule-idp", "unknown-idp", "outside-idp") and f[1].isdigit():
+            out["idp"][int(f[1])] = f[2]
+        elif len(f) == 6 and f[0] == "approver-issuer" and f[1].isdigit():
+            out["issuers"][f[2]] = (f[3], "" if f[4] == "-" else f[4], f[5])
         else:
             raise ValueError(f"unexpected checker output {ln!r}")
     return out

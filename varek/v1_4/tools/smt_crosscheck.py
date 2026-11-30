@@ -627,6 +627,27 @@ def mcp_object(url, method, name):
     return o if len(o) <= L else None
 
 
+def approvers_split(v):
+    """v1.42: approvers=GROUP, a Unix group; v1.47 step 1: or idp:GROUP (1 to
+    128 printable bytes but ','), or one of each, comma-separated. (unix,
+    idp), "" for none, or None if malformed."""
+    parts = v.split(",")
+    if not 1 <= len(parts) <= 2:
+        return None
+    ug = ig = ""
+    for a in parts:
+        if a.startswith("idp:") and len(a) > 4:
+            g = a[4:]
+            if ig or len(g) > 128 or any(not 0x21 <= ord(ch) <= 0x7e or ch == "," for ch in g):
+                return None
+            ig = g
+        else:
+            if ug or re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}|[a-z_][a-z0-9_-]{0,30}\$", a) is None:
+                return None
+            ug = a
+    return ug, ig
+
+
 def trust_parse(toks, issuers, spiffe, where):
     """v1.28.1: `trust issuer URL audience AUD [jwks URL]` or `trust spiffe
     DOMAIN bundle PATH`, appended to issuers or spiffe; or PolicyError."""
@@ -706,6 +727,8 @@ def parse_lines(raw_lines, path):
     max_seen = set()                               # v1.42: max_held, max_pending
     unknown_seen = [False, False]                  # v1.42 step 5 (5b): an `on unknown` (`on outside_plan`) line
     approver_keys = []                             # v1.42 step 6: the approvers' pinned keys
+    apv_issuers = []                               # v1.47 step 1: (url, audience, line)
+    idp_lines = []                                 # v1.47 step 1: the lines naming approvers=idp:
     labels = []                                    # v1.46 step 1: (name, open, line); label k is bit k
     lbls = {}                                      # ... a rule's line: (label= bits, holding= bits)
     if True:
@@ -755,9 +778,13 @@ def parse_lines(raw_lines, path):
                     ok = k not in seen_o and ((k == "escalate" and o == k) or
                          (k == "scope" and v_ in ("thread", "run")) or
                          (k == "timeout" and re.fullmatch(r"[1-9][0-9]{0,3}", v_) is not None and int(v_) <= 3600) or
-                         (k == "approvers" and re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}|[a-z_][a-z0-9_-]{0,30}\$", v_) is not None))
+                         (k == "approvers" and approvers_split(v_) is not None))
                     if not ok:
                         raise PolicyError(f"{path}:{lineno}: bad on unknown option")
+                    if k == "approvers" and approvers_split(v_)[1]:       # v1.47 step 1
+                        if req < (1, 47):
+                            raise PolicyError(f"{path}:{lineno}: approvers=idp: before 1.47")
+                        idp_lines.append(lineno)
                     seen_o.add(k)
                 if not op and "escalate" not in seen_o:
                     raise PolicyError(f"{path}:{lineno}: on unknown defer without escalate")
@@ -807,6 +834,23 @@ def parse_lines(raw_lines, path):
                     mcp_canon(toks[2], True, f"{path}:{lineno}")
                     mcpres.append((toks[2], toks[4] if len(toks) == 5 else "", lineno))
                     continue
+                if len(toks) >= 2 and toks[1] == "approver-issuer":
+                    # v1.47 step 1: trust approver-issuer URL audience AUD [jwks URL] [groups=CLAIM]
+                    rest = toks[5:]
+                    jw, gc = "", "groups"
+                    if len(rest) >= 2 and rest[0] == "jwks":
+                        jw, rest = rest[1], rest[2:]
+                    if rest and rest[0].startswith("groups="):
+                        gc, rest = rest[0][7:], rest[1:]
+                    if req < (1, 47) or len(toks) < 5 or toks[3] != "audience" or rest or \
+                            not https_with_host(toks[2], 255) or "#" in toks[2] or \
+                            not 1 <= len(toks[4]) <= 255 or any(not 0x21 <= ord(ch) <= 0x7e for ch in toks[4]) or \
+                            (jw and not https_with_host(jw, 1024)) or not 1 <= len(gc) <= 128 or \
+                            any(not 0x21 <= ord(ch) <= 0x7e or ch == "," for ch in gc) or \
+                            any(a[0] == toks[2] for a in apv_issuers) or len(apv_issuers) >= 4:
+                        raise PolicyError(f"{path}:{lineno}: bad trust approver-issuer")
+                    apv_issuers.append((toks[2], toks[4], lineno))
+                    continue
                 trust_parse(toks, issuers, spiffe, f"{path}:{lineno}")
                 continue
             if toks[0] == "label":
@@ -822,7 +866,7 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 46):                    # v1.43: mcp gateway; v1.46 step 1: labels
+                if v > (1, 47):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -971,10 +1015,14 @@ def parse_lines(raw_lines, path):
                          (k == "mode" and v_ in ("grant", "hold")) or \
                          (k == "scope" and v_ in ("thread", "run")) or \
                          (k == "timeout" and re.fullmatch(r"[1-9][0-9]{0,3}", v_) is not None and int(v_) <= 3600) or \
-                         (k == "approvers" and re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}|[a-z_][a-z0-9_-]{0,30}\$", v_) is not None) or \
+                         (k == "approvers" and approvers_split(v_) is not None) or \
                          (k == "notify" and notify_ok(v_))
                     if not ok:
                         raise PolicyError(f"{path}:{lineno}: bad step_up option")
+                    if k == "approvers" and approvers_split(v_)[1]:       # v1.47 step 1
+                        if req < (1, 47):
+                            raise PolicyError(f"{path}:{lineno}: approvers=idp: before 1.47")
+                        idp_lines.append(lineno)
                     su_opts[k] = v_
                     toks = toks[:-1]
                 if verb == "defer" and "until" not in su_opts:
@@ -1239,6 +1287,13 @@ def parse_lines(raw_lines, path):
                 subj_register(len(rules) - 1, False, f"{path}:{lineno}")
             elif subagent and subj_named(subagent):
                 raise PolicyError(f"{path}:{lineno}: a confined name on an unconfined sub-agent")
+    # v1.47 step 1: an idp: group needs an approver issuer; an approver issuer
+    # never shares a user-token issuer's audience
+    if idp_lines and not apv_issuers:
+        raise PolicyError(f"{path}:{idp_lines[0]}: approvers=idp: without trust approver-issuer")
+    for a in apv_issuers:
+        if any(i[0] == a[0] and i[1] == a[1] for i in issuers):
+            raise PolicyError(f"{path}:{a[2]}: approver issuer with a user-token audience")
     if proxy_ports is not None and not proxy:
         raise PolicyError(f"{path}: proxy ports without proxy on")
     if upstream is not None and not proxy:
@@ -2806,7 +2861,7 @@ def fuzz_label_policy(rng, path):
     and then a malformed label line or option (both parsers must refuse it)."""
     nl = rng.randint(1, 4)
     names = [rng.choice(["phi", "pci", "src", "pub", "x_1", "l"]) + str(k) for k in range(nl)]
-    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.47"])]
+    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.48"])]
     proxied = rng.random() < 0.4                    # request and mcp rules, under proxy inspect
     if proxied:
         lines.append("proxy inspect")

@@ -357,7 +357,7 @@ bad "until Feb 30"                  'grant\nstep_up line 4\nallow path /srv/data
 bad "until not UTC"                 'grant\nstep_up line 4\nallow path /srv/data/x\nuntil 2026-11-25T17:00:00+01:00\n'
 bad "for with an unknown scope"     'grant\nstep_up line 4\nallow path /srv/data/x\nfor team=a\ncount 1\n'
 bad "for twice"                     'grant\nstep_up line 4\nallow path /srv/data/x\nfor user=a\nfor user=b\ncount 1\n'
-bad "an unknown line"               'grant\nstep_up line 4\nallow path /srv/data/x\napprover alice\ncount 1\n' "unknown line"
+bad "an unknown line"               'grant\nstep_up line 4\nallow path /srv/data/x\nreviewer alice\ncount 1\n' "unknown line"
 bad "a rule the parser refuses, by the grant's own line" 'grant\nstep_up line 4\n\nallow path /srv/data/x +bogus\ncount 1\n' "grant:4:"
 
 echo "== 4. within grants, and the two-part certificate =="
