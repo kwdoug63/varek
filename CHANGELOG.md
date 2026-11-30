@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- The Palantir Ontology MCP preview's 24-hour soak (`tests/soak_v1430/`, D7)
+  passed 19 of 19 checks on November 29, 2026: 1,439 turns through the
+  gateway, 432 probes around it refused, 47 token rotations taken up, the
+  audit passing, memory flat.
+
 ---
 
 ## [1.46.0] - 2026-11-29 — Data flow across calls
