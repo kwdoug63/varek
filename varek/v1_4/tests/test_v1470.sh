@@ -404,6 +404,8 @@ else
         printf '%s\n' "${f#*:}" > "$Q/${f%%:*}"; chown "0:$RU" "$Q/${f%%:*}"; chmod 640 "$Q/${f%%:*}"
     done
     cp "$S/ca.pem" "$Q/ca.pem"; chmod 644 "$Q/ca.pem"
+    # the relay from a copy its user can read (the checkout may not be: CI's is in the runner's home)
+    cp "$RELAY" "$Q/relay.py"; chmod 644 "$Q/relay.py"; RELAY="$Q/relay.py"
     { printf 'listen 127.0.0.1:%s\npublic_url %s\nnotify_token_file %s/notify\nca_file %s/ca.pem\n' "$RP" "$RB" "$Q" "$Q"
       printf 'slack_signing_secret_file %s/signing\nslack_bot_token_file %s/bot\nslack_channel C0APPROVE\n' "$Q" "$Q"
       printf 'slack_api https://localhost:%s/slack/api\nslack_response_host localhost\n' "$SP"
@@ -583,7 +585,7 @@ PY
     grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
     check "the relay wrote no token, secret or code to its log" sh -c \
       "! grep -q 'eyJ\|$SSEC\|$CSEC\|$BOT\|$NTOK' '$Q/relay.log' && ! grep -q 'eyJ' '$S/slack.log' '$S/respond.log'"
-    RLP="$(pgrep -u "$RU" -f "varek_approval_relay.py --config $Q/relay.conf" | head -1)"
+    RLP="$(pgrep -u "$RU" -f "$Q/relay.py --config $Q/relay.conf" | head -1)"
     check "... and holds none on its command line" sh -c "[ -n '$RLP' ] && ! tr '\0' ' ' < /proc/$RLP/cmdline | grep -q '$SSEC\|$CSEC\|$BOT\|$NTOK'"
     check "... running as its own user (the run's approvers' socket takes it: it is not the agent's)" sh -c "[ -n '$RLP' ] && [ \"\$(stat -c %u /proc/$RLP)\" = $RU ]"
 fi
