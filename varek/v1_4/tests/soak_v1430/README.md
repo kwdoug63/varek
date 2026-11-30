@@ -42,3 +42,33 @@ cat /var/tmp/varek-soak-v1430/report.txt # end
 
 A rehearsal of three minutes (`--hours 0.05 --interval 15 --rotate 70`) passed 19 of 19
 checks on November 28, 2026, with two rotations taken up.
+
+## The 24-hour run, November 28 to 29, 2026
+
+Main at 41340db, on a temporary Amazon Linux 2023 t3.medium (us-east-1), started
+2026-11-28 20:16 CST with the defaults. `report.txt`:
+
+```
+PASS the run ended 0 (exit 0)
+PASS the agent finished its turns (1440 expected, within one) (1439 turns)
+PASS read: ran on every turn (1439 calls, 0 otherwise)
+PASS write-approved: ran on every turn (1439 calls, 0 otherwise)
+PASS write-denied: refused on every turn (1439 calls, 0 otherwise)
+PASS write-timed-out: refused on every turn (1439 calls, 0 otherwise)
+PASS unnamed-tool: refused on every turn (1439 calls, 0 otherwise)
+PASS the write nobody answered was refused at its timeout (3 s, within 2) (3.01..3.13 s)
+PASS every probe around the gateway refused (432 probes)
+PASS the approver approved and refused once a turn each (1439 approved, 1439 refused)
+PASS pending showed the approver each held call's arguments
+PASS the server got every read and approved write (1439 reads, 1439 writes)
+PASS the server never got a refused call
+PASS the server refused no call for its token (no 401)
+PASS each rotation taken up during the run, with its new expiry (47 rotations, 47 re-reads)
+PASS no re-read failed
+PASS no call refused for an expired token
+PASS no token in the stream, the agent's output or the approver's
+PASS the audit passes the stream
+note memory, first and last sample: warden 18244->18296 kB, proxy 9220->9248 kB, secrets 5788->5804 kB, agent 22072->22548 kB
+
+soak_v1430: PASS (19/19)
+```
