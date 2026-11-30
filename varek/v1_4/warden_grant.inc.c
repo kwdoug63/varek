@@ -109,17 +109,6 @@ static void notify_end_all(void);
 /* At start: a policy that needs what this build does not carry out is
  * refused (fail closed). 0, or -1 with the reason on stderr. */
 static int grant_policy_check(const struct policy *p, const char *path) {
-    /* v1.47 step 1: an approver from an identity provider is verified from
-     * v1.47 step 2 (docs/security/v1.47-approver-identity.md): until then a
-     * policy naming one is refused, so it fails closed */
-    int idp_line = p->v.napv_issuers ? p->v.apv_issuers[0].line : p->v.unk_idp[0] ? p->v.unk_line
-                 : p->v.op_idp[0] ? p->v.op_line : 0;
-    for (size_t i = 0; !idp_line && i < p->v.n; i++) if (p->v.rules[i].su_idp[0]) idp_line = p->v.rules[i].line;
-    if (idp_line) {
-        fprintf(stderr, "[warden] policy %s:%d: approvers from an identity provider (`trust approver-issuer`, "
-                "approvers=idp:) are verified from v1.47 step 2; refusing to start\n", path, idp_line);
-        return -1;
-    }
     /* v1.42 step 7: each notify= URL one warden-notify can post to */
     if (nt_policy_check(p, path) < 0) return -1;
     /* v1.42 step 5: a marker the agent could write would let it release
@@ -140,6 +129,7 @@ static int grant_policy_check(const struct policy *p, const char *path) {
         g_op_rule.su_timeout = p->v.op_timeout;
         g_op_rule.line = p->v.op_line;
         memcpy(g_op_rule.su_approvers, p->v.op_approvers, sizeof g_op_rule.su_approvers);
+        memcpy(g_op_rule.su_idp, p->v.op_idp, sizeof g_op_rule.su_idp);       /* v1.47 step 2 */
     }
     if (p->v.unk_line) {
         memset(&g_unk_rule, 0, sizeof g_unk_rule);
@@ -149,6 +139,7 @@ static int grant_policy_check(const struct policy *p, const char *path) {
         g_unk_rule.su_timeout = p->v.unk_timeout;
         g_unk_rule.line = p->v.unk_line;
         memcpy(g_unk_rule.su_approvers, p->v.unk_approvers, sizeof g_unk_rule.su_approvers);
+        memcpy(g_unk_rule.su_idp, p->v.unk_idp, sizeof g_unk_rule.su_idp);    /* v1.47 step 2 */
     }
     g_gr_p = p;
     /* v1.42 step 4: asked of the kernel itself (a child tries it), since
@@ -1701,20 +1692,115 @@ static void op_suggest(const struct held_call *h, char *out, size_t n) {
     }
 }
 
+/* v1.47 step 2 (docs/security/v1.47-approver-identity.md, D1, D3): an
+ * approver's ID token, for proposal pp under rule su and the grant's text as
+ * approved (the proposal's, for a deny): verified by warden-secrets against
+ * the policy's approver issuers; its nonce D1's digest of this run, this
+ * proposal and that text; issued within the last 300 s and not expired; of
+ * the rule's IdP group; and used once in the run (its issuer and jti, or
+ * the token's SHA-256 when it has none). NULL, or the refusal. */
+#define APV_USED_MAX 4096
+static char (*g_apv_used)[65];
+static size_t g_napv_used;
+static uint32_t g_apv_seq;
+static const char *apv_idp_check(const struct proposal *pp, const vdp_rule_t *su, const char *text, const char *tok,
+                                 struct ws_approver *res, char *ans, size_t an) {
+    if (!su->su_idp[0]) return "refused: the rule names no approvers=idp: group";
+    if (g_secrets.ctl < 0) return "refused: warden-secrets is not running";
+    /* D1: sha256("varek-approval" NUL run NUL proposal NUL text), the text
+     * ending in a newline (one added if it has none), as the grant holds it
+     * before its approver line */
+    size_t rl = strlen(g_run_id), il = strlen(pp->id), tl = strlen(text);
+    bool addnl = !tl || text[tl - 1] != '\n';
+    size_t nl = 15 + rl + 1 + il + 1 + tl + (addnl ? 1 : 0);
+    char *nb = malloc(nl);
+    unsigned char h[32];
+    if (!nb) return "refused: out of memory";
+    memcpy(nb, "varek-approval", 15);
+    memcpy(nb + 15, g_run_id, rl + 1);
+    memcpy(nb + 15 + rl + 1, pp->id, il + 1);
+    memcpy(nb + 15 + rl + 1 + il + 1, text, tl);
+    if (addnl) nb[nl - 1] = '\n';
+    int hr = vfips_sha256(nb, nl, h);
+    free(nb);
+    if (hr != 0) return "refused: no digest";
+    char want[65];
+    for (int i = 0; i < 32; i++) snprintf(want + 2 * i, 3, "%02x", h[i]);
+    /* warden-secrets verifies it; its other reports are handled meanwhile */
+    uint32_t seq = ++g_apv_seq;
+    g_apv_have = false;
+    if (ws_approve(&g_secrets, seq, tok, su->su_idp) < 0) return "refused: warden-secrets did not take the token";
+    for (long long end = gr_now_ms() + 10000; !(g_apv_have && g_apv_reply.seq == seq);) {
+        long long left = end - gr_now_ms();
+        if (left <= 0) return "refused: warden-secrets did not answer in time";
+        struct pollfd pf = { .fd = g_secrets.ctl, .events = POLLIN };
+        int pr = poll(&pf, 1, (int)left);
+        if (pr < 0 && errno != EINTR) return "refused: cannot wait for warden-secrets";
+        if (pr == 1 && secrets_service(g_gr_p) < 0) return "refused: warden-secrets has gone";
+    }
+    *res = g_apv_reply;
+    char *fs[] = { res->sub, res->jti, res->email, res->username, res->nonce, res->alg, res->kid, res->token_sha256,
+                   res->why };
+    size_t fz[] = { sizeof res->sub, sizeof res->jti, sizeof res->email, sizeof res->username, sizeof res->nonce,
+                    sizeof res->alg, sizeof res->kid, sizeof res->token_sha256, sizeof res->why };
+    for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) {
+        fs[i][fz[i] - 1] = '\0';
+        for (char *c = fs[i]; *c; c++) if (*c < 0x20 || *c > 0x7e) *c = '?';
+    }
+    if (!res->ok) { snprintf(ans, an, "refused: the approver's token: %.300s", res->why); return ans; }
+    if (res->issuer >= g_gr_p->v.napv_issuers || !res->sub[0]) return "refused: the approver's token: no issuer or subject";
+    if (strcmp(res->nonce, want)) return "refused: the token's nonce is not this proposal's, as approved (D1)";
+    long long now = gr_now_ms() / 1000;
+    if (res->iat > now + 60) return "refused: the token was issued in the future (iat)";
+    if (now - res->iat > 300) return "refused: the token was issued more than 300 s ago (D3)";
+    if (res->exp <= now) return "refused: the token has expired";
+    if (!res->in_group) {
+        snprintf(ans, an, "refused: the approver is not in the IdP group %s (its %s claim)", su->su_idp,
+                 g_gr_p->v.apv_issuers[res->issuer].groups);
+        return ans;
+    }
+    /* D3: once per run */
+    const char *iss = g_gr_p->v.apv_issuers[res->issuer].iss, *j = res->jti[0] ? res->jti : res->token_sha256;
+    size_t sl = strlen(iss), jl = strlen(j);
+    char kb[256 + 1 + 256];
+    memcpy(kb, iss, sl + 1);
+    memcpy(kb + sl + 1, j, jl);
+    char key[65];
+    if (vfips_sha256(kb, sl + 1 + jl, h) != 0) return "refused: no digest";
+    for (int i = 0; i < 32; i++) snprintf(key + 2 * i, 3, "%02x", h[i]);
+    for (size_t i = 0; i < g_napv_used; i++)
+        if (!strcmp(g_apv_used[i], key)) return "refused: this token has answered once already in this run (D3)";
+    if (!g_apv_used && !(g_apv_used = calloc(APV_USED_MAX, sizeof *g_apv_used))) return "refused: out of memory";
+    if (g_napv_used >= APV_USED_MAX) return "refused: the run has used as many approvers' tokens as it may";
+    memcpy(g_apv_used[g_napv_used++], key, 65);
+    return NULL;
+}
+
 /* approve ID / deny ID, from peer cr: the answer */
 static const char *apv_sig_check(const vdp_rule_t *su, const char *text, const char *key, const char *sig,
                                  int *ki, char *why, size_t wn);            /* warden_signed.inc.c */
 static void signed_by_json(FILE *f, int ki, const char *sig);
 static const char *apv_answer(const struct ucred *cr, bool approve, const char *id, const char *reason,
-                              const char *text, const char *skey, const char *ssig, char *ans, size_t an) {
+                              const char *text, const char *skey, const char *ssig, const char *idtok,
+                              char *ans, size_t an) {
     int pi = prop_find(id);
     if (pi < 0) return "refused: no open proposal of that id";
     struct proposal *pp = &g_prop[pi];
     if (pp->expires_ms <= gr_now_ms()) return "refused: the proposal has ended";
     const vdp_rule_t *su = prop_su(pp);
-    char who[64];
-    const char *no = apv_may(cr->uid, cr->gid, su, who);
-    if (no) { snprintf(ans, an, "refused: %s", no); return ans; }
+    char who[600];
+    /* v1.47 step 2: the approver is the identity provider's subject its
+     * token names (the peer, which only carries it, is recorded too) */
+    static struct ws_approver idr;
+    if (idtok) {
+        if (cr->uid == g_agent_uid) return "refused: the agent's own user may not approve";
+        const char *bad = apv_idp_check(pp, su, approve && text && *text ? text : pp->text, idtok, &idr, ans, an);
+        if (bad) return bad;
+        snprintf(who, sizeof who, "idp:%s#%s", g_gr_p->v.apv_issuers[idr.issuer].iss, idr.sub);
+    } else {
+        const char *no = apv_may(cr->uid, cr->gid, su, who);
+        if (no) { snprintf(ans, an, "refused: %s", no); return ans; }
+    }
     if (!approve) {
         int hi = held_find(pp->id);                     /* a held call is refused first */
         if (hi >= 0) held_refuse((size_t)hi);
@@ -1723,17 +1809,29 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
         return "denied";
     }
     if (!text || !*text) text = pp->text;
-    size_t tl = strlen(text);
+    /* v1.47 step 2: the grant's text is the text as approved and, from an
+     * identity provider, the approver line after it */
+    static char full[VDP_GRANT_TEXT_MAX + 1];
+    const char *gtext = text;
+    if (idtok) {
+        size_t al = strlen(text);
+        int k = snprintf(full, sizeof full, "%s%sapprover idp:%s#%s group=%s\n", text,
+                         !al || text[al - 1] != '\n' ? "\n" : "", g_gr_p->v.apv_issuers[idr.issuer].iss, idr.sub,
+                         su->su_idp);
+        if (k < 0 || (size_t)k >= sizeof full) return "refused: the grant with its approver line is too long";
+        gtext = full;
+    }
+    size_t tl = strlen(gtext);
     if (g_nlive >= GRANT_MAX) return "refused: the run holds as many grants as it may";
     struct live_grant *g = calloc(1, sizeof *g);
     char e[300];
     if (!g) return "refused: out of memory";
-    if (vdp_grant_parse(&g_gr_p->v, text, tl, &g->v, e, sizeof e) < 0) {
+    if (vdp_grant_parse(&g_gr_p->v, gtext, tl, &g->v, e, sizeof e) < 0) {
         free(g);
         snprintf(ans, an, "refused: %s", e);
         return ans;
     }
-    if (vdpc_grant_load(&g_gr_p->c, text, tl, &g->c, e, sizeof e) < 0) {
+    if (vdpc_grant_load(&g_gr_p->c, gtext, tl, &g->c, e, sizeof e) < 0) {
         vdp_grant_free(&g->v);
         free(g);
         snprintf(ans, an, "refused: the checker: %s", e);
@@ -1768,7 +1866,7 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
         }
     }
     unsigned char h[32];
-    if (vfips_sha256(text, tl, h) != 0) {
+    if (vfips_sha256(gtext, tl, h) != 0) {
         vdp_grant_free(&g->v);
         vdpc_grant_free(&g->c);
         free(g);
@@ -1781,10 +1879,26 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
             g_run_id, g->id, pp->id, (unsigned)cr->uid);
     json_escape(f, who);
     fprintf(f, "\",\"approvers\":\"%s\",", su->su_approvers);
+    if (idtok) {                                                        /* v1.47 step 2 */
+        fputs("\"approver_idp\":{\"iss\":\"", f);
+        json_escape(f, g_gr_p->v.apv_issuers[idr.issuer].iss);
+        fputs("\",\"sub\":\"", f);
+        json_escape(f, idr.sub);
+        fputs("\",\"email\":\"", f);
+        json_escape(f, idr.email);
+        fputs("\",\"username\":\"", f);
+        json_escape(f, idr.username);
+        fputs("\",\"group\":\"", f);
+        json_escape(f, su->su_idp);
+        fprintf(f, "\",\"nonce\":\"%s\",\"jti\":\"", idr.nonce);
+        json_escape(f, idr.jti);
+        fprintf(f, "\",\"token_sha256\":\"%s\",\"alg\":\"%s\",\"iat\":%lld,\"exp\":%lld},", idr.token_sha256,
+                idr.alg, (long long)idr.iat, (long long)idr.exp);
+    }
     if (reason && *reason) { fputs("\"reason\":\"", f); json_escape(f, reason); fputs("\",", f); }
     if (ski >= 0) signed_by_json(f, ski, ssig);                         /* v1.42 step 6 */
     fputs("\"text\":\"", f);
-    json_escape(f, text);
+    json_escape(f, gtext);
     fprintf(f, "\",\"timestamp_ns\":%lld}\n", gr_now_ns());
     rec_end(NULL);
     step_up_end_record(pp, "approved", g->id, (long long)cr->uid, who, reason);
@@ -1836,6 +1950,9 @@ static void apv_service(void) {
         char who[64];
         approver = !apv_may(cr.uid, cr.gid, &g_op_rule, who);
     }
+    /* v1.47 step 2: an approval from an identity provider is its token's:
+     * any peer but the agent's own user may bring one */
+    if (!ans && !approver && g_gr_p->v.napv_issuers && cr.uid != g_agent_uid) approver = true;
     if (!ans && !approver) ans = "refused: not an approver in this run";
     long long deadline = gr_now_ms() + 500;
     while (!ans && rl < cap) {
@@ -1854,8 +1971,22 @@ static void apv_service(void) {
         char *nl = strchr(req, '\n');
         char *rest = nl ? nl + 1 : req + rl;
         if (nl) *nl = '\0';
-        char verb[16] = "", id[40] = "";
-        if (sscanf(req, "%15s %39s", verb, id) < 1) ans = "refused: no request";
+        char verb[16] = "", id[40] = "", mode[16] = "", dash[4] = "";
+        int nf = sscanf(req, "%15s %39s %15s %3s", verb, id, mode, dash);
+        /* v1.47 step 2: approve ID idp-token - (or deny), the approver's ID
+         * token on the next line */
+        char *idtok = NULL;
+        if (nf >= 3 && (strcmp(mode, "idp-token") || nf != 4 || strcmp(dash, "-"))) ans = "refused: need: approve ID idp-token -";
+        else if (nf == 4) {
+            idtok = rest;
+            char *e = strchr(rest, '\n');
+            if (e) { *e = '\0'; rest = e + 1; } else rest = rest + strlen(rest);
+            size_t kl = strlen(idtok);
+            if (kl && idtok[kl - 1] == '\r') idtok[--kl] = '\0';
+            if (!kl || kl > WS_MAX_TOKEN) ans = "refused: no token, or one over 16384 bytes, on the line after the request";
+        }
+        if (ans) {}
+        else if (nf < 1) ans = "refused: no request";
         else if (!strcmp(verb, "pending")) { apv_pending(c, &cr); free(req); apv_end(c); return; }
         else if (!strcmp(verb, "extend")) ans = op_extend(&cr, rest, rl - (size_t)(rest - req), ansb, sizeof ansb);
         else if (strcmp(verb, "approve") && strcmp(verb, "deny")) ans = "refused: unknown request";
@@ -1876,7 +2007,8 @@ static void apv_service(void) {
                 if (sscanf(rest, "sig %232s key %196s", ssig, skey) != 2) ans = "refused: need: sig SIGHEX key HEX";
                 rest = e ? e + 1 : rest + strlen(rest);
             }
-            if (!ans) ans = apv_answer(&cr, verb[0] == 'a', id, reason, rest, skey, ssig, ansb, sizeof ansb);
+            if (!ans) ans = apv_answer(&cr, verb[0] == 'a', id, reason, rest, skey, ssig, idtok, ansb, sizeof ansb);
+            if (idtok) OPENSSL_cleanse(idtok, strlen(idtok));
         }
     }
     char line[512];

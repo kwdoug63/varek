@@ -7178,7 +7178,8 @@ int main(int argc, char **argv) {
         char why[800];
         if (node_creds_check(&p, g_cred_ph, why, sizeof why) < 0) node_fail(why);
     }
-    if (p.v.ncreds || obo_arg || svid_arg) {
+    /* v1.47 step 2: or approver issuers, whose tokens it verifies during the run */
+    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers) {
         static const char *const kStore[] = { "", "file", "vault", "aws-sm" };
         const char *conf = secrets_conf_arg ? secrets_conf_arg : "/etc/varek/secrets.conf";
         /* v1.28 review: the helper reads absolute paths only */
@@ -7202,7 +7203,8 @@ int main(int argc, char **argv) {
             if (geteuid() != 0) {
                 fprintf(stderr, "[warden] %s need the Warden to run as root (warden-secrets runs as "
                         "its own user); refusing to start\n",
-                        p.v.ncreds ? "credentials" : "the user's token and the agent's SVID");
+                        p.v.ncreds ? "credentials" : (obo_arg || svid_arg) ? "the user's token and the agent's SVID"
+                                   : "approvers from an identity provider");
                 return 2;
             }
             struct run_as sca = { .drop = false };
@@ -7273,9 +7275,18 @@ int main(int argc, char **argv) {
                 memcpy(wmr[k].url, p.v.mcpres[k].url, sizeof wmr[k].url);
                 memcpy(wmr[k].aud, p.v.mcpres[k].aud, sizeof wmr[k].aud);
             }
+            /* v1.47 step 2: the approver issuers */
+            static struct ws_apv_issuer wapv[VDP_MAX_APV_ISSUERS];
+            for (size_t k = 0; k < p.v.napv_issuers; k++) {
+                memcpy(wapv[k].iss, p.v.apv_issuers[k].iss, sizeof wapv[k].iss);
+                memcpy(wapv[k].aud, p.v.apv_issuers[k].aud, sizeof wapv[k].aud);
+                memcpy(wapv[k].jwks, p.v.apv_issuers[k].jwks, sizeof wapv[k].jwks);
+                memcpy(wapv[k].groups, p.v.apv_issuers[k].groups, sizeof wapv[k].groups);
+            }
             ws_idreq_t idr = { .token = obo_arg, .svid = svid_arg, .issuers = wiss, .nissuers = p.v.nissuers,
                                .spiffe = wspf, .nspiffe = p.v.nspiffe, .id = &g_identity, .kinds = fkind,
-                               .audience = caud, .opaque = copq, .mcpres = wmr, .nmcpres = p.v.nmcpres };
+                               .audience = caud, .opaque = copq, .mcpres = wmr, .nmcpres = p.v.nmcpres,
+                               .apv = wapv, .napv = p.v.napv_issuers };
             int fr = ws_fetch_id(&g_secrets, conf, p.v.ncreds, store, ref, g_cred_meta, files, &nfiles, &idr, 30000,
                                  why, sizeof why);
             /* every local file the helper read, whatever came of it: the
@@ -7345,8 +7356,9 @@ int main(int argc, char **argv) {
                         p.v.creds[k].name, kStore[p.v.creds[k].store], p.v.creds[k].ref,
                         g_cred_meta[k].len, g_cred_meta[k].version);
             if (!p.v.ncreds) {
-                /* identities only: the helper's work is done */
-                ws_stop(&g_secrets);
+                /* identities only: the helper's work is done (v1.47 step 2:
+                 * unless it verifies approvers' tokens during the run) */
+                if (!p.v.napv_issuers || g_check_only) ws_stop(&g_secrets);
                 if (g_check_creds) fprintf(stderr, "[warden] identities: verified\n");
             } else if (g_check_creds) {
                 /* v1.28: a check fetches and hands nothing on: the leases it

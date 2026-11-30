@@ -342,9 +342,10 @@ test-v1460: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/v1281
 # v1.47 (docs/security/v1.47-approver-identity.md): approvers from an
 # identity provider. Step 1: trust approver-issuer, approvers=idp:GROUP and a
 # grant's approver line, in the decision procedure, the certificate checker
-# and the oracle; the Warden refuses them until step 2 (no root)
-test-v1470: warden tools/vdp_check tools/vdp_cert_check
-	@./tests/test_v1470.sh
+# and the oracle (no root). Step 2: approvers' ID tokens, verified by
+# warden-secrets and the Warden, and the audit's checks (root)
+test-v1470: warden warden-secrets tools/vdp_check tools/vdp_cert_check
+	@sudo ./tests/test_v1470.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.

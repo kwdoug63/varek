@@ -21,11 +21,29 @@
 #      line, read by both C parsers: its last line, of an issuer the policy
 #      trusts for approvals, of the idp: group of the line its `step_up line`
 #      names; each malformed or misplaced one refused by both. The Warden
-#      loads a 1.47 policy, its two readings agreeing, and refuses one naming
-#      an approver from an identity provider until step 2 verifies them; so
-#      does --oci-filter.
+#      loads a 1.47 policy, its two readings agreeing, one naming an approver
+#      from an identity provider too (from step 2); --oci-filter refuses one
+#      for the node agent until step 5.
 #
-# Usage: ./test_v1470.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
+# Step 2, approvers' ID tokens verified (root, warden-secrets, and Python's
+# cryptography package for the stand-in IdP, tests/v1310_as.py):
+#   2. One run whose agent's three reads each propose a grant under
+#      `approvers=idp:leads`. `approve ID idp-token -`, the token on the next
+#      line: refused for a peer with no token, the agent's own user, a token
+#      whose signature does not verify, of another audience or issuer, with
+#      no nonce or another proposal's, from outside the group, issued over
+#      300 s ago or in the future, or expired; approved by a token bound to
+#      the proposal (D1) from any other user, its grant naming the approver
+#      idp:ISSUER#SUB and its approver line; a token's jti refused the second
+#      time (D3); a narrowed grant approved by a token over the narrowed
+#      text, and refused by one over the proposal's; a denial by a token. The
+#      agent's reads follow the answers. No token is in the stream. The audit
+#      passes the run, and refuses each forgery of an IdP approval for its own
+#      reason (the nonce, the token's age, the approver line, the jti, the
+#      rule's group, step_up_end's approver).
+#
+# Usage: ./test_v1470.sh   (from varek/v1_4, after `make warden warden-secrets tools/vdp_check tools/vdp_cert_check`;
+#                           as root for section 2)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VDP="$HERE/tools/vdp_check"
@@ -35,6 +53,7 @@ fail=0
 n=0
 pass() { printf '  %-6s %s\n' PASS "$1"; n=$((n + 1)); }
 flunk() { printf '  %-6s %s\n' FAIL "$1"; fail=1; }
+skip() { printf '  %-6s %s\n' SKIP "$1"; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 oracle_ok() {   # does the cross-check's oracle read the policy?
     python3 -c "
@@ -148,21 +167,198 @@ gbad "no group=" "$GP" "${G1}approver idp:https://idp.example.com/oauth2/default
 gbad "not idp:" "$GP" "${G1}approver https://idp.example.com/oauth2/default#u group=leads\n"
 gbad "a token after it" "$GP" "${G1}approver idp:https://idp.example.com/oauth2/default#u group=leads x\n"
 
-# the Warden: a 1.47 policy loads; one naming an approver from an IdP is refused until step 2
+# the Warden: a 1.47 policy loads, one naming an approver from an IdP too (step 2); the node agent refuses it (step 5)
 printf "${R}${L}step_up path /srv/data/ approvers=ops mode=hold timeout=60\n" > "$T/w.txt"
 o="$("$WARDEN" "$T/w.txt" --check-startup 2>&1)"
 grep -q "startup checks passed" <<<"$o" && pass "the Warden loads a 1.47 policy, its two readings agreeing" || flunk "the Warden on 1.47: $o"
 printf "${R}${I}${L}step_up path /srv/data/ approvers=ops,idp:leads mode=hold timeout=60\n" > "$T/w2.txt"
 o="$("$WARDEN" "$T/w2.txt" --check-startup 2>&1)"
-grep -q ":2: approvers from an identity provider .* are verified from v1.47 step 2; refusing to start" <<<"$o" && \
-  ! grep -q "read .* differently" <<<"$o" \
-  && pass "it refuses one naming an approver from an identity provider until step 2 (fails closed), its readings agreeing" \
+grep -q "startup checks passed" <<<"$o" && ! grep -q "read .* differently" <<<"$o" \
+  && pass "... one naming an approver from an identity provider too (step 2), its readings agreeing" \
   || flunk "the Warden on an IdP approver: $o"
-printf "${R}${I}${L}step_up path /srv/data/ approvers=ops mode=hold timeout=60\n" > "$T/w3.txt"
-o="$("$WARDEN" "$T/w3.txt" --check-startup 2>&1)"
-grep -q ":2: approvers from an identity provider" <<<"$o" && pass "... a trust approver-issuer line alone too" || flunk "the Warden on an issuer alone: $o"
-o="$("$WARDEN" "$T/w3.txt" --oci-filter 2>&1)"
-grep -q "approvers from an identity provider" <<<"$o" && pass "... and --oci-filter, for the node agent" || flunk "--oci-filter: $o"
+o="$("$WARDEN" "$T/w2.txt" --oci-filter 2>&1)"
+grep -q "the node agent does not carry approvers from an identity provider" <<<"$o" \
+  && pass "--oci-filter refuses it, for the node agent (step 5)" || flunk "--oci-filter: $o"
+
+echo "== 2. approvers' ID tokens, verified =="
+WS="$HERE/warden-secrets"
+if [ "$(id -u)" != 0 ] || [ ! -x "$WS" ] || ! python3 -c 'import cryptography' 2> /dev/null; then
+    skip "section 2 (needs root, warden-secrets and Python's cryptography package)"
+else
+    W="$(mktemp -d /tmp/varek_v1470.XXXXXX)"; chmod 755 "$W"
+    A="$(mktemp -d /tmp/varek_v1470a.XXXXXX)"           # the stand-in IdP's keys and the conf: root's
+    trap 'kill $ASP $WPID 2> /dev/null; [ -n "${KEEP:-}" ] && echo "kept $W $A" || rm -rf "$T" "$W" "$A"' EXIT
+    python3 "$HERE/tests/v1310_as.py" serve "$A" > "$A/as.log" 2>&1 &
+    ASP=$!
+    for _ in $(seq 100); do [ -s "$A/port" ] && break; sleep 0.1; done
+    ISS="https://localhost:$(cat "$A/port")/oidc"
+    printf 'oidc_ca = %s/ca.pem\n' "$A" > "$A/conf"; chmod 600 "$A/conf"
+    mkdir -p "$W/a" "$W/data" "$W/m" "$W/p"
+    for f in a b c; do echo "file $f" > "$W/data/$f"; done
+    chmod 644 "$W/data"/*
+    cat > "$W/a/ag.py" <<'PY'
+import os, sys, time
+d, go = sys.argv[1], sys.argv[2]
+def rd(n):
+    try:
+        return open(os.path.join(d, n)).read().strip()
+    except OSError as e:
+        return "no %d" % e.errno
+for n in "abc":
+    print("first", n, rd(n), flush=True)
+for _ in range(600):
+    if os.path.exists(go):
+        break
+    time.sleep(0.25)
+for n in "abc":
+    print("second", n, rd(n), flush=True)
+PY
+    chmod 644 "$W/a/ag.py"
+    { printf 'require warden 1.47\ntrust approver-issuer %s audience varek-approvals\n' "$ISS"
+      printf 'allow path /usr/ readonly\nallow path /lib/ readonly\nallow path /lib64/ readonly\nallow path /etc/ readonly\n'
+      printf 'allow path %s/a/ readonly\nallow path %s/m/ readonly\n' "$W" "$W"
+      printf 'step_up path %s/data/ approvers=idp:leads timeout=120\n' "$W"; } > "$W/p.txt"
+    PL=9                                                   # the step_up rule's line
+    env -i PATH=/usr/bin:/bin timeout 170 "$WARDEN" "$W/p.txt" --secrets-conf "$A/conf" -- \
+        /usr/bin/python3 "$W/a/ag.py" "$W/data" "$W/m/go" > "$W/r.out" 2> "$W/r.log" &
+    WPID=$!
+    # the run, its socket, and each read's proposal: $W/p/X.id, its text $W/p/X.txt
+    for _ in $(seq 120); do [ "$(grep -c '"event":"step_up"' "$W/r.log" 2> /dev/null)" -ge 3 ] && break; sleep 0.25; done
+    RUN="$(grep -o '"event":"run_start","run":"[0-9a-f]*"' "$W/r.log" | head -1 | grep -o '[0-9a-f]\{32\}')"
+    SOCK="/run/varek-approve/$RUN.sock"
+    python3 -I - "$W/r.log" "$W/p" <<'PY'
+import json, os, re, sys
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("{") and '"event":"step_up"' in l:
+        r = json.loads(l)
+        m = re.search(r"/data/([abc]) ", r["proposal"])
+        if m:
+            open(os.path.join(sys.argv[2], m[1] + ".id"), "w").write(r["id"])
+            open(os.path.join(sys.argv[2], m[1] + ".txt"), "w").write(r["proposal"])
+PY
+    [ -n "$RUN" ] && [ -S "$SOCK" ] && [ -s "$W/p/a.id" ] && [ -s "$W/p/b.id" ] && [ -s "$W/p/c.id" ] \
+      && pass "a run under approvers=idp:leads starts, warden-secrets with it, and its three reads propose grants" \
+      || flunk "the run: $(grep '^\[' "$W/r.log" | tail -4)"
+    PA="$(cat "$W/p/a.id" 2> /dev/null)"; PB="$(cat "$W/p/b.id" 2> /dev/null)"; PC="$(cat "$W/p/c.id" 2> /dev/null)"
+    # nonce ID FILE: D1's, over the run, the proposal and the text in FILE
+    nonce() { python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(b"varek-approval\0" + sys.argv[1].encode() + b"\0" + sys.argv[2].encode() + b"\0" + open(sys.argv[3], "rb").read()).hexdigest())' "$RUN" "$1" "$2"; }
+    # tok NONCE [CLAIMS [ISS [AUD [EXP]]]]: an ID token from the stand-in, of subject 00u1abc in group leads
+    tok() {
+        local c='{"sub": "00u1abc", "email": "lee@example.test", "preferred_username": "lee", "groups": ["leads", "eng"]'
+        [ "$1" != - ] && c="$c, \"nonce\": \"$1\""
+        [ -n "${2:-}" ] && c="$c, $2"
+        python3 "$HERE/tests/v1310_as.py" mint "$A" "${3:-$ISS}" "${4:-varek-approvals}" "${5:-300}" "$c}"
+    }
+    # say UID VERB ID TOKEN [MORE]: the Warden's answer to `VERB ID idp-token -` sent as UID (the token on stdin, never argv)
+    say() {
+        local u="$1" v="$2" id="$3" t="$4" more="${5:-}"
+        { printf '%s %s idp-token -\n%s\n' "$v" "$id" "$t"; [ -n "$more" ] && printf "$more"; } |
+        timeout 20 setpriv --reuid="$u" --regid="$u" --clear-groups python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR)
+out = b""
+while True:
+    b = s.recv(4096)
+    if not b:
+        break
+    out += b
+print(out.decode().strip())' "$SOCK"
+    }
+    NA="$(nonce "$PA" "$W/p/a.txt")"; NB="$(nonce "$PB" "$W/p/b.txt")"; NC="$(nonce "$PC" "$W/p/c.txt")"
+    o="$(printf 'approve %s\n' "$PA" | timeout 20 setpriv --reuid=65533 --regid=65533 --clear-groups python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR)
+print(s.recv(4096).decode().strip())' "$SOCK")"
+    grep -q "^refused" <<<"$o" && pass "a peer with no token is refused (the rule names no Unix group)" || flunk "no token: $o"
+    o="$(say 65534 approve "$PA" "$(tok "$NA")")"
+    grep -q "not an approver in this run\|the agent's own user may not approve" <<<"$o" \
+      && pass "the agent's own user is refused, with a token bound to the proposal too" || flunk "the agent: $o"
+    GOOD="$(tok "$NA")"
+    BADSIG="$(python3 -I -c 'import base64, json, sys
+h, p, s = sys.argv[1].split(".")
+c = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+c["groups"] = ["leads", "admins"]
+print(h + "." + base64.urlsafe_b64encode(json.dumps(c).encode()).rstrip(b"=").decode() + "." + s)' "$GOOD")"
+    o="$(say 65533 approve "$PA" "$BADSIG")"
+    grep -q "refused: the approver's token" <<<"$o" && pass "a token whose claims were changed (its signature does not verify) is refused" || flunk "bad signature: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NA" "" "" other-audience)")"
+    grep -q "refused: the approver's token" <<<"$o" && pass "... one of another audience" || flunk "audience: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NA" "" "https://localhost:$(cat "$A/port")/as")")"
+    grep -q "refused: the approver's token" <<<"$o" && pass "... one from an issuer the policy does not trust to approve" || flunk "issuer: $o"
+    o="$(say 65533 approve "$PA" "$(tok -)")"
+    grep -q "^refused" <<<"$o" && pass "... one with no nonce" || flunk "no nonce: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NB")")"
+    grep -q "nonce is not this proposal's" <<<"$o" && pass "... one bound to another proposal (D1)" || flunk "another proposal's nonce: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NA" '"groups": ["eng"]')")"
+    grep -q "not in the IdP group leads" <<<"$o" && pass "... one whose subject is not in the rule's IdP group" || flunk "group: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NA" "\"iat\": $(( $(date +%s) - 400 ))")")"
+    grep -q "more than 300 s ago" <<<"$o" && pass "... one issued more than 300 s ago (D3)" || flunk "old iat: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NA" "\"iat\": $(( $(date +%s) + 200 ))")")"
+    grep -q "^refused" <<<"$o" && grep -q "future\|iat" <<<"$o" && pass "... one issued in the future" || flunk "future iat: $o"
+    o="$(say 65533 approve "$PA" "$(tok "$NA" "" "" "" -5)")"
+    grep -q "^refused" <<<"$o" && grep -qi "expired" <<<"$o" && pass "... one expired" || flunk "expired: $o"
+    GA="$(tok "$NA" '"jti": "jti-once"')"
+    o="$(say 65533 approve "$PA" "$GA" 'reason ok in chat\n')"
+    GIDA="$(sed -n 's/^approved \([0-9a-f]\{64\}\)$/\1/p' <<<"$o")"
+    [ -n "$GIDA" ] && pass "a token bound to the proposal, of the group, approves it, brought by any user but the agent's" || flunk "approve: $o"
+    o="$(say 65533 approve "$PB" "$(tok "$NB" '"jti": "jti-once"')")"
+    grep -q "answered once already" <<<"$o" && pass "a token with a jti used before in the run is refused (D3)" || flunk "jti reuse: $o"
+    U="$(date -u -d '+45 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+    sed "s/^until .*/until $U/" "$W/p/b.txt" > "$W/p/b2.txt"
+    o="$(say 65533 approve "$PB" "$(tok "$NB")" "reason narrowed\n$(sed 's/%/%%/g' "$W/p/b2.txt" | sed ':a;N;$!ba;s/\n/\\n/g')\n")"
+    grep -q "nonce is not this proposal's" <<<"$o" && pass "a narrowed grant with a token over the proposal's text is refused (a fresh sign-in)" || flunk "narrowed, old nonce: $o"
+    o="$(say 65533 approve "$PB" "$(tok "$(nonce "$PB" "$W/p/b2.txt")")" "reason narrowed\n$(sed 's/%/%%/g' "$W/p/b2.txt" | sed ':a;N;$!ba;s/\n/\\n/g')\n")"
+    GIDB="$(sed -n 's/^approved \([0-9a-f]\{64\}\)$/\1/p' <<<"$o")"
+    [ -n "$GIDB" ] && pass "... and approved with a token over the narrowed text" || flunk "narrowed: $o"
+    o="$(say 65533 deny "$PC" "$(tok "$NC")" 'reason not this one\n')"
+    [ "$o" = denied ] && pass "a token bound to the proposal denies it" || flunk "deny: $o"
+    touch "$W/m/go"
+    wait "$WPID"
+    grep -q '^second a file a$' "$W/r.out" && grep -q '^second b file b$' "$W/r.out" && grep -q '^second c no 13$' "$W/r.out" \
+      && pass "the agent's reads follow the answers: a and b allowed under their grants, c refused" || flunk "reads: $(cat "$W/r.out")"
+    recs() { python3 -I - "$W/r.log" "$1" <<'PY'
+import json, sys
+rs = [json.loads(l) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+sys.exit(0 if eval(sys.argv[2], {"rs": rs}) else 1)
+PY
+    }
+    check() { if "${@:2}"; then pass "$1"; else flunk "$1"; fi; }
+    check "the grant names its approver idp:ISSUER#SUB, the peer that brought the token, and the token's details" recs \
+      "[g for g in rs if g.get('event') == 'grant' and g['id'] == '$GIDA' and g['approver'] == 'idp:$ISS#00u1abc' and g['approver_uid'] == 65533 and g['approver_idp']['group'] == 'leads' and g['approver_idp']['email'] == 'lee@example.test' and g['approver_idp']['username'] == 'lee' and g['approver_idp']['jti'] == 'jti-once' and g['approver_idp']['nonce'] == '$NA' and len(g['approver_idp']['token_sha256']) == 64 and g['approver_idp']['alg'] == 'ES256' and g['text'].endswith('approver idp:$ISS#00u1abc group=leads\\n')]"
+    check "the narrowed grant holds the narrowed text, then the approver line" recs \
+      "[g for g in rs if g.get('event') == 'grant' and g['id'] == '$GIDB' and g['text'] == open('$W/p/b2.txt').read() + 'approver idp:$ISS#00u1abc group=leads\\n']"
+    check "the proposals end approved, approved and denied, each naming the approver" recs \
+      "sorted((r['id'], r['ending'], r.get('approver')) for r in rs if r.get('event') == 'step_up_end' and r['ending'] != 'abandoned') == sorted([('$PA', 'approved', 'idp:$ISS#00u1abc'), ('$PB', 'approved', 'idp:$ISS#00u1abc'), ('$PC', 'denied', 'idp:$ISS#00u1abc')])"
+    check "the allowed reads name their grants" recs \
+      "{r.get('cert_grant') for r in rs if r.get('decision_final') == 'ALLOW' and '/data/' in str(r.get('resolved'))} == {'$GIDA', '$GIDB'}"
+    check "no token is in the stream (the signature of the one that approved)" sh -c "! grep -qF '${GA##*.}' '$W/r.log'"
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$W/p.txt" --checker "$CERT" "$W/r.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run (issuer, group, nonce, age and jti of each IdP approval)" \
+      || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
+    qforge() {   # qforge LABEL PYTHON WORDS [POLICY]: the audit fails the forged stream for its reason
+        (cd "$HERE/tests" && python3 v1270_forge.py "$W/r.log" "$W/f.log" "$2") > /dev/null 2>&1
+        if python3 "$HERE/tools/varek_audit.py" --policy "${4:-$W/p.txt}" --checker "$CERT" "$W/f.log" > "$W/f.out" 2>&1; then
+            flunk "forged: $1 (the audit passed it)"
+        elif grep -qF -- "$3" "$W/f.out"; then pass "forged: $1"
+        else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$W/f.out" | head -2 | tr '\n' ' '))"; fi
+    }
+    G="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant' and r['id'] == '$GIDA'][0]"
+    G2="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant' and r['id'] == '$GIDB'][0]"
+    qforge "an IdP grant's nonce changed" "$G['approver_idp']['nonce'] = '$NB'" "its token's nonce is not D1's"
+    qforge "... its token's iat made older" "$G['approver_idp']['iat'] -= 1000" "not within 300 s"
+    qforge "... its token's exp before the approval" "$G['approver_idp']['exp'] = $G['approver_idp']['iat']" "had expired"
+    qforge "... its subject changed (not its approver line's)" "$G['approver_idp']['sub'] = 'mallory'" "does not match its approver line"
+    qforge "... its approver_idp dropped" "del $G['approver_idp']" "without both its approver line and approver_idp"
+    qforge "... a second grant with the first's jti" "$G2['approver_idp']['jti'] = 'jti-once'" "approved before in this run"
+    qforge "... a proposal's ending naming another approver" \
+      "[r.__setitem__('approver', 'idp:$ISS#mallory') for r in recs if isinstance(r, dict) and r.get('event') == 'step_up_end' and r['id'] == '$PA']" \
+      "names approver"
+    sed "s/approvers=idp:leads/approvers=idp:other/" "$W/p.txt" > "$W/p_other.txt"
+    qforge "... the rule's IdP group not the grant's (the audit under a policy naming another)" "pass" "line $PL's IdP approvers are 'other'" "$W/p_other.txt"
+    { sed -n 1p "$W/p.txt"; echo "trust approver-issuer https://idp.example.com audience varek-approvals"; sed -n '3,$p' "$W/p.txt"; } > "$W/p_iss.txt"
+    qforge "... an issuer the policy does not trust to approve" "pass" "which the policy does not trust to approve" "$W/p_iss.txt"
+fi
 
 echo
 [ "$fail" = 0 ] && echo "test_v1470: PASS ($n checks)" || echo "test_v1470: FAIL"

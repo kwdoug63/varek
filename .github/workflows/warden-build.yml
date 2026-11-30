@@ -144,8 +144,8 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1430
       - name: v1.46 data flow across calls (label, label= and holding= in all three readings; the decision and certificates with labels held; the Warden's run set)
         run: sudo make -C varek/v1_4 test-v1460
-      - name: v1.47 approvers from an identity provider (trust approver-issuer, approvers=idp:, a grant's approver line in all three readings; the Warden's refusal until step 2)
-        run: make -C varek/v1_4 test-v1470
+      - name: v1.47 approvers from an identity provider (trust approver-issuer, approvers=idp:, a grant's approver line in all three readings; approvers' ID tokens verified, and the audit's checks)
+        run: sudo make -C varek/v1_4 test-v1470
       - name: v1.42 the shared soak's harness, for six minutes (runs A to C, and D, v1.42's approvals)
         timeout-minutes: 20
         run: |
