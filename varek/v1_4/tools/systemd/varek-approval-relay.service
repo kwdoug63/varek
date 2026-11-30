@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.47 step 3: the approval relay (tools/varek_approval_relay.py):
+# Slack's Approve and Deny buttons, answered by signing in at the company's
+# identity provider (docs/security/v1.47-approver-identity.md, D4).
+#
+# Install:  useradd --system --no-create-home --shell /usr/sbin/nologin varek-relay
+#           install -d -m 0750 -o root -g varek-relay /etc/varek/relay
+#           write /etc/varek/relay/relay.conf (see the script's header), and each
+#           secret in its own file there, root:varek-relay, mode 0640: the
+#           notify path's token, Slack's signing secret and bot token, the OIDC
+#           client's secret. Never on a command line or in the environment.
+#           cp tools/systemd/varek-approval-relay.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-approval-relay
+# Put it behind your TLS proxy (or give it tls_cert and tls_key): Slack and
+# the approvers' browsers reach public_url. The policy's step_up rules post
+# to it with notify=http://127.0.0.1:8471/notify/TOKEN, and trust the IdP
+# with `trust approver-issuer ISSUER audience CLIENT_ID`.
+# The script path is where `make install` (PREFIX=/opt/varek) puts the tools.
+[Unit]
+Description=VAREK approval relay (chat buttons, approvals signed by the IdP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=varek-relay
+Group=varek-relay
+ExecStart=/usr/bin/python3 -I /opt/varek/tools/varek_approval_relay.py --config /etc/varek/relay/relay.conf
+Restart=always
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# the runs' approvers' sockets (made by the first run; - if not yet)
+ReadWritePaths=-/run/varek-approve
+
+[Install]
+WantedBy=multi-user.target

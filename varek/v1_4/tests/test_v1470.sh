@@ -42,6 +42,23 @@
 #      reason (the nonce, the token's age, the approver line, the jti, the
 #      rule's group, step_up_end's approver).
 #
+# Step 3a, the approval relay (tools/varek_approval_relay.py), against
+# stand-ins for an OpenID Connect provider and Slack (tests/v1470_standins.py):
+#   3. The relay refuses to run as root, a secret's file others may read, and
+#      an issuer whose discovery it cannot read; --check reads both. A run's
+#      notify= posts reach it (a wrong path token refused), and it posts each
+#      proposal's card: the grant's exact text as plain text, Approve and
+#      Deny. A button press with a bad or stale Slack signature is refused and
+#      unanswered; a signed one answers the presser alone with a sign-in link.
+#      The browser's sign-in at the IdP (D1's nonce, PKCE's S256) approves:
+#      the page and the card's thread show the Warden's answer. The link and
+#      the callback work once; a callback without the browser's cookie is
+#      refused; a user outside the group is refused by the Warden, and told
+#      why; a sign-in the IdP refuses answers nothing; Deny denies. The
+#      agent's reads follow; the grants name the IdP's subject; the audit
+#      passes; the relay, as its own user, logs and holds on its command line
+#      no token or secret.
+#
 # Usage: ./test_v1470.sh   (from varek/v1_4, after `make warden warden-secrets tools/vdp_check tools/vdp_cert_check`;
 #                           as root for section 2)
 set -u
@@ -358,6 +375,217 @@ PY
     qforge "... the rule's IdP group not the grant's (the audit under a policy naming another)" "pass" "line $PL's IdP approvers are 'other'" "$W/p_other.txt"
     { sed -n 1p "$W/p.txt"; echo "trust approver-issuer https://idp.example.com audience varek-approvals"; sed -n '3,$p' "$W/p.txt"; } > "$W/p_iss.txt"
     qforge "... an issuer the policy does not trust to approve" "pass" "which the policy does not trust to approve" "$W/p_iss.txt"
+fi
+
+echo "== 3. the approval relay: Slack and an IdP's sign-in =="
+RELAY="$HERE/tools/varek_approval_relay.py"
+if [ "$(id -u)" != 0 ] || [ ! -x "$WS" ] || ! python3 -c 'import cryptography' 2> /dev/null; then
+    skip "section 3 (needs root, warden-secrets and Python's cryptography package)"
+else
+    X="$(mktemp -d /tmp/varek_v1470x.XXXXXX)"; chmod 755 "$X"   # the run's tree: the agent's, readable
+    S="$(mktemp -d /tmp/varek_v1470s.XXXXXX)"                   # the stand-ins' keys and logs: root's
+    Q="$(mktemp -d /tmp/varek_v1470q.XXXXXX)"; chmod 755 "$Q"   # the relay's configuration and secrets
+    RU=65532                                                    # the relay's own user (and group)
+    trap 'kill $ASP $WPID $SSP $RPID $WPID3 2> /dev/null; [ -n "${KEEP:-}" ] && echo "kept ${W:-} ${A:-} $X $S $Q" || rm -rf "$T" "${W:-}" "${A:-}" "$X" "$S" "$Q"' EXIT
+    python3 "$HERE/tests/v1470_standins.py" serve "$S" > "$S/serve.log" 2>&1 &
+    SSP=$!
+    for _ in $(seq 100); do [ -s "$S/port" ] && break; sleep 0.1; done
+    SP="$(cat "$S/port")"; ISS3="https://localhost:$SP/idp"
+    RP=$((30000 + RANDOM % 20000)); RB="http://127.0.0.1:$RP"
+    NTOK="nt$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    SSEC="ss$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    CSEC="cs$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    BOT="xoxb-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf '%s\n' "$BOT" > "$S/slack_bot_token"
+    printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB" > "$S/client.json"
+    lee() { printf '{"sub": "00u1lee", "email": "lee@example.test", "preferred_username": "lee", "groups": [%s]}\n' "$1" > "$S/user.json"; }
+    lee '"leads"'
+    for f in notify:"$NTOK" signing:"$SSEC" bot:"$BOT" client:"$CSEC"; do
+        printf '%s\n' "${f#*:}" > "$Q/${f%%:*}"; chown "0:$RU" "$Q/${f%%:*}"; chmod 640 "$Q/${f%%:*}"
+    done
+    cp "$S/ca.pem" "$Q/ca.pem"; chmod 644 "$Q/ca.pem"
+    { printf 'listen 127.0.0.1:%s\npublic_url %s\nnotify_token_file %s/notify\nca_file %s/ca.pem\n' "$RP" "$RB" "$Q" "$Q"
+      printf 'slack_signing_secret_file %s/signing\nslack_bot_token_file %s/bot\nslack_channel C0APPROVE\n' "$Q" "$Q"
+      printf 'slack_api https://localhost:%s/slack/api\nslack_response_host localhost\n' "$SP"
+      printf 'oidc_issuer %s\noidc_client_id varek-relay\noidc_client_secret_file %s/client\n' "$ISS3" "$Q"; } > "$Q/relay.conf"
+    chmod 644 "$Q/relay.conf"
+    asrelay() { setpriv --reuid=$RU --regid=$RU --clear-groups "$@"; }
+    o="$(python3 -I "$RELAY" --config "$Q/relay.conf" 2>&1)"
+    grep -q "refusing to run as root" <<<"$o" && pass "the relay refuses to run as root" || flunk "relay as root: $o"
+    cp "$Q/relay.conf" "$Q/bad.conf"; printf 'x\n' > "$Q/wr"; chmod 644 "$Q/wr"; sed -i "s|^oidc_client_secret_file .*|oidc_client_secret_file $Q/wr|" "$Q/bad.conf"
+    o="$(asrelay python3 -I "$RELAY" --config "$Q/bad.conf" --check 2>&1)"
+    grep -q "others may not read or write" <<<"$o" && pass "... and a secret's file others may read" || flunk "world-readable secret: $o"
+    sed "s|^oidc_issuer .*|oidc_issuer https://localhost:$SP/oidc|" "$Q/relay.conf" > "$Q/bad2.conf"
+    o="$(asrelay python3 -I "$RELAY" --config "$Q/bad2.conf" --check 2>&1)"
+    grep -q "refusing to start" <<<"$o" && pass "... and an issuer whose discovery it cannot read" || flunk "no discovery: $o"
+    o="$(asrelay python3 -I "$RELAY" --config "$Q/relay.conf" --check 2>&1)"
+    grep -q "discovery read: issuer $ISS3" <<<"$o" && pass "--check reads the configuration and the IdP's discovery, as its own user" || flunk "--check: $o"
+    asrelay python3 -I "$RELAY" --config "$Q/relay.conf" > "$Q/relay.log" 2>&1 &
+    RPID=$!
+    for _ in $(seq 100); do curl -s "$RB/health" > /dev/null 2>&1 && break; sleep 0.1; done
+    # the run: three reads under approvers=idp:leads, each proposed and posted to the relay
+    mkdir -p "$X/a" "$X/data" "$X/m"
+    for f in a b c; do echo "file $f" > "$X/data/$f"; done
+    chmod 644 "$X/data"/*
+    cp "$W/a/ag.py" "$X/a/ag.py"                                # section 2's agent
+    chmod 644 "$X/a/ag.py"
+    printf 'oidc_ca = %s/ca.pem\n' "$S" > "$S/conf"; chmod 600 "$S/conf"
+    { printf 'require warden 1.47\ntrust approver-issuer %s audience varek-relay\n' "$ISS3"
+      printf 'allow path /usr/ readonly\nallow path /lib/ readonly\nallow path /lib64/ readonly\nallow path /etc/ readonly\n'
+      printf 'allow path %s/a/ readonly\nallow path %s/m/ readonly\n' "$X" "$X"
+      printf 'step_up path %s/data/ approvers=idp:leads notify=%s/notify/%s timeout=120\n' "$X" "$RB" "$NTOK"; } > "$X/p.txt"
+    env -i PATH=/usr/bin:/bin timeout 170 "$WARDEN" "$X/p.txt" --secrets-conf "$S/conf" -- \
+        /usr/bin/python3 "$X/a/ag.py" "$X/data" "$X/m/go" > "$X/r.out" 2> "$X/r.log" &
+    WPID3=$!
+    for _ in $(seq 160); do [ "$(cat "$S/slack.log" 2> /dev/null | wc -l)" -ge 3 ] && break; sleep 0.25; done
+    RUN3="$(grep -o '"event":"run_start","run":"[0-9a-f]*"' "$X/r.log" | head -1 | grep -o '[0-9a-f]\{32\}')"
+    mkdir -p "$X/p"
+    python3 -I - "$X/r.log" "$X/p" <<'PY'
+import json, os, re, sys
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("{") and '"event":"step_up"' in l:
+        r = json.loads(l)
+        m = re.search(r"/data/([abc]) ", r["proposal"])
+        if m:
+            open(os.path.join(sys.argv[2], m[1] + ".id"), "w").write(r["id"])
+            open(os.path.join(sys.argv[2], m[1] + ".txt"), "w").write(r["proposal"])
+PY
+    QA="$(cat "$X/p/a.id" 2> /dev/null)"; QB="$(cat "$X/p/b.id" 2> /dev/null)"; QC="$(cat "$X/p/c.id" 2> /dev/null)"
+    slk() { python3 -I - "$S/slack.log" "$1" "$RUN3" "$X/p" <<'PY'
+import json, os, sys
+L = [json.loads(l) for l in open(sys.argv[1])]
+run, pd = sys.argv[3], sys.argv[4]
+def text(n):
+    return open(os.path.join(pd, n + ".txt")).read()
+def pid(n):
+    return open(os.path.join(pd, n + ".id")).read()
+def card(n):
+    return [m for m in L if "blocks" in m and m["blocks"][-1]["elements"][0]["value"] == run + ":" + pid(n)][0]
+sys.exit(0 if eval(sys.argv[2], {"L": L, "run": run, "text": text, "pid": pid, "card": card}) else 1)
+PY
+    }
+    check "each proposal's notify= post reaches the relay, which posts a card to the channel" \
+      slk "len([m for m in L if 'blocks' in m]) == 3 and all(m['channel'] == 'C0APPROVE' for m in L)"
+    check "... the grant's exact text, as plain text (no formatting, link or mention), with Approve and Deny" \
+      slk "all(any(b['type'] == 'section' and b['text'] == {'type': 'plain_text', 'text': text(n), 'emoji': False} for b in card(n)['blocks']) and [(e['action_id'], e['value']) for e in card(n)['blocks'][-1]['elements']] == [('varek_approve', run + ':' + pid(n)), ('varek_deny', run + ':' + pid(n))] for n in 'abc')"
+    o="$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary @"$S/client.json" "$RB/notify/wrongtoken0000000000")"
+    [ "$o" = 404 ] && pass "a post to the notify path with another token is refused" || flunk "notify with a wrong token: $o"
+    # press ID VERB [SECRET [AGE]]: Slack's request for a button press, signed; prints the relay's status
+    N=0
+    press() {
+        N=$((N + 1))
+        python3 -I - "$RB" "$RUN3:$1" "$2" "${3:-$SSEC}" "${4:-0}" "https://localhost:$SP/slack/respond/$N" <<'PY'
+import hashlib, hmac, json, sys, time, urllib.parse, urllib.request, urllib.error
+rb, val, verb, sec, age, ru = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6]
+p = {"type": "block_actions", "user": {"id": "U0LEE"}, "response_url": ru,
+     "actions": [{"action_id": "varek_" + verb, "value": val, "type": "button"}]}
+body = urllib.parse.urlencode({"payload": json.dumps(p)}).encode()
+ts = str(int(time.time()) - age)
+sig = "v0=" + hmac.new(sec.encode(), b"v0:" + ts.encode() + b":" + body, hashlib.sha256).hexdigest()
+rq = urllib.request.Request(rb + "/slack/actions", data=body, headers={
+    "Content-Type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig})
+try:
+    print(urllib.request.urlopen(rq, timeout=20).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+PY
+    }
+    link() { python3 -I -c 'import json, re, sys
+L = [json.loads(l) for l in open(sys.argv[1])]
+m = re.search(r"(http://\S+/login/\S+)", L[-1]["text"]) if L else None
+print(m[1] if m else "")' "$S/respond.log"; }
+    # browse LOGIN [nocookie|replay]: a browser: the relay's page, the IdP's sign-in, the callback; prints status and text
+    browse() { python3 -I - "$1" "${2:-}" "$S/ca.pem" <<'PY'
+import html, re, ssl, sys, urllib.error, urllib.request
+login, mode, ca = sys.argv[1], sys.argv[2], sys.argv[3]
+ctx = ssl.create_default_context(cafile=ca)
+class N(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+op = urllib.request.build_opener(N(), urllib.request.HTTPSHandler(context=ctx))
+def get(u, ck=None):
+    rq = urllib.request.Request(u, headers={"Cookie": ck} if ck else {})
+    try:
+        r = op.open(rq, timeout=30)
+    except urllib.error.HTTPError as e:
+        r = e
+    return r.status if hasattr(r, "status") else r.code, r.headers, r.read().decode("utf-8", "replace")
+st, h, body = get(login)
+if st != 200:
+    print(st, re.sub(r"<[^>]+>", " ", body)); sys.exit()
+ck = (h.get("Set-Cookie") or "").split(";")[0]
+go = html.unescape(re.search(r'<a href="([^"]+)">Sign in', body)[1])
+st, h, _ = get(go)
+cb = h.get("Location", "")
+if st != 302 or "/callback" not in cb:
+    print("idp", st, cb); sys.exit()
+st, h, body = get(cb, None if mode == "nocookie" else ck)
+if mode == "replay":
+    st, h, body = get(cb, ck)
+print(st, " ".join(re.sub(r"<[^>]+>", " ", html.unescape(body)).split()))
+PY
+    }
+    [ "$(press "$QA" approve "${SSEC}x")" = 401 ] && pass "a button press with a bad signature is refused (401)" || flunk "bad signature"
+    [ "$(press "$QA" approve "$SSEC" 400)" = 401 ] && pass "... one signed more than 300 s ago" || flunk "stale timestamp"
+    [ ! -s "$S/respond.log" ] && pass "... and neither is answered" || flunk "a refused press was answered"
+    [ "$(press "$QA" approve)" = 200 ] && L1="$(link)" && [ -n "$L1" ] \
+      && pass "a signed press answers the presser alone (response_url, ephemeral) with a sign-in link" || flunk "press: $(tail -1 "$S/respond.log" 2> /dev/null)"
+    check "... ephemeral, not replacing the card" sh -c "tail -1 '$S/respond.log' | grep -q '\"response_type\": \"ephemeral\", \"replace_original\": false'"
+    o="$(browse "$L1")"
+    grep -q "^200 .*lee@example.test approved proposal $QA: approved [0-9a-f]\{64\}" <<<"$o" \
+      && pass "the sign-in at the IdP approves it: the Warden's answer shown" || flunk "approve a: $o"
+    NA3="$(python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(b"varek-approval\0" + sys.argv[1].encode() + b"\0" + sys.argv[2].encode() + b"\0" + open(sys.argv[3], "rb").read()).hexdigest())' "$RUN3" "$QA" "$X/p/a.txt")"
+    check "the IdP was asked with D1's nonce, PKCE's S256 and the relay's client" sh -c \
+      "tail -1 '$S/authorize.log' | python3 -I -c 'import json, sys; q = json.loads(sys.stdin.read()); sys.exit(0 if q[\"nonce\"] == \"$NA3\" and q[\"code_challenge_method\"] == \"S256\" and len(q[\"code_challenge\"]) == 43 and q[\"client_id\"] == \"varek-relay\" and q[\"redirect_uri\"] == \"$RB/callback\" and q[\"prompt\"] == \"login\" else 1)'"
+    check "... and the code exchanged with the verifier and the client's secret" sh -c "tail -1 '$S/token.log' | grep -q '\"ok\": true'"
+    check "the outcome is posted to the card's thread" slk "L[-1].get('thread_ts') == card('a')['ts_answered'] and 'approved proposal ' + pid('a') in L[-1]['text']"
+    o="$(browse "$L1")"
+    grep -q "^404" <<<"$o" && pass "the sign-in link works once" || flunk "link reuse: $o"
+    press "$QA" approve > /dev/null
+    grep -q "is not open" <<<"$(tail -1 "$S/respond.log")" && pass "a press on an answered proposal gets no link" || flunk "answered press: $(tail -1 "$S/respond.log")"
+    press "$QB" approve > /dev/null; L2="$(link)"
+    o="$(browse "$L2" nocookie)"
+    grep -q "^400 .*started in another browser" <<<"$o" && pass "a callback without the browser's cookie is refused (login CSRF)" || flunk "no cookie: $o"
+    lee '"eng"'
+    o="$(browse "$L2")"
+    grep -q "^403 .*could not approve proposal $QB: refused: the approver is not in the IdP group leads" <<<"$o" \
+      && pass "a signed-in user outside the rule's group: the Warden refuses, and the page says why" || flunk "not in group: $o"
+    check "... posted to the thread too" slk "'could not approve proposal ' + pid('b') in L[-1]['text']"
+    lee '"leads"'
+    press "$QB" approve > /dev/null; L2="$(link)"
+    o="$(browse "$L2" replay)"
+    grep -q "^400 .*expired, was used" <<<"$o" && pass "a callback replayed is refused (the state once)" || flunk "replay: $o"
+    grep -q "approved proposal $QB: approved" <<<"$(tail -1 "$S/slack.log")" \
+      && pass "... after its first use approved, by a user in the group" || flunk "b approved: $(tail -1 "$S/slack.log")"
+    printf '{"error": "access_denied"}\n' > "$S/user.json"
+    press "$QC" deny > /dev/null; L3="$(link)"
+    o="$(browse "$L3")"
+    grep -q "^400 .*access_denied" <<<"$o" && pass "a sign-in the IdP refuses answers nothing" || flunk "IdP refused: $o"
+    lee '"leads"'
+    press "$QC" deny > /dev/null; L3="$(link)"
+    o="$(browse "$L3")"
+    grep -q "^200 .*lee@example.test denied proposal $QC: denied" <<<"$o" && pass "Deny, signed in, denies" || flunk "deny: $o"
+    touch "$X/m/go"
+    wait "$WPID3"
+    grep -q '^second a file a$' "$X/r.out" && grep -q '^second b file b$' "$X/r.out" && grep -q '^second c no 13$' "$X/r.out" \
+      && pass "the agent's reads follow: a and b allowed, c refused" || flunk "reads: $(cat "$X/r.out")"
+    recs3() { python3 -I - "$X/r.log" "$1" <<'PY'
+import json, sys
+rs = [json.loads(l) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+sys.exit(0 if eval(sys.argv[2], {"rs": rs}) else 1)
+PY
+    }
+    check "the grants name the IdP's subject, and the relay's reason with the chat user who routed it" recs3 \
+      "len([g for g in rs if g.get('event') == 'grant' and g['approver'] == 'idp:$ISS3#00u1lee' and g['approver_uid'] == $RU and g['reason'] == 'via the approval relay (Slack user U0LEE)']) == 2"
+    check "each notify= post recorded sent" recs3 "len([r for r in rs if r.get('event') == 'notify' and r['outcome'] == 'sent']) == 3"
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$X/p.txt" --checker "$CERT" "$X/r.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
+    check "the relay wrote no token, secret or code to its log" sh -c \
+      "! grep -q 'eyJ\|$SSEC\|$CSEC\|$BOT\|$NTOK' '$Q/relay.log' && ! grep -q 'eyJ' '$S/slack.log' '$S/respond.log'"
+    RLP="$(pgrep -u "$RU" -f "varek_approval_relay.py --config $Q/relay.conf" | head -1)"
+    check "... and holds none on its command line" sh -c "[ -n '$RLP' ] && ! tr '\0' ' ' < /proc/$RLP/cmdline | grep -q '$SSEC\|$CSEC\|$BOT\|$NTOK'"
+    check "... running as its own user (the run's approvers' socket takes it: it is not the agent's)" sh -c "[ -n '$RLP' ] && [ \"\$(stat -c %u /proc/$RLP)\" = $RU ]"
 fi
 
 echo
