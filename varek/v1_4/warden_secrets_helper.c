@@ -1815,9 +1815,56 @@ static bool aud_holds(const char *pay, const char *pe, const char *want) {
     return false;
 }
 
-static int verify_token_parts(char *why, size_t wn) {
-    char sb[128], sb2[128];
-    const char *tok = g_user_token;
+/* v1.47 step 2: an issuer's keys: its jwks URL (jwks_cfg), or the one its
+ * discovery document names. 0 (*ks malloc'd, *kl), or -1 with why. */
+static int issuer_keys(const char *iss, const char *jwks_cfg, char **ks, size_t *kl, char *why, size_t wn) {
+    char sb2[128], jwks[1100];
+    snprintf(jwks, sizeof jwks, "%s", jwks_cfg);
+    if (!jwks[0]) {
+        char *doc = NULL;
+        size_t dl = 0;
+        char disc[400], ub[1100];
+        size_t il = strlen(iss);
+        while (il && iss[il - 1] == '/') il--;
+        snprintf(disc, sizeof disc, "%.*s/.well-known/openid-configuration", (int)il, iss);
+        if (get_json(disc, &doc, &dl, ub, sizeof ub) < 0) {
+            snprintf(why, wn, "the issuer's discovery document: %.400s", ub);
+            return -1;
+        }
+        char diss[256];
+        int r1 = jgets(doc, doc + dl, "issuer", diss, sizeof diss);
+        int r2 = jgets(doc, doc + dl, "jwks_uri", jwks, sizeof jwks);
+        free(doc);
+        if (r1 != 1 || strcmp(diss, iss)) {
+            snprintf(why, wn, "the issuer's discovery document names another issuer (%s)", r1 == 1 ? shown(diss, sb2, sizeof sb2) : "none");
+            return -1;
+        }
+        if (r2 != 1) { snprintf(why, wn, "the issuer's discovery document has no jwks_uri"); return -1; }
+    }
+    char ub[1100];
+    if (get_json(jwks, ks, kl, ub, sizeof ub) < 0) { snprintf(why, wn, "the issuer's keys: %.400s", ub); return -1; }
+    return 0;
+}
+
+/* v1.47 step 2: the approver issuers (WS_MSG_APV_ISSUER), as ws_issuer for
+ * verify_jwt, and each one's keys, kept for the run (g_apv_at: when last
+ * fetched, or tried) */
+static struct ws_apv_issuer g_apv[WS_MAX_APV];
+static struct ws_issuer g_apv_tab[WS_MAX_APV];
+static uint32_t g_napv;
+static char *g_apv_keys[WS_MAX_APV];
+static size_t g_apv_kl[WS_MAX_APV];
+static int64_t g_apv_at[WS_MAX_APV];
+
+/* v1.47 step 2: a JWT from one of the issuers itab[0..nitab): the user's
+ * (user: v1.28.1's, with v1.31's MCP resources, 60 s of life left at least,
+ * an act chain) or an approver's (!user: the issuer's keys kept, fetched
+ * again for a key not among them at most once a minute; no act chain). The
+ * same algorithms and checks either way. Fills id; g_pay holds its claims
+ * after. 0, or -1 with why. */
+static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t nitab, bool user,
+                      struct ws_identity *id, char *why, size_t wn) {
+    char sb[128];
     size_t tl = strlen(tok);
     const char *d1 = memchr(tok, '.', tl), *d2 = d1 ? memchr(d1 + 1, '.', tl - (size_t)(d1 + 1 - tok)) : NULL;
     if (!d1 || !d2 || memchr(d2 + 1, '.', tl - (size_t)(d2 + 1 - tok))) {
@@ -1863,54 +1910,49 @@ static int verify_token_parts(char *why, size_t wn) {
     /* the issuer, before its keys */
     char iss[256];
     if (jgets(pay, pe, "iss", iss, sizeof iss) != 1) { snprintf(why, wn, "it has no issuer (iss)"); return -1; }
-    uint32_t ix = g_niss;
-    for (uint32_t i = 0; i < g_niss; i++) if (!strcmp(g_iss[i].iss, iss)) { ix = i; break; }
+    uint32_t ix = nitab;
+    for (uint32_t i = 0; i < nitab; i++) if (!strcmp(itab[i].iss, iss)) { ix = i; break; }
     /* v1.31: else an authorization server of a trusted MCP resource */
     int fx = -1;
-    if (ix == g_niss && g_nmcpres) {
+    if (ix == nitab && user && g_nmcpres) {
         discover_mcp();
         for (uint32_t i = 0; i < g_nfound && fx < 0; i++) if (!strcmp(g_found[i].iss, iss)) fx = (int)i;
     }
-    if (ix == g_niss && fx < 0) {
+    if (ix == nitab && fx < 0) {
         snprintf(why, wn, "its issuer %s is not one the policy trusts%s%.300s%s", shown(iss, sb, sizeof sb),
                  g_found_why[0] ? " (trust mcp-resource: " : "", g_found_why, g_found_why[0] ? ")" : "");
         return -1;
     }
     const char *want_aud = fx >= 0 ? (g_mcpres[g_found[fx].res].aud[0] ? g_mcpres[g_found[fx].res].aud
                                                                       : g_mcpres[g_found[fx].res].url)
-                                   : g_iss[ix].aud;
+                                   : itab[ix].aud;
     /* its keys: the policy's jwks URL, or the discovery document's (v1.31:
-     * or the authorization server's metadata's) */
-    char *doc = NULL, *ks = NULL;
-    size_t dl = 0, kl = 0;
-    char jwks[1100];
-    snprintf(jwks, sizeof jwks, "%s", fx >= 0 ? g_found[fx].jwks : g_iss[ix].jwks);
-    if (!jwks[0]) {
-        char disc[400], ub[1100];
-        size_t il = strlen(iss);
-        while (il && iss[il - 1] == '/') il--;
-        snprintf(disc, sizeof disc, "%.*s/.well-known/openid-configuration", (int)il, iss);
-        if (get_json(disc, &doc, &dl, ub, sizeof ub) < 0) {
-            snprintf(why, wn, "the issuer's discovery document: %.400s", ub);
-            return -1;
+     * or the authorization server's metadata's); v1.47 step 2: an approver
+     * issuer's, kept */
+    char *ks = NULL;
+    size_t kl = 0;
+    const bool cached = !user;
+    const int64_t tnow = (int64_t)time(NULL);
+    if (cached) {
+        if (!g_apv_keys[ix]) {
+            if (g_apv_at[ix] && tnow - g_apv_at[ix] < 60) {
+                snprintf(why, wn, "the issuer's keys could not be fetched (tried within the last minute)");
+                return -1;
+            }
+            g_apv_at[ix] = tnow;
+            if (issuer_keys(iss, itab[ix].jwks, &g_apv_keys[ix], &g_apv_kl[ix], why, wn) < 0) return -1;
         }
-        char diss[256];
-        int r1 = jgets(doc, doc + dl, "issuer", diss, sizeof diss);
-        int r2 = jgets(doc, doc + dl, "jwks_uri", jwks, sizeof jwks);
-        free(doc);
-        if (r1 != 1 || strcmp(diss, iss)) {
-            snprintf(why, wn, "the issuer's discovery document names another issuer (%s)", r1 == 1 ? shown(diss, sb2, sizeof sb2) : "none");
-            return -1;
-        }
-        if (r2 != 1) { snprintf(why, wn, "the issuer's discovery document has no jwks_uri"); return -1; }
+        ks = g_apv_keys[ix];
+        kl = g_apv_kl[ix];
+    } else if (issuer_keys(iss, fx >= 0 ? g_found[fx].jwks : itab[ix].jwks, &ks, &kl, why, wn) < 0) {
+        return -1;
     }
-    {
-        char ub[1100];
-        if (get_json(jwks, &ks, &kl, ub, sizeof ub) < 0) { snprintf(why, wn, "the issuer's keys: %.400s", ub); return -1; }
-    }
-    const char *ke = ks + kl, *keys = jget(ks, ke, "keys");
     const char *pick = NULL;
     int ncompat = 0;
+    for (int attempt = 0;; attempt++) {
+    const char *ke = ks + kl, *keys = jget(ks, ke, "keys");
+    pick = NULL;
+    ncompat = 0;
     static const char *const kKty[] = { "", "RSA", "RSA", "EC", "OKP", "RSA", "RSA", "EC" };
     for (const char *k = keys ? jarr_first(keys, ke) : NULL; k; k = jarr_next(k, ke)) {
         char kk[256], kty[16], use[16], kalg[32];
@@ -1935,20 +1977,31 @@ static int verify_token_parts(char *why, size_t wn) {
             pick = k;
         }
     }
+    /* v1.47 step 2: a key an approver issuer has rotated in: its keys
+     * fetched again, at most once a minute */
+    if (pick || !cached || attempt || !kid[0] || tnow - g_apv_at[ix] < 60) break;
+    free(g_apv_keys[ix]);
+    g_apv_keys[ix] = NULL;
+    g_apv_at[ix] = tnow;
+    if (issuer_keys(iss, itab[ix].jwks, &g_apv_keys[ix], &g_apv_kl[ix], why, wn) < 0) return -1;
+    ks = g_apv_keys[ix];
+    kl = g_apv_kl[ix];
+    }
+    const char *ke = ks + kl;
     if (!kid[0] && ncompat > 1) {
         snprintf(why, wn, "it names no key (kid) and the issuer has %d keys for %s", ncompat, alg);
-        free(ks);
+        if (!cached) free(ks);
         return -1;
     }
     if (!pick) {
         if (kid[0]) snprintf(why, wn, "its key %s is not among the issuer's keys", shown(kid, sb, sizeof sb));
         else snprintf(why, wn, "the issuer has no key for %s", alg);
-        free(ks);
+        if (!cached) free(ks);
         return -1;
     }
     char kw[256];
     EVP_PKEY *pk = jwk_key(pick, ke, ai, kw, sizeof kw);
-    free(ks);
+    if (!cached) free(ks);
     if (!pk) { snprintf(why, wn, "%s", kw); return -1; }
     int good = jws_verify(pk, ai, tok, (size_t)(d2 - tok), sig, (size_t)sl);
     EVP_PKEY_free(pk);
@@ -1966,23 +2019,25 @@ static int verify_token_parts(char *why, size_t wn) {
     int64_t exp = 0, nbf = -1, iat = -1, now = (int64_t)time(NULL);
     if (jgetn(pay, pe, "exp", &exp) != 1) { snprintf(why, wn, "it has no expiry (exp)"); return -1; }
     if (exp <= now) { snprintf(why, wn, "it expired %lld s ago", (long long)(now - exp)); return -1; }
-    if (exp < now + LEEWAY_S) { snprintf(why, wn, "it expires in %lld s, under 60 s", (long long)(exp - now)); return -1; }
+    if (user && exp < now + LEEWAY_S) { snprintf(why, wn, "it expires in %lld s, under 60 s", (long long)(exp - now)); return -1; }
     int r = jgetn(pay, pe, "nbf", &nbf);
     if (r < 0) { snprintf(why, wn, "its nbf is malformed"); return -1; }
     if (r == 1 && nbf > now + LEEWAY_S) { snprintf(why, wn, "it is not valid for %lld s yet (nbf)", (long long)(nbf - now)); return -1; }
     r = jgetn(pay, pe, "iat", &iat);
     if (r < 0) { snprintf(why, wn, "its iat is malformed"); return -1; }
     if (r == 1 && iat > now + LEEWAY_S) { snprintf(why, wn, "it was issued %lld s in the future (iat)", (long long)(iat - now)); return -1; }
-    if (jgets(pay, pe, "sub", g_id.sub, sizeof g_id.sub) != 1 || !g_id.sub[0]) {
+    if (jgets(pay, pe, "sub", id->sub, sizeof id->sub) != 1 || !id->sub[0]) {
         snprintf(why, wn, "it has no subject (sub), or one longer than 255 bytes");
         return -1;
     }
-    if (!printable(g_id.sub)) { snprintf(why, wn, "its subject (sub) is not printable ASCII"); return -1; }
-    r = jgets(pay, pe, "jti", g_id.jti, sizeof g_id.jti);
-    if (r < 0 || !printable(g_id.jti)) { snprintf(why, wn, "its jti is malformed, or not printable ASCII"); return -1; }
-    /* act: the current actor, then the one it acted for, ... */
+    if (!printable(id->sub)) { snprintf(why, wn, "its subject (sub) is not printable ASCII"); return -1; }
+    r = jgets(pay, pe, "jti", id->jti, sizeof id->jti);
+    if (r < 0 || !printable(id->jti)) { snprintf(why, wn, "its jti is malformed, or not printable ASCII"); return -1; }
+    /* act: the current actor, then the one it acted for, ...; v1.47 step 2:
+     * an approval is its approver's own, so an approver's token has none */
+    if (!user && jcount(pay, pe, "act") != 0) { snprintf(why, wn, "an approver's token has an act claim (an approval is the approver's own)"); return -1; }
     const char *o = pay;
-    for (uint32_t depth = 0;; depth++) {
+    for (uint32_t depth = 0; user; depth++) {
         int n = jcount(o, pe, "act");
         if (n == 0) break;
         if (n != 1) { snprintf(why, wn, "an act claim is given twice"); return -1; }
@@ -1990,7 +2045,7 @@ static int verify_token_parts(char *why, size_t wn) {
         const char *ag = jget(o, pe, "act");
         o = ag ? jws(ag, pe) : NULL;
         if (!o || o >= pe || *o != '{') { snprintf(why, wn, "an act claim is not an object"); return -1; }
-        struct ws_actor *ac = &g_id.act[depth];
+        struct ws_actor *ac = &id->act[depth];
         if (jgets(o, pe, "sub", ac->sub, sizeof ac->sub) != 1 || !ac->sub[0] || !printable(ac->sub)) {
             snprintf(why, wn, "actor %u of its act chain has no printable subject (sub)", depth + 1);
             return -1;
@@ -1999,26 +2054,119 @@ static int verify_token_parts(char *why, size_t wn) {
             snprintf(why, wn, "actor %u of its act chain has a malformed iss", depth + 1);
             return -1;
         }
-        g_id.nact = depth + 1;
+        id->nact = depth + 1;
     }
-    g_id.has_user = 1;
-    g_id.issuer = fx >= 0 ? 0 : ix;
+    id->has_user = 1;
+    id->issuer = fx >= 0 ? 0 : ix;
     if (fx >= 0) {                                       /* v1.31 */
-        g_id.mcp_resource = g_found[fx].res + 1;
-        snprintf(g_id.found_iss, sizeof g_id.found_iss, "%s", iss);
-        snprintf(g_id.found_aud, sizeof g_id.found_aud, "%s", want_aud);
+        id->mcp_resource = g_found[fx].res + 1;
+        snprintf(id->found_iss, sizeof id->found_iss, "%s", iss);
+        snprintf(id->found_aud, sizeof id->found_aud, "%s", want_aud);
     }
-    g_id.exp = exp;
-    g_id.iat = iat;
-    g_id.nbf = nbf;
-    snprintf(g_id.alg, sizeof g_id.alg, "%.15s", alg);
-    snprintf(g_id.kid, sizeof g_id.kid, "%s", kid);
-    sha256_hex(tok, tl, g_id.token_sha256);
+    id->exp = exp;
+    id->iat = iat;
+    id->nbf = nbf;
+    snprintf(id->alg, sizeof id->alg, "%.15s", alg);
+    snprintf(id->kid, sizeof id->kid, "%s", kid);
+    sha256_hex(tok, tl, id->token_sha256);
     {   /* v1.31 review: the signing input, so a re-signed copy is known too */
         const char *d1 = memchr(tok, '.', tl), *d2 = d1 ? memchr(d1 + 1, '.', tl - (size_t)(d1 + 1 - tok)) : NULL;
-        sha256_hex(tok, d2 ? (size_t)(d2 - tok) : tl, g_id.token_sin_sha256);
+        sha256_hex(tok, d2 ? (size_t)(d2 - tok) : tl, id->token_sin_sha256);
     }
     return 0;
+}
+
+/* v1.28.1: the user's token (--on-behalf-of), against the policy's issuers */
+static int verify_token_parts(char *why, size_t wn) {
+    return verify_jwt(g_user_token, g_iss, g_niss, true, &g_id, why, wn);
+}
+
+/* v1.47 step 2: does the claim name hold group: a string equal to it, or an
+ * array holding one? 1, 0, or -1 when malformed */
+static int claim_holds(const char *pay, const char *pe, const char *name, const char *group) {
+    int c = jcount(pay, pe, name);
+    if (c == 0) return 0;
+    if (c != 1) return -1;
+    const char *v = jget(pay, pe, name);
+    v = v ? jws(v, pe) : NULL;
+    if (!v || v >= pe) return -1;
+    static char g[1024];
+    if (*v == '"') {
+        long n = jstr(v, pe, g, sizeof g - 1);
+        if (n < 0) return -1;
+        g[n] = '\0';
+        return (size_t)n == strlen(group) && !memcmp(g, group, (size_t)n);
+    }
+    if (*v != '[') return -1;
+    int hit = 0;
+    for (const char *el = jarr_first(v, pe); el; el = jarr_next(el, pe)) {
+        if (*jws(el, pe) != '"') continue;              /* not a group name */
+        long n = jstr(el, pe, g, sizeof g - 1);
+        if (n < 0) return -1;
+        if ((size_t)n == strlen(group) && !memcmp(g, group, (size_t)n)) hit = 1;
+    }
+    return hit;
+}
+
+/* v1.47 step 2: WS_MSG_APPROVE: verify an approver's ID token, answer
+ * WS_MSG_APPROVER (its claims, never the token) */
+static void approve_one(struct ws_approve *a) {
+    static struct ws_approver r;
+    static struct ws_identity id;
+    char why[480] = "";
+    memset(&r, 0, sizeof r);
+    memset(&id, 0, sizeof id);
+    r.type = WS_MSG_APPROVER;
+    r.seq = a->seq;
+    r.iat = r.nbf = -1;
+    int rc = -1;
+    if (!memchr(a->token, '\0', sizeof a->token) || !memchr(a->group, '\0', sizeof a->group))
+        snprintf(why, sizeof why, "a malformed request");
+    else if (!g_napv)
+        snprintf(why, sizeof why, "the policy trusts no approver issuer");
+    else {
+        g_deadline = mono_ms() + 5000;                 /* the Warden waits on this */
+        rc = verify_jwt(a->token, g_apv_tab, g_napv, false, &id, why, sizeof why);
+        g_deadline = 0;
+    }
+    if (rc == 0) {
+        const char *pay = g_pay, *pe = g_pay + strlen(g_pay);
+        int k;
+        if (id.iat < 0) {
+            snprintf(why, sizeof why, "it has no iat (when it was issued)");
+            rc = -1;
+        } else if ((k = jgets(pay, pe, "nonce", r.nonce, sizeof r.nonce)) != 1 || !r.nonce[0] || !printable(r.nonce)) {
+            snprintf(why, sizeof why, "it has no nonce, or one not of 1 to 255 printable bytes");
+            rc = -1;
+        } else {
+            if (jgets(pay, pe, "email", r.email, sizeof r.email) != 1 || !printable(r.email)) r.email[0] = '\0';
+            if (jgets(pay, pe, "preferred_username", r.username, sizeof r.username) != 1 || !printable(r.username))
+                r.username[0] = '\0';
+            int h = claim_holds(pay, pe, g_apv[id.issuer].groups, a->group);
+            if (h < 0) {
+                snprintf(why, sizeof why, "its %s claim is malformed", g_apv[id.issuer].groups);
+                rc = -1;
+            }
+            r.in_group = h == 1;
+        }
+    }
+    r.ok = rc == 0;
+    r.issuer = id.issuer;
+    r.exp = id.exp;
+    r.iat = id.iat;
+    r.nbf = id.nbf;
+    memcpy(r.sub, id.sub, sizeof r.sub);
+    memcpy(r.jti, id.jti, sizeof r.jti);
+    memcpy(r.alg, id.alg, sizeof r.alg);
+    memcpy(r.kid, id.kid, sizeof r.kid);
+    memcpy(r.token_sha256, id.token_sha256, sizeof r.token_sha256);
+    if (rc < 0) snprintf(r.why, sizeof r.why, "%s", why);
+    for (char *c = r.why; *c; c++) if (*c < 0x20 || *c > 0x7e) *c = '?';
+    OPENSSL_cleanse(a->token, sizeof a->token);
+    OPENSSL_cleanse(g_hdr, HDR_MAX);
+    OPENSSL_cleanse(g_pay, WS_MAX_TOKEN);
+    OPENSSL_cleanse(g_sig, SIG_MAX);
+    ctl_send(&r, sizeof r);
 }
 
 /* v1.31 step 5: a .well-known URL for id (an https URL with no query):
@@ -2327,7 +2475,7 @@ int main(int argc, char **argv) {
     if (ctl_recv(&su, sizeof su) != (ssize_t)sizeof su || su.type != WS_MSG_SETUP || su.ncreds > WS_MAX_CREDS ||
         !memchr(su.conf, '\0', sizeof su.conf) || !memchr(su.token, '\0', sizeof su.token) ||
         !memchr(su.svid, '\0', sizeof su.svid) || su.nissuers > WS_MAX_ISSUERS || su.nspiffe > WS_MAX_SPIFFE ||
-        su.nmcpres > WS_MAX_MCPRES || (su.nmcpres && !su.token[0] && !su.svid[0]))
+        su.nmcpres > WS_MAX_MCPRES || (su.nmcpres && !su.token[0] && !su.svid[0]) || su.napv_issuers > WS_MAX_APV)
         return 2;
     /* v1.28.1: the trusted issuers and trust domains */
     g_niss = su.nissuers;
@@ -2348,6 +2496,17 @@ int main(int argc, char **argv) {
             g_mcpres[i].index != i || !memchr(g_mcpres[i].url, '\0', sizeof g_mcpres[i].url) ||
             !memchr(g_mcpres[i].aud, '\0', sizeof g_mcpres[i].aud))
             return 2;
+    g_napv = su.napv_issuers;                 /* v1.47 step 2 */
+    for (uint32_t i = 0; i < g_napv; i++) {
+        if (ctl_recv(&g_apv[i], sizeof g_apv[i]) != (ssize_t)sizeof g_apv[i] || g_apv[i].type != WS_MSG_APV_ISSUER ||
+            g_apv[i].index != i || !memchr(g_apv[i].iss, '\0', sizeof g_apv[i].iss) ||
+            !memchr(g_apv[i].aud, '\0', sizeof g_apv[i].aud) || !memchr(g_apv[i].jwks, '\0', sizeof g_apv[i].jwks) ||
+            !memchr(g_apv[i].groups, '\0', sizeof g_apv[i].groups) || !g_apv[i].groups[0])
+            return 2;
+        memcpy(g_apv_tab[i].iss, g_apv[i].iss, sizeof g_apv_tab[i].iss);
+        memcpy(g_apv_tab[i].aud, g_apv[i].aud, sizeof g_apv_tab[i].aud);
+        memcpy(g_apv_tab[i].jwks, g_apv[i].jwks, sizeof g_apv_tab[i].jwks);
+    }
     bool want_id = su.token[0] || su.svid[0];
     static struct ws_cred cr[WS_MAX_CREDS];
     bool need_vault = false, need_aws = false;
@@ -2367,10 +2526,11 @@ int main(int argc, char **argv) {
     static unsigned char fbuf[65536];
     size_t fl;
     /* v1.28.1: an issuer's CA may be named in it; with no credential that
-     * needs it, a configuration that is not there is not needed */
+     * needs it, a configuration that is not there is not needed (v1.47 step
+     * 2: approver issuers' tokens are verified with that CA too) */
     bool conf_failed = false;
     char idwhy_ca[512] = "";
-    if (su.conf[0] && (need_vault || need_aws || (su.token[0] && access(su.conf, F_OK) == 0))) {
+    if (su.conf[0] && (need_vault || need_aws || ((su.token[0] || g_napv) && access(su.conf, F_OK) == 0))) {
         if (read_private(su.conf, fbuf, sizeof fbuf - 1, &fl, NULL, why, sizeof why) < 0 ||
             (fbuf[fl] = '\0', kv_parse((char *)fbuf, su.conf, conf_key, why, sizeof why) < 0)) {
             for (uint32_t i = 0; i < su.ncreds; i++)
@@ -2382,7 +2542,7 @@ int main(int argc, char **argv) {
     /* v1.28.1 review: the CA files, as root, as trusted files */
     if (!failed) {
         const char *cas[3] = { need_vault ? g_conf.vault_ca : "", need_aws ? g_conf.aws_ca : "",
-                               su.token[0] ? g_conf.oidc_ca : "" };
+                               su.token[0] || g_napv ? g_conf.oidc_ca : "" };
         for (int k = 0; k < 3; k++) {
             if (!cas[k][0] || ca_load(cas[k], why, sizeof why) == 0) continue;
             if (k == 2) {
@@ -2524,6 +2684,17 @@ int main(int argc, char **argv) {
             ctl_send(&y, sizeof y);
         }
     }
+    /* v1.47 step 2: each approver issuer's keys, fetched now (best effort:
+     * one that fails is tried again for the first approval) */
+    for (uint32_t i = 0; !failed && i < g_napv; i++) {
+        char w[480];
+        g_deadline = mono_ms() + 5000;
+        g_apv_at[i] = (int64_t)time(NULL);
+        if (issuer_keys(g_apv[i].iss, g_apv[i].jwks, &g_apv_keys[i], &g_apv_kl[i], w, sizeof w) < 0) {
+            g_apv_keys[i] = NULL;
+            g_apv_at[i] = 0;
+        }
+    }
     g_deadline = 0;                           /* renewals and revocations: each its own timeout */
     /* step 3: hand the values to warden-proxy, over the socket the Warden
      * gives, then clear them here; step 4: renew leases when due, revoke
@@ -2534,13 +2705,20 @@ int main(int argc, char **argv) {
         if (pr < 0 && errno == EINTR) continue;
         if (pr < 0) break;
         if (pr == 0) { leases_renew(); continue; }
-        struct ws_ready m;
+        /* v1.47 step 2: or an approver's token to verify (struct ws_approve) */
+        static union { struct ws_ready r; struct ws_approve a; uint32_t type; } mb;
         union { char b[CMSG_SPACE(2 * sizeof(int))]; struct cmsghdr al; } cb;
-        struct iovec v = { &m, sizeof m };
+        struct iovec v = { &mb, sizeof mb };
         struct msghdr mh = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = cb.b, .msg_controllen = sizeof cb.b };
         ssize_t r = recvmsg(g_ctl, &mh, MSG_CMSG_CLOEXEC);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;
+        if (r == (ssize_t)sizeof mb.a && mb.type == WS_MSG_APPROVE && !(mh.msg_flags & MSG_TRUNC)) {
+            approve_one(&mb.a);
+            continue;
+        }
+        if (r == (ssize_t)sizeof mb.a) OPENSSL_cleanse(&mb, sizeof mb);
+        struct ws_ready m = mb.r;
         int fd = -1, fd2 = -1;
         for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c)) {
             if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;

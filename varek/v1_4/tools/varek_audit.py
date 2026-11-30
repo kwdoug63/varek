@@ -888,6 +888,7 @@ class GrantsCheck:
                     not re.fullmatch(r"[0-9a-f]{64}", ntr["helper_sha256"]):
                 problems.append("the policy has notify= rules, and run_start names no warden-notify that posted for them")
         self.apv = apv if apv is not None else {"keys": {}, "rules": {}, "unknown": 0}
+        self.jtis = set()                    # v1.47 step 2: (issuer, jti or the token's SHA-256) approved with
         sr = (rs or {}).get("scope_run")
         self.can_freeze = isinstance(sr, dict) and sr.get("freeze") is True
         self.frozen = False
@@ -959,6 +960,76 @@ class GrantsCheck:
         if not approval_verify("grant", sb["key"], sig,
                                text.encode("utf-8", errors="surrogateescape")):
             p.append(f"{what} {gid[:16]}: its signature does not verify over its text")
+
+    def _idp(self, gid, text, e, prop):
+        """v1.47 step 2: a grant approved by an identity provider's ID token
+        (D1-D3): its approver line names an issuer the policy trusts to
+        approve and the IdP group of the rule it is under, and agrees with
+        the record's approver_idp; the token's nonce is D1's, over the run,
+        the proposal and the text as approved (the grant's text without that
+        line); it was issued within 300 s of the approval and had not
+        expired; and no token approved twice in the run. Returns the
+        approver ("idp:ISSUER#SUB"), or None for a grant approved otherwise."""
+        p = self.problems
+        lines = text.splitlines(keepends=True)
+        idx = next((i for i in range(len(lines) - 1, -1, -1)
+                    if lines[i].split() and not lines[i].split()[0].startswith("#")), None)
+        w = lines[idx].split() if idx is not None else []
+        ai = e.get("approver_idp")
+        if (not w or w[0] != "approver") and ai is None and not str(e.get("approver", "")).startswith("idp:"):
+            return None
+        g = f"grant {gid[:16]}"
+        if not w or w[0] != "approver" or not isinstance(ai, dict):
+            p.append(f"{g}: approved from an identity provider, without both its approver line and approver_idp")
+            return None
+        if prop is None:
+            p.append(f"{g}: a standing grant, with an approver from an identity provider")
+            return None
+        iss = sub = grp = None
+        if len(w) == 3 and w[1].startswith("idp:") and "#" in w[1] and w[2].startswith("group="):
+            iss, _, sub = w[1][4:].partition("#")
+            grp = w[2][6:]
+        if not iss or not sub or not grp:
+            p.append(f"{g}: a malformed approver line")
+            return None
+        who = f"idp:{iss}#{sub}"
+        if iss not in self.apv.get("issuers", {}):
+            p.append(f"{g}: approved by a token from {iss}, which the policy does not trust to approve")
+        line = None
+        for ln in lines:
+            x = ln.split()
+            if len(x) == 3 and x[0] == "step_up" and x[1] == "line" and x[2].isdigit():
+                line = int(x[2])
+        want = self.apv.get("idp", {}).get(line)
+        if want is None:
+            p.append(f"{g}: approved from an identity provider, under line {line}, which names no IdP group")
+        elif grp != want:
+            p.append(f"{g}: approved by group {grp!r}; line {line}'s IdP approvers are {want!r}")
+        if (ai.get("iss"), ai.get("sub"), ai.get("group")) != (iss, sub, grp) or e.get("approver") != who:
+            p.append(f"{g}: its approver_idp or approver does not match its approver line")
+        approved = "".join(lines[:idx] + lines[idx + 1:])
+        nonce = hashlib.sha256(b"varek-approval\0" + self.run.encode() + b"\0" + str(prop).encode() + b"\0" +
+                               approved.encode("utf-8", errors="surrogateescape")).hexdigest()
+        if ai.get("nonce") != nonce:
+            p.append(f"{g}: its token's nonce is not D1's for this run, proposal {prop} and the text as approved")
+        iat, exp, ts = ai.get("iat"), ai.get("exp"), e.get("timestamp_ns")
+        if type(iat) is not int or type(exp) is not int or type(ts) is not int:
+            p.append(f"{g}: its token's iat or exp, or the record's time, is missing")
+        else:
+            now = ts // 1_000_000_000
+            if iat > now + 60 or now - iat > 302:
+                p.append(f"{g}: its token was issued {now - iat} s before the approval, not within 300 s")
+            if exp <= now - 2:
+                p.append(f"{g}: its token had expired when it approved")
+        jti, tsha = ai.get("jti"), ai.get("token_sha256")
+        if not (isinstance(tsha, str) and HEX64.fullmatch(tsha)) or (jti is not None and not isinstance(jti, str)):
+            p.append(f"{g}: its token's SHA-256 or jti is malformed")
+        else:
+            k = (iss, jti if jti else tsha)
+            if k in self.jtis:
+                p.append(f"{g}: approved by a token that approved before in this run")
+            self.jtis.add(k)
+        return who
 
     def _freeze_due(self):
         if self.await_frz is not None and not self.frozen:
@@ -1265,6 +1336,9 @@ class GrantsCheck:
                     p.append(f"grant {gid[:16]}: no approver")
                 if "signed_by" in e or "sig" in e:
                     self._signed(gid, text, e, False, old)
+                who = self._idp(gid, text, e, prop)           # v1.47 step 2
+                if who:
+                    old.setdefault("idp", {})[prop] = who
                 return
             g = self._parse(text)
             if g is None:
@@ -1274,6 +1348,8 @@ class GrantsCheck:
                 p.append(f"grant {gid[:16]}: no approver")
             if standing or "signed_by" in e or "sig" in e:
                 self._signed(gid, text, e, standing, g)
+            who = self._idp(gid, text, e, prop)                # v1.47 step 2
+            g["idp"] = {prop: who} if who else {}
             if self.dir is None:
                 self.dir = tempfile.TemporaryDirectory()
             path = os.path.join(self.dir.name, f"g{len(self.files)}.txt")
@@ -1300,6 +1376,9 @@ class GrantsCheck:
                 g = self.grants.get(e.get("grant"))
                 if g is None or sid not in g["props"]:
                     p.append(f"step_up_end for {sid}: approved, but no grant record of its approval before it")
+                elif sid in g.get("idp", {}) and e.get("approver") != g["idp"][sid]:
+                    p.append(f"step_up_end for {sid}: names approver {e.get('approver')!r}; its grant's is "
+                             f"{g['idp'][sid]!r}")
                 if sid in self.runheld and pr["held"]:
                     self.replays.add(sid)        # v1.42 step 4: decided again before the thaw
             elif end == "denied" and not isinstance(e.get("approver_uid"), int):
@@ -2979,8 +3058,9 @@ class CredentialsCheck:
     refused, revoked). v1.36 (D9): record by record, in stream order; what
     it keeps is the open connections' requests that carried a credential."""
 
-    def __init__(self, creds, cred_rules, auds, rs, sec, notes):
+    def __init__(self, creds, cred_rules, auds, rs, sec, notes, apv_issuers=False):
         self.creds, self.cred_rules, self.auds, self.rs = creds, cred_rules, auds or {}, rs
+        self.apv_issuers = apv_issuers       # v1.47 step 2: the policy trusts approver issuers
         self.sec, self.notes = sec, notes
         self.names = {c[0]: c for c in creds}
         obo = rs.get("on_behalf_of") if isinstance(rs.get("on_behalf_of"), dict) else {}
@@ -3184,12 +3264,18 @@ class CredentialsCheck:
     def head(self, complete, problems):
         rs, creds, auds = self.rs, self.creds, self.auds
         listed = rs.get("credentials")
+        # v1.47 step 2: the helper verifies approvers' ID tokens
+        if self.apv_issuers and not (isinstance(rs.get("secrets_binary_sha256"), str) and
+                                     HEX64.fullmatch(rs["secrets_binary_sha256"])):
+            problems.append("the policy trusts approver issuers, and run_start names no warden-secrets that "
+                            "verified their tokens")
         if not creds:
             # v1.28.1: the helper also runs to verify the user's token or the
-            # agent's SVID, and is then recorded without credentials
+            # agent's SVID (v1.47: or approvers' ID tokens), and is then
+            # recorded without credentials
             obo = rs.get("on_behalf_of") if isinstance(rs.get("on_behalf_of"), dict) else {}
             verified = "user" in obo or (isinstance(obo.get("agent"), dict) and "spiffe_id" in obo["agent"])
-            if listed is not None or ("secrets_binary_sha256" in rs and not verified):
+            if listed is not None or ("secrets_binary_sha256" in rs and not verified and not self.apv_issuers):
                 problems.append("run_start lists credentials, but the policy names none")
         elif not isinstance(listed, list) or len(listed) != len(creds):
             problems.append(f"run_start does not list the policy's {len(creds)} credential(s)")
@@ -5871,7 +5957,8 @@ def start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_
     k["closes"] = ClosesCheck(sec["closes"])
     k["refused_req"] = Spool()
     k["requests"] = RequestsCheck(prules, sec["requests"], k["refused_req"], gateways)
-    k["creds"] = CredentialsCheck(pcreds, pcred_rules, pcred_auds, rs, sec, cnotes)
+    k["creds"] = CredentialsCheck(pcreds, pcred_rules, pcred_auds, rs, sec, cnotes,
+                                  bool(apv and apv.get("issuers")))
     k["chain"] = ChainCheck(ident, rs, run, sec)
     k["subjects"] = SubjectsCheck(confined6, forl6, sec["subjects"])
     k["launches"] = LaunchesCheck(a.checker, a.policy, prules, rs, sec) if launches_policy and prules else None

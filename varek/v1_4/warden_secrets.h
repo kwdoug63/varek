@@ -55,6 +55,27 @@
 //                      discovery; the issuer identical to the identifier),
 //                      and their keys; a token from one of them is checked
 //                      with the line's audience (or its URL as written)
+//
+// v1.47 step 2 (docs/security/v1.47-approver-identity.md): the same helper
+// verifies an approver's ID token, as it verifies the user's (the same
+// algorithms, signature, iss, aud, exp, nbf and iat checks), when the policy
+// trusts approver issuers:
+//
+//   Warden -> helper   WS_MSG_SETUP   also how many approver issuers
+//                      WS_MSG_APV_ISSUER one per `trust approver-issuer` line
+//   helper             as its own user: fetches each one's keys (best
+//                      effort), and keeps them
+//   Warden -> helper   WS_MSG_APPROVE  during the run: a token, the IdP group
+//                                     the approval needs, a sequence number
+//   helper -> Warden   WS_MSG_APPROVER the verified claims (sub, email,
+//                                     preferred_username, nonce, iat, exp,
+//                                     jti, the token's SHA-256) and whether
+//                                     the token's groups claim holds that
+//                                     group, never the token; or why not
+//
+// A token naming a key the helper does not hold has the issuer's keys
+// fetched again, at most once a minute per issuer: the Warden waits on the
+// answer, so a token cannot make it wait on the network more often.
 #ifndef VAREK_WARDEN_SECRETS_H
 #define VAREK_WARDEN_SECRETS_H
 
@@ -89,6 +110,9 @@ enum {
      * exp, or why) */
     WS_MSG_REREAD,
     WS_MSG_REREAD_DONE,
+    WS_MSG_APV_ISSUER,                /* v1.47 step 2: Warden -> helper (struct ws_apv_issuer) */
+    WS_MSG_APPROVE,                   /* v1.47 step 2: Warden -> helper (struct ws_approve) */
+    WS_MSG_APPROVER,                  /* v1.47 step 2: helper -> Warden (struct ws_approver) */
 };
 
 /* struct ws_file's kind: a file whose contents are secret (the agent may not
@@ -98,6 +122,7 @@ enum { WS_FILE_SECRET = 0, WS_FILE_TRUSTED = 1 };
 #define WS_MAX_ISSUERS 8              /* VDP_MAX_ISSUERS */
 #define WS_MAX_SPIFFE  8              /* VDP_MAX_SPIFFE */
 #define WS_MAX_MCPRES  8              /* VDP_MAX_MCPRES */
+#define WS_MAX_APV     4              /* VDP_MAX_APV_ISSUERS (v1.47 step 2) */
 #define WS_MAX_ACTORS  8              /* an `act` chain nested at most 8 deep */
 #define WS_MAX_TOKEN   16384          /* the user's token file, at most */
 
@@ -115,7 +140,7 @@ struct ws_setup {
     char     token[4096];             /* --on-behalf-of: the user's token ("" : none) */
     char     svid[4096];              /* --agent-svid: the agent's X.509-SVID and key ("" : none) */
     uint32_t nmcpres;                 /* v1.31 */
-    uint32_t pad;
+    uint32_t napv_issuers;            /* v1.47 step 2 */
 };
 
 /* v1.31: an MCP server whose authorization servers the policy trusts as the
@@ -134,6 +159,48 @@ struct ws_issuer {
     char     iss[256];
     char     aud[256];
     char     jwks[1025];              /* "" : from the issuer's discovery document */
+};
+
+/* v1.47 step 2: an issuer whose ID tokens may approve */
+struct ws_apv_issuer {
+    uint32_t type;                    /* WS_MSG_APV_ISSUER */
+    uint32_t index;
+    char     iss[256];
+    char     aud[256];
+    char     jwks[1025];              /* "" : from the issuer's discovery document */
+    char     groups[129];             /* the claim holding the user's groups */
+    char     pad[6];
+};
+
+/* v1.47 step 2: an approver's ID token to verify, and the group needed */
+struct ws_approve {
+    uint32_t type;                    /* WS_MSG_APPROVE */
+    uint32_t seq;                     /* its answer carries it */
+    char     group[129];              /* the approval's IdP group */
+    char     pad[7];
+    char     token[WS_MAX_TOKEN + 1];
+};
+
+/* v1.47 step 2: what the helper verified of an approver's token. Every
+ * string is printable ASCII ("" : absent). */
+struct ws_approver {
+    uint32_t type;                    /* WS_MSG_APPROVER */
+    uint32_t seq;
+    uint32_t ok;                      /* 0: why says which check failed */
+    uint32_t issuer;                  /* the policy's apv_issuers[issuer] */
+    uint32_t in_group;                /* its groups claim holds the group asked */
+    uint32_t pad;
+    int64_t  exp, iat, nbf;           /* iat, nbf: -1 when absent */
+    char     sub[256];
+    char     jti[256];
+    char     email[256];
+    char     username[256];           /* preferred_username */
+    char     nonce[256];
+    char     alg[16];
+    char     kid[256];
+    char     token_sha256[65];
+    char     pad2[7];
+    char     why[512];
 };
 
 /* v1.28.1: a SPIFFE trust domain the policy trusts */
@@ -290,6 +357,10 @@ typedef struct {
     const bool *opaque;
     const struct ws_mcpres *mcpres;
     size_t nmcpres;
+    /* v1.47 step 2: the approver issuers (sent whether or not a token or an
+     * SVID is: their tokens come during the run) */
+    const struct ws_apv_issuer *apv;
+    size_t napv;
 } ws_idreq_t;
 
 /* ws_fetch, and the identities: a token or an SVID that fails a check makes
@@ -307,6 +378,11 @@ int ws_hand_to(ws_t *w, int fd);
  * the file (opened by the Warden after the start's checks; never read here)
  * and one end of a socket to warden-proxy (struct ws_reread). 0, or -1. */
 int ws_reread(ws_t *w, uint32_t index, int file, int px);
+
+/* v1.47 step 2: ask the helper to verify an approver's token for group
+ * (its answer comes on the control socket: WS_MSG_APPROVER, with seq). 0,
+ * or -1. */
+int ws_approve(ws_t *w, uint32_t seq, const char *token, const char *group);
 
 /* Step 4: ask the helper to revoke the run's leases (its answer comes on
  * the control socket: WS_MSG_REVOKED). 0, or -1. */
