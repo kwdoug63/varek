@@ -59,6 +59,22 @@
 #      passes; the relay, as its own user, logs and holds on its command line
 #      no token or secret.
 #
+# Step 3b, the relay for Teams, against stand-ins for the Bot Framework (its
+# OpenID metadata and keys, the token endpoint, the Bot Connector):
+#   4. A Teams configuration missing a part, and one with no chat, are
+#      refused; --check reads a Teams-only one. Each proposal's card goes to
+#      the channel through the Bot Connector, with the bot's client-credentials
+#      token: an Adaptive Card, the grant's exact text a TextRun (no
+#      Markdown), Approve and Deny. A press is refused (401) with no token, a
+#      key the Bot Framework does not publish or that does not endorse msteams,
+#      another audience or issuer, an expired token, a serviceUrl claim not the
+#      activity's; and (403) from another service URL or tenant; none is
+#      answered. A verified press is answered in a one-to-one chat with the
+#      presser, never in the channel; signing in approves, the outcome posted
+#      in reply to the card; Deny denies. The reads follow, the grant names the
+#      Teams user who routed it, the audit passes, and no token or secret is
+#      in the relay's log or Teams'.
+#
 # Usage: ./test_v1470.sh   (from varek/v1_4, after `make warden warden-secrets tools/vdp_check tools/vdp_cert_check`;
 #                           as root for section 2)
 set -u
@@ -588,6 +604,144 @@ PY
     RLP="$(pgrep -u "$RU" -f "$Q/relay.py --config $Q/relay.conf" | head -1)"
     check "... and holds none on its command line" sh -c "[ -n '$RLP' ] && ! tr '\0' ' ' < /proc/$RLP/cmdline | grep -q '$SSEC\|$CSEC\|$BOT\|$NTOK'"
     check "... running as its own user (the run's approvers' socket takes it: it is not the agent's)" sh -c "[ -n '$RLP' ] && [ \"\$(stat -c %u /proc/$RLP)\" = $RU ]"
+fi
+
+echo "== 4. the approval relay: Teams =="
+if [ "$(id -u)" != 0 ] || [ ! -x "$WS" ] || ! python3 -c 'import cryptography' 2> /dev/null || [ -z "${Q:-}" ]; then
+    skip "section 4 (needs root, warden-secrets, Python's cryptography package, and section 3's stand-ins)"
+else
+    Y="$(mktemp -d /tmp/varek_v1470y.XXXXXX)"; chmod 755 "$Y"
+    trap 'kill $ASP $WPID $SSP $RPID $WPID3 $RPID4 $WPID4 2> /dev/null; [ -n "${KEEP:-}" ] && echo "kept ${W:-} ${A:-} $X $S $Q $Y" || rm -rf "$T" "${W:-}" "${A:-}" "$X" "$S" "$Q" "$Y"' EXIT
+    APP=6f1c0c3a-1b2d-4e5f-8a9b-0c1d2e3f4a5b; TEN=0b6f2a4e-9c8d-4b7a-a1e2-3d4c5b6a7f80
+    SVC="https://localhost:$SP/teams/"; CONV="19:approvers@thread.tacv2"
+    TPW="tp$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf '{"app_id": "%s", "password": "%s", "tenant": "%s"}\n' "$APP" "$TPW" "$TEN" > "$S/teams_app.json"
+    printf '%s\n' "$TPW" > "$Q/teamspw"; chown "0:$RU" "$Q/teamspw"; chmod 640 "$Q/teamspw"
+    RP4=$((30000 + RANDOM % 20000)); [ "$RP4" = "$RP" ] && RP4=$((RP4 + 1)); RB4="http://127.0.0.1:$RP4"
+    printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB4" > "$S/client.json"
+    { printf 'listen 127.0.0.1:%s\npublic_url %s\nnotify_token_file %s/notify\nca_file %s/ca.pem\n' "$RP4" "$RB4" "$Q" "$Q"
+      printf 'teams_app_id %s\nteams_app_password_file %s/teamspw\nteams_tenant_id %s\n' "$APP" "$Q" "$TEN"
+      printf 'teams_service_url %s\nteams_conversation_id %s\n' "$SVC" "$CONV"
+      printf 'teams_login_url https://localhost:%s/aad\nteams_openid_url https://localhost:%s/bf/.well-known/openidconfiguration\n' "$SP" "$SP"
+      printf 'oidc_issuer %s\noidc_client_id varek-relay\noidc_client_secret_file %s/client\n' "$ISS3" "$Q"; } > "$Q/teams.conf"
+    chmod 644 "$Q/teams.conf"
+    sed '/^teams_tenant_id/d' "$Q/teams.conf" > "$Q/tbad.conf"
+    o="$(asrelay python3 -I "$RELAY" --config "$Q/tbad.conf" --check 2>&1)"
+    grep -q "Teams needs teams_tenant_id too" <<<"$o" && pass "a Teams configuration missing a part is refused" || flunk "partial Teams: $o"
+    { grep '^listen\|^public_url\|^notify\|^ca_file\|^oidc_' "$Q/teams.conf"; } > "$Q/nochat.conf"
+    o="$(asrelay python3 -I "$RELAY" --config "$Q/nochat.conf" --check 2>&1)"
+    grep -q "no chat: configure Slack, Teams or both" <<<"$o" && pass "... and one with no chat" || flunk "no chat: $o"
+    o="$(asrelay python3 -I "$RELAY" --config "$Q/teams.conf" --check 2>&1)"
+    grep -q "discovery read" <<<"$o" && pass "--check reads a Teams-only configuration, the Bot Framework's keys with it" || flunk "Teams --check: $o"
+    asrelay python3 -I "$RELAY" --config "$Q/teams.conf" > "$Q/relay4.log" 2>&1 &
+    RPID4=$!
+    for _ in $(seq 100); do curl -s "$RB4/health" > /dev/null 2>&1 && break; sleep 0.1; done
+    o="$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary '{}' "$RB4/slack/actions")"
+    [ "$o" = 404 ] && pass "a Teams-only relay takes no Slack press" || flunk "Slack endpoint on a Teams-only relay: $o"
+    mkdir -p "$Y/a" "$Y/data" "$Y/m" "$Y/p"
+    for f in a b c; do echo "file $f" > "$Y/data/$f"; done
+    chmod 644 "$Y/data"/*; cp "$W/a/ag.py" "$Y/a/ag.py"; chmod 644 "$Y/a/ag.py"
+    { printf 'require warden 1.47\ntrust approver-issuer %s audience varek-relay\n' "$ISS3"
+      printf 'allow path /usr/ readonly\nallow path /lib/ readonly\nallow path /lib64/ readonly\nallow path /etc/ readonly\n'
+      printf 'allow path %s/a/ readonly\nallow path %s/m/ readonly\n' "$Y" "$Y"
+      printf 'step_up path %s/data/ approvers=idp:leads notify=%s/notify/%s timeout=120\n' "$Y" "$RB4" "$NTOK"; } > "$Y/p.txt"
+    env -i PATH=/usr/bin:/bin timeout 170 "$WARDEN" "$Y/p.txt" --secrets-conf "$S/conf" -- \
+        /usr/bin/python3 "$Y/a/ag.py" "$Y/data" "$Y/m/go" > "$Y/r.out" 2> "$Y/r.log" &
+    WPID4=$!
+    tposts() { python3 -I -c 'import json, sys
+print(len([l for l in open(sys.argv[1]) if json.loads(l).get("kind") == "post" and json.loads(l)["conv"] == sys.argv[2]]))' "$S/teams.log" "$CONV" 2> /dev/null || echo 0; }
+    for _ in $(seq 160); do [ "$(tposts)" -ge 3 ] && break; sleep 0.25; done
+    RUN4="$(grep -o '"event":"run_start","run":"[0-9a-f]*"' "$Y/r.log" | head -1 | grep -o '[0-9a-f]\{32\}')"
+    python3 -I - "$Y/r.log" "$Y/p" <<'PY'
+import json, os, re, sys
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("{") and '"event":"step_up"' in l:
+        r = json.loads(l)
+        m = re.search(r"/data/([abc]) ", r["proposal"])
+        if m:
+            open(os.path.join(sys.argv[2], m[1] + ".id"), "w").write(r["id"])
+            open(os.path.join(sys.argv[2], m[1] + ".txt"), "w").write(r["proposal"])
+PY
+    TA="$(cat "$Y/p/a.id" 2> /dev/null)"; TC="$(cat "$Y/p/c.id" 2> /dev/null)"
+    tlog() { python3 -I - "$S/teams.log" "$1" "$RUN4" "$Y/p" "$CONV" <<'PY'
+import json, os, sys
+L = [json.loads(l) for l in open(sys.argv[1])]
+run, pd, conv = sys.argv[3], sys.argv[4], sys.argv[5]
+def text(n):
+    return open(os.path.join(pd, n + ".txt")).read()
+def pid(n):
+    return open(os.path.join(pd, n + ".id")).read()
+def card(n):
+    return [m for m in L if m.get("kind") == "post" and m["conv"] == conv and
+            m["body"]["attachments"][0]["content"]["actions"][0]["data"]["id"] == pid(n)][0]
+sys.exit(0 if eval(sys.argv[2], {"L": L, "run": run, "text": text, "pid": pid, "card": card, "conv": conv,
+                                 "json": json}) else 1)
+PY
+    }
+    check "the bot's token comes from the tenant's token endpoint, by client credentials" sh -c "grep -q '\"ok\": true' '$S/bftoken.log'"
+    check "each proposal's card is posted to the channel's conversation through the Bot Connector" \
+      tlog "all(card(n)['body']['attachments'][0]['contentType'] == 'application/vnd.microsoft.card.adaptive' for n in 'abc')"
+    check "... an Adaptive Card: the grant's exact text as a TextRun (no Markdown), Approve and Deny submitting the run and proposal" \
+      tlog "all(any(b['type'] == 'RichTextBlock' and b['inlines'][0] == {'type': 'TextRun', 'text': text(n), 'fontType': 'Monospace'} for b in card(n)['body']['attachments'][0]['content']['body']) and [(a['type'], a['data']) for a in card(n)['body']['attachments'][0]['content']['actions']] == [('Action.Submit', {'run': run, 'id': pid(n), 'varek': 'approve'}), ('Action.Submit', {'run': run, 'id': pid(n), 'varek': 'deny'})] and not any(b['type'] == 'TextBlock' for b in card(n)['body']['attachments'][0]['content']['body']) for n in 'abc')"
+    # tpress PID VERB [KEY [KID [AUD [CLAIM_SVC [EXP [ACT_SVC [TENANT [EXTRA_CLAIMS [NOAUTH]]]]]]]]]: a press, its JWT minted here; the relay's status
+    tpress() {
+        local pid="$1" verb="$2" key="${3:-bf1}" kid="${4:-bf1}" aud="${5:-$APP}" csvc="${6:-$SVC}" exp="${7:-300}"
+        local asvc="${8:-$SVC}" ten="${9:-$TEN}" extra="${10:-}" noauth="${11:-}"
+        local jwt; jwt="$(python3 "$HERE/tests/v1470_standins.py" mintbf "$S" "$key" "$kid" "$aud" "$csvc" "$exp" "$extra")"
+        python3 -I - "$RB4/api/messages" "$jwt" "$noauth" "$RUN4" "$pid" "$verb" "$asvc" "$ten" "$CONV" <<'PY'
+import json, sys, urllib.error, urllib.request
+url, jwt, noauth, run, pid, verb, svc, ten, conv = sys.argv[1:10]
+act = {"type": "message", "channelId": "msteams", "serviceUrl": svc, "id": "1700000000123",
+       "from": {"id": "29:lee", "aadObjectId": "aad-lee-0001", "name": "Lee"}, "conversation": {"id": conv},
+       "channelData": {"tenant": {"id": ten}}, "value": {"varek": verb, "run": run, "id": pid}}
+h = {"Content-Type": "application/json"}
+if not noauth:
+    h["Authorization"] = "Bearer " + jwt
+try:
+    print(urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(act).encode(), headers=h), timeout=20).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+PY
+    }
+    nlinks() { python3 -I -c 'import json, sys
+print(len([l for l in open(sys.argv[1]) if json.loads(l).get("kind") in ("create",) ]))' "$S/teams.log"; }
+    [ "$(tpress "$TA" approve bf1 bf1 "$APP" "$SVC" 300 "$SVC" "$TEN" "" noauth)" = 401 ] && pass "a press with no Bot Framework token is refused (401)" || flunk "no token"
+    [ "$(tpress "$TA" approve rogue bf1)" = 401 ] && pass "... one signed by a key the Bot Framework does not publish" || flunk "rogue key"
+    [ "$(tpress "$TA" approve bf2 bf2)" = 401 ] && pass "... one by a key that does not endorse the msteams channel" || flunk "endorsement"
+    [ "$(tpress "$TA" approve bf1 bf1 00000000-0000-0000-0000-000000000000)" = 401 ] && pass "... one for another bot (audience)" || flunk "audience"
+    [ "$(tpress "$TA" approve bf1 bf1 "$APP" "$SVC" 300 "$SVC" "$TEN" '{"iss": "https://sts.windows.net/x/"}')" = 401 ] && pass "... one from another issuer" || flunk "issuer"
+    [ "$(tpress "$TA" approve bf1 bf1 "$APP" "$SVC" -400)" = 401 ] && pass "... one expired" || flunk "expired"
+    [ "$(tpress "$TA" approve bf1 bf1 "$APP" "https://other.example/")" = 401 ] && pass "... one whose serviceUrl claim is not the activity's" || flunk "serviceUrl claim"
+    [ "$(tpress "$TA" approve bf1 bf1 "$APP" "https://other.example/" 300 "https://other.example/")" = 403 ] \
+      && pass "... one from a service URL not the relay's (no reply goes elsewhere)" || flunk "foreign service URL"
+    [ "$(tpress "$TA" approve bf1 bf1 "$APP" "$SVC" 300 "$SVC" 11111111-2222-3333-4444-555555555555)" = 403 ] \
+      && pass "... one from another tenant" || flunk "other tenant"
+    [ "$(nlinks)" = 0 ] && pass "... and none is answered" || flunk "a refused press was answered"
+    [ "$(tpress "$TA" approve)" = 200 ] && pass "a verified press is accepted" || flunk "good press"
+    check "... answered in a one-to-one chat with the presser alone (the bot's tenant), not in the channel" \
+      tlog "[m for m in L if m.get('kind') == 'create'][-1]['body']['members'] == [{'id': '29:lee'}] and L[-1]['kind'] == 'post' and L[-1]['conv'] == 'a:1on1-29:lee' and '/login/' in L[-1]['body']['text'] and L[-1]['body']['textFormat'] == 'plain' and not any('/login/' in json.dumps(m) for m in L if m.get('conv') == conv)"
+    tlink() { python3 -I -c 'import json, re, sys
+L = [json.loads(l) for l in open(sys.argv[1])]
+m = re.search(r"(http://\S+/login/\S+)", L[-1]["body"].get("text", "")) if L else None
+print(m[1] if m else "")' "$S/teams.log"; }
+    o="$(browse "$(tlink)")"
+    grep -q "^200 .*lee@example.test approved proposal $TA: approved [0-9a-f]\{64\}" <<<"$o" \
+      && pass "the sign-in at the IdP approves it" || flunk "Teams approve: $o"
+    check "the outcome is posted in reply to the card" \
+      tlog "L[-1]['kind'] == 'reply' and L[-1]['conv'] == conv and L[-1]['reply_to'] == card('a')['id'] and 'approved proposal ' + pid('a') in L[-1]['body']['text'] and L[-1]['body']['textFormat'] == 'plain'"
+    tpress "$TC" deny > /dev/null
+    o="$(browse "$(tlink)")"
+    grep -q "^200 .*denied proposal $TC: denied" <<<"$o" && pass "Deny in Teams, signed in, denies" || flunk "Teams deny: $o"
+    touch "$Y/m/go"
+    wait "$WPID4"
+    grep -q '^second a file a$' "$Y/r.out" && grep -q '^second b no 13$' "$Y/r.out" && grep -q '^second c no 13$' "$Y/r.out" \
+      && pass "the agent's reads follow: a allowed; b (unanswered) and c (denied) refused" || flunk "reads: $(cat "$Y/r.out")"
+    check "the grant names the IdP's subject, and the Teams user who routed it" sh -c \
+      "grep '\"event\":\"grant\"' '$Y/r.log' | grep -q '\"approver\":\"idp:$ISS3#00u1lee\".*\"reason\":\"via the approval relay (Teams user aad-lee-0001)\"'"
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$Y/p.txt" --checker "$CERT" "$Y/r.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
+    check "the relay wrote no token or secret to its log, and Teams got none" sh -c \
+      "! grep -q 'eyJ\|$TPW\|$CSEC\|$NTOK' '$Q/relay4.log' && ! grep -q 'eyJ\|$TPW' '$S/teams.log'"
 fi
 
 echo

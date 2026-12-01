@@ -9,14 +9,22 @@ Warden verifies (step 2). It:
 
   1. takes a proposal from a run's `notify=` post (POST /notify/TOKEN, the
      path's token a secret of the relay's: the post is warden-notify's), and
-     posts a card to the chat with Approve and Deny buttons (Slack:
-     chat.postMessage, its blocks plain text, so nothing the agent named can
-     format, link or mention);
-  2. takes a button press (POST /slack/actions), verified by Slack's request
-     signature (v0: HMAC-SHA256 with the app's signing secret over
-     "v0:TIMESTAMP:BODY", the timestamp within 300 s), and answers the one who
-     pressed it with a link to sign in, which only they see (Slack's
-     response_url);
+     posts a card to each configured chat with Approve and Deny buttons, its
+     text plain, so nothing the agent named can format, link or mention
+     (Slack: chat.postMessage, plain_text blocks; Teams: the Bot Connector,
+     an Adaptive Card whose text is RichTextBlock TextRuns);
+  2. takes a button press, and answers the one who pressed it with a link to
+     sign in, which only they see:
+       Slack (step 3a): POST /slack/actions, verified by Slack's request
+       signature (v0: HMAC-SHA256 with the app's signing secret over
+       "v0:TIMESTAMP:BODY", the timestamp within 300 s); the link through
+       the press's response_url, ephemeral;
+       Teams (step 3b): POST /api/messages, an Adaptive Card's Action.Submit,
+       verified by the Bot Framework's JWT (RS256 by a key of its OpenID
+       metadata that endorses the msteams channel; issuer, audience the bot's
+       app ID, time, the serviceUrl claim the activity's; the tenant and
+       service URL the relay's own); the link in a one-to-one chat with the
+       presser, never in the channel;
   3. on that link (GET /login/STATE) shows the proposal, the grant's exact
      text, and a link to the IdP: an OpenID Connect authorization code flow
      with PKCE (S256), its nonce D1's digest of the run, the proposal and the
@@ -27,8 +35,8 @@ Warden verifies (step 2). It:
      the token to the run's approvers' socket, and shows and posts to the
      card's thread what the Warden answered.
 
-What it holds: the Slack app's signing secret and bot token, the OIDC
-client's secret and the notify path's token, each read from a file not open
+What it holds: the Slack app's signing secret and bot token, the Teams bot's
+app password, the OIDC client's secret and the notify path's token, each read from a file not open
 to others (root's, the relay's group may read), never from the command line
 or the environment. It writes no token anywhere but the socket.
 
@@ -44,11 +52,22 @@ The configuration, one `KEY VALUE` a line (# comments):
   notify_token_file FILE           the secret in notify=http://HOST:PORT/notify/TOKEN
   socket_dir DIR                   the runs' approvers' sockets; default /run/varek-approve
   ca_file FILE                     a CA bundle for the IdP and Slack (default: the system's)
+  Slack, all three or none:
   slack_signing_secret_file FILE
   slack_bot_token_file FILE
   slack_channel ID                 where cards are posted
   slack_api URL                    default https://slack.com/api
   slack_response_host HOST         response_url's host; default hooks.slack.com
+  Teams, the first five or none (Teams needs Python's cryptography package):
+  teams_app_id ID                  the bot's Microsoft app ID (the JWT's audience)
+  teams_app_password_file FILE     its client secret
+  teams_tenant_id ID               the bot's tenant (single-tenant): presses from others are refused
+  teams_service_url URL            the Bot Connector's, e.g. https://smba.trafficmanager.net/amer/
+  teams_conversation_id ID         the channel's conversation, where cards are posted
+  teams_login_url URL              default https://login.microsoftonline.com
+  teams_openid_url URL             default https://login.botframework.com/v1/.well-known/openidconfiguration
+  teams_issuer ISS                 default https://api.botframework.com
+At least one of Slack and Teams.
   oidc_issuer URL                  the IdP (its /.well-known/openid-configuration)
   oidc_client_id ID                the relay's client: the audience of
                                    the policy's `trust approver-issuer` line
@@ -114,9 +133,14 @@ def read_secret(path, what):
 def load_config(path):
     keys = {"listen", "public_url", "tls_cert", "tls_key", "notify_token_file", "socket_dir", "ca_file",
             "slack_signing_secret_file", "slack_bot_token_file", "slack_channel", "slack_api",
-            "slack_response_host", "oidc_issuer", "oidc_client_id", "oidc_client_secret_file", "oidc_scope"}
+            "slack_response_host", "oidc_issuer", "oidc_client_id", "oidc_client_secret_file", "oidc_scope",
+            "teams_app_id", "teams_app_password_file", "teams_tenant_id", "teams_service_url",
+            "teams_conversation_id", "teams_login_url", "teams_openid_url", "teams_issuer"}
     c = {"listen": "127.0.0.1:8471", "socket_dir": "/run/varek-approve", "slack_api": "https://slack.com/api",
-         "slack_response_host": "hooks.slack.com", "oidc_scope": "openid email profile"}
+         "slack_response_host": "hooks.slack.com", "oidc_scope": "openid email profile",
+         "teams_login_url": "https://login.microsoftonline.com",
+         "teams_openid_url": "https://login.botframework.com/v1/.well-known/openidconfiguration",
+         "teams_issuer": "https://api.botframework.com"}
     try:
         lines = open(path, encoding="utf-8").read().splitlines()
     except OSError as e:
@@ -134,11 +158,19 @@ def load_config(path):
             raise ConfigError("%s:%d: %s given twice" % (path, n, k))
         seen.add(k)
         c[k] = v
-    need = ["public_url", "notify_token_file", "slack_signing_secret_file", "slack_bot_token_file",
-            "slack_channel", "oidc_issuer", "oidc_client_id", "oidc_client_secret_file"]
+    need = ["public_url", "notify_token_file", "oidc_issuer", "oidc_client_id", "oidc_client_secret_file"]
     miss = [k for k in need if k not in c]
     if miss:
         raise ConfigError("%s: missing %s" % (path, ", ".join(miss)))
+    sk = ["slack_signing_secret_file", "slack_bot_token_file", "slack_channel"]
+    tk = ["teams_app_id", "teams_app_password_file", "teams_tenant_id", "teams_service_url", "teams_conversation_id"]
+    for name, ks in (("Slack", sk), ("Teams", tk)):
+        have = [k for k in ks if k in c]
+        if have and len(have) != len(ks):
+            raise ConfigError("%s: %s needs %s too" % (path, name, ", ".join(k for k in ks if k not in c)))
+    c["slack_on"], c["teams_on"] = sk[0] in c, tk[0] in c
+    if not c["slack_on"] and not c["teams_on"]:
+        raise ConfigError("%s: no chat: configure Slack, Teams or both" % path)
     host, _, port = c["listen"].rpartition(":")
     if not host or not port.isdigit() or not 0 < int(port) < 65536:
         raise ConfigError("listen: HOST:PORT, not %r" % c["listen"])
@@ -153,13 +185,27 @@ def load_config(path):
     iu = urllib.parse.urlsplit(c["oidc_issuer"])
     if iu.scheme != "https" or iu.query or iu.fragment or "#" in c["oidc_issuer"]:
         raise ConfigError("oidc_issuer: an https:// URL, not %r" % c["oidc_issuer"])
-    if not re.fullmatch(r"[A-Z0-9]{1,32}", c["slack_channel"]):
-        raise ConfigError("slack_channel: a channel's ID (C0123...), not %r" % c["slack_channel"])
     c["notify_token"] = read_secret(c["notify_token_file"], "notify_token_file")
     if len(c["notify_token"]) < 16 or not re.fullmatch(r"[A-Za-z0-9_-]+", c["notify_token"]):
         raise ConfigError("notify_token_file: at least 16 characters of [A-Za-z0-9_-]")
-    c["slack_signing_secret"] = read_secret(c["slack_signing_secret_file"], "slack_signing_secret_file")
-    c["slack_bot_token"] = read_secret(c["slack_bot_token_file"], "slack_bot_token_file")
+    if c["slack_on"]:
+        if not re.fullmatch(r"[A-Z0-9]{1,32}", c["slack_channel"]):
+            raise ConfigError("slack_channel: a channel's ID (C0123...), not %r" % c["slack_channel"])
+        c["slack_signing_secret"] = read_secret(c["slack_signing_secret_file"], "slack_signing_secret_file")
+        c["slack_bot_token"] = read_secret(c["slack_bot_token_file"], "slack_bot_token_file")
+    if c["teams_on"]:
+        for k in ("teams_service_url", "teams_login_url", "teams_openid_url"):
+            if urllib.parse.urlsplit(c[k]).scheme != "https":
+                raise ConfigError("%s: an https:// URL, not %r" % (k, c[k]))
+        c["teams_service_url"] = c["teams_service_url"].rstrip("/") + "/"
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", c["teams_tenant_id"]) or \
+                not re.fullmatch(r"[0-9a-fA-F-]{36}", c["teams_app_id"]):
+            raise ConfigError("teams_app_id and teams_tenant_id: GUIDs")
+        try:
+            import cryptography  # noqa: F401
+        except ImportError:
+            raise ConfigError("Teams needs Python's cryptography package (python3-cryptography)")
+        c["teams_app_password"] = read_secret(c["teams_app_password_file"], "teams_app_password_file")
     c["oidc_client_secret"] = read_secret(c["oidc_client_secret_file"], "oidc_client_secret_file")
     return c
 
@@ -194,6 +240,8 @@ class Relay:
         self.props = {}                   # (run, id) -> the proposal, from its notify= post
         self.states = {}                  # state -> a sign-in in progress
         self.oidc = None
+        self.bf_tok = (None, 0)           # Teams: the bot's Bot Connector token, and when it ends
+        self.bf_keys = (None, 0)          # ... the Bot Framework's signing keys, and when fetched
 
     # --- outbound HTTPS ---------------------------------------------------
     def _open(self, req, timeout=10):
@@ -216,6 +264,8 @@ class Relay:
         if "S256" not in d.get("code_challenge_methods_supported", ["S256"]):
             raise ConfigError("the IdP does not support PKCE's S256")
         self.oidc = d
+        if self.c["teams_on"]:
+            self.bf_fetch_keys()
 
     def slack(self, method, body):
         req = urllib.request.Request(self.c["slack_api"].rstrip("/") + "/" + method, data=json.dumps(body).encode(),
@@ -263,18 +313,31 @@ class Relay:
             if len(self.props) >= MAX_PROPOSALS:
                 return 503, "too many open proposals"
             self.props[(run, pid)] = p
-        try:
-            r = self.slack("chat.postMessage", self.card(p))
-            p["ts"] = r.get("ts")
-        except (OSError, ValueError, urllib.error.URLError) as e:
-            log("proposal %s of run %s: the card could not be posted: %s" % (pid, run, e))
+        posted = []
+        if self.c["slack_on"]:
+            try:
+                r = self.slack("chat.postMessage", self.card(p))
+                p["ts"] = r.get("ts")
+                posted.append("Slack")
+            except (OSError, ValueError, urllib.error.URLError) as e:
+                log("proposal %s of run %s: the Slack card could not be posted: %s" % (pid, run, e))
+        if self.c["teams_on"]:
+            try:
+                r = self.teams_post(self.c["teams_conversation_id"], None,
+                                    {"type": "message", "attachments": [
+                                        {"contentType": "application/vnd.microsoft.card.adaptive",
+                                         "content": self.teams_card(p)}]})
+                p["teams_id"] = r.get("id")
+                posted.append("Teams")
+            except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
+                log("proposal %s of run %s: the Teams card could not be posted: %s" % (pid, run, e))
+        if not posted:
             return 502, "the card could not be posted"
-        log("proposal %s of run %s: card posted" % (pid, run))
+        log("proposal %s of run %s: card posted to %s" % (pid, run, " and ".join(posted)))
         return 200, "posted"
 
-    def card(self, p):
-        def pt(s):
-            return {"type": "plain_text", "text": s[:3000], "emoji": False}
+    @staticmethod
+    def _shown(p):
         head = "VAREK run %s asks for approval: proposal %s, policy line %s" % (p["run"], p["id"], p["line"])
         ctx = []
         if p.get("labels"):
@@ -284,6 +347,29 @@ class Relay:
         if p.get("subagent"):
             ctx.append("sub-agent %s" % p["subagent"])
         ctx.append("answer by %s" % p.get("expires"))
+        return head, ctx
+
+    def teams_card(self, p):
+        """an Adaptive Card whose text is TextRuns, which no client renders as
+        Markdown (a TextBlock's would be)"""
+        head, ctx = self._shown(p)
+
+        def run_(t, **kw):
+            return {"type": "RichTextBlock", "inlines": [dict({"type": "TextRun", "text": t[:4000]}, **kw)]}
+        data = {"run": p["run"], "id": p["id"]}
+        return {"type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                "version": "1.4",
+                "body": [run_(head, weight="Bolder"), run_(p["text"], fontType="Monospace"),
+                         run_("; ".join(ctx), isSubtle=True)],
+                "actions": [{"type": "Action.Submit", "title": "Approve", "style": "positive",
+                             "data": dict(data, varek="approve")},
+                            {"type": "Action.Submit", "title": "Deny", "style": "destructive",
+                             "data": dict(data, varek="deny")}]}
+
+    def card(self, p):
+        def pt(s):
+            return {"type": "plain_text", "text": s[:3000], "emoji": False}
+        head, ctx = self._shown(p)
         val = "%s:%s" % (p["run"], p["id"])
         return {"channel": self.c["slack_channel"], "text": head, "unfurl_links": False, "unfurl_media": False,
                 "blocks": [
@@ -315,28 +401,166 @@ class Relay:
             return 400, "not a VAREK button"
         run, _, pid = str(val).partition(":")
         verb = "approve" if act == "varek_approve" else "deny"
-        with self.lock:
-            self._gc()
-            p = self.props.get((run, pid))
-            if p is None or p["answered"]:
-                msg = "This proposal is not open (it ended, was answered, or the relay restarted)."
-                st = None
-            elif len(self.states) >= MAX_STATES:
-                msg, st = "Too many sign-ins in progress; try again shortly.", None
-            else:
-                st = secrets.token_urlsafe(32)
-                self.states[st] = {"run": run, "id": pid, "verb": verb, "chat_user": str(who)[:64],
-                                   "exp": min(p["exp"], time.time() + STATE_TTL), "used": False,
-                                   "cookie": None, "verifier": None}
-                msg = None
-        if st:
-            msg = "To %s proposal %s, sign in: %s/login/%s (this link is yours alone, and works once)" % (
-                verb, pid, self.c["public_url"], st)
+        msg = self.new_state(run, pid, verb, "Slack user %s" % str(who)[:64])
         try:
             self.respond(ru, {"response_type": "ephemeral", "replace_original": False, "text": msg})
         except (OSError, ValueError, urllib.error.URLError) as e:
             log("proposal %s: the sign-in link could not be sent: %s" % (pid, e))
         log("proposal %s of run %s: %s pressed by %s" % (pid, run, verb, who))
+        return 200, ""
+
+    def new_state(self, run, pid, verb, chat):
+        """a sign-in for a press: the message with its link, for the presser alone"""
+        with self.lock:
+            self._gc()
+            p = self.props.get((run, pid))
+            if p is None or p["answered"]:
+                return "This proposal is not open (it ended, was answered, or the relay restarted)."
+            if len(self.states) >= MAX_STATES:
+                return "Too many sign-ins in progress; try again shortly."
+            st = secrets.token_urlsafe(32)
+            self.states[st] = {"run": run, "id": pid, "verb": verb, "chat": chat,
+                               "exp": min(p["exp"], time.time() + STATE_TTL), "used": False,
+                               "cookie": None, "verifier": None}
+        return "To %s proposal %s, sign in: %s/login/%s (this link is yours alone, and works once)" % (
+            verb, pid, self.c["public_url"], st)
+
+    # --- 2b. Teams --------------------------------------------------------
+    def bf_fetch_keys(self):
+        with self._open(urllib.request.Request(self.c["teams_openid_url"])) as r:
+            meta = json.loads(r.read(MAX_BODY))
+        ju = meta.get("jwks_uri")
+        if not isinstance(ju, str) or urllib.parse.urlsplit(ju).scheme != "https":
+            raise ConfigError("the Bot Framework's OpenID metadata has no https jwks_uri")
+        with self._open(urllib.request.Request(ju)) as r:
+            keys = json.loads(r.read(MAX_BODY * 4)).get("keys")
+        if not isinstance(keys, list):
+            raise ConfigError("the Bot Framework's key set has no keys")
+        with self.lock:
+            self.bf_keys = (keys, time.time())
+
+    def bf_verify(self, auth, act):
+        """the Bot Framework's JWT on an activity: None, or why not"""
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        if not auth.startswith("Bearer "):
+            return "no bearer token"
+        parts = auth[7:].strip().split(".")
+        if len(parts) != 3:
+            return "not a JWT"
+        try:
+            hdr = json.loads(base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4)))
+            cl = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+            sig = base64.urlsafe_b64decode(parts[2] + "=" * (-len(parts[2]) % 4))
+        except ValueError:
+            return "a malformed JWT"
+        if not isinstance(hdr, dict) or not isinstance(cl, dict) or hdr.get("alg") != "RS256":
+            return "not RS256"
+        kid = hdr.get("kid")
+
+        def find():
+            ks = self.bf_keys[0] or []
+            return next((k for k in ks if isinstance(k, dict) and k.get("kid") == kid and k.get("kty") == "RSA"), None)
+        key = find()
+        if key is None and time.time() - self.bf_keys[1] > 60:       # a new key: fetched again, once a minute
+            try:
+                self.bf_fetch_keys()
+            except (OSError, ValueError, ConfigError, urllib.error.URLError) as e:
+                log("the Bot Framework's keys could not be fetched: %s" % e)
+            key = find()
+        if key is None:
+            return "signed by an unknown key"
+        try:
+            n = int.from_bytes(base64.urlsafe_b64decode(key["n"] + "=" * (-len(key["n"]) % 4)), "big")
+            e = int.from_bytes(base64.urlsafe_b64decode(key["e"] + "=" * (-len(key["e"]) % 4)), "big")
+            rsa.RSAPublicNumbers(e, n).public_key().verify(sig, (parts[0] + "." + parts[1]).encode(),
+                                                           padding.PKCS1v15(), hashes.SHA256())
+        except (KeyError, TypeError, ValueError, InvalidSignature):
+            return "a signature that does not verify"
+        if act.get("channelId") not in (key.get("endorsements") or []):
+            return "a key that does not endorse channel %r" % act.get("channelId")
+        now = time.time()
+        if cl.get("iss") != self.c["teams_issuer"]:
+            return "issuer %r" % cl.get("iss")
+        aud = cl.get("aud")
+        if aud != self.c["teams_app_id"] and not (isinstance(aud, list) and self.c["teams_app_id"] in aud):
+            return "another audience"
+        if type(cl.get("exp")) not in (int, float) or cl["exp"] < now - 300 or \
+                (type(cl.get("nbf")) in (int, float) and cl["nbf"] > now + 300):
+            return "expired, or not yet valid"
+        if cl.get("serviceUrl") != act.get("serviceUrl"):
+            return "a serviceUrl claim not the activity's"
+        return None
+
+    def teams_token(self):
+        with self.lock:
+            tok, end = self.bf_tok
+        if tok and end > time.time() + 300:
+            return tok
+        form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.c["teams_app_id"],
+                                       "client_secret": self.c["teams_app_password"],
+                                       "scope": "https://api.botframework.com/.default"}).encode()
+        req = urllib.request.Request("%s/%s/oauth2/v2.0/token" % (self.c["teams_login_url"].rstrip("/"),
+                                                                   self.c["teams_tenant_id"]), data=form,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with self._open(req) as r:
+            d = json.loads(r.read(MAX_BODY))
+        tok = d["access_token"]
+        with self.lock:
+            self.bf_tok = (tok, time.time() + int(d.get("expires_in", 3600)))
+        return tok
+
+    def teams_post(self, conv, reply_to, activity):
+        """an activity to a conversation (or in reply to one of its
+        activities), through the relay's own service URL alone"""
+        url = self.c["teams_service_url"] + "v3/conversations"
+        if conv is not None:
+            url += "/" + urllib.parse.quote(conv, safe=":@;=._-") + "/activities"
+            if reply_to:
+                url += "/" + urllib.parse.quote(reply_to, safe=":@;=._-|")
+        req = urllib.request.Request(url, data=json.dumps(activity).encode(),
+                                     headers={"Content-Type": "application/json; charset=utf-8",
+                                              "Authorization": "Bearer " + self.teams_token()})
+        with self._open(req) as r:
+            return json.loads(r.read(MAX_BODY) or b"{}")
+
+    def teams_action(self, headers, body):
+        try:
+            act = json.loads(body)
+        except ValueError:
+            return 400, "not JSON"
+        if not isinstance(act, dict):
+            return 400, "not an activity"
+        why = self.bf_verify(headers.get("Authorization", ""), act)
+        if why:
+            log("a Teams activity refused: %s" % why)
+            return 401, "unauthorized"
+        try:
+            v, frm = act["value"], act["from"]
+            tenant = act["channelData"]["tenant"]["id"]
+            verb, run, pid, fid = v["varek"], v["run"], v["id"], frm["id"]
+        except (KeyError, TypeError):
+            return 200, ""                       # not a VAREK button: nothing to do
+        if act.get("type") != "message" or act.get("channelId") != "msteams" or verb not in ("approve", "deny"):
+            return 200, ""
+        if act.get("serviceUrl", "").rstrip("/") + "/" != self.c["teams_service_url"]:
+            log("a Teams press from service URL %r, not the relay's" % act.get("serviceUrl"))
+            return 403, "another service URL"
+        if tenant != self.c["teams_tenant_id"]:
+            log("a Teams press from tenant %r, not the relay's" % tenant)
+            return 403, "another tenant"
+        who = str(frm.get("aadObjectId") or fid)[:64]
+        msg = self.new_state(str(run), str(pid), verb, "Teams user %s" % who)
+        try:                                     # the link in a one-to-one chat with the presser alone
+            conv = self.teams_post(None, None, {"bot": {"id": "28:" + self.c["teams_app_id"]},
+                                                "members": [{"id": fid}], "isGroup": False,
+                                                "tenantId": self.c["teams_tenant_id"],
+                                                "channelData": {"tenant": {"id": self.c["teams_tenant_id"]}}})["id"]
+            self.teams_post(conv, None, {"type": "message", "textFormat": "plain", "text": msg})
+        except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError) as e:
+            log("proposal %s: the sign-in link could not be sent to %s in a one-to-one chat: %s" % (pid, who, e))
+        log("proposal %s of run %s: %s pressed in Teams by %s" % (pid, run, verb, who))
         return 200, ""
 
     # --- 3. the sign-in --------------------------------------------------
@@ -408,7 +632,13 @@ class Relay:
                 self.slack("chat.postMessage", {"channel": self.c["slack_channel"], "thread_ts": p["ts"],
                                                 "text": out, "mrkdwn": False})
             except (OSError, ValueError, urllib.error.URLError) as e:
-                log("proposal %s: the outcome could not be posted: %s" % (s["id"], e))
+                log("proposal %s: the outcome could not be posted to Slack: %s" % (s["id"], e))
+        if p.get("teams_id"):
+            try:
+                self.teams_post(self.c["teams_conversation_id"], p["teams_id"],
+                                {"type": "message", "textFormat": "plain", "text": out, "replyToId": p["teams_id"]})
+            except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
+                log("proposal %s: the outcome could not be posted to Teams: %s" % (s["id"], e))
         return (200 if done else 403), page("VAREK: " + ("done" if done else "refused"), "<p>%s</p>" % html.escape(out))
 
     def exchange(self, code, verifier):
@@ -429,8 +659,8 @@ class Relay:
 
     def answer(self, s, tok):
         path = os.path.join(self.c["socket_dir"], s["run"] + ".sock")
-        req = "%s %s idp-token -\n%s\nreason via the approval relay (Slack user %s)\n" % (
-            s["verb"], s["id"], tok, s["chat_user"])
+        req = "%s %s idp-token -\n%s\nreason via the approval relay (%s)\n" % (
+            s["verb"], s["id"], tok, s["chat"])
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
                 c.settimeout(20)
@@ -508,8 +738,11 @@ def make_handler(relay):
                     return self._send(404, "not found")
                 code, msg = relay.notify(body)
                 return self._send(code, msg)
-            if path == "/slack/actions":
+            if path == "/slack/actions" and relay.c["slack_on"]:
                 code, msg = relay.slack_action(self.headers, body)
+                return self._send(code, msg)
+            if path == "/api/messages" and relay.c["teams_on"]:
+                code, msg = relay.teams_action(self.headers, body)
                 return self._send(code, msg)
             return self._send(404, "not found")
 
@@ -564,9 +797,11 @@ def main(argv=None):
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(cfg["tls_cert"], cfg["tls_key"])
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    log("listening on %s:%d (%s), cards to Slack channel %s, sign-in at %s"
+    chats = ([("Slack channel %s" % cfg["slack_channel"])] if cfg["slack_on"] else []) + \
+        (["Teams conversation %s" % cfg["teams_conversation_id"]] if cfg["teams_on"] else [])
+    log("listening on %s:%d (%s), cards to %s, sign-in at %s"
         % (cfg["listen_addr"][0], srv.server_address[1], "https" if "tls_cert" in cfg else "http",
-           cfg["slack_channel"], cfg["oidc_issuer"]))
+           " and ".join(chats), cfg["oidc_issuer"]))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

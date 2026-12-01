@@ -344,7 +344,8 @@ test-v1460: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/v1281
 # grant's approver line, in the decision procedure, the certificate checker
 # and the oracle (no root). Step 2: approvers' ID tokens, verified by
 # warden-secrets and the Warden, and the audit's checks (root). Step 3a: the
-# approval relay, with Slack and an IdP's sign-in (stand-ins; root)
+# approval relay, with Slack and an IdP's sign-in (stand-ins; root). Step 3b:
+# the relay for Teams (Bot Framework stand-ins; root)
 test-v1470: warden warden-secrets tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1470.sh
 
