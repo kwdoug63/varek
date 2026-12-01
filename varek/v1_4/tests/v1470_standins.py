@@ -21,12 +21,23 @@ cryptography package, apart from the C verifier in warden-secrets.
     POST /slack/api/chat.postMessage   Bearer DIR/slack_bot_token; each body to DIR/slack.log, with
                                        the ts answered (ts_answered)
     POST /slack/respond/ANY            each body to DIR/respond.log
+  Teams (step 3b):
+    /bf/.well-known/openidconfiguration     the Bot Framework's OpenID metadata
+    /bf/keys               two RSA keys: bf1 endorses msteams, bf2 only webchat
+                           (DIR/bf1.pem, DIR/bf2.pem; DIR/rogue.pem is published nowhere)
+    POST /aad/TENANT/oauth2/v2.0/token      client credentials for DIR/teams_app.json's
+                           app (app_id, password, tenant), scope Bot Framework's;
+                           each outcome to DIR/bftoken.log
+    POST /teams/v3/conversations[/CONV/activities[/ID]]   the Bot Connector: a bearer
+                           token it issued; each call to DIR/teams.log
+  v1470_standins.py mintbf DIR KEY KID AUD SERVICEURL EXP [JSON]   print a Bot Framework
+                           JWT signed with DIR/KEY.pem, its header naming KID
 """
 import base64, hashlib, http.server, ipaddress, json, os, secrets, ssl, sys, threading, time, urllib.parse
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.x509.oid import NameOID
 
@@ -72,6 +83,18 @@ def serve(d):
     jwks = {"keys": [{"kty": "EC", "kid": "s1", "crv": "P-256", "use": "sig", "alg": "ES256",
                       "x": b64(n.x.to_bytes(32, "big")), "y": b64(n.y.to_bytes(32, "big"))}]}
     codes, lock, ts = {}, threading.Lock(), [1700000000]
+    bf = {}
+    for name in ("bf1", "bf2", "rogue"):
+        rk = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        open(os.path.join(d, name + ".pem"), "wb").write(
+            rk.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        bf[name] = rk.public_key().public_numbers()
+
+    def rjwk(kid, nums, endorse):
+        return {"kty": "RSA", "use": "sig", "kid": kid, "n": b64(nums.n.to_bytes(256, "big")),
+                "e": b64(nums.e.to_bytes(3, "big")), "endorsements": endorse}
+    bf_jwks = {"keys": [rjwk("bf1", bf["bf1"], ["msteams", "skype"]), rjwk("bf2", bf["bf2"], ["webchat"])]}
+    issued, acts = set(), [0]
 
     def logj(name, obj):
         with lock, open(os.path.join(d, name), "a") as f:
@@ -108,6 +131,11 @@ def serve(d):
                                         "code_challenge_methods_supported": ["S256"]})
             if u.path == "/idp/jwks":
                 return self._send(200, jwks)
+            if u.path == "/bf/.well-known/openidconfiguration":
+                return self._send(200, {"issuer": "https://api.botframework.com", "jwks_uri": base + "/bf/keys",
+                                        "id_token_signing_alg_values_supported": ["RS256"]})
+            if u.path == "/bf/keys":
+                return self._send(200, bf_jwks)
             if u.path == "/idp/authorize":
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
                 logj("authorize.log", q)
@@ -169,6 +197,40 @@ def serve(d):
                     t = "%d.000100" % ts[0]
                 logj("slack.log", dict(json.loads(body), ts_answered=t))
                 return self._send(200, {"ok": True, "channel": json.loads(body).get("channel"), "ts": t})
+            if u.path.startswith("/aad/") and u.path.endswith("/oauth2/v2.0/token"):
+                f = {k: v[0] for k, v in urllib.parse.parse_qs(body.decode()).items()}
+                app = json.load(open(os.path.join(d, "teams_app.json")))
+                ok = (u.path == "/aad/%s/oauth2/v2.0/token" % app["tenant"] and
+                      f.get("grant_type") == "client_credentials" and f.get("client_id") == app["app_id"] and
+                      f.get("client_secret") == app["password"] and
+                      f.get("scope") == "https://api.botframework.com/.default")
+                logj("bftoken.log", {"ok": ok})
+                if not ok:
+                    return self._send(401, {"error": "invalid_client"})
+                t = secrets.token_urlsafe(24)
+                with lock:
+                    issued.add(t)
+                return self._send(200, {"token_type": "Bearer", "expires_in": 3600, "access_token": t})
+            if u.path.startswith("/teams/v3/conversations"):
+                a = self.headers.get("Authorization", "")
+                with lock:
+                    good = a.startswith("Bearer ") and a[7:] in issued
+                if not good:
+                    logj("teams.log", {"path": u.path, "unauthorized": True})
+                    return self._send(401, {"error": "unauthorized"})
+                parts = [urllib.parse.unquote(x) for x in u.path[len("/teams/v3/conversations"):].split("/") if x]
+                b = json.loads(body)
+                with lock:
+                    acts[0] += 1
+                    n = acts[0]
+                if not parts:                                   # create a conversation
+                    logj("teams.log", {"kind": "create", "body": b})
+                    return self._send(200, {"id": "a:1on1-" + b["members"][0]["id"]})
+                conv, rest = parts[0], parts[1:]
+                kind = "reply" if len(rest) == 2 else "post"
+                logj("teams.log", {"kind": kind, "conv": conv, "reply_to": rest[1] if kind == "reply" else None,
+                                   "body": b, "id": "act-%d" % n})
+                return self._send(200, {"id": "act-%d" % n})
             if u.path.startswith("/slack/respond/"):
                 logj("respond.log", json.loads(body))
                 return self._send(200, b"ok", "text/plain")
@@ -184,5 +246,19 @@ def serve(d):
     srv.serve_forever()
 
 
+def mintbf(d, key, kid, aud, service_url, exp, extra):
+    t = int(time.time())
+    c = {"iss": "https://api.botframework.com", "aud": aud, "serviceUrl": service_url, "nbf": t - 10,
+         "exp": t + int(exp)}
+    c.update(json.loads(extra) if extra else {})
+    k = serialization.load_pem_private_key(open(os.path.join(d, key + ".pem"), "rb").read(), None)
+    si = (b64(json.dumps({"alg": "RS256", "typ": "JWT", "kid": kid}).encode()) + "." +
+          b64(json.dumps(c).encode())).encode()
+    return si.decode() + "." + b64(k.sign(si, padding.PKCS1v15(), hashes.SHA256()))
+
+
 if __name__ == "__main__":
-    serve(sys.argv[2])
+    if sys.argv[1] == "mintbf":
+        print(mintbf(*sys.argv[2:8], sys.argv[8] if len(sys.argv) > 8 else ""))
+    else:
+        serve(sys.argv[2])
