@@ -7,9 +7,11 @@
 #   1. stand-ins for Slack and an IdP (tests/v1470_standins.py) in a pod of
 #      their own, as the Service standins.stand-ins.svc; the chart installed
 #      with the relay (relay.enabled), the relay pinned to the control
-#      plane, and a bridge on each node; the node agents' endpoints;
+#      plane, and a bridge in each node agent's pod; the node agents'
+#      endpoints;
 #   2. a supervised pod on the worker, its policy trusting the IdP to approve
-#      (approvers=idp:leads, notify= to the node's bridge): its read
+#      (approvers=idp:leads, notify= to the bridge beside its node agent,
+#      warden-notify posting from the node agent's network namespace): its read
 #      proposes a grant, which the worker's bridge forwards to the relay on
 #      the other node, which posts its Slack card;
 #   3. the Approve press and the approver's sign-in (tests/v1470_chat.py,
@@ -57,11 +59,12 @@ cleanup() {
     for p in $PFS; do kill "$p" 2> /dev/null; done
     kubectl -n "$NS" logs deploy/varek-relay > "$OUT/relay.log" 2>&1
     for n in "$CP" "$W"; do
-        b="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=relay-bridge --field-selector spec.nodeName="$n" -o name 2>/dev/null | head -1)"
         a="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=node --field-selector spec.nodeName="$n" -o name 2>/dev/null | head -1)"
-        [ -n "$b" ] && kubectl -n "$NS" logs "$b" > "$OUT/bridge-$n.log" 2>&1
+        [ -n "$a" ] && kubectl -n "$NS" logs "$a" -c bridge > "$OUT/bridge-$n.log" 2>&1
         [ -n "$a" ] && kubectl -n "$NS" logs "$a" -c node-agent > "$OUT/node-agent-$n.log" 2>&1
     done
+    # the worker's streams: the run's notify= record says whether its post reached the bridge
+    docker exec "$W" sh -c 'cat /var/log/varek/*.jsonl' > "$OUT/streams-worker.jsonl" 2> /dev/null
     kubectl -n "$SNS" logs standins > "$OUT/standins.log" 2>&1
     for f in slack.log respond.log authorize.log token.log; do
         kubectl -n "$SNS" exec standins -- cat "/d/$f" > "$OUT/standins-$f" 2> /dev/null
@@ -70,6 +73,8 @@ cleanup() {
         for l in "$OUT/relay.log" "$OUT"/bridge-*.log "$OUT"/node-agent-*.log "$OUT/agent.log"; do
             [ -s "$l" ] && { echo "== ${l##*/}, its end"; tail -30 "$l"; }
         done
+        echo "== the worker's notify= and step_up records"
+        grep -hE '"event":"(notify|step_up|step_up_end|grant)"' "$OUT/streams-worker.jsonl" 2> /dev/null | tail -8 | cut -c1-400
         kubectl get pods -A -o wide 2>&1 | tail -30
     fi
     [ "$KEEP" = 1 ] || kind delete cluster --name "$CL" > /dev/null 2>&1
@@ -121,7 +126,7 @@ kubectl -n "$NS" create secret generic relay-secrets --from-literal=notify-token
 check "the CRDs install (the varek-crds chart)" \
     helm install varek-crds "$ROOT/packaging/helm/varek-crds" -n "$NS" --wait --timeout 2m \
     --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never
-check "the chart installs with its relay, its pods ready (node agents, relay, a bridge on each node)" \
+check "the chart installs with its relay, its pods ready (node agents and their bridges, the relay)" \
     helm install varek "$ROOT/packaging/helm/varek" -n "$NS" --wait --timeout 6m \
     --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never \
     --set admission.replicas=1 --set onBehalfOf.issuerCaConfigMap=idp-ca \
@@ -132,11 +137,11 @@ check "the chart installs with its relay, its pods ready (node agents, relay, a 
     --set "relay.nodeSelector.kubernetes\.io/hostname=$CP" --set 'relay.tolerations[0].operator=Exists'
 RN="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=relay -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null)"
 check "the relay on the control plane ($CP)" test "$RN" = "$CP"
-BR="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=relay-bridge \
-    -o jsonpath='{range .items[*]}{.spec.nodeName} {.spec.hostNetwork} {.status.containerStatuses[0].ready};{end}' 2>/dev/null |
+BR="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=node \
+    -o jsonpath='{range .items[*]}{.spec.nodeName} {.status.containerStatuses[?(@.name=="bridge")].ready};{end}' 2>/dev/null |
     tr ';' '\n' | sort | tr '\n' ';')"
 say "     bridges: $BR"
-check "a bridge on each node, on the node's network, ready" test "$BR" = "$CP true true;$W true true;"
+check "a bridge in each node agent's pod, ready" test "$BR" = "$CP true;$W true;"
 check "the worker's node agent opened its approvals' endpoint (0666, in a directory root's)" sh -c \
     "[ \"\$(docker exec '$W' stat -c '%a %U' /run/varek-approve/node.sock /run/varek-approve | tr '\\n' ' ')\" = '666 root 755 root ' ]"
 for _ in $(seq 60); do grep -q '^varek-nri: runtime' <(kubectl -n "$NS" logs "$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=node --field-selector spec.nodeName="$W" -o name)" -c plugin 2>/dev/null) && break; sleep 2; done

@@ -266,12 +266,15 @@ With `relay.enabled=true` the chart runs:
   posts each proposal's card, answers a press with a sign-in link for the one
   who pressed it, and runs the sign-in at the IdP with the proposal's digest as
   the nonce. It holds the open proposals in memory, so there is one replica.
-- **a bridge on every node** (the DaemonSet `RELEASE-relay-bridge`, on the
-  node's network). It takes the node's `notify=` posts on `127.0.0.1:8471` and
-  forwards them to the relay. It takes the relay's answers for that node's runs
-  on the node's address (port 8472) and writes them to the node agent's
-  endpoint (`/run/varek-approve/node.sock`). Each message between them is signed
-  with a key they share; the bridge takes an answer only for its own node, once.
+- **a bridge on every node**, a container of the node agent's pod. The node
+  agent posts `notify=` from its own network namespace, the pod's, so the
+  bridge takes those posts on the pod's `127.0.0.1:8471` and forwards them to
+  the relay. It takes the relay's answers for that node's runs on the pod's
+  address (port 8472) and writes them to the node agent's endpoint
+  (`/run/varek-approve/node.sock`). Each message between them is signed with a
+  key they share; the bridge takes an answer only for its own node, once. Its
+  copy of the key is made at the pod's start, so restart the node agent's pods
+  after changing `bridge-key`.
 
 Neither decides anything or runs as root. Each answer carries the approver's ID
 token, which the node agent verifies (`warden-secrets`): the nonce, the group,
@@ -302,8 +305,8 @@ node agents need a CA of yours to verify the IdP.
 The answers go from the relay to the bridges across the cluster's network
 without encryption. Each carries a token good for one approval of one
 proposal, for 300 seconds. A CNI that encrypts the pod network (WireGuard)
-keeps even that from being seen. On OpenShift the relay is not offered yet: the
-bridge's host network needs a SecurityContextConstraints of its own.
+keeps even that from being seen. On OpenShift the relay is not offered yet: its
+fixed user (`relay.user`) is not one that `restricted-v2` gives.
 
 ## Credentials (from 1.36)
 
@@ -610,7 +613,7 @@ the chart's `fail`s name a value it cannot render with.
 | `relay.oidc.*` | `issuer: ""`, `clientId: ""`, `scope: ""` | the IdP and the relay's client there |
 | `relay.slack.*`, `relay.teams.*` | `""` | `channel` turns Slack on; `appId`, `tenantId`, `serviceUrl` and `conversationId` together turn Teams on |
 | `relay.caConfigMap` | `""` | a ConfigMap whose `ca.crt` verifies the IdP's, Slack's and Teams' TLS; `""` the image's trust store |
-| `relay.user`, `relay.port`, `relay.bridge.notifyPort`, `relay.bridge.answerPort` | `65532`, `8471`, `8471`, `8472` | the relay's and the bridges' user; the relay's port; the bridge's on the node's loopback and on its address |
+| `relay.user`, `relay.port`, `relay.bridge.notifyPort`, `relay.bridge.answerPort` | `65532`, `8471`, `8471`, `8472` | the relay's and the bridges' user; the relay's port; the bridge's on the node agent's pod's loopback and on its address |
 | `relay.nodeSelector`, `relay.tolerations` | `{}`, `[]` | where the relay runs (the bridges run on every node) |
 | `streams.rotateBytes` | `268435456` (256 MiB) | a stream past this size goes on in a new segment beside it (`.jsonl.2`, `.jsonl.3`, ...); 65536 or more, or `0` for none (the chart then leaves the Warden's `--node-stream-rotate` out) |
 

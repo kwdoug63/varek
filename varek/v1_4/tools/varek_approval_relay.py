@@ -39,7 +39,7 @@ Warden verifies (step 2). It:
      grant id), and writes `revoke-grant GRANT idp-token -`; the Warden takes
      it from an approver of the grant's own rule.
   6. (step 5c, D6) on Kubernetes, a node agent's runs: their proposals come
-     from the node's bridge (varek_relay_bridge.py, on the node's network,
+     from the node's bridge (varek_relay_bridge.py, beside the node agent,
      where notify= posts), signed with a key the relay and the bridges share,
      and naming the node and the bridge's address; each answer goes back to
      that bridge, signed, which writes it to the node agent's endpoint with
@@ -241,7 +241,7 @@ def load_config(path):
 
 
 # --- step 5c (D6): the nodes' bridges ---------------------------------------
-# A bridge (varek_relay_bridge.py) runs on each node's network. It forwards the
+# A bridge (varek_relay_bridge.py) runs beside each node agent. It forwards the
 # node's notify= posts to the relay, and writes the relay's answers for that
 # node's runs to the node agent's endpoint. Each message between them is
 # signed with the key they share: HMAC-SHA256 over

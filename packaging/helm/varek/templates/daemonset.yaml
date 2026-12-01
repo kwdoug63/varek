@@ -10,6 +10,8 @@
 {{- /* v1.36 step 9 (D10): each node's own key, unless one Secret signs for every node */ -}}
 {{- $nk := and (not .Values.signing.secretName) .Values.signing.nodeKey.enabled -}}
 {{- $nkd := .Values.signing.nodeKey -}}
+{{- /* v1.47 step 5c (D6): the approval relay's bridge, a container of this pod */ -}}
+{{- $r := .Values.relay -}}
 {{- include "varek.validate" . -}}
 apiVersion: apps/v1
 kind: DaemonSet
@@ -70,6 +72,12 @@ spec:
               # written by no one else (its socket 0666: an IdP's token approves)
               install -d -o 0 -g 0 -m 0755 /host/approve
               chmod 0755 /host/approve
+              {{- if $r.enabled }}
+              # v1.47 step 5c: the relay's bridge's key, its user's alone (0400):
+              # the pod takes no fsGroup, which would open the node agent's
+              # Secrets to a group
+              install -o {{ int $r.user }} -g {{ int $r.user }} -m 0400 /relay-secret/bridge-key /host/bridge-key/bridge-key
+              {{- end }}
               {{- if $nk }}
               # v1.36 step 9 (D10): the node's key, the node agent's alone;
               # its public key, which the plugin and the exporter read
@@ -107,6 +115,10 @@ spec:
             - { name: bin, mountPath: /host/bin }
             - { name: approve, mountPath: /host/approve }
             - { name: seccomp, mountPath: /host/seccomp }
+            {{- if $r.enabled }}
+            - { name: relay-secret, mountPath: /relay-secret, readOnly: true }
+            - { name: bridge-key, mountPath: /host/bridge-key }
+            {{- end }}
             {{- if $nk }}
             - { name: node-key, mountPath: /host/key }
             - { name: node-key-pub, mountPath: /host/key-pub }
@@ -370,11 +382,66 @@ spec:
             - { name: node-key-pub, mountPath: {{ $nkd.pubDir }}, readOnly: true }
             {{- end }}
         {{- end }}
+        {{- if $r.enabled }}
+        # v1.47 step 5c (D6): the approval relay's bridge. warden-notify posts
+        # from the node agent's own network namespace, this pod's: the
+        # bridge takes those posts on the pod's loopback and forwards them to
+        # the relay (templates/relay.yaml), and takes the relay's answers,
+        # signed, on the pod's address, writing each to the node agent's
+        # endpoint. Its own user, no capability
+        - name: bridge
+          image: {{ include "varek.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - python3
+            - -I
+            - /opt/varek/tools/varek_relay_bridge.py
+            - --config
+            - /etc/varek-relay/bridge.conf
+            - --node
+            - $(NODE_NAME)
+            - --ip
+            - $(POD_IP)
+            - --port
+            - {{ int $r.bridge.answerPort | quote }}
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+          ports:
+            - { name: bridge, containerPort: {{ int $r.bridge.answerPort }} }
+          readinessProbe:
+            httpGet: { path: /health, port: bridge }
+            periodSeconds: 10
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ int $r.user }}
+            runAsGroup: {{ int $r.user }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+          resources: {{- toYaml $r.bridge.resources | nindent 12 }}
+          volumeMounts:
+            - { name: relay-config, mountPath: /etc/varek-relay/bridge.conf, subPath: bridge.conf, readOnly: true }
+            - { name: bridge-key, mountPath: /etc/varek-relay/secrets, readOnly: true }
+            # the node agent's endpoint, connected to (read-only all the same)
+            - { name: approve, mountPath: {{ .Values.node.approvals }}, readOnly: true }
+        {{- end }}
       volumes:
         - { name: socket, hostPath: { path: {{ .Values.node.socket }}, type: DirectoryOrCreate } }
         - { name: streams, hostPath: { path: {{ .Values.node.streams }}, type: DirectoryOrCreate } }
         - { name: control, hostPath: { path: {{ .Values.node.control }}, type: DirectoryOrCreate } }
         - { name: approve, hostPath: { path: {{ .Values.node.approvals }}, type: DirectoryOrCreate } }
+        {{- if $r.enabled }}
+        # the relay's Secret's bridge-key alone, read by the init container,
+        # which gives the bridge its copy in memory
+        - name: relay-secret
+          secret: { secretName: {{ $r.secretName }}, defaultMode: 0400, items: [{ key: bridge-key, path: bridge-key }] }
+        - { name: bridge-key, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: relay-config, configMap: { name: {{ .Release.Name }}-relay, items: [{ key: bridge.conf, path: bridge.conf }] } }
+        {{- end }}
         - { name: export, hostPath: { path: {{ .Values.node.exportState }}, type: DirectoryOrCreate } }
         - { name: policies, hostPath: { path: {{ .Values.node.policies }}, type: DirectoryOrCreate } }
         - { name: bin, hostPath: { path: {{ .Values.node.bin }}, type: DirectoryOrCreate } }

@@ -1,15 +1,16 @@
 {{/* SPDX-License-Identifier: MIT
   v1.47 step 5c (docs/security/v1.47-approver-identity.md, D4, D6): the
-  approval relay, one pod behind a Service, and its bridge on every node,
-  on the node's network. The relay posts each proposal's card to Slack or
-  Teams, answers a press with a sign-in link and runs the sign-in at the
-  IdP; the bridge forwards the node's notify= posts to it and writes its
-  answers, signed, to the node agent's endpoint. Neither decides, nor runs
-  as root, nor holds a capability: each answer carries the approver's ID
-  token, which the node agent verifies. */}}
+  approval relay, one pod behind a Service. It posts each proposal's card
+  to Slack or Teams, answers a press with a sign-in link and runs the
+  sign-in at the IdP. Its bridge is a container of each node agent's pod
+  (templates/daemonset.yaml), where warden-notify posts: it forwards the
+  node's notify= posts to the relay and writes its answers, signed, to the
+  node agent's endpoint. Neither decides, nor runs as root, nor holds a
+  capability: each answer carries the approver's ID token, which the node
+  agent verifies. */}}
 {{- $r := .Values.relay -}}
 {{- if $r.enabled }}
-{{- if .Values.openshift.enabled }}{{ fail "relay.enabled: not yet on OpenShift (the bridge runs on each node's network, which needs a SecurityContextConstraints of its own)" }}{{ end }}
+{{- if .Values.openshift.enabled }}{{ fail "relay.enabled: not yet on OpenShift (the relay's user, relay.user, is not one restricted-v2 gives)" }}{{ end }}
 {{- if not (or (hasPrefix "https://" $r.publicUrl) (regexMatch "^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?$" $r.publicUrl)) }}{{ fail (printf "relay.publicUrl: https://..., where browsers, Slack and Teams reach the relay; http:// only on a loopback address, a port-forward's (it is %q)" $r.publicUrl) }}{{ end }}
 {{- if not $r.secretName }}{{ fail "relay.secretName: a Secret with notify-token, bridge-key and oidc-client-secret (and Slack's or Teams' secrets)" }}{{ end }}
 {{- if not (hasPrefix "https://" $r.oidc.issuer) }}{{ fail "relay.oidc.issuer: the IdP, https://..." }}{{ end }}
@@ -62,7 +63,7 @@ data:
     teams_service_url {{ $r.teams.serviceUrl }}
     teams_conversation_id {{ $r.teams.conversationId }}
     {{- end }}
-  # tools/varek_relay_bridge.py's, on every node
+  # tools/varek_relay_bridge.py's, in each node agent's pod
   bridge.conf: |
     listen 127.0.0.1:{{ int $r.bridge.notifyPort }}
     relay_url http://{{ $name }}.{{ .Release.Namespace }}.svc:{{ int $r.port }}
@@ -160,92 +161,4 @@ spec:
         - name: ca
           projected: { defaultMode: 0444, sources: [{ configMap: { name: {{ $r.caConfigMap }}, items: [{ key: ca.crt, path: ca.crt }] } }] }
         {{- end }}
----
-apiVersion: apps/v1
-kind: DaemonSet
-metadata:
-  name: {{ $name }}-bridge
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "varek.labels" . | nindent 4 }}
-    app.kubernetes.io/component: relay-bridge
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
-      app.kubernetes.io/component: relay-bridge
-  updateStrategy:
-    type: RollingUpdate
-    rollingUpdate: { maxUnavailable: 1 }
-  template:
-    metadata:
-      labels:
-        {{- include "varek.labels" . | nindent 8 }}
-        app.kubernetes.io/component: relay-bridge
-      annotations:
-        checksum/config: {{ printf "%v" $r | sha256sum }}
-    spec:
-      # the node's network: notify= posts from the node's network namespace
-      # (warden-notify's) reach it on the node's loopback; the relay's
-      # answers on the node's address. The relay found by its Service's name
-      hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      priorityClassName: {{ .Values.priorityClassName }}
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: {{ int $r.user }}
-        runAsGroup: {{ int $r.user }}
-        fsGroup: {{ int $r.user }}
-        seccompProfile: { type: RuntimeDefault }
-      {{- with .Values.nodeSelector }}
-      nodeSelector: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      containers:
-        - name: bridge
-          image: {{ include "varek.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command:
-            - python3
-            - -I
-            - /opt/varek/tools/varek_relay_bridge.py
-            - --config
-            - /etc/varek-relay/bridge.conf
-            - --node
-            - $(NODE_NAME)
-            - --ip
-            - $(HOST_IP)
-            - --port
-            - {{ int $r.bridge.answerPort | quote }}
-          env:
-            - name: NODE_NAME
-              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
-            - name: HOST_IP
-              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
-          readinessProbe:
-            httpGet: { path: /health, port: {{ int $r.bridge.answerPort }} }
-            periodSeconds: 10
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: [ALL] }
-          resources: {{- toYaml $r.bridge.resources | nindent 12 }}
-          volumeMounts:
-            - { name: config, mountPath: /etc/varek-relay/bridge.conf, subPath: bridge.conf, readOnly: true }
-            - { name: secrets, mountPath: {{ $sec }}, readOnly: true }
-            # the node agent's endpoint, connected to (read-only all the same)
-            - { name: approve, mountPath: {{ .Values.node.approvals }}, readOnly: true }
-      volumes:
-        - { name: config, configMap: { name: {{ $name }} } }
-        # the key alone, of the relay's Secret
-        - name: secrets
-          secret: { secretName: {{ $r.secretName }}, defaultMode: 0440, items: [{ key: bridge-key, path: bridge-key }] }
-        - { name: approve, hostPath: { path: {{ .Values.node.approvals }}, type: DirectoryOrCreate } }
 {{- end }}

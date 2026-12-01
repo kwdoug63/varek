@@ -224,12 +224,13 @@ nodeAgent:
 #     the Service RELEASE-relay (port relay.port): it posts each proposal's
 #     card to Slack or Teams, answers a press with a sign-in link, and runs
 #     the sign-in at the IdP. It keeps the proposals in memory: one replica;
-#   - a bridge on every node (tools/varek_relay_bridge.py, the DaemonSet
-#     RELEASE-relay-bridge, on the node's network): it takes the node's
-#     notify= posts on the node's loopback (relay.bridge.notifyPort) and
-#     forwards them to the relay, and takes the relay's answers for the
-#     node's runs on the node's address (relay.bridge.answerPort), writing
-#     them to the node agent's endpoint (node.approvals). Each message
+#   - a bridge on every node (tools/varek_relay_bridge.py), a container of
+#     the node agent's pod: warden-notify posts from the node agent's own
+#     network namespace, the pod's, so the bridge takes the node's notify=
+#     posts on the pod's loopback (relay.bridge.notifyPort) and forwards
+#     them to the relay; it takes the relay's answers for the node's runs on
+#     the pod's address (relay.bridge.answerPort), writing them to the node
+#     agent's endpoint (node.approvals). Each message
 #     between them is signed with a key they share (bridge-key); each answer
 #     still carries the approver's ID token, which the node agent verifies.
 # Expose the Service to Slack, Teams and the approvers' browsers yourself,
@@ -274,9 +275,9 @@ relay:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { memory: 256Mi }
   bridge:
-    # on each node's loopback: notify=http://127.0.0.1:8471/notify/TOKEN
+    # on the node agent's pod's loopback: notify=http://127.0.0.1:8471/notify/TOKEN
     notifyPort: 8471
-    # on each node's address (status.hostIP), for the relay's signed answers
+    # on the node agent's pod's address (status.podIP), for the relay's signed answers
     answerPort: 8472
     resources:
       requests: { cpu: 5m, memory: 24Mi }

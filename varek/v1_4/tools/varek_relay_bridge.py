@@ -4,10 +4,12 @@
 D6): the approval relay's bridge on a Kubernetes node.
 
 On a cluster, one relay (varek_approval_relay.py) serves the chat and the
-sign-ins, and each node runs a bridge on its network. The bridge:
+sign-ins, and each node runs a bridge, a container of the node agent's pod
+(the Helm chart's). The bridge:
 
-  1. takes the node's notify= posts (warden-notify runs in the node's network
-     namespace: notify=http://127.0.0.1:8471/notify/TOKEN), and forwards each
+  1. takes the node's notify= posts (warden-notify runs in the node agent's
+     own network namespace, the pod's: notify=http://127.0.0.1:8471/notify/
+     TOKEN reaches the bridge on the pod's loopback), and forwards each
      to the relay (POST RELAY/bridge/notify/TOKEN), signed, naming its node
      and the address where it takes answers;
   2. takes the relay's answers for that node's runs (POST /answer on that
@@ -24,7 +26,7 @@ environment. It refuses root.
   varek_relay_bridge.py --config FILE --node NAME --ip IP --port PORT
 
 NAME is the node's (the Downward API's spec.nodeName), IP and PORT where it
-listens for the relay's answers (the node's address: status.hostIP).
+listens for the relay's answers (the pod's address: status.podIP).
 
 The configuration, one `KEY VALUE` a line (# comments):
   listen HOST:PORT          the node's notify= posts; default 127.0.0.1:8471
