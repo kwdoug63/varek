@@ -70,8 +70,16 @@ def test_the_template_table_rule_and_rows_agree():
     labelled["unmapped"]["varek"].update(labels="phi", label_seq=1, egress=True)
     lr = sen.row(labelled)
     assert lr["Labels"] == "phi" and lr["Egress"] is True and "Labels" not in sen.row(DENIED)
-    for ev in (DENIED, labelled, {"class_uid": 6002, "time": 1, "metadata": {},
-                                  "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
+    approved = {"class_uid": 6002, "time": 1, "metadata": {},                # v1.47 step 6: by an IdP's subject
+                "actor": {"user": {"uid": "00u1lee", "uid_alt": "idp:https://idp.example/x#00u1lee",
+                                   "domain": "https://idp.example/x", "name": "lee"}},
+                "unmapped": {"varek": {"event": "grant", "approver": "idp:https://idp.example/x#00u1lee"}}}
+    ar = sen.row(approved)
+    assert (ar["UserId"], ar["Approver"], ar["IdpIssuer"]) == ("00u1lee", "idp:https://idp.example/x#00u1lee",
+                                                              "https://idp.example/x")
+    assert "Approver" not in sen.row(DENIED) and "IdpIssuer" not in sen.row(DENIED)
+    for ev in (DENIED, labelled, approved, {"class_uid": 6002, "time": 1, "metadata": {},
+                                            "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
         for k, v in sen.row(ev).items():
             assert k in tcols, k
             if tcols[k] in py:

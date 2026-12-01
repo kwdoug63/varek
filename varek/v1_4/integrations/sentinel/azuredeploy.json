@@ -214,6 +214,16 @@
               "description": "v1.46: the call sends (a connect, a request, an MCP call)"
             },
             {
+              "name": "Approver",
+              "type": "string",
+              "description": "v1.47: who approved, denied or revoked: a user's name, root, or idp:ISSUER#SUBJECT"
+            },
+            {
+              "name": "IdpIssuer",
+              "type": "string",
+              "description": "v1.47: the identity provider that signed the approver in"
+            },
+            {
               "name": "OcsfEvent",
               "type": "dynamic",
               "description": "the whole OCSF 1.9.0 event"
@@ -359,6 +369,14 @@
               {
                 "name": "Egress",
                 "type": "boolean"
+              },
+              {
+                "name": "Approver",
+                "type": "string"
+              },
+              {
+                "name": "IdpIssuer",
+                "type": "string"
               },
               {
                 "name": "OcsfEvent",

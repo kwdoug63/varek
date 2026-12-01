@@ -17,7 +17,9 @@ A UDM event carries (G4):
     the vendor and product, the Warden's version, the decision's time,
     the OCSF class and activity, the one line the OTLP export writes, and
     the run and record's position (product_log_id);
-  * principal: the host and the agent's process and user;
+  * principal: the host and the agent's process and user (v1.47 step 6: an
+    approval's or a revocation's, the person: from an identity provider, the
+    subject, their email address and name);
   * target: the file, the launched program, or the host, address, port and
     URL;
   * security_result: ALLOW or BLOCK, the policy line and its text, the
@@ -28,7 +30,9 @@ A UDM event carries (G4):
     varek_position, varek_event, an audit's varek_audit_passed,
     varek_audit_mode and varek_audit_problems, a hold's or a deferral's
     varek_ending (v1.44 step 2: what the YARA-L rules read), varek_labels,
-    varek_held and varek_egress (v1.46 step 6), and the whole
+    varek_held and varek_egress (v1.46 step 6), varek_approver (who
+    approved, denied or revoked: a user's name, root, or idp:ISSUER#SUBJECT)
+    and varek_idp_issuer (v1.47 step 6), and the whole
     OCSF event as JSON in
     ocsf_event, so nothing the OCSF export says is lost on the way.
 
@@ -184,6 +188,10 @@ def udm(ev, line=None):
         "process": {"pid": str(pid) if pid else None},
         "user": {"userid": _get(ev, "actor", "user", "uid") or _get(ev, "actor", "process", "user", "uid")},
     }
+    if str(_get(ev, "actor", "user", "uid_alt") or "").startswith("idp:"):    # v1.47 step 6: an IdP's subject
+        principal["user"]["user_display_name"] = _get(ev, "actor", "user", "name")
+        if _get(ev, "actor", "user", "email_addr"):
+            principal["user"]["email_addresses"] = [_get(ev, "actor", "user", "email_addr")]
     target = {}
     if isinstance(ev.get("file"), dict):
         target["file"] = {"full_path": ev["file"].get("path")}
@@ -247,6 +255,10 @@ def udm(ev, line=None):
         "varek_labels": v.get("labels") if isinstance(v.get("labels"), str) else None,
         "varek_held": v.get("held") if isinstance(v.get("held"), str) else None,
         "varek_egress": "true" if v.get("egress") is True else None,
+        # v1.47 step 6: who approved, denied or revoked, and the identity provider that signed them in
+        "varek_approver": next((x for x in (v.get("approver"), v.get("revoker")) if isinstance(x, str) and x), None),
+        "varek_idp_issuer": (_get(ev, "actor", "user", "domain")
+                             if str(_get(ev, "actor", "user", "uid_alt") or "").startswith("idp:") else None),
         "ocsf_event": line if line is not None else json.dumps(ev, sort_keys=True, separators=(",", ":")),
     }
     out["additional"] = {k: x for k, x in extra.items() if x not in (None, "")}

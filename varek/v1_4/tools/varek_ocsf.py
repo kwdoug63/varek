@@ -126,6 +126,7 @@ O_CREAT = 0o100
 # approvers' webhook, each an Application Lifecycle event of its own
 V142_EVENTS = ("step_up", "step_up_end", "grant", "defer", "defer_end", "run_frozen", "run_thawed",
                "plan_extended", "notify")
+V147_EVENTS = ("grant_end",)           # v1.47 step 6: a grant revoked (step 4, D7)
 EGRESS = ("net.connect", "net.proxy", "net.request", "net.mcp")    # v1.46 step 6: sends
 
 
@@ -193,6 +194,8 @@ class Exporter:
         # v1.42 step 8: the call each proposal or deferral is about, by its id
         # (its obo, process and object, from the call's own records)
         self.calls = {}                # ("step_up" | "defer", id) -> the call's context
+        self.idp_of = {}               # v1.47 step 6: proposal -> its grant's approver_idp (the token's details)
+        self.grant_prop = {}           # grant id -> its proposal
         self.pid_obo = {}              # agent_pid -> the obo of its last decision
         self.conn_obo = {}             # proxy_conn -> the obo of its connection's decisions
         self.queue = []                # [event, waiting-for key or None, records left to wait]
@@ -477,7 +480,29 @@ class Exporter:
             ev["actor"] = {"user": approver}
 
     @staticmethod
-    def _approver(rec):
+    def _idp_user(who, idp):
+        """v1.47 step 6: a person an identity provider signed in, by the
+        record's `idp:ISSUER#SUBJECT` and its token's details (approver_idp,
+        revoker_idp): the subject is the user, the issuer its domain, the
+        rule's IdP group its group. The peer that carried the token (the
+        relay, a node's bridge) is not the user."""
+        iss, _, sub = str(who)[4:].partition("#")
+        idp = idp if isinstance(idp, dict) else {}
+        u = {"uid": sub, "uid_alt": str(who), "name": str(idp.get("username") or idp.get("email") or sub),
+             "domain": iss, "type_id": 1, "type": "User"}
+        if idp.get("email"):
+            u["email_addr"] = str(idp["email"])
+        if idp.get("group"):
+            u["groups"] = [{"name": "idp:" + str(idp["group"])}]
+        if idp.get("jti"):
+            u["credential_uid"] = str(idp["jti"])
+        return u
+
+    def _approver(self, rec):
+        who = rec.get("approver")
+        if isinstance(who, str) and who.startswith("idp:"):            # v1.47 step 6: from an identity provider
+            idp = rec.get("approver_idp") or self.idp_of.get(rec.get("proposal") or rec.get("id"))
+            return self._idp_user(who, idp)
         if isinstance(rec.get("signed_by"), dict) and type(rec.get("approver_uid")) is not int:
             sb = rec["signed_by"]                          # a standing grant: its signer
             u = {"uid": str(sb.get("key", "")), "name": str(sb.get("name") or sb.get("key", "")), "type_id": 99,
@@ -539,9 +564,11 @@ class Exporter:
             ctx = self.calls.get(("step_up", rid))
             end = rec.get("ending")
             v.update({"step_up": rid, "ending": end})
-            for k in ("grant", "reason"):
+            for k in ("grant", "reason", "approver"):
                 if k in rec:
                     v[k] = rec[k]
+            if str(rec.get("approver", "")).startswith("idp:"):         # v1.47 step 6: the peer only carried it
+                v["approver_peer_uid"] = rec.get("approver_uid")
             if ctx:
                 self._rule_of(ev, ctx.get("rule_line"), "step_up")
             self._call_parts(ev, ctx, self._approver(rec) if end in ("approved", "denied") else None)
@@ -558,9 +585,16 @@ class Exporter:
         elif what == "grant":
             ctx = self.calls.get(("step_up", rec.get("proposal"))) if rec.get("proposal") else None
             v.update({"grant": rid, "grant_text": rec.get("text")})
-            for k in ("proposal", "approvers", "reason", "standing", "file", "signed_by", "sig"):
+            for k in ("proposal", "approvers", "reason", "standing", "file", "signed_by", "sig", "approver"):
                 if k in rec:
                     v["step_up" if k == "proposal" else k] = rec[k]
+            if rec.get("proposal"):
+                self.grant_prop[rid] = rec["proposal"]
+            if isinstance(rec.get("approver_idp"), dict):              # v1.47 step 6: the token's details
+                v["approver_idp"] = rec["approver_idp"]
+                v["approver_peer_uid"] = rec.get("approver_uid")
+                if rec.get("proposal"):
+                    self.idp_of[rec["proposal"]] = rec["approver_idp"]
             if ctx:
                 self._rule_of(ev, ctx.get("rule_line"), "step_up")
             self._call_parts(ev, ctx, self._approver(rec))
@@ -615,6 +649,32 @@ class Exporter:
             self._set(ev, None, 1 if out == "sent" else 2, None if out == "sent" else (rec.get("why") or out),
                       1 if out != "failed" else 2)
             ev["message"] = f"the approvers' webhook ({rec.get('host')}): {out}"
+        elif what == "grant_end":                                     # v1.47 step 4 (D7): a grant revoked
+            prop = self.grant_prop.get(rid)
+            ctx = self.calls.get(("step_up", prop)) if prop else None
+            v.update({"grant": rid, "ending": rec.get("ending"), "uses": rec.get("uses"), "revoker": rec.get("revoker")})
+            if prop:
+                v["step_up"] = prop
+            if rec.get("reason"):
+                v["reason"] = rec["reason"]
+            who = rec.get("revoker")
+            if isinstance(who, str) and who.startswith("idp:"):
+                actor = self._idp_user(who, rec.get("revoker_idp"))
+                if isinstance(rec.get("revoker_idp"), dict):
+                    v["revoker_idp"] = rec["revoker_idp"]
+                v["revoker_peer_uid"] = rec.get("revoker_uid")
+            elif type(rec.get("revoker_uid")) is int:
+                actor = {"uid": str(rec["revoker_uid"]), "uid_numeric": rec["revoker_uid"],
+                         "name": str(who or rec["revoker_uid"]), "type_id": 1, "type": "User"}
+            else:
+                actor = None
+            if ctx:
+                self._rule_of(ev, ctx.get("rule_line"), "step_up")
+            self._call_parts(ev, ctx, actor)
+            self._set(ev, None, 1, None, 1)
+            name = (actor or {}).get("name") or who
+            ev["message"] = (f"grant {str(rid)[:16]} {rec.get('ending')} by {name}, after {rec.get('uses')} use(s)" +
+                             (f": {v['object']}" if v.get("object") else ""))
         elif what == "run_frozen":
             hid = rec.get("step_up")                       # the hold's id: a proposal's, or a deferral's
             kind = "defer" if ("defer", hid) in self.calls and ("step_up", hid) not in self.calls else "step_up"
@@ -665,7 +725,7 @@ class Exporter:
                     v[k] = rec[k]
             if isinstance(rec.get("notify"), dict):
                 v["notify_helper"] = rec["notify"]
-        elif ev_name in V142_EVENTS:                                       # v1.42 step 8
+        elif ev_name in V142_EVENTS or ev_name in V147_EVENTS:             # v1.42 step 8; v1.47 step 6
             out_ev = self._v142_event(rec, ev_name)
         elif ev_name == "label":                                           # v1.46 step 6
             out_ev = self._life(99, rec, "label")
