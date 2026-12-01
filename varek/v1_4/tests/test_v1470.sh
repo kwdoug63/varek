@@ -75,6 +75,20 @@
 #      Teams user who routed it, the audit passes, and no token or secret is
 #      in the relay's log or Teams'.
 #
+# Step 4, revocation (D7):
+#   5. root revokes a live grant with `varek revoke-grant` (the run's control
+#      socket); a grant no longer live (revoked, used up) and a malformed id
+#      are refused. On the approvers' socket a user who is not the rule's
+#      approver, and the agent's own user, may not revoke; a token bound to
+#      the approval rather than the revocation, or from outside the group, is
+#      refused; one bound to it (D7's nonce, sha256("varek-revoke" NUL run
+#      NUL grant)) revokes. Through the relay, an approval's outcome carries a
+#      Revoke button; pressed, its sign-in (D7's nonce) revokes, and a second
+#      press gets no link. The revoked grants allow nothing; each revocation
+#      is recorded once (`grant_end`, ending revoked, its uses and who); the
+#      audit passes, and refuses each forgery for its reason (the uses, twice,
+#      root's uid, the nonce, a jti reused, a use after the revocation).
+#
 # Usage: ./test_v1470.sh   (from varek/v1_4, after `make warden warden-secrets tools/vdp_check tools/vdp_cert_check`;
 #                           as root for section 2)
 set -u
@@ -365,7 +379,7 @@ PY
       "sorted((r['id'], r['ending'], r.get('approver')) for r in rs if r.get('event') == 'step_up_end' and r['ending'] != 'abandoned') == sorted([('$PA', 'approved', 'idp:$ISS#00u1abc'), ('$PB', 'approved', 'idp:$ISS#00u1abc'), ('$PC', 'denied', 'idp:$ISS#00u1abc')])"
     check "the allowed reads name their grants" recs \
       "{r.get('cert_grant') for r in rs if r.get('decision_final') == 'ALLOW' and '/data/' in str(r.get('resolved'))} == {'$GIDA', '$GIDB'}"
-    check "no token is in the stream (the signature of the one that approved)" sh -c "! grep -qF '${GA##*.}' '$W/r.log'"
+    check "no token is in the stream (the signature of the one that approved)" sh -c "! grep -qF -- '${GA##*.}' '$W/r.log'"
     o="$(python3 "$HERE/tools/varek_audit.py" --policy "$W/p.txt" --checker "$CERT" "$W/r.log" 2>&1)"
     grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run (issuer, group, nonce, age and jti of each IdP approval)" \
       || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
@@ -727,8 +741,8 @@ print(m[1] if m else "")' "$S/teams.log"; }
     o="$(browse "$(tlink)")"
     grep -q "^200 .*lee@example.test approved proposal $TA: approved [0-9a-f]\{64\}" <<<"$o" \
       && pass "the sign-in at the IdP approves it" || flunk "Teams approve: $o"
-    check "the outcome is posted in reply to the card" \
-      tlog "L[-1]['kind'] == 'reply' and L[-1]['conv'] == conv and L[-1]['reply_to'] == card('a')['id'] and 'approved proposal ' + pid('a') in L[-1]['body']['text'] and L[-1]['body']['textFormat'] == 'plain'"
+    check "the outcome is posted in reply to the card, with a Revoke button (step 4)" \
+      tlog "L[-1]['kind'] == 'reply' and L[-1]['conv'] == conv and L[-1]['reply_to'] == card('a')['id'] and 'approved proposal ' + pid('a') in L[-1]['body']['attachments'][0]['content']['body'][0]['inlines'][0]['text'] and L[-1]['body']['attachments'][0]['content']['actions'][0]['data'] == {'varek': 'revoke', 'run': run, 'id': pid('a')}"
     tpress "$TC" deny > /dev/null
     o="$(browse "$(tlink)")"
     grep -q "^200 .*denied proposal $TC: denied" <<<"$o" && pass "Deny in Teams, signed in, denies" || flunk "Teams deny: $o"
@@ -742,6 +756,168 @@ print(m[1] if m else "")' "$S/teams.log"; }
     grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
     check "the relay wrote no token or secret to its log, and Teams got none" sh -c \
       "! grep -q 'eyJ\|$TPW\|$CSEC\|$NTOK' '$Q/relay4.log' && ! grep -q 'eyJ\|$TPW' '$S/teams.log'"
+fi
+
+echo "== 5. revoking a grant (D7) =="
+if [ "$(id -u)" != 0 ] || [ ! -x "$WS" ] || ! python3 -c 'import cryptography' 2> /dev/null || [ -z "${Q:-}" ]; then
+    skip "section 5 (needs root, warden-secrets, Python's cryptography package, and sections 2 and 3's stand-ins)"
+else
+    Z="$(mktemp -d /tmp/varek_v1470z.XXXXXX)"; chmod 755 "$Z"
+    trap 'kill $ASP $WPID $SSP $RPID $WPID3 $RPID4 $WPID4 $RPID5 $WPID5 2> /dev/null; [ -n "${KEEP:-}" ] && echo "kept ${W:-} ${A:-} $X $S $Q ${Y:-} $Z" || rm -rf "$T" "${W:-}" "${A:-}" "$X" "$S" "$Q" "${Y:-}" "$Z"' EXIT
+    # both stand-in IdPs: section 2's (tokens minted here) and section 3's (the relay's sign-in)
+    cat "$A/ca.pem" "$S/ca.pem" > "$S/both.pem"; printf 'oidc_ca = %s/both.pem\n' "$S" > "$S/conf5"; chmod 600 "$S/conf5"
+    RP5=$((30000 + RANDOM % 20000)); while [ "$RP5" = "$RP" ] || [ "$RP5" = "${RP4:-0}" ]; do RP5=$((RP5 + 1)); done
+    RB5="http://127.0.0.1:$RP5"
+    printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB5" > "$S/client.json"
+    sed -e "s|^listen .*|listen 127.0.0.1:$RP5|" -e "s|^public_url .*|public_url $RB5|" "$Q/relay.conf" > "$Q/relay5.conf"
+    chmod 644 "$Q/relay5.conf"
+    asrelay python3 -I "$RELAY" --config "$Q/relay5.conf" > "$Q/relay5.log" 2>&1 &
+    RPID5=$!
+    for _ in $(seq 100); do curl -s "$RB5/health" > /dev/null 2>&1 && break; sleep 0.1; done
+    lee '"leads"'
+    mkdir -p "$Z/a" "$Z/data" "$Z/m" "$Z/p"
+    for f in a b c d; do echo "file $f" > "$Z/data/$f"; done
+    chmod 644 "$Z/data"/*
+    cat > "$Z/a/ag.py" <<'PY'
+import os, sys, time
+d, m = sys.argv[1], sys.argv[2]
+def rd(n):
+    try:
+        return open(os.path.join(d, n)).read().strip()
+    except OSError as e:
+        return "no %d" % e.errno
+for step, names in (("s1", "abcd"), ("s2", "d"), ("s3", "abc")):
+    for _ in range(600):
+        if os.path.exists(os.path.join(m, step)):
+            break
+        time.sleep(0.25)
+    for n in names:
+        print(step, n, rd(n), flush=True)
+PY
+    chmod 644 "$Z/a/ag.py"
+    { printf 'require warden 1.47\ntrust approver-issuer %s audience varek-approvals\n' "$ISS"
+      printf 'trust approver-issuer %s audience varek-relay\n' "$ISS3"
+      printf 'allow path /usr/ readonly\nallow path /lib/ readonly\nallow path /lib64/ readonly\nallow path /etc/ readonly\n'
+      printf 'allow path %s/a/ readonly\nallow path %s/m/ readonly\n' "$Z" "$Z"
+      printf 'step_up path %s/data/ approvers=idp:leads notify=%s/notify/%s timeout=120\n' "$Z" "$RB5" "$NTOK"; } > "$Z/p.txt"
+    env -i PATH=/usr/bin:/bin timeout 200 "$WARDEN" "$Z/p.txt" --secrets-conf "$S/conf5" -- \
+        /usr/bin/python3 "$Z/a/ag.py" "$Z/data" "$Z/m" > "$Z/r.out" 2> "$Z/r.log" &
+    WPID5=$!
+    for _ in $(seq 60); do grep -q '"event":"run_start"' "$Z/r.log" 2> /dev/null && break; sleep 0.25; done
+    touch "$Z/m/s1"
+    for _ in $(seq 160); do [ "$(grep -c '"event":"step_up"' "$Z/r.log" 2> /dev/null)" -ge 4 ] && break; sleep 0.25; done
+    RUN5="$(grep -o '"event":"run_start","run":"[0-9a-f]*"' "$Z/r.log" | head -1 | grep -o '[0-9a-f]\{32\}')"
+    SOCK5="/run/varek-approve/$RUN5.sock"
+    python3 -I - "$Z/r.log" "$Z/p" <<'PY'
+import json, os, re, sys
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("{") and '"event":"step_up"' in l:
+        r = json.loads(l)
+        m = re.search(r"/data/([abcd]) ", r["proposal"])
+        if m:
+            open(os.path.join(sys.argv[2], m[1] + ".id"), "w").write(r["id"])
+            open(os.path.join(sys.argv[2], m[1] + ".txt"), "w").write(r["proposal"])
+PY
+    ZA="$(cat "$Z/p/a.id" 2> /dev/null)"; ZB="$(cat "$Z/p/b.id" 2> /dev/null)"
+    ZC="$(cat "$Z/p/c.id" 2> /dev/null)"; ZD="$(cat "$Z/p/d.id" 2> /dev/null)"
+    # ask UID: the Warden's answer, on the run's approvers' socket, to the request on stdin
+    ask() { timeout 20 setpriv --reuid="$1" --regid="$1" --clear-groups python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR)
+out = b""
+while True:
+    b = s.recv(4096)
+    if not b:
+        break
+    out += b
+print(out.decode().strip())' "$SOCK5"; }
+    d7() { python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(b"varek-revoke\0" + sys.argv[1].encode() + b"\0" + sys.argv[2].encode()).hexdigest())' "$RUN5" "$1"; }
+    d1z() { python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(b"varek-approval\0" + sys.argv[1].encode() + b"\0" + sys.argv[2].encode() + b"\0" + open(sys.argv[3], "rb").read()).hexdigest())' "$RUN5" "$1" "$2"; }
+    gid() { sed -n 's/^approved \([0-9a-f]\{64\}\)$/\1/p' <<<"$1"; }
+    GA="$(gid "$(printf 'approve %s\nreason root\n' "$ZA" | ask 0)")"
+    GD="$(gid "$(printf 'approve %s\nreason root\n' "$ZD" | ask 0)")"
+    [ -n "$GA" ] && [ -n "$GD" ] && pass "root approves two proposals (the rule names no Unix group): grants $(cut -c1-8 <<<"$GA"), $(cut -c1-8 <<<"$GD")" \
+      || flunk "root's approvals: $GA $GD"
+    touch "$Z/m/s2"
+    for _ in $(seq 80); do grep -q '^s2 d ' "$Z/r.out" && break; sleep 0.25; done
+    grep -q '^s2 d file d$' "$Z/r.out" && pass "one grant is used (its count 1)" || flunk "the read under GD: $(grep '^s2' "$Z/r.out")"
+    o="$(python3 "$HERE/tools/varek" revoke-grant "$RUN5" "$GA" --reason "changed our minds" 2>&1)"
+    grep -q "grant $(cut -c1-16 <<<"$GA") revoked: it allows nothing more" <<<"$o" \
+      && pass "root revokes the other with varek revoke-grant (the run's control socket)" || flunk "varek revoke-grant: $o"
+    o="$(python3 "$HERE/tools/varek" revoke-grant "$RUN5" "$GA" 2>&1)"
+    grep -q "no live grant of that id" <<<"$o" && pass "... a second time is refused: it is no longer live" || flunk "revoke twice: $o"
+    o="$(python3 "$HERE/tools/varek" revoke-grant "$RUN5" "$GD" 2>&1)"
+    grep -q "no live grant of that id" <<<"$o" && pass "... and a grant used up is not live either" || flunk "revoke used-up: $o"
+    o="$(printf 'revoke-grant 1234\n' | ask 0)"
+    grep -q "need: revoke-grant GRANT-ID" <<<"$o" && pass "a malformed grant id is refused" || flunk "bad id: $o"
+    # an approval by section 2's IdP, then revocations of it (say, section 2's, on this run's socket)
+    SOCK="$SOCK5"
+    GB="$(gid "$(say 65533 approve "$ZB" "$(tok "$(d1z "$ZB" "$Z/p/b.txt")")")")"
+    [ -n "$GB" ] && pass "an IdP approval makes a third grant" || flunk "IdP approval in section 5"
+    o="$(printf 'revoke-grant %s\n' "$GB" | ask 4242)"
+    grep -q "refused: only root may approve" <<<"$o" && pass "a user who is not the rule's approver may not revoke it" || flunk "uid 4242 revokes: $o"
+    o="$(say 65534 revoke-grant "$GB" "$(tok "$(d7 "$GB")")")"
+    grep -q "^refused" <<<"$o" && pass "... nor the agent's own user, with a token" || flunk "agent revokes: $o"
+    o="$(say 65533 revoke-grant "$GB" "$(tok "$(d1z "$ZB" "$Z/p/b.txt")")")"
+    grep -q "nonce is not this revocation's (D7)" <<<"$o" && pass "a token bound to the approval, not the revocation, is refused" || flunk "approval nonce: $o"
+    o="$(say 65533 revoke-grant "$GB" "$(tok "$(d7 "$GB")" '"groups": ["eng"]')")"
+    grep -q "not in the IdP group leads" <<<"$o" && pass "... and one from outside the rule's IdP group" || flunk "group: $o"
+    o="$(say 65533 revoke-grant "$GB" "$(tok "$(d7 "$GB")" '"jti": "jti-revoke"')" 'reason no longer needed\n')"
+    [ "$o" = revoked ] && pass "a token bound to the revocation (D7), of the rule's group, revokes it" || flunk "IdP revoke: $o"
+    # from the relay: Slack's Approve, then the Revoke button with the outcome
+    N=100
+    RB_SAVE="$RB"; RB="$RB5"; RUN3_SAVE="$RUN3"; RUN3="$RUN5"
+    press "$ZC" approve > /dev/null; o="$(browse "$(link)")"
+    GC="$(grep -o 'approved [0-9a-f]\{64\}' <<<"$o" | cut -d' ' -f2)"
+    [ -n "$GC" ] && pass "an approval through the relay (Slack) makes a fourth grant" || flunk "relay approval: $o"
+    check "... its outcome posted with a Revoke button" sh -c \
+      "tail -1 '$S/slack.log' | python3 -I -c 'import json, sys; m = json.loads(sys.stdin.read()); sys.exit(0 if m[\"blocks\"][-1][\"elements\"][0][\"action_id\"] == \"varek_revoke\" and m[\"blocks\"][-1][\"elements\"][0][\"value\"] == \"$RUN5:$ZC\" else 1)'"
+    [ "$(press "$ZC" revoke)" = 200 ] && L5="$(link)" && [ -n "$L5" ] && pass "pressing Revoke answers with a sign-in link" || flunk "revoke press"
+    o="$(browse "$L5")"
+    grep -q "^200 .*lee@example.test revoked grant $(cut -c1-16 <<<"$GC") (proposal $ZC): revoked" <<<"$o" \
+      && pass "signing in revokes it: the page says so" || flunk "relay revoke: $o"
+    check "... the IdP asked with D7's nonce for that grant" sh -c \
+      "tail -1 '$S/authorize.log' | grep -q '\"nonce\": \"$(d7 "$GC")\"'"
+    check "... and the thread told" sh -c "tail -1 '$S/slack.log' | grep -q 'revoked grant $(cut -c1-16 <<<"$GC")'"
+    press "$ZC" revoke > /dev/null
+    grep -q "not live here" <<<"$(tail -1 "$S/respond.log")" && pass "a second Revoke press gets no link" || flunk "second revoke press: $(tail -1 "$S/respond.log")"
+    RB="$RB_SAVE"; RUN3="$RUN3_SAVE"
+    touch "$Z/m/s3"
+    wait "$WPID5"
+    grep -q '^s3 a no 13$' "$Z/r.out" && grep -q '^s3 b no 13$' "$Z/r.out" && grep -q '^s3 c no 13$' "$Z/r.out" \
+      && pass "the three revoked grants allow nothing: each read is refused" || flunk "reads after revocation: $(grep '^s3' "$Z/r.out")"
+    recs5() { python3 -I - "$Z/r.log" "$1" <<'PY'
+import json, sys
+rs = [json.loads(l) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+E = [r for r in rs if r.get("event") == "grant_end"]
+sys.exit(0 if eval(sys.argv[2], {"rs": rs, "E": E}) else 1)
+PY
+    }
+    check "each revocation is recorded once, ending revoked, with its uses (0) and who" recs5 \
+      "sorted((e['id'], e['ending'], e['uses'], e['revoker']) for e in E) == sorted([('$GA', 'revoked', 0, 'root'), ('$GB', 'revoked', 0, 'idp:$ISS#00u1abc'), ('$GC', 'revoked', 0, 'idp:$ISS3#00u1lee')])"
+    check "... root's with its reason; an IdP revoker's with the token's details (D7's nonce), never the token" recs5 \
+      "[e for e in E if e['id'] == '$GA'][0]['reason'] == 'changed our minds' and [e for e in E if e['id'] == '$GA'][0]['revoker_uid'] == 0 and [e for e in E if e['id'] == '$GB'][0]['revoker_idp']['nonce'] == '$(d7 "$GB")' and [e for e in E if e['id'] == '$GB'][0]['revoker_idp']['jti'] == 'jti-revoke' and [e for e in E if e['id'] == '$GB'][0]['reason'] == 'no longer needed' and all('token' not in e.get('revoker_idp', {}) for e in E)"
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$Z/p.txt" --checker "$CERT" "$Z/r.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
+    zforge() {   # zforge LABEL PYTHON WORDS: the audit fails the forged stream for its reason
+        (cd "$HERE/tests" && python3 v1270_forge.py "$Z/r.log" "$Z/f.log" "$2") > /dev/null 2>&1
+        if python3 "$HERE/tools/varek_audit.py" --policy "$Z/p.txt" --checker "$CERT" "$Z/f.log" > "$Z/f.out" 2>&1; then
+            flunk "forged: $1 (the audit passed it)"
+        elif grep -qF -- "$3" "$Z/f.out"; then pass "forged: $1"
+        else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$Z/f.out" | head -2 | tr '\n' ' '))"; fi
+    }
+    EA="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant_end' and r['id'] == '$GA'][0]"
+    EB="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant_end' and r['id'] == '$GB'][0]"
+    zforge "a revocation's uses changed" "$EA['uses'] = 1" "says 1 use(s); the records hold 0"
+    zforge "... recorded twice" "recs.insert(recs.index($EA) + 1, dict($EA))" "recorded twice"
+    zforge "... as root by another uid" "$EA['revoker_uid'] = 1000" "revoked as root by uid 1000"
+    zforge "... an IdP revocation's nonce the approval's" "$EB['revoker_idp']['nonce'] = '$(d1z "$ZB" "$Z/p/b.txt")'" "nonce is not D7's"
+    zforge "... its token's jti the approval's" "$EB['revoker_idp']['jti'] = [r for r in recs if isinstance(r, dict) and r.get('event') == 'grant' and r['id'] == '$GB'][0]['approver_idp']['jti']" "answered before in this run"
+    zforge "a used grant revoked before its use" \
+      "g = [r for r in recs if isinstance(r, dict) and r.get('event') == 'grant' and r['id'] == '$GD'][0]; recs.insert(recs.index(g) + 1, dict($EA, id='$GD'))" \
+      "after its revocation"
 fi
 
 echo

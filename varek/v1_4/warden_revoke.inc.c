@@ -191,12 +191,17 @@ static void obo_check(int notify_fd) {
 }
 
 /* A peer on the control socket: one request, one answer. */
+/* v1.47 step 4: revoking a grant (warden_grant.inc.c) */
+static int grant_find(const char *id);
+static const char *grant_revoke(int gi, long long uid, const char *who, const char *reason,
+                                const struct ws_approver *idr, const char *group);
+
 static void ctl_service(int notify_fd) {
     int c = accept4(g_ctl_listen, NULL, NULL, SOCK_CLOEXEC);
     if (c < 0) return;
     struct ucred cr;
     socklen_t cl = sizeof cr;
-    char req[32] = "";
+    char req[1200] = "";
     const char *ans;
     struct pollfd pf = { .fd = c, .events = POLLIN };
     ssize_t n = -1;
@@ -206,7 +211,26 @@ static void ctl_service(int notify_fd) {
         ans = "refused: no request";
     else {
         req[n] = '\0';
-        if (strcmp(req, "revoke")) ans = "refused: unknown request";
+        /* v1.47 step 4 (D7): `revoke-grant ID` (then, on its own line,
+         * `reason TEXT`): root withdraws a live grant */
+        if (!strncmp(req, "revoke-grant ", 13)) {
+            char *id = req + 13, *nl = strchr(id, '\n'), *reason = NULL;
+            if (nl) {
+                *nl = '\0';
+                if (!strncmp(nl + 1, "reason ", 7)) {
+                    reason = nl + 8;
+                    char *e = strchr(reason, '\n');
+                    if (e) *e = '\0';
+                }
+            }
+            bool hex = strlen(id) == 64;
+            for (size_t i = 0; hex && i < 64; i++) hex = (id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f');
+            int gi = hex ? grant_find(id) : -1;
+            ans = !hex ? "refused: need: revoke-grant GRANT-ID (its 64 hex digits)"
+                : gi < 0 ? "refused: no live grant of that id (used up, past its time, revoked, or never)"
+                         : grant_revoke(gi, (long long)cr.uid, "root", reason, NULL, NULL);
+        }
+        else if (strcmp(req, "revoke")) ans = "refused: unknown request";
         else if (g_revoked) ans = "already revoked";
         else { revoke_run(cr.uid, cr.pid, notify_fd); ans = "revoked"; }
     }

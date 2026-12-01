@@ -2396,6 +2396,45 @@ def cmd_deny(args):
     return cmd_approve(args, deny=True)
 
 
+GRANT_ID_RX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def cmd_revoke_grant(args):
+    """v1.47 step 4 (D7): withdraw a live grant before it is used up. root
+    asks on the run's control socket; anyone else on its approvers' socket,
+    where the Warden takes it from an approver of the grant's own rule."""
+    run = apv_run(args.run)
+    if not GRANT_ID_RX.match(args.grant):
+        raise CliError(f"not a grant id: {args.grant}", fix="a grant's id is its 64 hex digits (`approved ID`)")
+    if args.reason and "\n" in args.reason:
+        raise CliError("a reason is one line")
+    req = f"revoke-grant {args.grant}" + (f"\nreason {args.reason}" if args.reason else "")
+    if os.geteuid() == 0:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        s.settimeout(30)
+        try:
+            s.connect(os.path.join(CTL_DIR, run + ".ctl"))
+            s.send(req.encode())
+            ans = s.recv(512).decode("ascii", "replace") or "refused: no answer"
+        except (FileNotFoundError, ConnectionRefusedError):
+            ans = None
+        except OSError as e:
+            ans = f"refused: {e.strerror or e}"
+        finally:
+            s.close()
+    else:
+        ans = apv_ask(run, req + "\n")
+    if ans is None:
+        fail(f"{run}: no such run is running")
+        return 1
+    ans = ans.strip()
+    if ans == "revoked":
+        ok(f"{run}: grant {args.grant[:16]} revoked: it allows nothing more")
+        return 0
+    fail(f"{run}: {ans}")
+    return 1
+
+
 def policy_line_text(path, n):
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -4123,6 +4162,13 @@ def build_parser():
     sp = add("deny", cmd_deny, "refuse a proposed grant (v1.42)")
     sp.add_argument("run", help="the run id (or its verdict log)")
     sp.add_argument("id", help="the proposal's id (varek pending)")
+    sp.add_argument("--reason", help="why, recorded")
+    sp = add("revoke-grant", cmd_revoke_grant, "withdraw a live grant before it is used up (v1.47)",
+             epilog="root may revoke any grant of a run; anyone else must be an approver of the rule the "
+                    "grant is under. The grant allows nothing more from then on, and the Warden records "
+                    "its ending, `revoked`, with who revoked it.")
+    sp.add_argument("run", help="the run id (or its verdict log)")
+    sp.add_argument("grant", help="the grant's id: its 64 hex digits (`approved ID`)")
     sp.add_argument("--reason", help="why, recorded")
 
     sp = add("refusals", cmd_refusals, "list the actions refused in a run, and why")

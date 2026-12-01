@@ -39,6 +39,7 @@ struct live_grant {
     vdpc_grant_t c;                 /* the checker's own */
     char         id[65];            /* SHA-256 of its text */
     uint32_t     used;
+    bool         revoked;           /* v1.47 step 4 (D7): withdrawn; allows nothing more */
 };
 
 struct proposal {
@@ -163,6 +164,7 @@ static bool grant_holds(const struct policy *p) {
 
 /* Does live grant g apply to call a (its scope, count and time)? */
 static bool grant_applies(const struct live_grant *g, const struct action *a) {
+    if (g->revoked) return false;                       /* v1.47 step 4 */
     if (g->v.count && g->used >= g->v.count) return false;
     if (g->v.until && (long long)time(NULL) >= g->v.until) return false;
     if (g->v.run[0] && strcmp(g->v.run, g_run_id)) return false;
@@ -1305,7 +1307,7 @@ static void grant_retire(void) {
     size_t k = 0;
     for (size_t i = 0; i < g_nlive; i++) {
         struct live_grant *g = g_live[i];
-        if ((g->v.count && g->used >= g->v.count) || (g->v.until && (long long)ts >= g->v.until)) {
+        if (g->revoked || (g->v.count && g->used >= g->v.count) || (g->v.until && (long long)ts >= g->v.until)) {
             vdp_grant_free(&g->v);
             vdpc_grant_free(&g->c);
             free(g);
@@ -1698,29 +1700,35 @@ static void op_suggest(const struct held_call *h, char *out, size_t n) {
  * the policy's approver issuers; its nonce D1's digest of this run, this
  * proposal and that text; issued within the last 300 s and not expired; of
  * the rule's IdP group; and used once in the run (its issuer and jti, or
- * the token's SHA-256 when it has none). NULL, or the refusal. */
+ * the token's SHA-256 when it has none). NULL, or the refusal.
+ * v1.47 step 4 (D7): a revocation's too, its nonce
+ * sha256("varek-revoke" NUL run NUL grant id): prefix "varek-revoke", id
+ * the grant's, no text. */
 #define APV_USED_MAX 4096
 static char (*g_apv_used)[65];
 static size_t g_napv_used;
 static uint32_t g_apv_seq;
-static const char *apv_idp_check(const struct proposal *pp, const vdp_rule_t *su, const char *text, const char *tok,
-                                 struct ws_approver *res, char *ans, size_t an) {
+static const char *apv_idp_check(const char *prefix, const char *id, const vdp_rule_t *su, const char *text,
+                                 const char *tok, struct ws_approver *res, char *ans, size_t an) {
     if (!su->su_idp[0]) return "refused: the rule names no approvers=idp: group";
     if (g_secrets.ctl < 0) return "refused: warden-secrets is not running";
     /* D1: sha256("varek-approval" NUL run NUL proposal NUL text), the text
      * ending in a newline (one added if it has none), as the grant holds it
-     * before its approver line */
-    size_t rl = strlen(g_run_id), il = strlen(pp->id), tl = strlen(text);
-    bool addnl = !tl || text[tl - 1] != '\n';
-    size_t nl = 15 + rl + 1 + il + 1 + tl + (addnl ? 1 : 0);
+     * before its approver line; D7: sha256("varek-revoke" NUL run NUL grant) */
+    size_t pl = strlen(prefix) + 1, rl = strlen(g_run_id), il = strlen(id), tl = text ? strlen(text) : 0;
+    bool addnl = text && (!tl || text[tl - 1] != '\n');
+    size_t nl = pl + rl + 1 + il + (text ? 1 + tl + (addnl ? 1 : 0) : 0);
     char *nb = malloc(nl);
     unsigned char h[32];
     if (!nb) return "refused: out of memory";
-    memcpy(nb, "varek-approval", 15);
-    memcpy(nb + 15, g_run_id, rl + 1);
-    memcpy(nb + 15 + rl + 1, pp->id, il + 1);
-    memcpy(nb + 15 + rl + 1 + il + 1, text, tl);
-    if (addnl) nb[nl - 1] = '\n';
+    memcpy(nb, prefix, pl);
+    memcpy(nb + pl, g_run_id, rl + 1);
+    memcpy(nb + pl + rl + 1, id, il);
+    if (text) {
+        nb[pl + rl + 1 + il] = '\0';
+        memcpy(nb + pl + rl + 1 + il + 1, text, tl);
+        if (addnl) nb[nl - 1] = '\n';
+    }
     int hr = vfips_sha256(nb, nl, h);
     free(nb);
     if (hr != 0) return "refused: no digest";
@@ -1749,7 +1757,9 @@ static const char *apv_idp_check(const struct proposal *pp, const vdp_rule_t *su
     }
     if (!res->ok) { snprintf(ans, an, "refused: the approver's token: %.300s", res->why); return ans; }
     if (res->issuer >= g_gr_p->v.napv_issuers || !res->sub[0]) return "refused: the approver's token: no issuer or subject";
-    if (strcmp(res->nonce, want)) return "refused: the token's nonce is not this proposal's, as approved (D1)";
+    if (strcmp(res->nonce, want))
+        return strcmp(prefix, "varek-revoke") ? "refused: the token's nonce is not this proposal's, as approved (D1)"
+                                              : "refused: the token's nonce is not this revocation's (D7)";
     long long now = gr_now_ms() / 1000;
     if (res->iat > now + 60) return "refused: the token was issued in the future (iat)";
     if (now - res->iat > 300) return "refused: the token was issued more than 300 s ago (D3)";
@@ -1794,7 +1804,8 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
     static struct ws_approver idr;
     if (idtok) {
         if (cr->uid == g_agent_uid) return "refused: the agent's own user may not approve";
-        const char *bad = apv_idp_check(pp, su, approve && text && *text ? text : pp->text, idtok, &idr, ans, an);
+        const char *bad = apv_idp_check("varek-approval", pp->id, su, approve && text && *text ? text : pp->text,
+                                        idtok, &idr, ans, an);
         if (bad) return bad;
         snprintf(who, sizeof who, "idp:%s#%s", g_gr_p->v.apv_issuers[idr.issuer].iss, idr.sub);
     } else {
@@ -1923,6 +1934,80 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
 }
 
 /* A peer on the approvers' socket: one request (read to its end), one answer */
+/* v1.47 step 4 (docs/security/v1.47-approver-identity.md, D7): revoking a
+ * live grant before it is used up. root may, on the run's control socket
+ * (ctl_service); so may an approver of the rule the grant is under, on the
+ * approvers' socket: a Unix approver of it, or one from an identity
+ * provider, whose token's nonce is sha256("varek-revoke" NUL run NUL grant
+ * id), verified as an approval's (apv_idp_check). The grant then allows
+ * nothing more (grant_applies), and `grant_end` records it once: ending
+ * `revoked`, who (and the token's details), the uses it had. A grant no
+ * longer live (used up, past its time, revoked) is refused: it allows
+ * nothing already. */
+static int grant_find(const char *id) {
+    for (size_t i = 0; i < g_nlive; i++) if (!g_live[i]->revoked && !strcmp(g_live[i]->id, id)) return (int)i;
+    return -1;
+}
+
+static const vdp_rule_t *grant_su(const struct live_grant *g) {
+    return g->v.su_rule >= 0 && (size_t)g->v.su_rule < g_gr_p->v.n ? &g_gr_p->v.rules[g->v.su_rule] : &g_unk_rule;
+}
+
+static const char *grant_revoke(int gi, long long uid, const char *who, const char *reason,
+                                const struct ws_approver *idr, const char *group) {
+    struct live_grant *g = g_live[gi];
+    g->revoked = true;
+    FILE *f = rec_begin();
+    fprintf(f, "{\"event\":\"grant_end\",\"run\":\"%s\",\"id\":\"%s\",\"ending\":\"revoked\",\"uses\":%u,"
+            "\"revoker_uid\":%lld,\"revoker\":\"", g_run_id, g->id, g->used, uid);
+    json_escape(f, who);
+    fputs("\",", f);
+    if (idr) {
+        fputs("\"revoker_idp\":{\"iss\":\"", f);
+        json_escape(f, g_gr_p->v.apv_issuers[idr->issuer].iss);
+        fputs("\",\"sub\":\"", f);
+        json_escape(f, idr->sub);
+        fputs("\",\"email\":\"", f);
+        json_escape(f, idr->email);
+        fputs("\",\"username\":\"", f);
+        json_escape(f, idr->username);
+        fputs("\",\"group\":\"", f);
+        json_escape(f, group);
+        fprintf(f, "\",\"nonce\":\"%s\",\"jti\":\"", idr->nonce);
+        json_escape(f, idr->jti);
+        fprintf(f, "\",\"token_sha256\":\"%s\",\"alg\":\"%s\",\"iat\":%lld,\"exp\":%lld},", idr->token_sha256,
+                idr->alg, (long long)idr->iat, (long long)idr->exp);
+    }
+    if (reason && *reason) { fputs("\"reason\":\"", f); json_escape(f, reason); fputs("\",", f); }
+    fprintf(f, "\"timestamp_ns\":%lld}\n", gr_now_ns());
+    rec_end(NULL);
+    fprintf(stderr, "[warden] grant %.16s revoked by %s, after %u use(s)\n", g->id, who, g->used);
+    return "revoked";
+}
+
+/* revoke-grant ID on the approvers' socket: an approver of its rule */
+static const char *apv_revoke(const struct ucred *cr, const char *id, const char *reason, const char *idtok,
+                              char *ans, size_t an) {
+    int gi = grant_find(id);
+    if (gi < 0) return "refused: no live grant of that id (used up, past its time, revoked, or never)";
+    const vdp_rule_t *su = grant_su(g_live[gi]);
+    char who[600];
+    if (idtok) {
+        static struct ws_approver idr;
+        if (cr->uid == g_agent_uid) return "refused: the agent's own user may not revoke";
+        const char *bad = apv_idp_check("varek-revoke", id, su, NULL, idtok, &idr, ans, an);
+        if (bad) return bad;
+        if (grant_find(id) != gi) return "refused: the grant is no longer live";    /* no other answer ran meanwhile */
+        snprintf(who, sizeof who, "idp:%s#%s", g_gr_p->v.apv_issuers[idr.issuer].iss, idr.sub);
+        return grant_revoke(gi, (long long)cr->uid, who, reason, &idr, su->su_idp);
+    }
+    char name[64];
+    const char *no = apv_may(cr->uid, cr->gid, su, name);
+    if (no) { snprintf(ans, an, "refused: %s", no); return ans; }
+    snprintf(who, sizeof who, "%s", name[0] ? name : "uid");
+    return grant_revoke(gi, (long long)cr->uid, who, reason, NULL, NULL);
+}
+
 static void apv_service(void) {
     int c = accept4(g_apv_listen, NULL, NULL, SOCK_CLOEXEC);
     if (c < 0) return;
@@ -1971,8 +2056,8 @@ static void apv_service(void) {
         char *nl = strchr(req, '\n');
         char *rest = nl ? nl + 1 : req + rl;
         if (nl) *nl = '\0';
-        char verb[16] = "", id[40] = "", mode[16] = "", dash[4] = "";
-        int nf = sscanf(req, "%15s %39s %15s %3s", verb, id, mode, dash);
+        char verb[16] = "", id[72] = "", mode[16] = "", dash[4] = "";
+        int nf = sscanf(req, "%15s %71s %15s %3s", verb, id, mode, dash);
         /* v1.47 step 2: approve ID idp-token - (or deny), the approver's ID
          * token on the next line */
         char *idtok = NULL;
@@ -1989,8 +2074,24 @@ static void apv_service(void) {
         else if (nf < 1) ans = "refused: no request";
         else if (!strcmp(verb, "pending")) { apv_pending(c, &cr); free(req); apv_end(c); return; }
         else if (!strcmp(verb, "extend")) ans = op_extend(&cr, rest, rl - (size_t)(rest - req), ansb, sizeof ansb);
+        else if (!strcmp(verb, "revoke-grant")) {                       /* v1.47 step 4 (D7) */
+            char *reason = NULL;
+            if (!strncmp(rest, "reason ", 7)) {
+                reason = rest + 7;
+                char *e = strchr(reason, '\n');
+                if (e) *e = '\0';
+                if (strlen(reason) > 1024) reason[1024] = '\0';
+            }
+            size_t il = strlen(id);
+            bool hex = il == 64;
+            for (size_t i = 0; hex && i < il; i++) hex = (id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f');
+            ans = !hex ? "refused: need: revoke-grant GRANT-ID (its 64 hex digits)"
+                       : apv_revoke(&cr, id, reason, idtok, ansb, sizeof ansb);
+            if (idtok) OPENSSL_cleanse(idtok, strlen(idtok));
+        }
         else if (strcmp(verb, "approve") && strcmp(verb, "deny")) ans = "refused: unknown request";
         else if (!id[0]) ans = "refused: no proposal id";
+        else if (strlen(id) > 39) ans = "refused: not a proposal id";
         else {
             char *reason = NULL;
             if (!strncmp(rest, "reason ", 7)) {
