@@ -282,8 +282,9 @@ def test_the_webhook():
     docs = render("admission.excludeNamespaces={kube-system,monitoring}")
     vwc = one(docs, "ValidatingWebhookConfiguration")
     hooks = {h["name"]: h for h in vwc["webhooks"]}
-    assert set(hooks) == {"varekpolicy.varek.dev", "varekplan.varek.dev", "varekcredential.varek.dev",
-                          "vareknodekey.varek.dev", "pod.varek.dev", "pod-required.varek.dev"}
+    assert set(hooks) == {"varekpolicy.varek.dev", "varekplan.varek.dev", "varekgrant.varek.dev",
+                          "varekcredential.varek.dev", "vareknodekey.varek.dev", "pod.varek.dev",
+                          "pod-required.varek.dev"}
     secret = one(docs, "Secret")
     assert secret["type"] == "kubernetes.io/tls"
     svc = one(docs, "Service")
@@ -299,6 +300,9 @@ def test_the_webhook():
     assert hooks["varekplan.varek.dev"]["rules"] == [{"apiGroups": ["varek.dev"], "apiVersions": ["v1alpha1"],
                                                        "operations": ["CREATE", "UPDATE"], "resources": ["varekplans"]}]
     assert "namespaceSelector" not in hooks["varekplan.varek.dev"]
+    # v1.47 step 5b (D6): the standing grants, each checked
+    assert hooks["varekgrant.varek.dev"]["rules"] == [{"apiGroups": ["varek.dev"], "apiVersions": ["v1alpha1"],
+                                                        "operations": ["CREATE", "UPDATE"], "resources": ["varekgrants"]}]
     # v1.36 step 4 (D2): the credentials, cluster-scoped, each checked
     assert hooks["varekcredential.varek.dev"]["rules"] == [{"apiGroups": ["varek.dev"], "apiVersions": ["v1alpha1"],
                                                             "operations": ["CREATE", "UPDATE"],
@@ -381,7 +385,7 @@ def test_the_webhooks_certificate_three_ways():
 def test_rbac_reads_only():
     docs = render()
     rules = {d["metadata"]["name"]: d["rules"] for d in docs if d["kind"] == "ClusterRole"}
-    res = ["varekpolicies", "varekplans"]                    # v1.35 step 4c: the plans too
+    res = ["varekpolicies", "varekplans", "varekgrants"]     # v1.35 step 4c: the plans too; v1.47 step 5b: the grants
     # v1.36 step 4 (D2): the node lists and watches the credentials; the webhook lists them
     cred = ["varekcredentials"]
     # v1.36 step 7 (D7b): the plugin gets a pod, for its service account (a flow policy's session)
@@ -460,6 +464,18 @@ def test_the_crd_names_what_the_node_agent_takes():
         assert f"matches('{go}')" in rule, (rule, go)
         spec = v["schema"]["openAPIV3Schema"]["properties"]["spec"]
         assert spec["required"] == [field] and spec["properties"][field]["type"] == "string"
+    # v1.47 step 5b (D6): a VarekPlan's approval, and VarekGrant: its policy, grant and signature
+    plan = one(docs, "CustomResourceDefinition", "varekplans.varek.dev")["spec"]["versions"][0]["schema"]
+    assert plan["openAPIV3Schema"]["properties"]["spec"]["properties"]["approval"]["maxLength"] == 1024
+    crd = one(docs, "CustomResourceDefinition", "varekgrants.varek.dev")
+    assert crd["spec"]["scope"] == "Namespaced" and crd["spec"]["names"]["kind"] == "VarekGrant"
+    v = crd["spec"]["versions"][0]
+    assert v["name"] == "v1alpha1" and v["served"] and v["storage"]
+    assert f"matches('{go}')" in v["schema"]["openAPIV3Schema"]["x-kubernetes-validations"][0]["rule"]
+    spec = v["schema"]["openAPIV3Schema"]["properties"]["spec"]
+    assert spec["required"] == ["policy", "grant", "signature"]
+    assert spec["properties"]["policy"]["pattern"] == "^" + go.strip("^$") + "$"
+    assert spec["properties"]["grant"]["maxLength"] == 16384
 
 
 def _conf(docs):
@@ -688,6 +704,15 @@ def test_stream_rotation():
     assert "--node-stream-rotate" not in agent["command"]
 
 
+def test_require_approved_plan():
+    """v1.47 step 5b (D6): the node agent runs no pod whose plan is not
+    approved, when the chart says so; off by default"""
+    agent = ctr(pod(render(), "DaemonSet"), "node-agent")
+    assert "--require-approved-plan" not in agent["command"]
+    agent = ctr(pod(render("nodeAgent.requireApprovedPlan=true"), "DaemonSet"), "node-agent")
+    assert "--require-approved-plan" in agent["command"]
+
+
 def test_node_keys():
     """v1.36 step 9 (D10): each node agent makes its own key, in a directory
     only it mounts; its public key, apart, read by the plugin (which
@@ -861,8 +886,9 @@ def test_red_hat_chart_certification():
     assert set(meta["annotations"]["charts.openshift.io/archs"].split(",")) == {"x86_64", "aarch64"}
     assert os.path.exists(os.path.join(CHART, "values.schema.json"))
     crds = [d for d in render_crds() if d["kind"] == "CustomResourceDefinition"]
-    assert sorted(d["metadata"]["name"] for d in crds) == ["varekcredentials.varek.dev", "vareknodekeys.varek.dev",
-                                                           "varekplans.varek.dev", "varekpolicies.varek.dev"]
+    assert sorted(d["metadata"]["name"] for d in crds) == ["varekcredentials.varek.dev", "varekgrants.varek.dev",
+                                                           "vareknodekeys.varek.dev", "varekplans.varek.dev",
+                                                           "varekpolicies.varek.dev"]
     assert all(d["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep" for d in crds)
     crdm = yaml.safe_load(open(os.path.join(CRDS, "Chart.yaml")))
     assert (crdm["version"], crdm["appVersion"]) == (meta["version"], meta["appVersion"])
@@ -898,7 +924,7 @@ def test_the_crds_chart_test_schema_and_annotations():
     assert meta["kubeVersion"] and os.path.exists(os.path.join(CRDS, "README.md"))
     assert os.path.exists(os.path.join(CRDS, "values.schema.json"))
     docs = render_crds()
-    assert sorted(d["kind"] for d in docs) == ["CustomResourceDefinition"] * 4 + ["Pod"]
+    assert sorted(d["kind"] for d in docs) == ["CustomResourceDefinition"] * 5 + ["Pod"]   # v1.47 step 5b: VarekGrant
     t = one(docs, "Pod")
     assert t["metadata"]["name"] == "c-test-served"
     assert t["metadata"]["annotations"] == {"helm.sh/hook": "test", "helm.sh/hook-delete-policy": "before-hook-creation"}
@@ -908,7 +934,7 @@ def test_the_crds_chart_test_schema_and_annotations():
     code = c["command"][2]
     assert '/apis/varek.dev/v1alpha1' in code and "KUBERNETES_SERVICE_HOST" in code and 'cafile=sa + "/ca.crt"' in code
     plurals = {d["spec"]["names"]["plural"] for d in docs if d["kind"] == "CustomResourceDefinition"}
-    assert all(f'"{n}"' in code for n in plurals) and len(plurals) == 4
+    assert all(f'"{n}"' in code for n in plurals) and len(plurals) == 5   # v1.47 step 5b: varekgrants
     assert all(d["spec"]["versions"][0]["name"] == "v1alpha1" for d in docs if d["kind"] == "CustomResourceDefinition")
     # as restricted-v2 allows; the user the namespace's on OpenShift
     assert t["spec"]["securityContext"]["runAsNonRoot"] and t["spec"]["securityContext"]["runAsUser"] == 65532

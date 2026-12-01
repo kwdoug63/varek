@@ -192,7 +192,7 @@ metadata:
   {{- end }}
 webhooks:
   {{- $excluded := concat (list .Release.Namespace) .Values.admission.excludeNamespaces | uniq }}
-  {{- range $hook := list (dict "name" "varekpolicy" "path" "/varekpolicy" "resource" "varekpolicies") (dict "name" "varekplan" "path" "/varekplan" "resource" "varekplans") (dict "name" "varekcredential" "path" "/varekcredential" "resource" "varekcredentials") (dict "name" "vareknodekey" "path" "/vareknodekey" "resource" "vareknodekeys" "ops" (list "CREATE" "UPDATE" "DELETE") "failurePolicy" "Fail") (dict "name" "pod" "path" "/pod") (dict "name" "pod-required" "path" "/pod-required") }}
+  {{- range $hook := list (dict "name" "varekpolicy" "path" "/varekpolicy" "resource" "varekpolicies") (dict "name" "varekplan" "path" "/varekplan" "resource" "varekplans") (dict "name" "varekgrant" "path" "/varekgrant" "resource" "varekgrants") (dict "name" "varekcredential" "path" "/varekcredential" "resource" "varekcredentials") (dict "name" "vareknodekey" "path" "/vareknodekey" "resource" "vareknodekeys" "ops" (list "CREATE" "UPDATE" "DELETE") "failurePolicy" "Fail") (dict "name" "pod" "path" "/pod") (dict "name" "pod-required" "path" "/pod-required") }}
   - name: {{ $hook.name }}.varek.dev
     {{- if $hook.resource }}
     rules:

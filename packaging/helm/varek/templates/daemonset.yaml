@@ -185,6 +185,10 @@ spec:
             - --node-stream-rotate
             - {{ int64 .Values.streams.rotateBytes | quote }}
             {{- end }}
+            {{- if .Values.nodeAgent.requireApprovedPlan }}
+            # v1.47 step 5b (D6): every pod's plan approved, by a key its policy pins
+            - --require-approved-plan
+            {{- end }}
             {{- range .Values.nodeAgent.extraArgs }}
             - {{ . | quote }}
             {{- end }}

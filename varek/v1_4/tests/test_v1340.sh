@@ -163,6 +163,14 @@
 #      approves it through the endpoint, and the container's next read is
 #      allowed (the grant naming the IdP's subject; the audit passes). Under
 #      mode=hold the read is held in the kernel until approved so, then goes on.
+#  19. standing grants and approved plans under the node agent (v1.47 step
+#      5b, D6), as the NRI plugin writes them: a pod's VarekGrant for its
+#      policy, signed by an approver it pins, allows from the start (recorded
+#      as a host's --grants, the audit passing); another policy's is left
+#      alone; one that does not verify refuses the container. Under
+#      --require-approved-plan a pod whose VarekPlan carries its approval runs
+#      (run_start's plan_approved_by), and one with none, or changed after
+#      it, is refused.
 #
 #   test_v1340.sh VDP_CHECK VDP_CERT_CHECK WARDEN [VAREK_INIT]
 set -u
@@ -1649,6 +1657,67 @@ print("%.1f %s" % (time.time() - t, out.decode().strip()))' "$NS" > "$B/silent.o
     check "... the held read goes on, allowed" said ahd "open: ok"
     check "... its proposal ends approved, the read decided again under the grant" rec ap ahd \
       "[e for e in R if e.get('event') == 'step_up_end' and e['id'] == '$HPID' and e['ending'] == 'approved'] and [d for d in R if d.get('resolved') == '/data/allowed' and d.get('decision_final') == 'ALLOW' and d.get('cert_grant')]"
+fi
+
+echo "== 19. standing grants and approved plans under the node agent (v1.47 step 5b, D6) =="
+KG="$HERE/tools/varek_keygen"
+if ! type lbundle > /dev/null 2>&1 || [ ! -x "$KG" ]; then
+    skip "standing grants and approved plans under the node agent (need the launcher, as section 6, and tools/varek_keygen)"
+else
+    P="$B/pol/team-a"
+    mkdir -p "$B/k" && chmod 700 "$B/k"
+    "$KG" "$B/k/ops" > /dev/null 2>&1; "$KG" "$B/k/sec" > /dev/null 2>&1
+    KO="$(cat "$B/k/ops.pub")"
+    printf 'require warden 1.42\napprover key=%s group=vk1340 name=ops1\nallow path /proc/self/status readonly\nstep_up path /data/allowed approvers=vk1340 timeout=60\n' \
+        "$KO" > "$P/sg.policy"
+    # vgrant NAME POLICY KEY TEXT: the files the NRI plugin writes for a VarekGrant (NAME.grant, .grant.sig, .grant.for)
+    vgrant() {
+        printf '%b' "$4" > "$P/$1.grant"
+        "$KG" --sign grant "$B/k/$3" "$P/$1.grant" > /dev/null 2>&1
+        printf '%s\n' "$2" > "$P/$1.grant.for"
+        chmod 644 "$P/$1.grant" "$P/$1.grant.sig" "$P/$1.grant.for"
+    }
+    GT='grant\nstep_up line 4\nallow path exact /data/allowed readonly\ncount 1\n'
+    vgrant g1 sg ops "$GT"
+    vgrant gother other sec "$GT"           # another policy's, signed by a key sg pins as no one's: not taken
+    "$WARDEN" "$P/sg.policy" --oci-filter > "$B/f/sg.json" 2> /dev/null
+    check "a node agent for standing grants (the directory of policies, the launcher)" agent sg "$B/pol" --node-launcher "$B/varek-init"
+    lbundle sgo "$B/s/sg.sock" "$B/f/sg.json" sg "/varek/init -- /probe open /data/allowed"; run sgo
+    check "a pod's VarekGrant for its policy, signed by an approver the policy pins, allows the read from the start" said sgo "open: ok"
+    check "... recorded as a host's --grants: standing, signed by ops1; the read allowed under it" rec sg sgo \
+      "[g for g in R if g.get('event') == 'grant' and g.get('standing') is True and g['signed_by']['name'] == 'ops1' and g['file'] == 'g1.grant'] and [d for d in R if d.get('resolved') == '/data/allowed' and d['decision_final'] == 'ALLOW' and d.get('cert_grant')]"
+    check "... only the grants for its policy taken (another policy's left alone)" rec sg sgo \
+      "len([g for g in R if g.get('event') == 'grant']) == 1"
+    if [ -n "$CERT" ]; then
+        check "... the audit passes its stream" sh -c \
+          "python3 '$HERE/tools/varek_audit.py' --policy '$(stream sg sgo | sed 's/\.jsonl$/.policy/')' --checker '$CERT' '$(stream sg sgo)' | grep -q 'varek_audit: PASS'"
+    fi
+    vgrant g2 sg ops "$GT"; printf 'until 2099-01-01T00:00:00Z\n' >> "$P/g2.grant"
+    lbundle sgb "$B/s/sg.sock" "$B/f/sg.json" sg "/varek/init -- /probe open /data/allowed"; run sgb
+    check "a grant for the pod's policy that does not verify (changed after signing): the container refused, said why" sh -c \
+      "! grep -q '^open:' '$B/sgb.out' && grep -q 'refused: a standing grant of the pod.s namespace (a VarekGrant)' '$(stream sg sgb)'"
+    rm -f "$P/g2.grant" "$P/g2.grant.sig" "$P/g2.grant.for"
+    # plans: --require-approved-plan, the node agent's for every pod; the approval its VarekPlan's (NAME.plan.sig)
+    printf 'require warden 1.42\napprover key=%s group=vk1340 name=ops1\nallow path /data/allowed readonly\nallow path /proc/self/status readonly\n' \
+        "$KO" > "$P/pp.policy"
+    printf 'plan 1.35\naction a file_open /data/allowed open=read\n' > "$P/pa.plan"
+    cp "$P/pa.plan" "$P/pb.plan"
+    "$KG" --sign plan "$B/k/ops" "$P/pa.plan" > /dev/null 2>&1
+    cp "$P/pa.plan" "$P/pc.plan"; cp "$P/pa.plan.sig" "$P/pc.plan.sig"; printf 'action b file_open /data/rootonly open=read\n' >> "$P/pc.plan"
+    chmod 644 "$P/pp.policy" "$P"/p[abc].plan "$P"/p[ac].plan.sig
+    "$WARDEN" "$P/pp.policy" --oci-filter --plan "$P/pa.plan" > "$B/f/pp.json" 2> /dev/null
+    check "a node agent with --require-approved-plan" agent ra "$B/pol" --node-launcher "$B/varek-init" --require-approved-plan
+    lbundle rpa "$B/s/ra.sock" "$B/f/pp.json" pp "/varek/init -- /probe open /data/allowed" plan=pa; run rpa
+    grep -qx "open: ok" "$B/rpa.out" || diag rpa ra
+    check "a pod whose VarekPlan carries its approval (spec.approval: pa.plan.sig) runs" said rpa "open: ok"
+    check "... run_start names who approved it (plan_approved_by: ops1)" rec ra rpa \
+      "S and S[0]['plan_approved_by']['name'] == 'ops1'"
+    lbundle rpb "$B/s/ra.sock" "$B/f/pp.json" pp "/varek/init -- /probe open /data/allowed" plan=pb; run rpb
+    check "... a pod whose plan has none: refused, said why" sh -c \
+      "! grep -q '^open:' '$B/rpb.out' && grep -q 'has no approval' '$(stream ra rpb)' && grep -q 'refused: the pod.s plan.s approval' '$(stream ra rpb)'"
+    lbundle rpc "$B/s/ra.sock" "$B/f/pp.json" pp "/varek/init -- /probe open /data/allowed" plan=pc; run rpc
+    check "... and one whose plan changed after its approval (the approval fails over the plan it is held to)" sh -c \
+      "! grep -q '^open:' '$B/rpc.out' && grep -q 'pc.plan.sig fails' '$(stream ra rpc)' && grep -q 'refused: the pod.s plan.s approval' '$(stream ra rpc)'"
 fi
 
 echo

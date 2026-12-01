@@ -16,6 +16,11 @@
 // v1.36 step 7 (D6, D7, D7b): beside each policy, its flow policy
 // (<name>.flow) and its dry run and trust bundle (<name>.run), when it has them.
 //
+// v1.47 step 5b (D6): a VarekPlan's approval beside its plan (NAME.plan.sig);
+// the cluster's VarekGrant resources by a fourth syncer, each as NAME.grant,
+// NAME.grant.sig and NAME.grant.for (the VarekPolicy it is for), where the
+// node agent takes a pod's standing grants for its policy.
+//
 // v1.36 step 4 (D2): the cluster's VarekCredential resources (cluster-scoped)
 // as one list, POLICY_DIR/.credentials (kube.CredentialList), written whole
 // after each list and each event, by a third (credSyncer). A resource the
@@ -40,13 +45,16 @@ type syncer struct {
 	c        *kube.Client
 	dir      string
 	logf     func(string, ...interface{})
-	resource string // kube.Resource (the default) or kube.Plans (v1.35)
+	resource string // kube.Resource (the default), kube.Plans (v1.35) or kube.Grants (v1.47)
 }
 
 // what is synced: its word, and its files' extension
 func (s *syncer) kind() (string, string) {
-	if s.resource == kube.Plans {
+	switch s.resource {
+	case kube.Plans:
 		return "plan", ".plan"
+	case kube.Grants:
+		return "grant", ".grant"
 	}
 	return "policy", ".policy"
 }
@@ -67,8 +75,15 @@ type rfile struct{ ext, text string }
 // the policy, and a change is taken whole at the next container)
 func (s *syncer) files(p *kube.Policy) []rfile {
 	_, ext := s.kind()
-	if s.resource == kube.Plans {
-		return []rfile{{ext, p.Text(s.resource)}}
+	switch s.resource {
+	case kube.Plans:
+		return []rfile{{ext + ".sig", p.Spec.Approval}, {ext, p.Text(s.resource)}}
+	case kube.Grants:
+		// a grant the node agent would not take whole is not written at all
+		if !kube.Name.MatchString(p.Spec.Policy) || p.Spec.Signature == "" {
+			return []rfile{{ext + ".for", ""}, {ext + ".sig", ""}, {ext, ""}}
+		}
+		return []rfile{{ext + ".for", p.Spec.Policy + "\n"}, {ext + ".sig", p.Spec.Signature}, {ext, p.Spec.Grant}}
 	}
 	run := ""
 	if p.Spec.DryRun || p.Spec.TrustBundle != "" {
@@ -81,8 +96,11 @@ func (s *syncer) files(p *kube.Policy) []rfile {
 // every extension a resource's files have
 func (s *syncer) exts() []string {
 	_, ext := s.kind()
-	if s.resource == kube.Plans {
-		return []string{ext}
+	switch s.resource {
+	case kube.Plans:
+		return []string{ext + ".sig", ext}
+	case kube.Grants:
+		return []string{ext + ".for", ext + ".sig", ext}
 	}
 	return []string{".flow", ".run", ext}
 }

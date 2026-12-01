@@ -60,7 +60,7 @@ spec:
           host = os.environ["KUBERNETES_SERVICE_HOST"]
           port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
           url = "https://%s:%s/apis/varek.dev/v1alpha1" % ("[%s]" % host if ":" in host else host, port)
-          want = {"varekpolicies", "varekplans", "varekcredentials", "vareknodekeys"}
+          want = {"varekpolicies", "varekplans", "varekgrants", "varekcredentials", "vareknodekeys"}
           ctx = ssl.create_default_context(cafile=sa + "/ca.crt")
           token = open(sa + "/token").read().strip()
           got, why = set(), ""

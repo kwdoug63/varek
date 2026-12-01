@@ -8,7 +8,8 @@
 # POLICY_DIR/<namespace>/<name>.plan; the node agent decides it in the
 # container's view as the container starts, and holds the run to it. The
 # admission webhook (varek-admission) refuses one the Warden does not read,
-# or one with a step of a kind the node agent does not carry yet.
+# or one with a step of a kind the node agent does not carry yet. v1.47 step
+# 5b: its approval (spec.approval), an approver's signature of the plan.
 # The varek-crds chart installs it (Red Hat's chart certification refuses a
 # chart with CRDs, so they are a chart of their own, installed before the
 # varek chart); helm upgrade varek-crds changes it, and its
@@ -58,3 +59,11 @@ spec:
                   type: string
                   minLength: 1
                   maxLength: 1048576
+                approval:
+                  description: >-
+                    v1.47 (docs/security/v1.47-approver-identity.md, D6): the plan's approval, the text of the
+                    PLAN.sig an approver signs with `varek plan approve` (varek-approval 1, kind plan, key, sig).
+                    The NRI plugin writes it beside the plan; the node agent verifies it against the policy's
+                    pinned approver keys, and, started with --require-approved-plan, runs no pod whose plan has none.
+                  type: string
+                  maxLength: 1024

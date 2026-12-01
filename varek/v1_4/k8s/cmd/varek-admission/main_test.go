@@ -406,6 +406,58 @@ func TestVarekPlan(t *testing.T) {
 	}
 }
 
+// v1.47 step 5b (D6): a VarekPlan's approval, and a VarekGrant: their
+// signatures' form (the node agent verifies them against the pinned keys)
+const tKey = "04abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+
+func tSig(kind string) string {
+	return "varek-approval 1\nkind " + kind + "\nkey " + tKey + "\nsig c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffee\n"
+}
+
+func TestVarekPlanApproval(t *testing.T) {
+	s := testServer(t, "")
+	for _, c := range []struct{ what, approval, why string }{
+		{"a plan's approval of kind plan", tSig("plan"), ""},
+		{"an approval of kind grant", tSig("grant"), "a signature of kind grant, not plan"},
+		{"an approval that is not a signature", "signed by me\n", "not a varek-approval 1 signature"},
+		{"an approval without its last newline", strings.TrimSuffix(tSig("plan"), "\n"), "not a signature file"},
+	} {
+		obj := vplan("p1", "plan 1.35\naction a file_open /tmp/x\n")
+		obj["spec"].(map[string]string)["approval"] = c.approval
+		ok, msg := post(t, s, "/varekplan", "team-a", obj)
+		if ok != (c.why == "") || !strings.Contains(msg, c.why) {
+			t.Errorf("%s: allowed %v, %q", c.what, ok, msg)
+		}
+	}
+}
+
+func vgrant(name, policy, grant, sig string) map[string]interface{} {
+	return map[string]interface{}{"metadata": map[string]string{"name": name, "namespace": "team-a"},
+		"spec": map[string]string{"policy": policy, "grant": grant, "signature": sig}}
+}
+
+func TestVarekGrant(t *testing.T) {
+	s := testServer(t, "")
+	g := "grant\nstep_up line 4\nallow path exact /srv/x/a readonly\ncount 1\n"
+	for _, c := range []struct{ what, name, policy, grant, sig, why string }{
+		{"a grant signed by an approver's key, for a policy", "g1", "agent", g, tSig("grant"), ""},
+		{"a name the node agent does not take", "G_1", "agent", g, tSig("grant"), "is not 1 to 63"},
+		{"a policy name the node agent does not take", "g1", "Agent!", g, tSig("grant"), "(spec.policy)"},
+		{"an empty grant", "g1", "agent", "\n", tSig("grant"), "the grant is empty"},
+		{"a grant not beginning with `grant`", "g1", "agent", "allow path /x\n", tSig("grant"), "begins with the line `grant`"},
+		{"a grant over 16384 bytes", "g1", "agent", g + strings.Repeat("# x\n", 5000), tSig("grant"), "larger than 16384"},
+		{"no signature", "g1", "agent", g, "", "not a signature file"},
+		{"a signature of kind plan", "g1", "agent", g, tSig("plan"), "a signature of kind plan, not grant"},
+		{"a key that is not an uncompressed P-384 key", "g1", "agent", g,
+			strings.Replace(tSig("grant"), "key 04", "key 03", 1), "not a varek-approval 1 signature"},
+	} {
+		ok, msg := post(t, s, "/varekgrant", "team-a", vgrant(c.name, c.policy, c.grant, c.sig))
+		if ok != (c.why == "") || !strings.Contains(msg, c.why) {
+			t.Errorf("%s: allowed %v, %q", c.what, ok, msg)
+		}
+	}
+}
+
 func TestPodPlan(t *testing.T) {
 	s := testServer(t, "")
 	withPlan := func(policy, plan string) pod {

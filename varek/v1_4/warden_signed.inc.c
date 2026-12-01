@@ -38,8 +38,11 @@ static int apv_pinned(const struct policy *p, const char *hex) {
 /* ---- plans ---- */
 
 /* Before run_start (the plan's snapshot read): PLAN.sig. 0, or -1 printed
- * (with require: missing or failing; without: only reading errors). */
-static int plan_approval_check(const struct policy *p, const char *plan_path, bool require) {
+ * (with require: missing or failing; without: only reading errors).
+ * v1.47 step 5b (D6): sig_path, when given, is where the approval is (under
+ * the node agent, the VarekPlan's, beside the plan in the policies' directory,
+ * while the run is held to the plan's copy beside its stream). */
+static int plan_approval_check(const struct policy *p, const char *plan_path, const char *sig_path, bool require) {
     if (!plan_path) {
         if (require) { fprintf(stderr, "[warden] --require-approved-plan needs --plan PLAN\n"); return -1; }
         return 0;
@@ -49,7 +52,8 @@ static int plan_approval_check(const struct policy *p, const char *plan_path, bo
         return -1;
     }
     char sp[PATH_MAX + 8];
-    snprintf(sp, sizeof sp, "%s.sig", plan_path);
+    if (sig_path) snprintf(sp, sizeof sp, "%s", sig_path);
+    else snprintf(sp, sizeof sp, "%s.sig", plan_path);
     char why[200] = "";
     int fd = open(sp, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
@@ -118,8 +122,12 @@ static char *read_small(int dfd, const char *name, size_t max, size_t *n, char *
     return b;
 }
 
-/* At the start: every DIR/NAME.grant, checked. 0, or -1 printed. */
-static int standing_load(const struct policy *p, const char *dir) {
+/* At the start: every DIR/NAME.grant, checked. 0, or -1 printed.
+ * v1.47 step 5b (D6): under the node agent, DIR is the pod's namespace's
+ * directory, where the NRI plugin writes each VarekGrant as NAME.grant,
+ * NAME.grant.sig and NAME.grant.for (the VarekPolicy it is for); only_for,
+ * when given, takes only the grants whose .for names that policy. */
+static int standing_load(const struct policy *p, const char *dir, const char *only_for) {
     int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd < 0) { fprintf(stderr, "[warden] --grants %s: %s\n", dir, strerror(errno)); return -1; }
     DIR *d = fdopendir(dup(dfd));
@@ -130,6 +138,16 @@ static int standing_load(const struct policy *p, const char *dir) {
     for (struct dirent *e; (e = readdir(d)) != NULL;) {
         size_t l = strlen(e->d_name);
         if (l < 7 || strcmp(e->d_name + l - 6, ".grant")) continue;
+        if (only_for) {                                         /* v1.47 step 5b */
+            char fn[NAME_MAX + 8], fe[200] = "";
+            size_t fl = 0;
+            snprintf(fn, sizeof fn, "%s.for", e->d_name);
+            char *f = read_small(dirfd(d), fn, 128, &fl, fe, sizeof fe);
+            while (f && fl && (f[fl - 1] == '\n' || f[fl - 1] == '\r')) f[--fl] = '\0';
+            bool mine = f && !strcmp(f, only_for);
+            free(f);
+            if (!mine) continue;
+        }
         if (nn >= GRANT_MAX) {
             fprintf(stderr, "[warden] --grants %s: more than %d grants; refusing to start\n", dir, GRANT_MAX);
             rc = -1;

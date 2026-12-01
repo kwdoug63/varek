@@ -201,6 +201,10 @@ trustBundles:
   configMap: ""
 
 nodeAgent:
+  # v1.47 step 5b (D6): run no pod whose plan has no approval, or one that does
+  # not verify (the VarekPlan's spec.approval, signed by an approver the pod's
+  # policy pins): the node agent's --require-approved-plan
+  requireApprovedPlan: false
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 1Gi }

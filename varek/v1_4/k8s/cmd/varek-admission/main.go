@@ -499,8 +499,57 @@ func (s *server) varekPlan(ctx context.Context, req *request) string {
 	if strings.TrimSpace(p.Spec.Plan) == "" {
 		return "the plan is empty"
 	}
+	// v1.47 step 5b (D6): its approval, an approver's signature of kind plan
+	// (its form; the node agent verifies it against the policy's pinned keys)
+	if p.Spec.Approval != "" {
+		if why := kube.SignatureProblem(p.Spec.Approval, "plan"); why != "" {
+			return "the plan's approval: " + why
+		}
+	}
 	if c := s.checkPlan(ctx, planCarrier, extras{}, podWithPlan, p.Spec.Plan, ns); c.why != "" {
 		return "the Warden refuses this plan: " + c.why
+	}
+	return ""
+}
+
+// v1.47 step 5b (D6): a VarekGrant, a standing grant for the pods of its
+// namespace whose policy is the VarekPolicy it names: its name and that
+// policy's are ones the node agent takes, its grant is not empty or larger
+// than a grant's text, and its signature is an approver's of kind grant (its
+// form: the node agent verifies it against the policy's pinned keys, and
+// refuses a pod whose grant does not verify)
+func (s *server) varekGrant(_ context.Context, req *request) string {
+	if req.Operation == "DELETE" {
+		return ""
+	}
+	var g kube.Policy
+	if err := json.Unmarshal(req.Object, &g); err != nil {
+		return "the VarekGrant does not read: " + err.Error()
+	}
+	if !kube.Name.MatchString(g.Metadata.Name) {
+		return fmt.Sprintf("the VarekGrant's name %q is not 1 to 63 of a-z, 0-9 and - (the node agent takes no other)", g.Metadata.Name)
+	}
+	ns := g.Metadata.Namespace
+	if ns == "" {
+		ns = req.Namespace
+	}
+	if !kube.Name.MatchString(ns) {
+		return fmt.Sprintf("the namespace %q is not 1 to 63 of a-z, 0-9 and - (the node agent takes no other)", ns)
+	}
+	if !kube.Name.MatchString(g.Spec.Policy) {
+		return fmt.Sprintf("the VarekPolicy it is for (spec.policy) %q is not 1 to 63 of a-z, 0-9 and -", g.Spec.Policy)
+	}
+	if strings.TrimSpace(g.Spec.Grant) == "" {
+		return "the grant is empty"
+	}
+	if len(g.Spec.Grant) > kube.MaxGrant {
+		return fmt.Sprintf("the grant is larger than %d bytes", kube.MaxGrant)
+	}
+	if !strings.HasPrefix(g.Spec.Grant, "grant\n") {
+		return "a grant's text begins with the line `grant`"
+	}
+	if why := kube.SignatureProblem(g.Spec.Signature, "grant"); why != "" {
+		return "the grant's signature: " + why
 	}
 	return ""
 }
@@ -872,6 +921,7 @@ func (s *server) mux() *http.ServeMux {
 	m.HandleFunc("/pod-mutate", s.handleMutate) // v1.36 step 6
 	m.HandleFunc("/varekpolicy", s.handle(s.varekPolicy))
 	m.HandleFunc("/varekplan", s.handle(s.varekPlan))             // v1.35 step 4c
+	m.HandleFunc("/varekgrant", s.handle(s.varekGrant))           // v1.47 step 5b
 	m.HandleFunc("/varekcredential", s.handle(s.varekCredential)) // v1.36 step 4
 	m.HandleFunc("/vareknodekey", s.handle(s.varekNodeKey))       // v1.36 step 9
 	m.HandleFunc("/pod", s.handle(s.pod))
