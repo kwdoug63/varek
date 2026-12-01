@@ -209,6 +209,45 @@ first record names the plan it was held to by its SHA-256
 Helm installs a chart's CRDs only when it first installs the chart: on an
 upgrade apply every CRD of the release first (see [Upgrading](#upgrading)).
 
+## Approved plans and standing grants (from 1.47)
+
+An approver signs as on a host, with a key the policy pins (`approver key=...
+group=...`); the resources carry the signature, and the node agent checks it
+against the pod's policy as its container starts.
+
+- **A plan's approval:** `varek plan approve PLAN --key KEY` writes `PLAN.sig`;
+  put its text in the `VarekPlan`'s `spec.approval`. A node agent started with
+  `--require-approved-plan` (the chart's `nodeAgent.requireApprovedPlan=true`) runs no
+  pod whose plan has none, or one that does not verify over the plan; without
+  it, the approval is recorded (`run_start.plan_approved_by`) when it holds.
+- **A standing grant:** a `VarekGrant` names the `VarekPolicy` of its namespace
+  whose pods it is for, the grant's text and its signature (`varek_keygen
+  --sign grant KEY GRANT` writes `GRANT.sig`):
+
+```yaml
+apiVersion: varek.dev/v1alpha1
+kind: VarekGrant
+metadata: {namespace: team-a, name: nightly-export}
+spec:
+  policy: agent
+  grant: |
+    grant
+    step_up line 12
+    allow path exact /srv/exports/nightly.csv readonly
+    count 30
+    until 2027-01-01T00:00:00Z
+  signature: |
+    varek-approval 1
+    kind grant
+    key 04...
+    sig 30...
+```
+
+The webhook checks the names, the size and the signature's form; the node
+agent verifies the signature, and refuses a container of that policy whose
+grant does not verify (fix or delete the `VarekGrant`). The grant is recorded
+in each run as a host's `--grants` are.
+
 ## Credentials (from 1.36)
 
 A policy names a credential as on a host (`credential gh_token from

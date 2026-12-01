@@ -146,6 +146,59 @@ func TestSyncPlans(t *testing.T) {
 	}
 }
 
+// v1.47 step 5b (D6): a VarekPlan's approval beside its plan (NAME.plan.sig),
+// and the VarekGrant resources as NAME.grant, .grant.sig and .grant.for (the
+// policy it is for); one with no signature or a policy name the node agent
+// does not take not written; one gone removed, its three files
+func TestSyncApprovalsAndGrants(t *testing.T) {
+	sig := "varek-approval 1\nkind grant\nkey 04ab\nsig 00\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("watch") != "" {
+			<-r.Context().Done()
+			return
+		}
+		switch r.URL.Path {
+		case "/apis/varek.dev/v1alpha1/varekplans":
+			fmt.Fprint(w, `{"metadata":{"resourceVersion":"3"},"items":[{"metadata":{"namespace":"team-a","name":"p1","resourceVersion":"2"},"spec":{"plan":"plan 1.35\n","approval":"varek-approval 1\nkind plan\n"}}]}`)
+		case "/apis/varek.dev/v1alpha1/varekgrants":
+			fmt.Fprintf(w, `{"metadata":{"resourceVersion":"3"},"items":[`+
+				`{"metadata":{"namespace":"team-a","name":"g1","resourceVersion":"2"},"spec":{"policy":"agent","grant":"grant\n","signature":%q}},`+
+				`{"metadata":{"namespace":"team-a","name":"nosig","resourceVersion":"2"},"spec":{"policy":"agent","grant":"grant\n"}},`+
+				`{"metadata":{"namespace":"team-a","name":"badpol","resourceVersion":"2"},"spec":{"policy":"Agent!","grant":"grant\n","signature":%q}}]}`, sig, sig)
+		default:
+			http.Error(w, "no", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	pol := t.TempDir()
+	os.MkdirAll(filepath.Join(pol, "team-a"), 0o755)
+	for _, f := range []string{"gone.grant", "gone.grant.sig", "gone.grant.for", "agent.policy"} {
+		os.WriteFile(filepath.Join(pol, "team-a", f), []byte("x\n"), 0o644)
+	}
+	c := &kube.Client{Base: srv.URL, HTTP: srv.Client()}
+	for _, r := range []string{kube.Plans, kube.Grants} {
+		if _, err := (&syncer{c: c, dir: pol, logf: t.Logf, resource: r}).list(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rd := func(f string) string { b, _ := os.ReadFile(filepath.Join(pol, "team-a", f)); return string(b) }
+	if rd("p1.plan.sig") != "varek-approval 1\nkind plan\n" || rd("p1.plan") != "plan 1.35\n" {
+		t.Errorf("the plan and its approval: %q %q", rd("p1.plan"), rd("p1.plan.sig"))
+	}
+	if rd("g1.grant") != "grant\n" || rd("g1.grant.sig") != sig || rd("g1.grant.for") != "agent\n" {
+		t.Errorf("the grant's three files: %q %q %q", rd("g1.grant"), rd("g1.grant.sig"), rd("g1.grant.for"))
+	}
+	for _, f := range []string{"nosig.grant", "nosig.grant.for", "badpol.grant", "badpol.grant.sig", "gone.grant",
+		"gone.grant.sig", "gone.grant.for"} {
+		if _, err := os.Stat(filepath.Join(pol, "team-a", f)); !os.IsNotExist(err) {
+			t.Errorf("%s: not written, or removed: %v", f, err)
+		}
+	}
+	if rd("agent.policy") != "x\n" {
+		t.Errorf("the grants' prune leaves the policies")
+	}
+}
+
 // v1.36 step 4 (D2): the VarekCredential resources, as one list beside the
 // policies (POLICY_DIR/.credentials), the ones the node agent does not take
 // left out, rewritten as they change

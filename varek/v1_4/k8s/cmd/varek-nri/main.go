@@ -779,6 +779,8 @@ func main() {
 		logf := func(f string, a ...interface{}) { fmt.Fprintf(os.Stderr, f+"\n", a...) }
 		go (&syncer{c: c, dir: p.policies, logf: logf}).run(context.Background())
 		go (&syncer{c: c, dir: p.policies, logf: logf, resource: kube.Plans}).run(context.Background())
+		// v1.47 step 5b (D6): the standing grants (VarekGrant)
+		go (&syncer{c: c, dir: p.policies, logf: logf, resource: kube.Grants}).run(context.Background())
 		go (&credSyncer{c: c, dir: p.policies, logf: logf}).run(context.Background()) // v1.36 step 4 (D2)
 		p.api = c                                                                     // v1.36 step 7 (D7b)
 		if *nodeKeyPub != "" {                                                        // v1.36 step 9 (D10)

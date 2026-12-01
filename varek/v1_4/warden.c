@@ -6625,6 +6625,8 @@ int main(int argc, char **argv) {
             strcmp(argv[i], "--oci-filter") == 0 || strcmp(argv[i], "--no-plan") == 0) continue;
         /* v1.36 step 7: --oci-filter --dry-run may end the line */
         if (strcmp(argv[i], "--dry-run") == 0) { g_dry = true; continue; }                /* v1.29 */
+        /* v1.42 step 6; v1.47 step 5b: the node agent's line may end with it (no "--") */
+        if (strcmp(argv[i], "--require-approved-plan") == 0) { require_apv_plan = true; continue; }
         if (i + 1 >= argc) { usage(argv[0]); return 2; }
         if (strcmp(argv[i], "--plan") == 0 && !plan_path) {
             plan_path = argv[++i];
@@ -6644,8 +6646,6 @@ int main(int argc, char **argv) {
             g_hold_req = true;
         } else if (strcmp(argv[i], "--grants") == 0 && !grants_dir && i + 1 < argc) {   /* v1.42 step 6 */
             grants_dir = argv[++i];
-        } else if (strcmp(argv[i], "--require-approved-plan") == 0) {   /* v1.42 step 6 */
-            require_apv_plan = true;
         } else if (strcmp(argv[i], "--node-agent") == 0 && !node_sock && i + 1 < argc) {   /* v1.34 step 2 */
             node_sock = argv[++i];
         } else if (strcmp(argv[i], "--node-streams") == 0 && !node_streams && i + 1 < argc) {
@@ -7000,13 +7000,37 @@ int main(int argc, char **argv) {
      * v1.47 step 5 (D6): notify= is, its posts made from the node */
     if (g_nr.on && intent_arg) node_fail("--intent is not taken under the node agent");
     if (intent_arg && intent_load(intent_arg) < 0) return 1;
-    /* v1.42 step 6: standing grants and the plan's approval, checked before anything runs */
-    if ((grants_dir || require_apv_plan) && g_nr.on) {
-        fprintf(stderr, "[warden] --grants and --require-approved-plan are not taken under the node agent\n");
+    /* v1.42 step 6: standing grants and the plan's approval, checked before
+     * anything runs. v1.47 step 5b (D6): under the node agent, the pod's
+     * plan's approval is its VarekPlan's (spec.approval, written beside it as
+     * NAME.plan.sig), --require-approved-plan the node agent's for every pod;
+     * its standing grants are its namespace's VarekGrants for its policy */
+    if (g_nr.on && grants_dir) {
+        fprintf(stderr, "[warden] --grants is not given to the node agent: a pod's standing grants are its namespace's "
+                "VarekGrant resources\n");
         return 2;
     }
-    if (!g_nr.on && plan_approval_check(&p, plan_path, require_apv_plan) < 0) return 1;
-    if (grants_dir && standing_load(&p, grants_dir) < 0) return 1;
+    static char nsig[PATH_MAX];
+    const char *sigp = NULL;
+    if (g_nr.on && g_node_policies && g_nr.plan[0]) {
+        snprintf(nsig, sizeof nsig, "%s/%s/%s.plan.sig", g_node_policies, g_nr.pod_ns, g_nr.plan);
+        sigp = nsig;
+    }
+    if (plan_approval_check(&p, plan_path, sigp, require_apv_plan) < 0) {
+        if (g_nr.on) node_fail("the pod's plan's approval (its VarekPlan's spec.approval)");
+        return 1;
+    }
+    const char *gdir = grants_dir, *gfor = NULL;
+    static char ngdir[PATH_MAX];
+    if (g_nr.on && g_node_policies && g_nr.policy[0]) {
+        snprintf(ngdir, sizeof ngdir, "%s/%s", g_node_policies, g_nr.pod_ns);
+        gdir = ngdir;
+        gfor = g_nr.policy;
+    }
+    if (gdir && standing_load(&p, gdir, gfor) < 0) {
+        if (g_nr.on) node_fail("a standing grant of the pod's namespace (a VarekGrant)");
+        return 1;
+    }
     /* v1.29: a dry run (section 3), on the command line only (D3); not with
      * a plan, credentials or sub-agents (dry_refusal). v1.36 step 7 (D6):
      * under the node agent, the pod's VarekPolicy's, refused the same */

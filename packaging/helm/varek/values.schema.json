@@ -249,6 +249,9 @@
     "nodeAgent": {
       "type": "object",
       "properties": {
+        "requireApprovedPlan": {
+          "type": "boolean"
+        },
         "resources": {
           "type": "object"
         },

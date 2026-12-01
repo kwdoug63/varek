@@ -25,7 +25,7 @@ metadata:
   labels: {{- include "varek.labels" $ | nindent 4 }}
 rules:
   - apiGroups: ["varek.dev"]
-    resources: ["varekpolicies", "varekplans"]
+    resources: ["varekpolicies", "varekplans", "varekgrants"]
     verbs: {{ toJson $who.verbs }}
   - apiGroups: ["varek.dev"]
     resources: ["varekcredentials"]

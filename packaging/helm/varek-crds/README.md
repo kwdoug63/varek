@@ -68,6 +68,6 @@ owns. Before installing this chart, give them to its release (the release's
 name and namespace), so that Helm takes them over:
 
 ```sh
-for c in varekpolicies varekplans varekcredentials vareknodekeys; do kubectl annotate crd $c.varek.dev meta.helm.sh/release-name=varek-crds meta.helm.sh/release-namespace=varek-system --overwrite && kubectl label crd $c.varek.dev app.kubernetes.io/managed-by=Helm --overwrite; done
+for c in varekpolicies varekplans varekgrants varekcredentials vareknodekeys; do kubectl annotate crd $c.varek.dev meta.helm.sh/release-name=varek-crds meta.helm.sh/release-namespace=varek-system --overwrite && kubectl label crd $c.varek.dev app.kubernetes.io/managed-by=Helm --overwrite; done
 helm upgrade --install varek-crds oci://ghcr.io/kwdoug63/charts/varek-crds -n varek-system
 ```

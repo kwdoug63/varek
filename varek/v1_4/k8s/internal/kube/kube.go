@@ -35,6 +35,9 @@ const (
 	Version  = "v1alpha1"
 	Resource = "varekpolicies"
 	Plans    = "varekplans"
+	// v1.47 step 5b (D6): VarekGrant, a standing grant signed by an
+	// approver's key (crds/varekgrant.yaml)
+	Grants = "varekgrants"
 )
 
 // A policy's name, and a namespace's as the node agent takes it: 1 to 63 of
@@ -43,6 +46,9 @@ var Name = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 
 // MaxPolicy is the largest policy text taken (the node agent's limit)
 const MaxPolicy = 8 << 20
+
+// MaxGrant is the largest grant text taken (the Warden's VDP_GRANT_TEXT_MAX)
+const MaxGrant = 16384
 
 // Meta is the part of an object's metadata used here
 type Meta struct {
@@ -69,7 +75,38 @@ type Policy struct {
 		DryRun      bool   `json:"dryRun"`
 		TrustBundle string `json:"trustBundle"`
 		FlowPolicy  string `json:"flowPolicy"`
+		// v1.47 step 5b (D6): a VarekPlan's approval (its PLAN.sig's
+		// text); a VarekGrant's grant and its signature (its NAME.grant
+		// and NAME.grant.sig), Policy the VarekPolicy it is for
+		Approval  string `json:"approval"`
+		Grant     string `json:"grant"`
+		Signature string `json:"signature"`
 	} `json:"spec"`
+}
+
+// v1.47 step 5b: an approver's signature's file (varek_approval.h's
+// vappr_parse): four lines, varek-approval 1, kind KIND, key (an uncompressed
+// P-384 public key, 194 lowercase hex digits), sig (lowercase hex). The form
+// alone: the node agent verifies it against the policy's pinned keys.
+var (
+	sigKey = regexp.MustCompile(`^key 04[0-9a-f]{192}$`)
+	sigSig = regexp.MustCompile(`^sig [0-9a-f]{16,264}$`)
+)
+
+// SignatureProblem is why text is not an approver's signature of kind, or ""
+func SignatureProblem(text, kind string) string {
+	if len(text) > 1024 || !strings.HasSuffix(text, "\n") {
+		return "not a signature file (varek-approval 1, kind, key, sig: four lines, each ending in a newline)"
+	}
+	l := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(l) != 4 || l[0] != "varek-approval 1" || !strings.HasPrefix(l[1], "kind ") || !sigKey.MatchString(l[2]) ||
+		!sigSig.MatchString(l[3]) {
+		return "not a varek-approval 1 signature (varek-approval 1, kind, key: the signer's KEY.pub, sig: lowercase hex)"
+	}
+	if l[1] != "kind "+kind {
+		return "a signature of kind " + strings.TrimPrefix(l[1], "kind ") + ", not " + kind
+	}
+	return ""
 }
 
 // TrustKey is a trust bundle's name: a ConfigMap's key, as the node agent
@@ -125,10 +162,13 @@ func (c *Client) GetPod(ctx context.Context, ns, name string) (*Pod, error) {
 	return p, nil
 }
 
-// Text is a VarekPolicy's policy, or a VarekPlan's plan
+// Text is a VarekPolicy's policy, a VarekPlan's plan, or a VarekGrant's grant
 func (p *Policy) Text(resource string) string {
-	if resource == Plans {
+	switch resource {
+	case Plans:
 		return p.Spec.Plan
+	case Grants:
+		return p.Spec.Grant
 	}
 	return p.Spec.Policy
 }

@@ -2685,6 +2685,7 @@ static int node_supervise(const struct policy *p, const char *boot_path, const c
     sockref_warm();
     stub_setup();                     /* v1.34 step 4: before run_start, which names its address */
     emit_run_start(policy_path, p);
+    standing_start();                 /* v1.47 step 5b: the pod's VarekGrants, recorded as a host's --grants */
     /* v1.34 step 4: the names resolved, from the pod's network, the first
      * records after run_start as on a host (the helper started in main) */
     if (g_names_on) names_resolve_all(true);

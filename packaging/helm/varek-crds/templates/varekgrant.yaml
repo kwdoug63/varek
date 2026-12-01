@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: MIT
+#
+# v1.47 step 5b (docs/security/v1.47-approver-identity.md, D6): a standing
+# grant as a namespaced resource, signed by an approver's key, as a host's
+# --grants DIR/NAME.grant and NAME.grant.sig. It is for the pods of its
+# namespace whose policy is the VarekPolicy it names (spec.policy). VAREK's NRI
+# plugin (varek-nri -sync) writes each to its node's policy directory, as
+# POLICY_DIR/<namespace>/<name>.grant, .grant.sig and .grant.for; the node
+# agent verifies the signature against the policy's pinned approver keys as
+# the pod's container starts, and refuses the container when it does not
+# verify. The admission webhook (varek-admission) checks its names, its size
+# and its signature's form.
+# The varek-crds chart installs it; helm upgrade varek-crds changes it, and its
+# helm.sh/resource-policy keeps it, and every resource of its kind, on an
+# uninstall.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: varek
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+  name: varekgrants.varek.dev
+spec:
+  group: varek.dev
+  scope: Namespaced
+  names:
+    plural: varekgrants
+    singular: varekgrant
+    kind: VarekGrant
+    shortNames: [vgr]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - name: Policy
+          type: string
+          jsonPath: .spec.policy
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          # the node agent takes a name of 1 to 63 of a-z, 0-9 and - only
+          x-kubernetes-validations:
+            - rule: "self.metadata.name.matches('^[a-z0-9-]{1,63}$')"
+              message: "a VarekGrant's name is 1 to 63 of a-z, 0-9 and -"
+          properties:
+            spec:
+              type: object
+              required: [policy, grant, signature]
+              properties:
+                policy:
+                  description: The VarekPolicy (of this namespace) whose pods it is for.
+                  type: string
+                  pattern: '^[a-z0-9-]{1,63}$'
+                grant:
+                  description: >-
+                    The grant, as written for the Warden (docs/security/v1.42-step-up-defer.md): `grant`, its
+                    step_up line, its rules, count and until; a standing grant names no run.
+                  type: string
+                  minLength: 1
+                  maxLength: 16384
+                signature:
+                  description: >-
+                    The grant's signature, the text of the NAME.grant.sig an approver signs with
+                    `varek approve --sign-key` (varek-approval 1, kind grant, key, sig), by a key the policy pins.
+                  type: string
+                  minLength: 1
+                  maxLength: 1024
