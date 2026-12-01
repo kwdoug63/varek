@@ -1,6 +1,6 @@
 # VAREK — Threat Model
 
-Version: current as of v1.46.0 (released November 2026) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.46.0 (released November 2026), with v1.47's approvers from an identity provider (trust boundary 25, built for v1.47.0) · MIT · github.com/kwdoug63/varek
 
 This document states what VAREK defends, against whom, and what it explicitly
 does not defend. It is deliberately conservative: where a guarantee is
@@ -285,6 +285,37 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   - **What the policy author is trusted with:** labelling the right sources,
     and naming each label's legitimate destinations. A sticky label left
     unnamed refuses every send, which lint reports.
+- **Trust boundary 25 (v1.47.0):** approvers from an identity provider, the
+  approval relay, and on Kubernetes its bridge
+  (`docs/security/v1.47-approver-identity.md`).
+  - **The IdP is trusted for who a person is and which groups they are in**,
+    as v1.28.1 trusts it for users. Its approval is an ID token whose
+    `nonce` is D1's digest of the run, the proposal and the grant's exact
+    text; `warden-secrets` verifies it against the issuer's keys (a policy's
+    `trust approver-issuer`, apart from user-token issuers), and the Warden
+    checks the nonce, the rule's IdP group, the token's age (300 s) and its
+    `jti` (once in the run, approvals and revocations alike). A revocation's
+    token is bound to the grant instead (D7).
+  - **The relay is not trusted for identity or for a decision.** It holds its
+    chat platform's secrets and its OIDC client's, and runs the sign-in. It
+    can show an approver a false card, withhold or delay an approval, or
+    post a false outcome to chat; it cannot make an approval the IdP did not
+    sign, nor turn one into another proposal's or a wider grant (the nonce
+    binds the text). A timeout refuses, as always, and the stream is the
+    record, not the chat.
+  - **The bridge (Kubernetes) is not trusted either.** It sits in each node
+    agent's pod, takes that node's `notify=` posts and the relay's answers,
+    and writes them to the node agent's endpoint. Messages between relay and
+    bridge are signed with a shared key (HMAC-SHA256, 300 s, for one node,
+    each answer once). A bridge or key taken can do what the relay can, for
+    that node: withhold, delay, or deliver a genuine token. The answers cross
+    the cluster's network unencrypted: a token seen there approves only the
+    proposal it names, once, for 300 s.
+  - **The node agent's endpoint** (`/run/varek-approve/node.sock`, 0666) takes
+    requests carrying an IdP's token only; peer credentials name no one there.
+  - **A stolen IdP session** approves what that person may approve. Bounding
+    it (MFA, short sessions, `prompt=login`, which the relay asks for) is the
+    IdP's; the record names the subject.
 
 ## 3. Adversary models
 
@@ -963,6 +994,27 @@ Model-B techniques below, with the residual limits stated honestly.
   - *The security tools see it* (v1.46 step 6): labels on every exported
     decision, `label` records as events, and a rule in each SIEM for a send
     refused while holding labelled data.
+- **Approvals from an identity provider (v1.47.0, trust boundary 25).** A
+  `step_up` rule's `approvers=idp:GROUP` is answered by a person the
+  company's IdP signs in, from chat or on Kubernetes.
+  - *The approval is the IdP's signature over this proposal.* The ID token's
+    nonce is D1's digest of the run, the proposal and the grant's exact text,
+    so a token approves only the grant the approver was shown, once (its
+    `jti`), within 300 s of its issue. A narrowed grant needs a fresh
+    sign-in. No relay, bridge or chat platform can make or widen one.
+  - *The person is named, the carrier apart.* The grant records
+    `idp:ISSUER#SUBJECT`, the group, the nonce, the `jti` and the token's
+    SHA-256, never the token; the peer that carried it (the relay, a node's
+    bridge) is recorded as such.
+  - *A grant can be withdrawn* (D7): by root on the run's control socket, or
+    by an approver of its rule, with a token bound to the grant. From then
+    on it allows nothing, and `grant_end` records who.
+  - *The audit checks each*: the issuer one the policy trusts to approve,
+    the rule's group, D1's (or D7's) nonce, the token's age, no `jti` twice,
+    and no use of a grant after its revocation.
+  - *The security tools see the person* (v1.47 step 6): an approval's,
+    denial's or revocation's actor in every export is the IdP's subject (its
+    issuer, name and email), and each revocation is an event of its own.
 
 The per-class status of every known bypass class is maintained in
 `docs/security/bypass-classes.md`.

@@ -121,6 +121,11 @@ az deployment group create -g RESOURCE_GROUP --template-file /opt/varek/integrat
   set of labels, with the targets and the deciding lines. It reads two
   columns v1.46 adds to the table, `Labels` and `Egress`: redeploy
   `azuredeploy.json` to add them.
+- **Who approved** (v1.47): each approval, denial and revocation names its
+  person in two more columns, `Approver` (a user's name, `root`, or
+  `idp:ISSUER#SUBJECT` for one an identity provider signed in) and
+  `IdpIssuer`; `UserId` is then the IdP's subject. Redeploy
+  `azuredeploy.json` to add the columns.
 - **The workbook, *VAREK: the Warden's decisions***: counts; refusals over
   time, by policy line and by agent; runs; the latest refusals; dry runs;
   failed audits.

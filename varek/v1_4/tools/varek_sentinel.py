@@ -125,6 +125,11 @@ def row(ev):
         # v1.46 step 6: the labels held ("phi,pci"), and whether the call sends
         "Labels": v.get("labels") if isinstance(v.get("labels"), str) else None,
         "Egress": True if v.get("egress") is True else None,
+        # v1.47 step 6: who approved, denied or revoked (a user's name, root, or idp:ISSUER#SUBJECT), and the
+        # identity provider that signed them in
+        "Approver": next((x for x in (v.get("approver"), v.get("revoker")) if isinstance(x, str) and x), None),
+        "IdpIssuer": (_get(ev, "actor", "user", "domain")
+                      if str(_get(ev, "actor", "user", "uid_alt") or "").startswith("idp:") else None),
         "OcsfEvent": ev,
     }
     return {k: x for k, x in r.items() if x is not None and x != ""}

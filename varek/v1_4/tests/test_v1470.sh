@@ -88,6 +88,15 @@
 #      is recorded once (`grant_end`, ending revoked, its uses and who); the
 #      audit passes, and refuses each forgery for its reason (the uses, twice,
 #      root's uid, the nonce, a jti reused, a use after the revocation).
+#   6. Step 6, the exports: section 5's run exported as OCSF (every event
+#      valid OCSF 1.9.0). An approval from an identity provider names the
+#      IdP's subject as its actor (the issuer its domain, the name, email,
+#      the rule's IdP group, the token's jti), not the relay's or the
+#      socket's peer, whose uid is kept apart; its proposal's ending the
+#      same person. Each revocation is an event of its own (grant_end): the
+#      grant, its call, the uses, root or the IdP's subject. SecOps (the
+#      principal's user, varek_approver, varek_idp_issuer), Sentinel
+#      (UserId, Approver, IdpIssuer) and OpenTelemetry carry the person.
 #
 # Usage: ./test_v1470.sh   (from varek/v1_4, after `make warden warden-secrets tools/vdp_check tools/vdp_cert_check`;
 #                           as root for section 2)
@@ -921,6 +930,50 @@ PY
     zforge "a used grant revoked before its use" \
       "g = [r for r in recs if isinstance(r, dict) and r.get('event') == 'grant' and r['id'] == '$GD'][0]; recs.insert(recs.index(g) + 1, dict($EA, id='$GD'))" \
       "after its revocation"
+fi
+
+echo "== 6. the exports name the person (v1.47 step 6) =="
+if [ -z "${Z:-}" ] || [ ! -s "$Z/r.log" ] || [ -z "${GC:-}" ]; then
+    skip "section 6 (needs section 5's run)"
+else
+    python3 "$HERE/tools/varek_ocsf.py" --log "$Z/r.log" --policy "$Z/p.txt" --checker "$CERT" --output "$Z/r.ocsf" > "$Z/r.ocsf.out" 2>&1 \
+      && python3 "$HERE/tests/ocsf_validate.py" "$Z/r.ocsf" > "$Z/r.ocsf.val" 2>&1 \
+      && pass "section 5's run exported as OCSF, every event valid OCSF 1.9.0" || flunk "ocsf: $(tail -2 "$Z/r.ocsf.out" "$Z/r.ocsf.val")"
+    # ocs EXPR: EXPR over the run's OCSF events (E), with ev(event, field, value), the exporters imported
+    ocs() { python3 -I - "$Z/r.ocsf" "$HERE/tools" "$1" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import varek_secops, varek_sentinel, varek_otel
+E = [json.loads(l) for l in open(sys.argv[1])]
+def ev(name, k=None, val=None):
+    return [e for e in E if e["unmapped"]["varek"].get("event") == name and (k is None or e["unmapped"]["varek"].get(k) == val)]
+def otel(e):
+    return {a["key"]: list(a["value"].values())[0] for a in varek_otel.log_record(e)["attributes"]}
+sys.exit(0 if eval(sys.argv[3]) else 1)
+PY
+    }
+    check "a grant the relay's sign-in approved: its actor the IdP's subject (issuer, name, email, IdP group, the token's jti), not the relay's uid" ocs \
+      "(lambda g: g['actor']['user'] == {'uid': '00u1lee', 'uid_alt': 'idp:$ISS3#00u1lee', 'name': 'lee', 'domain': '$ISS3', 'type_id': 1, 'type': 'User', 'email_addr': 'lee@example.test', 'groups': [{'name': 'idp:leads'}], 'credential_uid': g['unmapped']['varek']['approver_idp']['jti']} and g['unmapped']['varek']['approver_peer_uid'] == $RU and g['unmapped']['varek']['approver'] == 'idp:$ISS3#00u1lee')(ev('grant', 'grant', '$GC')[0])"
+    check "... the token's details in the event (nonce, jti, SHA-256), never the token" ocs \
+      "(lambda v: set(v['approver_idp']) >= {'iss', 'sub', 'nonce', 'jti', 'token_sha256', 'iat', 'exp'} and 'token' not in v['approver_idp'])(ev('grant', 'grant', '$GC')[0]['unmapped']['varek'])"
+    check "... its proposal's ending, approved by the same person (the email from the grant before it)" ocs \
+      "(lambda s: s['actor']['user']['uid'] == '00u1lee' and s['actor']['user'].get('email_addr') == 'lee@example.test' and s['message'].startswith('approved by lee'))([e for e in ev('step_up_end', 'ending', 'approved') if e['unmapped']['varek'].get('grant') == '$GC'][0])"
+    check "a grant approved on the approvers' socket with a token: the subject of section 2's IdP, the peer apart" ocs \
+      "(lambda g: g['actor']['user']['uid'] == '00u1abc' and g['actor']['user']['domain'] == '$ISS' and g['unmapped']['varek']['approver_peer_uid'] == 65533)(ev('grant', 'grant', '$GB')[0])"
+    check "... and root's approval as before (uid 0, root)" ocs \
+      "(lambda g: g['actor']['user']['uid'] == '0' and g['actor']['user']['name'] == 'root' and 'uid_alt' not in g['actor']['user'])(ev('grant', 'grant', '$GA')[0])"
+    check "each revocation an event of its own (grant_end): the grant, its proposal and call, the uses, who" ocs \
+      "len(ev('grant_end')) == 3 and all(e['class_uid'] == 6002 and e['activity_id'] == 99 and e['unmapped']['varek']['ending'] == 'revoked' and e['unmapped']['varek']['uses'] == 0 and e['unmapped']['varek'].get('step_up') and e['unmapped']['varek'].get('object') for e in ev('grant_end'))"
+    check "... root's: by uid 0, its reason; the IdP revokers': by their subjects, the token's details" ocs \
+      "(lambda a, b, c: a['actor']['user']['uid'] == '0' and a['unmapped']['varek']['reason'] == 'changed our minds' and a['message'].startswith('grant $(cut -c1-16 <<<"$GA") revoked by root, after 0 use(s)') and b['actor']['user']['uid'] == '00u1abc' and b['unmapped']['varek']['revoker_idp']['jti'] == 'jti-revoke' and c['actor']['user']['uid_alt'] == 'idp:$ISS3#00u1lee')(ev('grant_end', 'grant', '$GA')[0], ev('grant_end', 'grant', '$GB')[0], ev('grant_end', 'grant', '$GC')[0])"
+    check "SecOps: the subject as the principal's user, their email and name; varek_approver and varek_idp_issuer" ocs \
+      "(lambda u: u['principal']['user'] == {'userid': '00u1lee', 'user_display_name': 'lee', 'email_addresses': ['lee@example.test']} and u['additional']['varek_approver'] == 'idp:$ISS3#00u1lee' and u['additional']['varek_idp_issuer'] == '$ISS3')(varek_secops.udm(ev('grant', 'grant', '$GC')[0]))"
+    check "... and a revocation's revoker (varek_approver root)" ocs \
+      "varek_secops.udm(ev('grant_end', 'grant', '$GA')[0])['additional']['varek_approver'] == 'root'"
+    check "Sentinel: UserId the subject, Approver and IdpIssuer" ocs \
+      "(lambda r: (r['UserId'], r['Approver'], r['IdpIssuer'], r['EventName']) == ('00u1lee', 'idp:$ISS3#00u1lee', '$ISS3', 'varek.grant'))(varek_sentinel.row(ev('grant', 'grant', '$GC')[0]))"
+    check "OpenTelemetry: user.id, user.email, varek.approver, varek.idp.issuer" ocs \
+      "(lambda o: (o['user.id'], o['user.email'], o['varek.approver'], o['varek.idp.issuer']) == ('00u1lee', 'lee@example.test', 'idp:$ISS3#00u1lee', '$ISS3'))(otel(ev('grant', 'grant', '$GC')[0]))"
 fi
 
 echo
