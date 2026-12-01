@@ -35,14 +35,17 @@ record or option), and the grammar stays 1.46. The Warden reports 1.46.1.
   private mount and network namespaces: the sample data exists on tmpfs
   mounts there only, the sample services on that namespace's loopback, and
   the agent starts with only `PATH` and `LANG`. Only the evidence folder is
-  kept (`--out`, default `/var/tmp/varek-demo`). Works without an Enterprise
+  kept (`--out`, default `/var/tmp/varek-demo`); run through `sudo`, it
+  belongs to the person who ran it, so the audit command the demo prints
+  works from their own account. Works without an Enterprise
   license, on the AWS Marketplace image (Amazon Linux 2023) and any
   supported Linux.
 - `tests/test_varek_demo.py` (in `make test-cli`): the scenarios cover the
   three verdicts, use only public Core packs, dial nothing outside the
   namespace, follow the project's wording conventions and lint with no rule
   that can never fire; as root, each scenario runs and passes, the agent
-  sees only `PATH` and `LANG`, and the host is left as it was.
+  sees only `PATH` and `LANG`, the host is left as it was, and under `sudo`
+  the evidence belongs to the person who ran it.
 - `tests/soak_v1461/soak_demo.sh`: `varek demo all` on a loop, for the
   release's soak.
 

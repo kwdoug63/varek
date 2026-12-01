@@ -645,6 +645,20 @@ def _preflight(cfg):
         raise DemoError("there is no `nobody` user to run the agent as")
 
 
+def _hand_to_sudo_user(path):
+    """Run through sudo, the evidence belongs to the person who ran it, so the
+    "audit it again yourself" command works from their own account."""
+    uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
+    if not (uid.isdigit() and gid.isdigit()) or int(uid) == 0:
+        return
+    for root, dirs, files in os.walk(path):
+        for n in [root] + [os.path.join(root, x) for x in dirs + files]:
+            try:
+                os.lchown(n, int(uid), int(gid))
+            except OSError:
+                pass
+
+
 def _intro(sc, policy_note):
     print()
     print(_c("1", "VAREK demo: %s" % sc["title"]) + _c("2", "   (an illustrative scenario: synthetic data, "
@@ -700,6 +714,7 @@ def _one(name, cfg):
             print("    " + ln)
         return False
     pgood, prows = _report_proof(cfg, sc, ev, recs, cfg["technical"])
+    _hand_to_sudo_user(ev)
     run = next((x.get("run") for x in recs if x.get("event") == "run_start"), "?")
     allowed = sum(1 for x in recs if x.get("decision_final") == "ALLOW")
     refused = sum(1 for x in recs if x.get("decision_final") == "DENY")
@@ -737,7 +752,9 @@ def run(args, tool, warden_bin, varek_home):
         raise DemoError("--you-approve goes with the secops scenario (the one with a step that waits "
                         "for a person)")
     _preflight(cfg)
-    os.makedirs(cfg["out_root"], mode=0o750, exist_ok=True)
+    if not os.path.isdir(cfg["out_root"]):
+        os.makedirs(cfg["out_root"], mode=0o755)     # each run's own folder keeps 0750
+        _hand_to_sudo_user(cfg["out_root"])
     results = [(_one(n, cfg), n) for n in names]
     if len(results) > 1:
         print()

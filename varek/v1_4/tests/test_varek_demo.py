@@ -148,3 +148,27 @@ def test_demo_leaves_the_host_untouched(tmp_path):
     varek("demo", "all", "--out", str(tmp_path), check=0)
     after = {p: os.path.exists(p) for p in before}
     assert before == after
+
+
+@needs_runtime
+def test_evidence_belongs_to_the_sudo_user(tmp_path):
+    """Run as `sudo varek demo`, the person who ran it can open the evidence and
+    run the printed audit command from their own account."""
+    import pwd
+    nobody = pwd.getpwnam("nobody")
+    out = tmp_path / "ev"
+    env = dict(os.environ, NO_COLOR="1", SUDO_UID=str(nobody.pw_uid), SUDO_GID=str(nobody.pw_gid))
+    r = subprocess.run([sys.executable, VAREK, "demo", "defense", "--out", str(out)], universal_newlines=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    assert r.returncode == 0 and "DEMO RESULT: PASS" in r.stdout, r.stdout
+    (ev,) = list(out.iterdir())
+    for p in [out, ev, ev / "later", ev / "later" / "verdicts.log", ev / "verdicts.log"]:
+        assert p.stat().st_uid == nobody.pw_uid, p
+    # the audit command it prints, run as that user
+    later = ev / "later"
+    a = subprocess.run(["runuser", "-u", "nobody", "--", sys.executable, "-I", os.path.join(HERE, "tools", "varek_audit.py"),
+                        "--checker", os.path.join(HERE, "tools", "vdp_cert_check"), "--policy", "policy.txt",
+                        "--pubkey", "warden.pub", "--anchor", "anchor", "verdicts.log"],
+                       cwd=str(later), universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert a.returncode == 0, a.stdout
+

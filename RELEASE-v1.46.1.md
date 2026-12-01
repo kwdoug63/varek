@@ -71,6 +71,9 @@ timeout.
   `/var/spool`) inside that mount namespace only; the sample services
   listen on that network namespace's loopback. Both vanish with the demo.
   Only the evidence folder is kept (`--out`, default `/var/tmp/varek-demo`).
+  Run through `sudo`, that folder belongs to the person who ran it, so the
+  "audit it again yourself" command the demo prints works from their own
+  account (found while recording the demo videos).
 - **No outside network.** The outside host in the scenarios is a
   documentation address (203.0.113.50, TEST-NET-3), refused before any
   connection is made; the namespace has no route anywhere.
@@ -94,7 +97,7 @@ module checked compatible with Python 3.9 for Amazon Linux 2023 with
   `--you-approve` (the held call answered from a second shell, with its
   reason recorded in the grant) as expected. After each run no sample data,
   listener or approval socket was left on the host.
-- **`tests/test_varek_demo.py`:** 24 passed.
+- **`tests/test_varek_demo.py`:** 25 passed.
 - **`make test-cli`:** 357 passed, 1 skipped (`tests/test_varek_demo.py` included). The Warden reports 1.46.1.
 - **`tests/soak_v1461/soak_demo.sh`, a three-minute trial** (a pass every
   5 s): 16 of 16 passes as expected; the `varek` command's peak resident
