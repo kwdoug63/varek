@@ -33,7 +33,11 @@ Warden verifies (step 2). It:
      the cookie, exchanges the code (with the PKCE verifier and the client's
      secret) for the ID token, writes `approve ID idp-token -` (or deny) and
      the token to the run's approvers' socket, and shows and posts to the
-     card's thread what the Warden answered.
+     card's thread what the Warden answered;
+  5. (step 4, D7) with an approval's outcome, a Revoke button: pressed, it
+     takes the same sign-in, its nonce sha256("varek-revoke" NUL run NUL
+     grant id), and writes `revoke-grant GRANT idp-token -`; the Warden takes
+     it from an approver of the grant's own rule.
 
 What it holds: the Slack app's signing secret and bot token, the Teams bot's
 app password, the OIDC client's secret and the notify path's token, each read from a file not open
@@ -219,6 +223,11 @@ def d1_nonce(run, prop, text):
                           text.encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
+def d7_nonce(run, grant):
+    """D7: a revocation's, sha256("varek-revoke" NUL run NUL grant id)"""
+    return hashlib.sha256(b"varek-revoke\0" + run.encode() + b"\0" + grant.encode()).hexdigest()
+
+
 def b64url(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -397,10 +406,10 @@ class Relay:
             act, val, ru, who = a["action_id"], a["value"], d["response_url"], d["user"]["id"]
         except (ValueError, KeyError, IndexError, TypeError, UnicodeDecodeError):
             return 400, "not a block action"
-        if d.get("type") != "block_actions" or act not in ("varek_approve", "varek_deny"):
+        if d.get("type") != "block_actions" or act not in ("varek_approve", "varek_deny", "varek_revoke"):
             return 400, "not a VAREK button"
         run, _, pid = str(val).partition(":")
-        verb = "approve" if act == "varek_approve" else "deny"
+        verb = act[6:]
         msg = self.new_state(run, pid, verb, "Slack user %s" % str(who)[:64])
         try:
             self.respond(ru, {"response_type": "ephemeral", "replace_original": False, "text": msg})
@@ -414,7 +423,10 @@ class Relay:
         with self.lock:
             self._gc()
             p = self.props.get((run, pid))
-            if p is None or p["answered"]:
+            if verb == "revoke":
+                if p is None or not p.get("grant") or p.get("revoked"):
+                    return "This grant is not live here (it was revoked, or the relay restarted)."
+            elif p is None or p["answered"]:
                 return "This proposal is not open (it ended, was answered, or the relay restarted)."
             if len(self.states) >= MAX_STATES:
                 return "Too many sign-ins in progress; try again shortly."
@@ -422,8 +434,9 @@ class Relay:
             self.states[st] = {"run": run, "id": pid, "verb": verb, "chat": chat,
                                "exp": min(p["exp"], time.time() + STATE_TTL), "used": False,
                                "cookie": None, "verifier": None}
-        return "To %s proposal %s, sign in: %s/login/%s (this link is yours alone, and works once)" % (
-            verb, pid, self.c["public_url"], st)
+        what = "grant %s" % p["grant"][:16] if verb == "revoke" else "proposal %s" % pid
+        return "To %s %s, sign in: %s/login/%s (this link is yours alone, and works once)" % (
+            verb, what, self.c["public_url"], st)
 
     # --- 2b. Teams --------------------------------------------------------
     def bf_fetch_keys(self):
@@ -542,7 +555,8 @@ class Relay:
             verb, run, pid, fid = v["varek"], v["run"], v["id"], frm["id"]
         except (KeyError, TypeError):
             return 200, ""                       # not a VAREK button: nothing to do
-        if act.get("type") != "message" or act.get("channelId") != "msteams" or verb not in ("approve", "deny"):
+        if act.get("type") != "message" or act.get("channelId") != "msteams" or \
+                verb not in ("approve", "deny", "revoke"):
             return 200, ""
         if act.get("serviceUrl", "").rstrip("/") + "/" != self.c["teams_service_url"]:
             log("a Teams press from service URL %r, not the relay's" % act.get("serviceUrl"))
@@ -578,17 +592,25 @@ class Relay:
             cookie, ver = s["cookie"], s["verifier"]
         q = {"response_type": "code", "client_id": self.c["oidc_client_id"],
              "redirect_uri": self.c["public_url"] + "/callback", "scope": self.c["oidc_scope"], "state": st,
-             "nonce": d1_nonce(p["run"], p["id"], p["text"]),
+             "nonce": d7_nonce(p["run"], p["grant"]) if s["verb"] == "revoke" else d1_nonce(p["run"], p["id"], p["text"]),
              "code_challenge": b64url(hashlib.sha256(ver.encode()).digest()), "code_challenge_method": "S256",
              "prompt": "login"}
         go = self.oidc["authorization_endpoint"] + ("&" if "?" in self.oidc["authorization_endpoint"] else "?") + \
             urllib.parse.urlencode(q)
-        body = ("<p>You are about to <b>%s</b> proposal <code>%s</code> of VAREK run <code>%s</code>, policy line %s."
-                " The grant, exactly as it would be %s:</p><pre>%s</pre><p><a href=\"%s\">Sign in to %s it</a></p>"
-                "<p>Signing in binds your answer to this grant alone.</p>") % (
-            html.escape(s["verb"]), html.escape(p["id"]), html.escape(p["run"]), html.escape(str(p["line"])),
-            "approved" if s["verb"] == "approve" else "denied", html.escape(p["text"]), html.escape(go),
-            html.escape(s["verb"]))
+        if s["verb"] == "revoke":
+            body = ("<p>You are about to <b>revoke</b> grant <code>%s</code> of VAREK run <code>%s</code> (proposal "
+                    "<code>%s</code>, policy line %s): it will allow nothing more. The grant as approved:</p>"
+                    "<pre>%s</pre><p><a href=\"%s\">Sign in to revoke it</a></p>"
+                    "<p>Signing in binds your answer to this grant alone.</p>") % (
+                html.escape(p["grant"]), html.escape(p["run"]), html.escape(p["id"]), html.escape(str(p["line"])),
+                html.escape(p["text"]), html.escape(go))
+        else:
+            body = ("<p>You are about to <b>%s</b> proposal <code>%s</code> of VAREK run <code>%s</code>, policy line "
+                    "%s. The grant, exactly as it would be %s:</p><pre>%s</pre><p><a href=\"%s\">Sign in to %s it</a>"
+                    "</p><p>Signing in binds your answer to this grant alone.</p>") % (
+                html.escape(s["verb"]), html.escape(p["id"]), html.escape(p["run"]), html.escape(str(p["line"])),
+                "approved" if s["verb"] == "approve" else "denied", html.escape(p["text"]), html.escape(go),
+                html.escape(s["verb"]))
         secure = "; Secure" if self.c["public_url"].startswith("https:") else ""
         return 200, "varek_relay=%s; Path=/callback; HttpOnly; SameSite=Lax; Max-Age=%d%s" % (
             cookie, STATE_TTL, secure), None, page("VAREK approval", body)
@@ -620,23 +642,44 @@ class Relay:
         cl = jwt_claims(tok)
         who = str(cl.get("email") or cl.get("preferred_username") or cl.get("sub") or "?")[:200]
         tok = None
-        done = ans == "denied" or ans.startswith("approved ")
+        revoke = s["verb"] == "revoke"
+        done = ans == "revoked" if revoke else (ans == "denied" or ans.startswith("approved "))
+        approved = done and ans.startswith("approved ")
         with self.lock:
-            if done:
+            if done and revoke:
+                p["revoked"] = True
+            elif done:
                 p["answered"] = ans
-        out = "%s %s proposal %s: %s" % (who, "approved" if s["verb"] == "approve" else "denied", s["id"], ans) \
-            if done else "%s could not %s proposal %s: %s" % (who, s["verb"], s["id"], ans)
+                if approved:
+                    p["grant"] = ans.split()[1]
+        what = "grant %s (proposal %s)" % (p.get("grant", "?")[:16], s["id"]) if revoke else "proposal %s" % s["id"]
+        past = {"approve": "approved", "deny": "denied", "revoke": "revoked"}[s["verb"]]
+        out = "%s %s %s: %s" % (who, past, what, ans) if done else "%s could not %s %s: %s" % (who, s["verb"], what, ans)
         log("proposal %s of run %s: %s" % (s["id"], s["run"], out))
+        val = "%s:%s" % (s["run"], s["id"])
         if p.get("ts"):
+            m = {"channel": self.c["slack_channel"], "thread_ts": p["ts"], "text": out, "mrkdwn": False}
+            if approved:                         # D7: a Revoke button with the outcome
+                m["blocks"] = [{"type": "section", "text": {"type": "plain_text", "text": out[:3000], "emoji": False}},
+                               {"type": "actions", "elements": [
+                                   {"type": "button", "style": "danger", "action_id": "varek_revoke", "value": val,
+                                    "text": {"type": "plain_text", "text": "Revoke", "emoji": False}}]}]
             try:
-                self.slack("chat.postMessage", {"channel": self.c["slack_channel"], "thread_ts": p["ts"],
-                                                "text": out, "mrkdwn": False})
+                self.slack("chat.postMessage", m)
             except (OSError, ValueError, urllib.error.URLError) as e:
                 log("proposal %s: the outcome could not be posted to Slack: %s" % (s["id"], e))
         if p.get("teams_id"):
+            a = {"type": "message", "textFormat": "plain", "text": out, "replyToId": p["teams_id"]}
+            if approved:
+                a = {"type": "message", "replyToId": p["teams_id"], "attachments": [
+                    {"contentType": "application/vnd.microsoft.card.adaptive", "content": {
+                        "type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "version": "1.4",
+                        "body": [{"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": out[:4000]}]}],
+                        "actions": [{"type": "Action.Submit", "title": "Revoke", "style": "destructive",
+                                     "data": {"varek": "revoke", "run": s["run"], "id": s["id"]}}]}}]}
             try:
-                self.teams_post(self.c["teams_conversation_id"], p["teams_id"],
-                                {"type": "message", "textFormat": "plain", "text": out, "replyToId": p["teams_id"]})
+                self.teams_post(self.c["teams_conversation_id"], p["teams_id"], a)
             except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
                 log("proposal %s: the outcome could not be posted to Teams: %s" % (s["id"], e))
         return (200 if done else 403), page("VAREK: " + ("done" if done else "refused"), "<p>%s</p>" % html.escape(out))
@@ -659,8 +702,11 @@ class Relay:
 
     def answer(self, s, tok):
         path = os.path.join(self.c["socket_dir"], s["run"] + ".sock")
-        req = "%s %s idp-token -\n%s\nreason via the approval relay (%s)\n" % (
-            s["verb"], s["id"], tok, s["chat"])
+        with self.lock:
+            p = self.props.get((s["run"], s["id"])) or {}
+            target = p.get("grant", "") if s["verb"] == "revoke" else s["id"]
+        verb = "revoke-grant" if s["verb"] == "revoke" else s["verb"]
+        req = "%s %s idp-token -\n%s\nreason via the approval relay (%s)\n" % (verb, target, tok, s["chat"])
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
                 c.settimeout(20)

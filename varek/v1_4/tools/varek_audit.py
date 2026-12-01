@@ -1031,6 +1031,74 @@ class GrantsCheck:
             self.jtis.add(k)
         return who
 
+    def _grant_end(self, e):
+        """v1.47 step 4 (D7): a grant withdrawn before it was used up: once,
+        a grant recorded before it, its uses as recorded, by root, a Unix
+        approver, or one from an identity provider whose token is checked as
+        an approval's, its nonce sha256("varek-revoke" NUL run NUL grant)"""
+        p, gid = self.problems, e.get("id")
+        g = self.grants.get(gid) if isinstance(gid, str) else None
+        if g is None:
+            p.append(f"grant_end for {gid!r}, which no grant record before it holds")
+            return
+        what = f"grant_end for {gid[:16]}"
+        if g.get("ended"):
+            p.append(f"{what}: recorded twice")
+            return
+        g["ended"] = True
+        if e.get("ending") != "revoked":
+            p.append(f"{what}: an ending {e.get('ending')!r} the Warden does not write")
+        if e.get("uses") != g["used"]:
+            p.append(f"{what}: says {e.get('uses')!r} use(s); the records hold {g['used']}")
+        who, uid, ai = e.get("revoker"), e.get("revoker_uid"), e.get("revoker_idp")
+        if not isinstance(who, str) or not isinstance(uid, int):
+            p.append(f"{what}: no revoker")
+            return
+        if who == "root" and ai is None:
+            if uid != 0:
+                p.append(f"{what}: revoked as root by uid {uid}")
+            return
+        if ai is None:
+            if who.startswith("idp:"):
+                p.append(f"{what}: revoked from an identity provider, without its token's details")
+            return
+        if not isinstance(ai, dict):
+            p.append(f"{what}: a malformed revoker_idp")
+            return
+        iss, sub, grp = ai.get("iss"), ai.get("sub"), ai.get("group")
+        if who != f"idp:{iss}#{sub}":
+            p.append(f"{what}: its revoker does not match its revoker_idp")
+        if iss not in self.apv.get("issuers", {}):
+            p.append(f"{what}: revoked by a token from {iss!r}, which the policy does not trust to approve")
+        line = None
+        for ln in str(g.get("text", "")).splitlines():
+            x = ln.split()
+            if len(x) == 3 and x[0] == "step_up" and x[1] == "line" and x[2].isdigit():
+                line = int(x[2])
+        want = self.apv.get("idp", {}).get(line)
+        if want is None or grp != want:
+            p.append(f"{what}: revoked by IdP group {grp!r}; line {line}'s IdP approvers are {want!r}")
+        nonce = hashlib.sha256(b"varek-revoke\0" + self.run.encode() + b"\0" + gid.encode()).hexdigest()
+        if ai.get("nonce") != nonce:
+            p.append(f"{what}: its token's nonce is not D7's for this run and grant")
+        iat, exp, ts = ai.get("iat"), ai.get("exp"), e.get("timestamp_ns")
+        if type(iat) is not int or type(exp) is not int or type(ts) is not int:
+            p.append(f"{what}: its token's iat or exp, or the record's time, is missing")
+        else:
+            now = ts // 1_000_000_000
+            if iat > now + 60 or now - iat > 302:
+                p.append(f"{what}: its token was issued {now - iat} s before the revocation, not within 300 s")
+            if exp <= now - 2:
+                p.append(f"{what}: its token had expired when it revoked")
+        jti, tsha = ai.get("jti"), ai.get("token_sha256")
+        if not (isinstance(tsha, str) and HEX64.fullmatch(tsha)) or (jti is not None and not isinstance(jti, str)):
+            p.append(f"{what}: its token's SHA-256 or jti is malformed")
+        else:
+            k = (iss, jti if jti else tsha)
+            if k in self.jtis:
+                p.append(f"{what}: revoked by a token that answered before in this run")
+            self.jtis.add(k)
+
     def _freeze_due(self):
         if self.await_frz is not None and not self.frozen:
             self.problems.append(f"step_up {self.await_frz}: held with scope=run, but no run_frozen follows it")
@@ -1092,6 +1160,8 @@ class GrantsCheck:
             return
         if r.get("decision_final") != "ALLOW":
             return
+        if g.get("ended"):                                  # v1.47 step 4 (D7)
+            p.append(f"seq {r.get('seq')}: allowed under grant {cg[:16]}, after its revocation")
         g["used"] += 1
         self.nuse += 1
         ts = r.get("timestamp_ns")
@@ -1355,9 +1425,11 @@ class GrantsCheck:
             path = os.path.join(self.dir.name, f"g{len(self.files)}.txt")
             with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
                 fh.write(text)
-            g.update(index=len(self.files), used=0, prop=prop, props={prop}, standing=standing)
+            g.update(index=len(self.files), used=0, prop=prop, props={prop}, standing=standing, text=text)
             self.files.append(path)
             self.grants[gid] = g
+        elif ev == "grant_end":                             # v1.47 step 4 (D7)
+            self._grant_end(e)
         elif ev == "step_up_end":
             sid, end = e.get("id"), e.get("ending")
             pr = self.props.get(sid)

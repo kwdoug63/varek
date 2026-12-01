@@ -324,7 +324,7 @@ test-v1410: all
 # and DEFER. Step 1: the grammar, grants and the two-part certificate, in the
 # decision procedure and the certificate checker; step 2: runtime grants in
 # mode=grant, the approvers' socket, the audit (as root).
-test-v1420: warden warden-notify tools/vdp_check tools/vdp_cert_check tools/varek_keygen
+test-v1420: warden warden-proxy warden-notify tools/vdp_check tools/vdp_cert_check tools/varek_keygen
 	@sudo ./tests/test_v1420.sh
 
 # v1.43 step 4 (docs/security/v1.43-palantir-ontology-mcp.md): `mcp gateway`,
@@ -345,8 +345,9 @@ test-v1460: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/v1281
 # and the oracle (no root). Step 2: approvers' ID tokens, verified by
 # warden-secrets and the Warden, and the audit's checks (root). Step 3a: the
 # approval relay, with Slack and an IdP's sign-in (stand-ins; root). Step 3b:
-# the relay for Teams (Bot Framework stand-ins; root)
-test-v1470: warden warden-secrets tools/vdp_check tools/vdp_cert_check
+# the relay for Teams (Bot Framework stand-ins; root). Step 4: revoking a
+# grant (D7), by root, an approver, or the relay (root)
+test-v1470: warden warden-secrets warden-notify tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1470.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
