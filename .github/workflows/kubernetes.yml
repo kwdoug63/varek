@@ -8,6 +8,10 @@ name: Kubernetes
 #          refusals, the policies' sync, a pod supervised and one left as it
 #          is, its stream audited, a policy changed and deleted, the node
 #          agent restarted;
+#   relay  v1.47 step 5c: the chart's approval relay on a two-node kind
+#          cluster (varek/v1_4/tests/v1470_kind.sh): an approval from chat
+#          (stand-ins for Slack and an IdP) crossing from the relay on one
+#          node to the bridge and node agent on the other;
 #   sweep  the suites run under the Warden and again with each agent run as
 #          a pod's container under the node agent, each check compared
 #          (varek/v1_4/tests/v1340_sweep.sh); every difference has its
@@ -79,6 +83,29 @@ jobs:
         with:
           name: kind${{ matrix.arch == 'arm64' && '-arm64' || '' }}
           path: ${{ runner.temp }}/kind
+
+  relay:
+    name: The approval relay on kind, two nodes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: kind, pinned
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install sigs.k8s.io/kind@v0.33.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: The host
+        run: |
+          uname -srm; kind version; kubectl version --client; helm version --short
+      - name: Build the node image
+        run: docker build -f packaging/container/Containerfile --target node -t varek-node:ci .
+      - name: The relay on kind
+        run: varek/v1_4/tests/v1470_kind.sh --image varek-node:ci --out "$RUNNER_TEMP/kind-relay"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: kind-relay
+          path: ${{ runner.temp }}/kind-relay
 
   sweep:
     name: ${{ matrix.arch == 'arm64' && 'The suites under the node agent, arm64' || 'The suites under the node agent' }}

@@ -171,6 +171,17 @@
 #      --require-approved-plan a pod whose VarekPlan carries its approval runs
 #      (run_start's plan_approved_by), and one with none, or changed after
 #      it, is refused.
+#  20. the approval relay and a node's bridge (v1.47 step 5c, D6), as the
+#      chart runs them, each as its own user: a container's proposal, its
+#      notify= post made from the node to the bridge, which forwards it to
+#      the relay, signed; the relay's Slack card (stand-ins for Slack and an
+#      IdP, tests/v1470_standins.py); the Approve press and the approver's
+#      sign-in (tests/v1470_chat.py); the relay's answer to the bridge, which
+#      writes it to the node agent's endpoint with `run RUN` first; the
+#      container's next read allowed, the grant naming the IdP's subject.
+#      The bridge refuses an answer not signed with the key, signed for
+#      another node, or taken already; the relay a forwarded post not signed
+#      with it. A Revoke press's sign-in goes through the bridge too.
 #
 #   test_v1340.sh VDP_CHECK VDP_CERT_CHECK WARDEN [VAREK_INIT]
 set -u
@@ -1718,6 +1729,136 @@ else
     lbundle rpc "$B/s/ra.sock" "$B/f/pp.json" pp "/varek/init -- /probe open /data/allowed" plan=pc; run rpc
     check "... and one whose plan changed after its approval (the approval fails over the plan it is held to)" sh -c \
       "! grep -q '^open:' '$B/rpc.out' && grep -q 'pc.plan.sig fails' '$(stream ra rpc)' && grep -q 'refused: the pod.s plan.s approval' '$(stream ra rpc)'"
+fi
+
+echo "== 20. the approval relay and a node's bridge (v1.47 step 5c, D6) =="
+if ! type lbundle > /dev/null 2>&1 || ! python3 -c 'import cryptography' 2> /dev/null || [ ! -x "$HERE/warden-secrets" ] || \
+   [ ! -x "$HERE/warden-notify" ] || ! command -v setpriv > /dev/null || ! command -v curl > /dev/null; then
+    skip "the relay and its bridge (need the launcher, as section 6, warden-secrets, warden-notify, Python's cryptography, setpriv and curl)"
+else
+    P="$B/pol/team-a"
+    S="$B/rs"; mkdir -p "$S" && chmod 700 "$S"                      # the stand-ins' keys and logs: root's
+    Q="$(mktemp -d /tmp/varek_v1340q.XXXXXX)"; chmod 755 "$Q"       # the relay's and the bridge's files
+    RU=65532                                                        # their own user (and group)
+    python3 "$HERE/tests/v1470_standins.py" serve "$S" > "$S/serve.log" 2>&1 &
+    SERVERS="$SERVERS $!"
+    for _ in $(seq 100); do [ -s "$S/port" ] && break; sleep 0.1; done
+    SP="$(cat "$S/port")"; RISS="https://localhost:$SP/idp"
+    RP=$((30000 + RANDOM % 6000)); BP=$((RP + 6000)); AP=$((RP + 12000)); RB="http://127.0.0.1:$RP"
+    rnd() { printf '%s%s\n' "$1" "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
+    NTOK="$(rnd nt)"; SSEC="$(rnd ss)"; CSEC="$(rnd cs)"; BOT="$(rnd xoxb-)"; BKEY="$(rnd bk)"
+    printf '%s\n' "$BOT" > "$S/slack_bot_token"
+    printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB" > "$S/client.json"
+    printf '{"sub": "00u1lee", "email": "lee@example.test", "groups": ["leads"]}\n' > "$S/user.json"
+    for f in notify:"$NTOK" signing:"$SSEC" bot:"$BOT" client:"$CSEC" bridge:"$BKEY"; do
+        printf '%s\n' "${f#*:}" > "$Q/${f%%:*}"; chown "0:$RU" "$Q/${f%%:*}"; chmod 640 "$Q/${f%%:*}"
+    done
+    cp "$S/ca.pem" "$Q/ca.pem"
+    # from copies their user can read (CI's checkout is in the runner's home)
+    cp "$HERE/tools/varek_approval_relay.py" "$HERE/tools/varek_relay_bridge.py" "$Q/"
+    chmod 644 "$Q/ca.pem" "$Q"/*.py
+    mkdir -p "$Q/apv" && chmod 755 "$Q/apv"                         # the node agent's endpoint's directory: root's
+    { printf 'listen 127.0.0.1:%s\npublic_url %s\nnotify_token_file %s/notify\nca_file %s/ca.pem\n' "$RP" "$RB" "$Q" "$Q"
+      printf 'slack_signing_secret_file %s/signing\nslack_bot_token_file %s/bot\nslack_channel C0APPROVE\n' "$Q" "$Q"
+      printf 'slack_api https://localhost:%s/slack/api\nslack_response_host localhost\n' "$SP"
+      printf 'oidc_issuer %s\noidc_client_id varek-relay\noidc_client_secret_file %s/client\n' "$RISS" "$Q"
+      printf 'bridge_key_file %s/bridge\n' "$Q"; } > "$Q/relay.conf"
+    printf 'listen 127.0.0.1:%s\nrelay_url %s\nbridge_key_file %s/bridge\nnode_approvals %s/apv/node.sock\n' \
+        "$BP" "$RB" "$Q" "$Q" > "$Q/bridge.conf"
+    chmod 644 "$Q/relay.conf" "$Q/bridge.conf"
+    asru() { setpriv --reuid=$RU --regid=$RU --clear-groups "$@"; }
+    o="$(python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip 127.0.0.1 --port "$AP" 2>&1)"
+    grep -q "refusing to run as root" <<<"$o" && pass "the bridge refuses to run as root" || flunk "bridge as root: $o"
+    o="$(asru python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip localhost --port "$AP" 2>&1)"
+    grep -q "refusing to start: --ip and --port" <<<"$o" && pass "... and an answers' address that is not an IP address" || flunk "bridge address: $o"
+    asru python3 -I "$Q/varek_approval_relay.py" --config "$Q/relay.conf" > "$Q/relay.log" 2>&1 &
+    SERVERS="$SERVERS $!"
+    asru python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip 127.0.0.1 --port "$AP" \
+        > "$Q/bridge.log" 2>&1 &
+    SERVERS="$SERVERS $!"
+    for _ in $(seq 100); do curl -s "$RB/health" > /dev/null 2>&1 && curl -s "http://127.0.0.1:$AP/health" > /dev/null 2>&1 && break; sleep 0.1; done
+    check "the relay and the bridge start, each as its own user" sh -c \
+      "curl -sf '$RB/health' && curl -sf 'http://127.0.0.1:$BP/health' && curl -sf 'http://127.0.0.1:$AP/health'"
+    printf 'oidc_ca = %s/ca.pem\n' "$S" > "$S/conf"; chmod 600 "$S/conf"
+    printf 'require warden 1.47\ntrust approver-issuer %s audience varek-relay\nallow path /proc/self/status readonly\nstep_up path /data/allowed approvers=idp:leads notify=http://127.0.0.1:%s/notify/%s timeout=90\n' \
+        "$RISS" "$BP" "$NTOK" > "$P/rly.policy"
+    chmod 644 "$P/rly.policy"
+    "$WARDEN" "$P/rly.policy" --oci-filter > "$B/f/rly.json" 2> /dev/null
+    check "a node agent, its endpoint where the bridge writes" \
+      agent rl "$B/pol" --node-launcher "$B/varek-init" --node-approvals "$Q/apv/node.sock" --secrets-conf "$S/conf"
+    lbundle rly "$B/s/rl.sock" "$B/f/rly.json" rly "/varek/init -- /probe retry /data/allowed 50"
+    run rly &
+    RLP=$!
+    for _ in $(seq 120); do [ -s "$S/slack.log" ] && break; sleep 0.25; done
+    RR="$(python3 -I - "$(stream rl rly)" <<'PY'
+import json, sys
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("{") and '"event":"step_up"' in l:
+        r = json.loads(l)
+        print(r["run"], r["id"])
+        break
+PY
+)"
+    RRUN="${RR% *}"; RPID="${RR#* }"
+    check "the container's proposal, posted from the node to the bridge and forwarded, reaches the relay: its Slack card" sh -c \
+      "[ -n '$RR' ] && grep -q '$RRUN:$RPID' '$S/slack.log'"
+    check "... the relay records it as come through node v1340-node's bridge" sh -c \
+      "grep -q 'proposal $RPID of run $RRUN: card posted .*node v1340-node' '$Q/relay.log'"
+    # bsend KIND PATH HOSTPORT KEY NODE ADDR BODY [--twice]: a bridge's message, signed with KEY as NODE at ADDR
+    bsend() { python3 -I - "$Q" "$@" <<'PY'
+import sys, urllib.error, urllib.request
+sys.path.insert(0, sys.argv[1])
+from varek_approval_relay import bridge_headers
+kind, path, hp, key, node, addr, body = sys.argv[2:9]
+body = body.replace("\\n", "\n").encode()
+h = bridge_headers(key, kind, node, addr, body)
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def go():
+    try:
+        r = op.open(urllib.request.Request("http://%s%s" % (hp, path), data=body, headers=h), timeout=20)
+        return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+print(*go())
+if "--twice" in sys.argv[9:]:
+    print(*go())
+PY
+    }
+    o="$(bsend answer /answer "127.0.0.1:$AP" "x$BKEY" v1340-node "127.0.0.1:$AP" "run $RRUN\napprove $RPID\n")"
+    grep -q "^403 refused: not signed with the bridges' key" <<<"$o" && pass "the bridge refuses an answer not signed with the key" || flunk "bridge, bad key: $o"
+    o="$(bsend answer /answer "127.0.0.1:$AP" "$BKEY" other-node "127.0.0.1:$AP" "run $RRUN\napprove $RPID\n")"
+    grep -q "^403 refused: signed for node other-node" <<<"$o" && pass "... and one signed for another node" || flunk "bridge, other node: $o"
+    o="$(bsend answer /answer "127.0.0.1:$AP" "$BKEY" v1340-node "127.0.0.1:$AP" "run $RRUN\napprove $RPID\n" --twice)"
+    { grep -q "^200 refused: under the node agent, only .approve|deny|revoke-grant ID idp-token -" <<<"$o" && grep -q "^403 refused: an answer taken already" <<<"$o"; } &&
+      pass "... and one taken already (a signed answer is written to the node agent's endpoint once; there, the supervisor's refusal of no token)" ||
+      flunk "bridge, replay: $o"
+    o="$(bsend notify "/bridge/notify/$NTOK" "127.0.0.1:$RP" "x$BKEY" v1340-node "127.0.0.1:$AP" '{}')"
+    grep -q "^403 refused: not signed with the bridges' key" <<<"$o" && pass "the relay refuses a forwarded post not signed with the key" || flunk "relay, bad key: $o"
+    CH="$HERE/tests/v1470_chat.py"
+    o="$(python3 -I "$CH" press "$RB" "$RRUN:$RPID" approve "$SSEC" "https://localhost:$SP/slack/respond/1")"
+    L="$(python3 -I "$CH" link "$S/respond.log")"
+    [ "$o" = 200 ] && [ -n "$L" ] && pass "an Approve press answers with a sign-in link" || flunk "press: $o $L"
+    o="$(python3 -I "$CH" browse "$L" "$S/ca.pem")"
+    RGID="$(grep -o 'approved [0-9a-f]\{64\}' <<<"$o" | head -1 | cut -d' ' -f2)"
+    [ -n "$RGID" ] && pass "the approver's sign-in approves it: the relay's answer through the bridge to the node agent's endpoint" ||
+      flunk "browse: $o"
+    wait "$RLP"
+    check "the container's next read is allowed under the grant" sh -c "grep -q '^retry: ok after' '$B/rly.out'"
+    check "the grant names the IdP's subject, and the chat user who routed the press" rec rl rly \
+      "[g for g in R if g.get('event') == 'grant' and g['id'] == '$RGID' and g['approver'] == 'idp:$RISS#00u1lee' and g['reason'] == 'via the approval relay (Slack user U0LEE)']"
+    if [ -n "$CERT" ]; then
+        check "the audit passes the container's run" sh -c \
+          "python3 '$HERE/tools/varek_audit.py' --policy '$(stream rl rly | sed 's/\.jsonl$/.policy/')' --checker '$CERT' '$(stream rl rly)' | grep -q 'varek_audit: PASS'"
+    fi
+    # the outcome's Revoke button: its sign-in written through the bridge to the node agent's endpoint
+    # too (the container done, its run over: the endpoint's own answer)
+    o="$(python3 -I "$CH" press "$RB" "$RRUN:$RPID" revoke "$SSEC" "https://localhost:$SP/slack/respond/2")"
+    L="$(python3 -I "$CH" link "$S/respond.log")"
+    o="$o $(python3 -I "$CH" browse "$L" "$S/ca.pem")"
+    grep -q "could not revoke grant $(cut -c1-16 <<<"$RGID").*no run of that id takes approvals on this node" <<<"$o" &&
+      pass "a Revoke press's sign-in is written through the bridge to the node agent's endpoint (the run over: its answer)" ||
+      flunk "revoke through the bridge: $o"
+    [ -n "${KEEP:-}" ] && echo "kept $Q" || rm -rf "$Q"
 fi
 
 echo

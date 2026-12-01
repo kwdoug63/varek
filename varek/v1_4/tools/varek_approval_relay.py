@@ -38,11 +38,20 @@ Warden verifies (step 2). It:
      takes the same sign-in, its nonce sha256("varek-revoke" NUL run NUL
      grant id), and writes `revoke-grant GRANT idp-token -`; the Warden takes
      it from an approver of the grant's own rule.
+  6. (step 5c, D6) on Kubernetes, a node agent's runs: their proposals come
+     from the node's bridge (varek_relay_bridge.py, on the node's network,
+     where notify= posts), signed with a key the relay and the bridges share,
+     and naming the node and the bridge's address; each answer goes back to
+     that bridge, signed, which writes it to the node agent's endpoint with
+     `run RUN` first. A relay on the node itself writes there directly
+     (node_approvals).
 
 What it holds: the Slack app's signing secret and bot token, the Teams bot's
-app password, the OIDC client's secret and the notify path's token, each read from a file not open
+app password, the OIDC client's secret, the notify path's token and the
+bridges' key, each read from a file not open
 to others (root's, the relay's group may read), never from the command line
-or the environment. It writes no token anywhere but the socket.
+or the environment. It writes no token anywhere but the socket (or the node's
+bridge, which writes it to the node agent's).
 
   varek_approval_relay.py --config FILE      serve (as its own user)
   varek_approval_relay.py --config FILE --check   read the configuration, fetch the
@@ -55,6 +64,13 @@ The configuration, one `KEY VALUE` a line (# comments):
   tls_cert FILE / tls_key FILE     serve HTTPS itself (else behind a TLS proxy)
   notify_token_file FILE           the secret in notify=http://HOST:PORT/notify/TOKEN
   socket_dir DIR                   the runs' approvers' sockets; default /run/varek-approve
+  node_approvals PATH              (v1.47 step 5c, D6) instead, a node agent's approvals'
+                                   endpoint (/run/varek-approve/node.sock): each request
+                                   is written there, `run RUN` on the line before it
+  bridge_key_file FILE             (step 5c) a cluster's nodes' bridges (varek_relay_bridge.py),
+                                   this key shared with them: a proposal a bridge forwards
+                                   (POST /bridge/notify/TOKEN, signed) is answered through
+                                   that bridge, which writes it to its node's endpoint
   ca_file FILE                     a CA bundle for the IdP and Slack (default: the system's)
   Slack, all three or none:
   slack_signing_secret_file FILE
@@ -85,6 +101,7 @@ import hashlib
 import hmac
 import html
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -106,6 +123,8 @@ MAX_BODY = 65536
 SLACK_SKEW = 300                      # Slack's timestamp, within (s)
 RUN_RE = re.compile(r"[0-9a-f]{32}")
 PROP_RE = re.compile(r"[0-9a-f]{16}")
+BRIDGE_SKEW = 300                     # a bridge's message's timestamp, within (s)
+NODE_RE = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")   # a Kubernetes node's name
 
 
 def log(msg):
@@ -135,7 +154,8 @@ def read_secret(path, what):
 
 
 def load_config(path):
-    keys = {"listen", "public_url", "tls_cert", "tls_key", "notify_token_file", "socket_dir", "ca_file",
+    keys = {"listen", "public_url", "tls_cert", "tls_key", "notify_token_file", "socket_dir", "node_approvals",
+            "bridge_key_file", "ca_file",
             "slack_signing_secret_file", "slack_bot_token_file", "slack_channel", "slack_api",
             "slack_response_host", "oidc_issuer", "oidc_client_id", "oidc_client_secret_file", "oidc_scope",
             "teams_app_id", "teams_app_password_file", "teams_tenant_id", "teams_service_url",
@@ -184,6 +204,10 @@ def load_config(path):
     if u.scheme not in ("https", "http") or (u.scheme == "http" and not loop) or u.query or u.fragment:
         raise ConfigError("public_url: an https:// URL (http:// only on a loopback address), not %r" % c["public_url"])
     c["public_url"] = c["public_url"].rstrip("/")
+    if "socket_dir" in seen and "node_approvals" in c:
+        raise ConfigError("socket_dir or node_approvals, not both: a host's runs' sockets, or a node agent's endpoint")
+    if "node_approvals" in c and not os.path.isabs(c["node_approvals"]):
+        raise ConfigError("node_approvals: an absolute path, not %r" % c["node_approvals"])
     if ("tls_cert" in c) != ("tls_key" in c):
         raise ConfigError("tls_cert and tls_key come together")
     iu = urllib.parse.urlsplit(c["oidc_issuer"])
@@ -211,7 +235,68 @@ def load_config(path):
             raise ConfigError("Teams needs Python's cryptography package (python3-cryptography)")
         c["teams_app_password"] = read_secret(c["teams_app_password_file"], "teams_app_password_file")
     c["oidc_client_secret"] = read_secret(c["oidc_client_secret_file"], "oidc_client_secret_file")
+    if "bridge_key_file" in c:
+        c["bridge_key"] = read_bridge_key(c["bridge_key_file"])
     return c
+
+
+# --- step 5c (D6): the nodes' bridges ---------------------------------------
+# A bridge (varek_relay_bridge.py) runs on each node's network. It forwards the
+# node's notify= posts to the relay, and writes the relay's answers for that
+# node's runs to the node agent's endpoint. Each message between them is
+# signed with the key they share: HMAC-SHA256 over
+#   "varek-bridge 1" NUL KIND NUL TIMESTAMP NUL NODE NUL ADDRESS NUL BODY
+# KIND "notify" (bridge to relay) or "answer" (relay to bridge), the timestamp
+# within 300 s, the node the bridge's, the address where the bridge takes
+# answers (IP:PORT). The relay answers a proposal only through the bridge that
+# brought it; a bridge takes only an answer signed for its own node and
+# address, once. Neither decides: each answer still needs an IdP's token,
+# which the Warden verifies.
+
+def read_bridge_key(path):
+    k = read_secret(path, "bridge_key_file")
+    if len(k) < 32:
+        raise ConfigError("bridge_key_file: at least 32 characters")
+    return k
+
+
+def bridge_sig(key, kind, ts, node, addr, body):
+    m = b"\0".join([b"varek-bridge 1", kind.encode(), ts.encode(), node.encode(), addr.encode(), body])
+    return hmac.new(key.encode(), m, hashlib.sha256).hexdigest()
+
+
+def bridge_addr(s):
+    """a bridge's address, IP:PORT or [IPv6]:PORT: (host, port), or None"""
+    host, _, port = s.rpartition(":")
+    v6 = host.startswith("[") and host.endswith("]")
+    try:
+        ip = ipaddress.ip_address(host[1:-1] if v6 else host)
+    except ValueError:
+        return None
+    if (ip.version == 6) != v6 or not port.isdigit() or not 0 < int(port) < 65536 or port != str(int(port)):
+        return None
+    return str(ip), int(port)
+
+
+def bridge_headers(key, kind, node, addr, body):
+    ts = str(int(time.time()))
+    return {"X-Varek-Node": node, "X-Varek-Bridge": addr, "X-Varek-Timestamp": ts,
+            "X-Varek-Signature": bridge_sig(key, kind, ts, node, addr, body)}
+
+
+def bridge_verify(key, kind, headers, body):
+    """a bridge's message's node and address, if signed with the key and in
+    time; else ValueError, saying why"""
+    node, addr = headers.get("X-Varek-Node", ""), headers.get("X-Varek-Bridge", "")
+    ts, sig = headers.get("X-Varek-Timestamp", ""), headers.get("X-Varek-Signature", "")
+    if not NODE_RE.fullmatch(node) or not bridge_addr(addr) or not ts.isdigit() or \
+            not re.fullmatch(r"[0-9a-f]{64}", sig):
+        raise ValueError("not a bridge's message")
+    if abs(time.time() - int(ts)) > BRIDGE_SKEW:
+        raise ValueError("its timestamp is not within %d s" % BRIDGE_SKEW)
+    if not hmac.compare_digest(sig, bridge_sig(key, kind, ts, node, addr, body)):
+        raise ValueError("not signed with the bridges' key")
+    return node, addr
 
 
 def d1_nonce(run, prop, text):
@@ -296,7 +381,7 @@ class Relay:
             r.read(MAX_BODY)
 
     # --- 1. the proposal, from notify= -----------------------------------
-    def notify(self, body):
+    def notify(self, body, bridge=None):
         try:
             d = json.loads(body)
             v = d["varek"]
@@ -309,7 +394,7 @@ class Relay:
         p = {"run": run, "id": pid, "text": text, "line": v.get("rule_line"), "mode": v.get("mode"),
              "user": v.get("user"), "subagent": v.get("subagent"), "labels": v.get("labels"),
              "expires": v.get("expires"), "until": v.get("until"), "ts": None, "answered": None,
-             "exp": time.time() + STATE_TTL}
+             "exp": time.time() + STATE_TTL, "bridge": bridge}
         try:
             ex = calendar.timegm(time.strptime(str(v.get("expires")), "%Y-%m-%dT%H:%M:%SZ"))
             p["exp"] = min(ex, time.time() + 86400)
@@ -342,7 +427,8 @@ class Relay:
                 log("proposal %s of run %s: the Teams card could not be posted: %s" % (pid, run, e))
         if not posted:
             return 502, "the card could not be posted"
-        log("proposal %s of run %s: card posted to %s" % (pid, run, " and ".join(posted)))
+        log("proposal %s of run %s: card posted to %s%s" % (pid, run, " and ".join(posted),
+                                                            " (through node %s's bridge)" % bridge[0] if bridge else ""))
         return 200, "posted"
 
     @staticmethod
@@ -701,12 +787,21 @@ class Relay:
         return tok
 
     def answer(self, s, tok):
-        path = os.path.join(self.c["socket_dir"], s["run"] + ".sock")
+        # a host's run's approvers' socket; or (step 5c, D6) the node agent's
+        # endpoint, which hands the request to the run's supervisor by its first line
+        # (step 5c) or the bridge that brought the proposal, for its node's endpoint
+        node = self.c.get("node_approvals")
+        path = node or os.path.join(self.c["socket_dir"], s["run"] + ".sock")
         with self.lock:
             p = self.props.get((s["run"], s["id"])) or {}
             target = p.get("grant", "") if s["verb"] == "revoke" else s["id"]
+            bridge = p.get("bridge")
         verb = "revoke-grant" if s["verb"] == "revoke" else s["verb"]
         req = "%s %s idp-token -\n%s\nreason via the approval relay (%s)\n" % (verb, target, tok, s["chat"])
+        if node or bridge:
+            req = "run %s\n" % s["run"] + req
+        if bridge:
+            return self.bridge_answer(bridge, req.encode())
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
                 c.settimeout(20)
@@ -721,6 +816,25 @@ class Relay:
                     out += b
         except OSError as e:
             return "refused: the run's approvers' socket: %s" % e.strerror
+        return out.decode("utf-8", "replace").strip()[:600] or "refused: no answer"
+
+    def bridge_answer(self, bridge, body):
+        """the request, to the node's bridge that brought its proposal, signed;
+        its answer the node agent's"""
+        node, addr = bridge
+        host, port = bridge_addr(addr)
+        url = "http://%s:%d/answer" % ("[%s]" % host if ":" in host else host, port)
+        h = bridge_headers(self.c["bridge_key"], "answer", node, addr, body)
+        h["Content-Type"] = "text/plain; charset=utf-8"
+        # never through a proxy the environment names: the bridge is on the cluster's network
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        try:
+            with opener.open(urllib.request.Request(url, data=body, headers=h), timeout=25) as r:
+                out = r.read(4096)
+        except urllib.error.HTTPError as e:
+            out = e.read(4096)
+        except (OSError, urllib.error.URLError) as e:
+            return "refused: node %s's bridge: %s" % (node, getattr(e, "reason", e))
         return out.decode("utf-8", "replace").strip()[:600] or "refused: no answer"
 
     def _gc(self):
@@ -783,6 +897,16 @@ def make_handler(relay):
                 if not hmac.compare_digest(path[8:], relay.c["notify_token"]):
                     return self._send(404, "not found")
                 code, msg = relay.notify(body)
+                return self._send(code, msg)
+            if path.startswith("/bridge/notify/") and "bridge_key" in relay.c:
+                if not hmac.compare_digest(path[15:], relay.c["notify_token"]):
+                    return self._send(404, "not found")
+                try:
+                    bridge = bridge_verify(relay.c["bridge_key"], "notify", self.headers, body)
+                except ValueError as e:
+                    log("a bridge's post refused: %s" % e)
+                    return self._send(403, "refused: %s" % e)
+                code, msg = relay.notify(body, bridge)
                 return self._send(code, msg)
             if path == "/slack/actions" and relay.c["slack_on"]:
                 code, msg = relay.slack_action(self.headers, body)

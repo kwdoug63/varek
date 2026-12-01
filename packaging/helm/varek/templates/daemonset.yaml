@@ -66,6 +66,10 @@ spec:
             - |
               install -d -o 0 -g 0 -m 0700 /host/socket /host/streams /host/control /host/export
               install -d -o 0 -g 0 -m 0755 /host/policies /host/bin
+              # v1.47 step 5 (D6): the approvals' endpoint's directory, root's,
+              # written by no one else (its socket 0666: an IdP's token approves)
+              install -d -o 0 -g 0 -m 0755 /host/approve
+              chmod 0755 /host/approve
               {{- if $nk }}
               # v1.36 step 9 (D10): the node's key, the node agent's alone;
               # its public key, which the plugin and the exporter read
@@ -101,6 +105,7 @@ spec:
             - { name: export, mountPath: /host/export }
             - { name: policies, mountPath: /host/policies }
             - { name: bin, mountPath: /host/bin }
+            - { name: approve, mountPath: /host/approve }
             - { name: seccomp, mountPath: /host/seccomp }
             {{- if $nk }}
             - { name: node-key, mountPath: /host/key }
@@ -185,6 +190,10 @@ spec:
             - --node-stream-rotate
             - {{ int64 .Values.streams.rotateBytes | quote }}
             {{- end }}
+            # v1.47 step 5 (D6): approvals from an identity provider for the
+            # node's runs, on the node (the relay's bridge writes them)
+            - --node-approvals
+            - {{ .Values.node.approvals }}/node.sock
             {{- if .Values.nodeAgent.requireApprovedPlan }}
             # v1.47 step 5b (D6): every pod's plan approved, by a key its policy pins
             - --require-approved-plan
@@ -204,6 +213,7 @@ spec:
             - { name: socket, mountPath: {{ .Values.node.socket }} }
             - { name: streams, mountPath: {{ .Values.node.streams }} }
             - { name: control, mountPath: {{ .Values.node.control }} }
+            - { name: approve, mountPath: {{ .Values.node.approvals }} }
             - { name: policies, mountPath: {{ .Values.node.policies }}, readOnly: true }
             - { name: bin, mountPath: {{ .Values.node.bin }}, readOnly: true }
             - { name: state, mountPath: {{ $state }}, readOnly: true, mountPropagation: HostToContainer }
@@ -364,6 +374,7 @@ spec:
         - { name: socket, hostPath: { path: {{ .Values.node.socket }}, type: DirectoryOrCreate } }
         - { name: streams, hostPath: { path: {{ .Values.node.streams }}, type: DirectoryOrCreate } }
         - { name: control, hostPath: { path: {{ .Values.node.control }}, type: DirectoryOrCreate } }
+        - { name: approve, hostPath: { path: {{ .Values.node.approvals }}, type: DirectoryOrCreate } }
         - { name: export, hostPath: { path: {{ .Values.node.exportState }}, type: DirectoryOrCreate } }
         - { name: policies, hostPath: { path: {{ .Values.node.policies }}, type: DirectoryOrCreate } }
         - { name: bin, hostPath: { path: {{ .Values.node.bin }}, type: DirectoryOrCreate } }

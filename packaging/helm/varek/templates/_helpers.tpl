@@ -96,7 +96,7 @@ oidc_ca = /etc/varek/issuer-ca/ca.crt
   Warden takes it. */}}
 {{- define "varek.validate" -}}
 {{- $n := .Values.node -}}
-{{- $dirs := dict "node.policies" $n.policies "node.streams" $n.streams "node.socket" $n.socket "node.bin" $n.bin "node.control" $n.control "node.exportState" $n.exportState "node.kubelet" $n.kubelet "flowPolicy.stateDir" .Values.flowPolicy.stateDir "credentials.dir" .Values.credentials.dir -}}
+{{- $dirs := dict "node.policies" $n.policies "node.streams" $n.streams "node.socket" $n.socket "node.bin" $n.bin "node.control" $n.control "node.approvals" $n.approvals "node.exportState" $n.exportState "node.kubelet" $n.kubelet "flowPolicy.stateDir" .Values.flowPolicy.stateDir "credentials.dir" .Values.credentials.dir -}}
 {{- if and (not .Values.signing.secretName) .Values.signing.nodeKey.enabled -}}
 {{- $_ := set $dirs "signing.nodeKey.dir" .Values.signing.nodeKey.dir -}}
 {{- $_ := set $dirs "signing.nodeKey.pubDir" .Values.signing.nodeKey.pubDir -}}
