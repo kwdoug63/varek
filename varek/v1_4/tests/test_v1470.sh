@@ -610,7 +610,10 @@ PY
     }
     check "the grants name the IdP's subject, and the relay's reason with the chat user who routed it" recs3 \
       "len([g for g in rs if g.get('event') == 'grant' and g['approver'] == 'idp:$ISS3#00u1lee' and g['approver_uid'] == $RU and g['reason'] == 'via the approval relay (Slack user U0LEE)']) == 2"
-    check "each notify= post recorded sent" recs3 "len([r for r in rs if r.get('event') == 'notify' and r['outcome'] == 'sent']) == 3"
+    # the three proposals' posts were sent; c's second read, after its denial, proposes again, and that
+    # post is sent or (the run ending first) abandoned
+    check "each proposal's notify= post recorded sent (a later one's sent or abandoned)" recs3 \
+      "{r['id'] for r in rs if r.get('event') == 'notify' and r['outcome'] == 'sent'} >= {'$QA', '$QB', '$QC'} and all(r['outcome'] in ('sent', 'abandoned') for r in rs if r.get('event') == 'notify')"
     o="$(python3 "$HERE/tools/varek_audit.py" --policy "$X/p.txt" --checker "$CERT" "$X/r.log" 2>&1)"
     grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
     check "the relay wrote no token, secret or code to its log" sh -c \
