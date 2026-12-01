@@ -1424,6 +1424,49 @@ fail:
     g_apv_path[0] = '\0';
 }
 
+/* v1.47 step 5 (D6): under the node agent, the run's approvals come through
+ * the node's endpoint (node.sock), which the listener holds: it reads a
+ * request's first line, `run RUN`, and hands the connection itself to the
+ * supervisor of that run over the pair it made at the fork (g_node_apv_fd).
+ * The supervisor says its run on the pair once it has one, and serves each
+ * connection as the approvers' socket's (apv_service), taking only approvals
+ * from an identity provider: a pod's Unix users mean nothing on the node. */
+static int g_node_apv_fd = -1;
+static void node_apv_start(void) {
+    if (!g_gr_p || g_node_apv_fd < 0) return;
+    bool any = false;
+    for (size_t i = 0; i < g_gr_p->v.n; i++) any = any || vdp_rule_grantable(&g_gr_p->v.rules[i]);
+    if (!any && !g_gr_p->v.unk_line) { close(g_node_apv_fd); g_node_apv_fd = -1; return; }
+    char m[40];
+    int n = snprintf(m, sizeof m, "R%s", g_run_id);
+    if (send(g_node_apv_fd, m, (size_t)n, MSG_NOSIGNAL) != n) {
+        fprintf(stderr, "[warden] cannot tell the node agent this run's id: its approvals cannot reach it\n");
+        close(g_node_apv_fd);
+        g_node_apv_fd = -1;
+        return;
+    }
+    (void)fcntl(g_node_apv_fd, F_SETFL, O_NONBLOCK);
+    g_apv_listen = g_node_apv_fd;
+    fprintf(stderr, "[warden] approvals: through the node's endpoint, as `run %s` (from an identity provider only)\n",
+            g_run_id);
+}
+
+/* a connection the listener handed over (SCM_RIGHTS), or -1 */
+static int node_apv_take(void) {
+    char b[8];
+    union { struct cmsghdr h; char c[CMSG_SPACE(sizeof(int))]; } u;
+    struct iovec io = { .iov_base = b, .iov_len = sizeof b };
+    struct msghdr mh = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = u.c, .msg_controllen = sizeof u.c };
+    ssize_t k = recvmsg(g_apv_listen, &mh, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+    if (k <= 0) return -1;
+    struct cmsghdr *ch = CMSG_FIRSTHDR(&mh);
+    if (!ch || ch->cmsg_level != SOL_SOCKET || ch->cmsg_type != SCM_RIGHTS || ch->cmsg_len != CMSG_LEN(sizeof(int)))
+        return -1;
+    int c;
+    memcpy(&c, CMSG_DATA(ch), sizeof c);
+    return c;
+}
+
 static void apv_close(void) {
     if (g_apv_listen >= 0) close(g_apv_listen);
     g_apv_listen = -1;
@@ -1803,7 +1846,7 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
      * token names (the peer, which only carries it, is recorded too) */
     static struct ws_approver idr;
     if (idtok) {
-        if (cr->uid == g_agent_uid) return "refused: the agent's own user may not approve";
+        if (!g_nr.on && cr->uid == g_agent_uid) return "refused: the agent's own user may not approve";
         const char *bad = apv_idp_check("varek-approval", pp->id, su, approve && text && *text ? text : pp->text,
                                         idtok, &idr, ans, an);
         if (bad) return bad;
@@ -1994,7 +2037,7 @@ static const char *apv_revoke(const struct ucred *cr, const char *id, const char
     char who[600];
     if (idtok) {
         static struct ws_approver idr;
-        if (cr->uid == g_agent_uid) return "refused: the agent's own user may not revoke";
+        if (!g_nr.on && cr->uid == g_agent_uid) return "refused: the agent's own user may not revoke";
         const char *bad = apv_idp_check("varek-revoke", id, su, NULL, idtok, &idr, ans, an);
         if (bad) return bad;
         if (grant_find(id) != gi) return "refused: the grant is no longer live";    /* no other answer ran meanwhile */
@@ -2009,7 +2052,8 @@ static const char *apv_revoke(const struct ucred *cr, const char *id, const char
 }
 
 static void apv_service(void) {
-    int c = accept4(g_apv_listen, NULL, NULL, SOCK_CLOEXEC);
+    const bool node = g_nr.on;                          /* v1.47 step 5 (D6) */
+    int c = node ? node_apv_take() : accept4(g_apv_listen, NULL, NULL, SOCK_CLOEXEC);
     if (c < 0) return;
     struct ucred cr;
     socklen_t cl = sizeof cr;
@@ -2019,6 +2063,10 @@ static void apv_service(void) {
     char ansb[400];
     if (!req) { close(c); return; }
     if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) < 0) ans = "refused: the peer cannot be named";
+    /* under the node agent the peer is a process on the node, which names no
+     * one: the approval is its token's alone (D6) */
+    if (node && !ans && !g_gr_p->v.napv_issuers)
+        ans = "refused: under the node agent, approvals come from an identity provider (`trust approver-issuer`)";
     /* Before reading anything: a peer who may approve under none of the
      * policy's step_up rules is answered at once, so another local user
      * cannot hold the Warden waiting for a request (the socket is 0666) */
@@ -2038,6 +2086,7 @@ static void apv_service(void) {
     /* v1.47 step 2: an approval from an identity provider is its token's:
      * any peer but the agent's own user may bring one */
     if (!ans && !approver && g_gr_p->v.napv_issuers && cr.uid != g_agent_uid) approver = true;
+    if (!ans && node) approver = true;
     if (!ans && !approver) ans = "refused: not an approver in this run";
     long long deadline = gr_now_ms() + 500;
     while (!ans && rl < cap) {
@@ -2071,6 +2120,8 @@ static void apv_service(void) {
             if (!kl || kl > WS_MAX_TOKEN) ans = "refused: no token, or one over 16384 bytes, on the line after the request";
         }
         if (ans) {}
+        else if (node && !idtok)                                    /* v1.47 step 5 (D6) */
+            ans = "refused: under the node agent, only `approve|deny|revoke-grant ID idp-token -` (an identity provider's approval)";
         else if (nf < 1) ans = "refused: no request";
         else if (!strcmp(verb, "pending")) { apv_pending(c, &cr); free(req); apv_end(c); return; }
         else if (!strcmp(verb, "extend")) ans = op_extend(&cr, rest, rl - (size_t)(rest - req), ansb, sizeof ansb);

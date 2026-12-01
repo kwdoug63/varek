@@ -152,6 +152,17 @@
 #      allowing it names no label (D4), where the same policy without
 #      label= lets it through; the audit replays it; a second container
 #      under the same node agent begins its run with none held.
+#  18. approvals under the node agent (v1.47 step 5, D6): --oci-filter
+#      carries a policy with an approver from an identity provider; the node
+#      agent opens its approvals' endpoint (--node-approvals, 0666). A
+#      container's read under a step_up rule proposes a grant, its notify=
+#      post made from the node; the endpoint refuses a request naming no run,
+#      or a run not on the node, and one that names none within 2 s (others
+#      served meanwhile), and the run's supervisor one with no token
+#      or a token bound to no proposal of it; a token bound to the proposal
+#      approves it through the endpoint, and the container's next read is
+#      allowed (the grant naming the IdP's subject; the audit passes). Under
+#      mode=hold the read is held in the kernel until approved so, then goes on.
 #
 #   test_v1340.sh VDP_CHECK VDP_CERT_CHECK WARDEN [VAREK_INIT]
 set -u
@@ -1514,6 +1525,130 @@ else
         "grep -qx 'read_allowed: ok allowed content' '$B/lctl.out' && grep -q '^connect: ' '$B/lctl.out' && ! grep -qx 'connect: EACCES' '$B/lctl.out'"
     check "... decided ALLOW with none held, no label record" rec lb lctl \
         'any(r.get("action") == "net.connect" and r.get("decision_final") == "ALLOW" and r.get("labels") == "" for r in R) and not [l for l in R if l.get("event") == "label"]'
+fi
+
+echo "== 18. approvals under the node agent: its endpoint, notify= and mode=hold (v1.47 step 5, D6) =="
+if ! type lbundle > /dev/null 2>&1 || ! python3 -c 'import cryptography' 2> /dev/null || [ ! -x "$HERE/warden-secrets" ] || \
+   [ ! -x "$HERE/warden-notify" ]; then
+    skip "approvals under the node agent (need the launcher, as section 6, warden-secrets, warden-notify and Python's cryptography)"
+else
+    P="$B/pol/team-a"
+    mkdir -p "$B/as" && chmod 700 "$B/as"
+    python3 "$HERE/tests/v1310_as.py" serve "$B/as" > "$B/as.log" 2>&1 &
+    SERVERS="$SERVERS $!"
+    for _ in $(seq 100); do [ -s "$B/as/port" ] && break; sleep 0.1; done
+    AISS="https://localhost:$(cat "$B/as/port")/oidc"
+    printf 'oidc_ca = %s/ca.pem\n' "$B/as" > "$B/as/conf"; chmod 600 "$B/as/conf"
+    HKP=$((30000 + RANDOM % 20000))
+    python3 - "$HKP" "$B/hook.log" > /dev/null 2>&1 <<'PY' &
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        b = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        open(sys.argv[2], "ab").write(b + b"\n")
+        self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+    SERVERS="$SERVERS $!"
+    mkdir -p "$B/apv" && chmod 755 "$B/apv"
+    NS="$B/apv/node.sock"
+    AP='require warden 1.47\ntrust approver-issuer %s audience varek-approvals\nallow path /proc/self/status readonly\nstep_up path /data/allowed approvers=idp:leads%s timeout=60\n'
+    # shellcheck disable=SC2059
+    printf "$(printf "$AP" "$AISS" " notify=http://127.0.0.1:$HKP/hook")" > "$P/apg.policy"
+    # shellcheck disable=SC2059
+    printf "$(printf "$AP" "$AISS" " mode=hold")" > "$P/aph.policy"
+    chmod 644 "$P/apg.policy" "$P/aph.policy"
+    check "--oci-filter carries a policy with an approver from an identity provider (step 5)" \
+      sh -c "'$WARDEN' '$P/apg.policy' --oci-filter > '$B/f/apg.json'"
+    "$WARDEN" "$P/aph.policy" --oci-filter > "$B/f/aph.json" 2>/dev/null
+    check "a node agent with its approvals' endpoint (--node-approvals) and warden-secrets' configuration" \
+      agent ap "$B/pol" --node-launcher "$B/varek-init" --node-approvals "$NS" --secrets-conf "$B/as/conf"
+    for _ in $(seq 50); do [ -S "$NS" ] && break; sleep 0.1; done
+    check "... the endpoint open, 0666 (the relay's pod mounts it; its token is the approval)" \
+      sh -c "[ -S '$NS' ] && [ \"\$(stat -c %a '$NS')\" = 666 ]"
+    # nsay REQUEST: the endpoint's answer (the request on stdin)
+    nsay() { timeout 30 python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR)
+out = b""
+while True:
+    b = s.recv(4096)
+    if not b:
+        break
+    out += b
+print(out.decode().strip())' "$NS"; }
+    ntok() { python3 "$HERE/tests/v1310_as.py" mint "$B/as" "$AISS" varek-approvals 300 \
+               "{\"nonce\": \"$1\", \"sub\": \"00u1abc\", \"groups\": [\"leads\"]${2:+, $2}}"; }
+    # prop NAME: the stream's first proposal: RUN ID, its text in $B/NAME.prop
+    prop() { python3 -I - "$(stream ap "$1")" "$B/$1.prop" <<'PY'
+import json, sys
+for l in open(sys.argv[1], errors="replace"):
+    if l.startswith("{") and '"event":"step_up"' in l:
+        r = json.loads(l)
+        open(sys.argv[2], "w").write(r["proposal"])
+        print(r["run"], r["id"])
+        break
+PY
+    }
+    d1n() { python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(b"varek-approval\0" + sys.argv[1].encode() + b"\0" + sys.argv[2].encode() + b"\0" + open(sys.argv[3], "rb").read()).hexdigest())' "$1" "$2" "$3"; }
+    # mode=grant: a read proposes, posted from the node; approved through node.sock, the container's retry goes on
+    lbundle agr "$B/s/ap.sock" "$B/f/apg.json" apg "/varek/init -- /probe retry /data/allowed 40"
+    run agr &
+    ARP=$!
+    RP="" ; for _ in $(seq 120); do [ -n "$(stream ap agr)" ] && RP="$(prop agr)" && [ -n "$RP" ] && break; sleep 0.25; done
+    RRUN="${RP% *}"; RPID="${RP#* }"
+    [ -n "$RP" ] && pass "a container's read under the step_up rule proposes a grant" || flunk "no proposal under the node agent: $(tail -3 "$B/ap.log")"
+    for _ in $(seq 40); do grep -q "\"id\": *\"$RPID\"" "$B/hook.log" 2> /dev/null && break; sleep 0.25; done
+    check "its notify= post reaches the webhook, made from the node (warden-notify in the node's network namespace)" \
+      sh -c "grep -q '\"run\":\"$RRUN\",\"id\":\"$RPID\"' '$B/hook.log'"
+    o="$(printf 'approve %s\n' "$RPID" | nsay)"
+    grep -q "name the run first" <<<"$o" && pass "the endpoint refuses a request that names no run" || flunk "no run line: $o"
+    o="$(printf 'run 0123456789abcdef0123456789abcdef\napprove %s\n' "$RPID" | nsay)"
+    grep -q "no run of that id" <<<"$o" && pass "... and one naming a run not on this node" || flunk "unknown run: $o"
+    o="$(printf 'run %s\napprove %s\n' "$RRUN" "$RPID" | nsay)"
+    grep -q "only .approve|deny|revoke-grant ID idp-token -" <<<"$o" && pass "the run's supervisor refuses an approval with no token (D6: a pod's users name no one)" || flunk "no token: $o"
+    o="$(printf 'run %s\napprove %s idp-token -\n%s\n' "$RRUN" "$RPID" "$(ntok 0000000000000000000000000000000000000000000000000000000000000000)" | nsay)"
+    grep -q "nonce is not this proposal's" <<<"$o" && pass "... and a token bound to no proposal of it" || flunk "bad nonce: $o"
+    # a peer that connects and names no run holds no one up: refused after its 2 s, the others served meanwhile
+    timeout 10 python3 -I -c '
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); t = time.time()
+out = s.recv(4096)
+print("%.1f %s" % (time.time() - t, out.decode().strip()))' "$NS" > "$B/silent.out" 2>&1 &
+    SILP=$!
+    sleep 0.3
+    o="$(printf 'run %s\napprove %s idp-token -\n%s\nreason through node.sock\n' "$RRUN" "$RPID" "$(ntok "$(d1n "$RRUN" "$RPID" "$B/agr.prop")")" | nsay)"
+    AGID="$(sed -n 's/^approved \([0-9a-f]\{64\}\)$/\1/p' <<<"$o")"
+    [ -n "$AGID" ] && pass "a token bound to the proposal approves it, through the node's endpoint" || flunk "approve via node.sock: $o"
+    wait "$SILP"
+    check "a connection naming no run is refused after its 2 s, the approval above served meanwhile" \
+      sh -c "grep -q 'not named in time' '$B/silent.out' && [ -n '$AGID' ]"
+    wait "$ARP"
+    check "the container's next read is allowed under the grant" sh -c "grep -q '^retry: ok after' '$B/agr.out'"
+    check "the grant names the IdP's subject; the proposal ends approved; the post recorded sent" rec ap agr \
+      "[g for g in R if g.get('event') == 'grant' and g['id'] == '$AGID' and g['approver'] == 'idp:$AISS#00u1abc' and g['reason'] == 'through node.sock'] and [e for e in R if e.get('event') == 'step_up_end' and e['id'] == '$RPID' and e['ending'] == 'approved'] and [n for n in R if n.get('event') == 'notify' and n['id'] == '$RPID' and n['outcome'] == 'sent']"
+    if [ -n "$CERT" ]; then
+        APC="$(stream ap agr | sed 's/\.jsonl$/.policy/')"
+        check "the audit passes the container's run" sh -c \
+          "python3 '$HERE/tools/varek_audit.py' --policy '$APC' --checker '$CERT' '$(stream ap agr)' | grep -q 'varek_audit: PASS'"
+    fi
+    # mode=hold: the read waits in the kernel until approved through node.sock
+    lbundle ahd "$B/s/ap.sock" "$B/f/aph.json" aph "/varek/init -- /probe open /data/allowed"
+    run ahd &
+    AHP=$!
+    HP2="" ; for _ in $(seq 120); do [ -n "$(stream ap ahd)" ] && HP2="$(prop ahd)" && [ -n "$HP2" ] && break; sleep 0.25; done
+    HRUN="${HP2% *}"; HPID="${HP2#* }"
+    check "under mode=hold the container's read is held, its proposal held" rec ap ahd \
+      "[s for s in R if s.get('event') == 'step_up' and s['id'] == '$HPID' and s['mode'] == 'hold' and s['state'] == 'held']"
+    check "... the container waiting (nothing said yet)" sh -c "! grep -q '^open:' '$B/ahd.out'"
+    o="$(printf 'run %s\napprove %s idp-token -\n%s\n' "$HRUN" "$HPID" "$(ntok "$(d1n "$HRUN" "$HPID" "$B/ahd.prop")")" | nsay)"
+    grep -q "^approved [0-9a-f]\{64\}$" <<<"$o" && pass "approved through the node's endpoint" || flunk "hold approve: $o"
+    wait "$AHP"
+    check "... the held read goes on, allowed" said ahd "open: ok"
+    check "... its proposal ends approved, the read decided again under the grant" rec ap ahd \
+      "[e for e in R if e.get('event') == 'step_up_end' and e['id'] == '$HPID' and e['ending'] == 'approved'] and [d for d in R if d.get('resolved') == '/data/allowed' and d.get('decision_final') == 'ALLOW' and d.get('cert_grant')]"
 fi
 
 echo

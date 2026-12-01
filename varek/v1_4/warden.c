@@ -6650,6 +6650,8 @@ int main(int argc, char **argv) {
             node_sock = argv[++i];
         } else if (strcmp(argv[i], "--node-streams") == 0 && !node_streams && i + 1 < argc) {
             node_streams = argv[++i];
+        } else if (strcmp(argv[i], "--node-approvals") == 0 && i + 1 < argc) {   /* v1.47 step 5 (D6) */
+            g_node_apv_path = argv[++i];
         } else if (strcmp(argv[i], "--node-launcher") == 0 && !node_launcher && i + 1 < argc) {   /* v1.34 step 3 */
             node_launcher = argv[++i];
         } else if (strcmp(argv[i], "--node-bundle-root") == 0 && i + 1 < argc) {   /* v1.36.3 (D2) */
@@ -6994,10 +6996,9 @@ int main(int argc, char **argv) {
         if (g_nr.on) node_fail("the policy needs a step_up option not built yet");
         return 2;
     }
-    /* v1.42 step 7: notify= and the user's request are not taken under the node agent */
-    if (g_nr.on && (nt_policy_wants(&p) || intent_arg))
-        node_fail(intent_arg ? "--intent is not taken under the node agent"
-                             : "notify= is not taken under the node agent (v1.42)");
+    /* v1.42 step 7: the user's request is not taken under the node agent;
+     * v1.47 step 5 (D6): notify= is, its posts made from the node */
+    if (g_nr.on && intent_arg) node_fail("--intent is not taken under the node agent");
     if (intent_arg && intent_load(intent_arg) < 0) return 1;
     /* v1.42 step 6: standing grants and the plan's approval, checked before anything runs */
     if ((grants_dir || require_apv_plan) && g_nr.on) {
@@ -7241,7 +7242,6 @@ int main(int argc, char **argv) {
             if (g_nr.on && setns(g_nr.node_netns, CLONE_NEWNET) < 0) node_fail("cannot return to the node's network namespace");
             int wsr = ws_start(&g_secrets, sfd, sca.uid, sca.gid), wse = errno;
             if (g_nr.on && node_enter(CLONE_NEWNET) < 0) node_fail("cannot enter the container's network namespace again");
-            if (g_nr.on) { close(g_nr.node_netns); g_nr.node_netns = -1; }
             if (wsr < 0) {
                 close(sfd);
                 fprintf(stderr, "[warden] cannot start warden-secrets (%s); refusing to start\n", strerror(wse));
@@ -7451,7 +7451,7 @@ int main(int argc, char **argv) {
      * rule to its webhook: from a sealed copy hashed for run_start, as its
      * own user (not the agent's, the proxy's or warden-secrets'), before the
      * agent starts. A check finds and hashes it without starting it. */
-    if (nt_policy_wants(&p) && !g_nr.on) {
+    if (nt_policy_wants(&p)) {
         char nb[PATH_MAX], why[PATH_MAX + 256];
         if (notify_bin_arg) snprintf(nb, sizeof nb, "%s", notify_bin_arg);
         else {
@@ -7490,7 +7490,15 @@ int main(int argc, char **argv) {
                         "proxy's or warden-secrets'; give it its own\n", nas);
                 return 2;
             }
-            if (nt_start(nfd, nta.uid, nta.gid) < 0) {
+            /* v1.47 step 5 (D6): under the node agent, from the node's own
+             * network namespace (the relay reached as from the node), as
+             * warden-secrets is */
+            if (g_nr.on && setns(g_nr.node_netns, CLONE_NEWNET) < 0) node_fail("cannot return to the node's network namespace");
+            int ntr = nt_start(nfd, nta.uid, nta.gid);
+            int nte = errno;
+            if (g_nr.on && node_enter(CLONE_NEWNET) < 0) node_fail("cannot enter the container's network namespace again");
+            errno = nte;
+            if (ntr < 0) {
                 int e = errno;
                 close(nfd);
                 fprintf(stderr, "[warden] cannot start warden-notify (%s); refusing to start\n", strerror(e));
@@ -7499,6 +7507,10 @@ int main(int argc, char **argv) {
         }
         close(nfd);
     }
+    /* v1.36 step 4: the node's network namespace, held for the helpers that
+     * reach out from the node (warden-secrets; v1.47 step 5: warden-notify),
+     * is let go once they have started */
+    if (g_nr.on && g_nr.node_netns >= 0) { close(g_nr.node_netns); g_nr.node_netns = -1; }
     /* v1.27: with `require warden 1.27`, the files the agent may launch and
      * the Landlock ruleset that holds it to them (warden_exec.inc.c). v1.34
      * step 3: under the node agent, in the container's view (node_supervise) */
@@ -7637,6 +7649,7 @@ int main(int argc, char **argv) {
     if (!g_nr.on) standing_start();                                        /* v1.42 step 6 */
     ctl_open();                                                            /* v1.28 step 4 */
     if (!g_nr.on) apv_open();                                              /* v1.42: approvals */
+    else node_apv_start();                     /* v1.47 step 5 (D6): through the node's endpoint */
     /* v1.24: every allowed host name is resolved before the agent runs.
      * Refreshes then run in a resolver helper process (warden_resolve.c),
      * started now: while the Warden is single-threaded and before the agent's

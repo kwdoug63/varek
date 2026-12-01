@@ -1125,9 +1125,9 @@ static const char *node_policy_why(const struct policy *p) {
      * own process, forked from the listener, which decides no call; so a
      * container's labels are its own run's (D1), begun empty (the listener's
      * fork clears them all the same: node_listen) */
-    /* v1.47 step 1: approvers from an identity provider, until v1.47 step 2
-     * verifies them (and step 5 takes them under the node agent) */
-    if (p->v.napv_issuers) return "approvers from an identity provider (`trust approver-issuer`, v1.47)";
+    /* v1.47 step 5 (D6): approvers from an identity provider are carried:
+     * the node's approvals endpoint hands each run its own (node_apv_route) */
+    (void)p;
     return NULL;
 }
 
@@ -1573,7 +1573,7 @@ static void node_inputs(const char *flow_path, const char **session, const char 
  * by its first call); else, while its supervisor waits for that call, the
  * read end of the pipe the supervisor says it on (one byte, then closed);
  * -2 once it closed without: never tied */
-static struct { pid_t sup; int pidfd; int tie; } g_node_live[NODE_MAX_SUPERVISORS];
+static struct { pid_t sup; int pidfd; int tie; int apv; char run[33]; } g_node_live[NODE_MAX_SUPERVISORS];
 static int g_node_nlive = 0;
 static volatile sig_atomic_t g_node_chld = 0;
 static void node_on_chld(int sig) { (void)sig; g_node_chld = 1; }
@@ -1611,6 +1611,7 @@ static void node_reap(void) {
                 if (tied) (void)syscall(__NR_pidfd_send_signal, g_node_live[i].pidfd, SIGKILL, NULL, 0);
                 close(g_node_live[i].pidfd);
                 if (g_node_live[i].tie >= 0) close(g_node_live[i].tie);
+                if (g_node_live[i].apv >= 0) close(g_node_live[i].apv);         /* v1.47 step 5 */
                 g_node_live[i] = g_node_live[--g_node_nlive];
                 if (tied && (!WIFEXITED(st) || WEXITSTATUS(st) != 0))
                     fprintf(stderr, "[warden] node agent: supervisor %d ended (%s %d): its container ended\n",
@@ -1945,6 +1946,152 @@ static int node_same_annotations(const char *doc, size_t n, char *why, size_t wn
 /* Listen for the runtime. Returns 0 in each supervisor (one per container,
  * set up to continue the Warden's start as for a run) and -1 if the listener
  * cannot be made; the node agent itself never returns otherwise. */
+/* v1.47 step 5 (docs/security/v1.47-approver-identity.md, D6): the node's
+ * approvals endpoint, /run/varek-approve/node.sock (--node-approvals PATH),
+ * 0666 in a root's directory as a host's approvers' sockets are, mounted
+ * into the approval relay's pod. A request is a host's (approve, deny,
+ * revoke-grant, with an identity provider's token) after a first line naming
+ * its run: `run RUN`. The listener decides nothing: it reads that line alone
+ * and hands the connection to the supervisor of that run (SCM_RIGHTS, over
+ * the pair made at the fork), which says its run once it has one (`R` RUN)
+ * and answers as its approvers' socket would, from an identity provider only. */
+static const char *g_node_apv_path = "/run/varek-approve/node.sock";
+
+static int node_apv_open(void) {
+    if (mkdir("/run/varek-approve", 0711) < 0 && errno != EEXIST) goto fail;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", g_node_apv_path);
+    char *sl = strrchr(dir, '/');
+    if (!sl || sl == dir) { errno = EINVAL; goto fail; }
+    *sl = '\0';
+    struct stat st;
+    if (lstat(dir, &st) < 0 || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) {
+        fprintf(stderr, "[warden] node agent: the approvals endpoint's directory %s must be root's, written by no "
+                "one else\n", dir);
+        return -1;
+    }
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    if (strlen(g_node_apv_path) >= sizeof a.sun_path) { errno = ENAMETOOLONG; goto fail; }
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", g_node_apv_path);
+    (void)unlink(g_node_apv_path);
+    int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (s < 0) goto fail;
+    if (bind(s, (struct sockaddr *)&a, sizeof a) < 0 || chmod(g_node_apv_path, 0666) < 0 || listen(s, 64) < 0) {
+        int e = errno;
+        close(s);
+        errno = e;
+        goto fail;
+    }
+    fprintf(stderr, "[warden] node agent: approvals' endpoint %s (from an identity provider; `run RUN` first)\n",
+            g_node_apv_path);
+    return s;
+fail:
+    fprintf(stderr, "[warden] node agent: cannot open the approvals' endpoint %s (%s): no approval reaches a "
+            "container's run\n", g_node_apv_path, strerror(errno));
+    return -1;
+}
+
+/* Connections on node.sock whose first line is still coming: read as their
+ * bytes arrive, in the listener's one poll, so a peer that sends nothing
+ * holds no one up (the runtime's connections are served meanwhile); at most
+ * NODE_APV_PENDING at once, each given NODE_APV_LINE_MS to name its run */
+#define NODE_APV_PENDING 32
+#define NODE_APV_LINE_MS 2000
+static struct { int fd; size_t n; long long end; char line[64]; } g_node_apv_pend[NODE_APV_PENDING];
+static int g_node_apv_npend;
+
+static void node_apv_answer(int c, const char *ans) {
+    (void)send(c, ans, strlen(ans), MSG_DONTWAIT | MSG_NOSIGNAL);
+    /* the peer's unread bytes read first, so closing does not reset the
+     * connection before it has the answer (apv_end's) */
+    char junk[4096];
+    (void)shutdown(c, SHUT_WR);
+    for (int i = 0; i < 16 && recv(c, junk, sizeof junk, MSG_DONTWAIT) > 0; i++) {}
+    close(c);
+}
+
+static void node_apv_accept(int nl) {
+    int c = accept4(nl, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (c < 0) return;
+    if (g_node_apv_npend == NODE_APV_PENDING) {
+        node_apv_answer(c, "refused: too many requests waiting; try again\n");
+        return;
+    }
+    g_node_apv_pend[g_node_apv_npend].fd = c;
+    g_node_apv_pend[g_node_apv_npend].n = 0;
+    g_node_apv_pend[g_node_apv_npend++].end = gr_now_ms() + NODE_APV_LINE_MS;
+}
+
+/* The route of pending connection i, its line whole: the connection handed
+ * to that run's supervisor, or refused. Removes it from the pending. */
+static void node_apv_route(int i) {
+    int c = g_node_apv_pend[i].fd;
+    char *line = g_node_apv_pend[i].line;
+    size_t n = g_node_apv_pend[i].n;
+    line[n] = '\0';
+    const char *ans = NULL;
+    int t = -1;
+    if (n != 36 || strncmp(line, "run ", 4)) ans = "refused: name the run first: `run RUN` (its 32 hex digits)\n";
+    for (int j = 0; !ans && j < g_node_nlive; j++)
+        if (g_node_live[j].apv >= 0 && !strcmp(g_node_live[j].run, line + 4)) t = j;
+    if (!ans && t < 0) ans = "refused: no run of that id takes approvals on this node\n";
+    if (!ans) {
+        union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } u;
+        memset(&u, 0, sizeof u);
+        char one = 'c';
+        struct iovec io = { .iov_base = &one, .iov_len = 1 };
+        struct msghdr mh = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = u.b, .msg_controllen = sizeof u.b };
+        struct cmsghdr *ch = CMSG_FIRSTHDR(&mh);
+        ch->cmsg_level = SOL_SOCKET;
+        ch->cmsg_type = SCM_RIGHTS;
+        ch->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(ch), &c, sizeof c);
+        if (sendmsg(g_node_live[t].apv, &mh, MSG_DONTWAIT | MSG_NOSIGNAL) != 1)
+            ans = "refused: the run's supervisor did not take it (busy or gone)\n";
+    }
+    if (ans) node_apv_answer(c, ans);
+    else close(c);
+    g_node_apv_pend[i] = g_node_apv_pend[--g_node_apv_npend];
+}
+
+/* Pending connection i readable: its bytes up to the newline, one at a time
+ * (nothing past the line is read: the rest is the supervisor's) */
+static void node_apv_read(int i) {
+    for (;;) {
+        size_t n = g_node_apv_pend[i].n;
+        if (n == sizeof g_node_apv_pend[i].line - 1) { node_apv_route(i); return; }   /* too long: refused */
+        ssize_t k = recv(g_node_apv_pend[i].fd, g_node_apv_pend[i].line + n, 1, MSG_DONTWAIT);
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0 && errno == EAGAIN) return;
+        if (k <= 0 || g_node_apv_pend[i].line[n] == '\n') { node_apv_route(i); return; }
+        g_node_apv_pend[i].n = n + 1;
+    }
+}
+
+/* Each pending connection past its time: refused */
+static void node_apv_expire(void) {
+    long long now = gr_now_ms();
+    for (int i = g_node_apv_npend; i-- > 0;)
+        if (g_node_apv_pend[i].end <= now) {
+            node_apv_answer(g_node_apv_pend[i].fd, "refused: the run was not named in time\n");
+            g_node_apv_pend[i] = g_node_apv_pend[--g_node_apv_npend];
+        }
+}
+
+/* A supervisor's word on its pair: `R` and its run, once */
+static void node_apv_heard(int i) {
+    char m[40];
+    ssize_t k = recv(g_node_live[i].apv, m, sizeof m - 1, MSG_DONTWAIT);
+    if (k < 0 && (errno == EAGAIN || errno == EINTR)) return;
+    if (k == 33 && m[0] == 'R') {                /* `R` and the run's 32 hex digits */
+        memcpy(g_node_live[i].run, m + 1, 32);
+        g_node_live[i].run[32] = '\0';
+        return;
+    }
+    close(g_node_live[i].apv);                  /* closed, or not its word: no approval reaches it */
+    g_node_live[i].apv = -1;
+}
+
 static int node_listen(const char *sock_path, const char *streams, const char *launcher, const char **policy_path,
                        const char **plan_path, const char **flow_path) {
     int sd = open(streams, O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -2022,9 +2169,39 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
     sigaction(SIGCHLD, &sc, NULL);
     fprintf(stderr, "[warden] node agent: listening on %s; streams in %s; %s %s; launcher %s\n", sock_path, streams,
             g_node_policies ? "policies by name from" : "one policy,", *policy_path, launcher ? launcher : "none");
+    int nl = node_apv_open();                                   /* v1.47 step 5 (D6) */
     static char buf[NODE_STATE_MAX + 1];
     for (;;) {
         if (g_node_chld) node_reap();
+        /* the runtime's connections, the approvals' endpoint, and each
+         * supervisor's word on its run (a signal ends the wait: reaped above) */
+        struct pollfd pf[2 + NODE_MAX_SUPERVISORS + NODE_APV_PENDING];
+        int np = 0, nsup = 0, idx[NODE_MAX_SUPERVISORS];
+        pf[np++] = (struct pollfd){ .fd = ls, .events = POLLIN };
+        pf[np++] = (struct pollfd){ .fd = nl, .events = POLLIN };
+        for (int i = 0; i < g_node_nlive; i++)
+            if (g_node_live[i].apv >= 0 && !g_node_live[i].run[0]) {
+                idx[nsup++] = i;
+                pf[np++] = (struct pollfd){ .fd = g_node_live[i].apv, .events = POLLIN };
+            }
+        int p0 = np;                            /* the pending connections' */
+        for (int i = 0; i < g_node_apv_npend; i++) pf[np++] = (struct pollfd){ .fd = g_node_apv_pend[i].fd, .events = POLLIN };
+        int wait = -1;
+        if (g_node_apv_npend) {
+            long long now = gr_now_ms(), first = g_node_apv_pend[0].end;
+            for (int i = 1; i < g_node_apv_npend; i++) if (g_node_apv_pend[i].end < first) first = g_node_apv_pend[i].end;
+            wait = first > now ? (int)(first - now) : 0;
+        }
+        int pr = poll(pf, (nfds_t)np, wait);
+        if (pr < 0 && errno != EINTR) perror("[warden] poll");
+        if (pr > 0) {
+            for (int j = nsup; j-- > 0;) if (pf[2 + j].revents) node_apv_heard(idx[j]);
+            /* the pending, last first (a route removes its own, moving the last into its place) */
+            for (int j = np - 1; j >= p0; j--) if (pf[j].revents && j - p0 < g_node_apv_npend) node_apv_read(j - p0);
+            if (nl >= 0 && (pf[1].revents & POLLIN)) node_apv_accept(nl);
+        }
+        node_apv_expire();
+        if (pr <= 0 || !(pf[0].revents & POLLIN)) continue;
         int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
         if (c < 0) { if (errno == EINTR || errno == ECONNABORTED) continue; perror("[warden] accept"); continue; }
         struct node_peer peer;
@@ -2086,6 +2263,8 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             close(fds[0]);
             continue;
         }
+        int ap[2] = { -1, -1 };                 /* v1.47 step 5: the run's approvals' pair */
+        if (nl >= 0 && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ap) < 0) ap[0] = ap[1] = -1;
         int tp[2] = { -1, -1 };
         if (tie && pipe2(tp, O_CLOEXEC) < 0) {
             perror("[warden] pipe");
@@ -2097,6 +2276,7 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         pid_t k = fork();
         if (k < 0) {
             perror("[warden] fork");
+            if (ap[0] >= 0) { close(ap[0]); close(ap[1]); }
             if (!tie) (void)syscall(__NR_pidfd_send_signal, pidfd, SIGKILL, NULL, 0);
             else { close(tp[0]); close(tp[1]); }
             close(pidfd);
@@ -2106,6 +2286,10 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         if (k > 0) {
             g_node_live[g_node_nlive].sup = k;
             g_node_live[g_node_nlive].tie = tp[0];
+            g_node_live[g_node_nlive].apv = ap[0];
+            g_node_live[g_node_nlive].run[0] = '\0';
+            if (ap[1] >= 0) close(ap[1]);
+            if (ap[0] >= 0) (void)fcntl(ap[0], F_SETFL, O_NONBLOCK);
             g_node_live[g_node_nlive++].pidfd = pidfd;
             if (tie) {
                 close(tp[1]);
@@ -2117,9 +2301,15 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         }
         /* the container's supervisor */
         close(ls);
+        if (nl >= 0) close(nl);
+        for (int i = 0; i < g_node_apv_npend; i++) close(g_node_apv_pend[i].fd);
+        g_node_apv_npend = 0;
+        if (ap[0] >= 0) close(ap[0]);
+        g_node_apv_fd = ap[1];                  /* v1.47 step 5: its approvals come on it */
         for (int i = 0; i < g_node_nlive; i++) {
             close(g_node_live[i].pidfd);
             if (g_node_live[i].tie >= 0) close(g_node_live[i].tie);
+            if (g_node_live[i].apv >= 0) close(g_node_live[i].apv);
         }
         g_node_nlive = 0;
         /* v1.46 step 7 (D1): the container's run holds no label at its start,
