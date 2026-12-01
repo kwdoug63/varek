@@ -11,6 +11,47 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.47.0] - 2026-12-01 — Approvers from your identity provider
+
+An approval from a person the company's identity provider signs in, from
+Slack or Teams, and on Kubernetes. The approval is an ID token whose nonce is
+the digest of the run, the proposal and the grant's exact text, so it approves
+only the grant the approver was shown, once, within 300 s; warden-secrets
+verifies it, and the Warden checks the nonce, the rule's IdP group
+(`approvers=idp:GROUP`), the token's age and its `jti`. The approval relay
+(`varek-approval-relay`) posts the cards, runs the sign-in (OIDC with PKCE)
+and carries the token, deciding nothing. A grant can be revoked by root or by
+an approver of its rule. The node agent takes approvals on an endpoint of its
+own, with `notify=`, `mode=hold`, standing grants (`VarekGrant`) and approved
+plans, and the chart runs the relay with a bridge in each node agent's pod.
+Every export names the person. The grammar is 1.47. See `RELEASE-v1.47.0.md`.
+
+### Added
+
+- v1.47.0, approvers from an identity provider
+  (`docs/security/v1.47-approver-identity.md`): `trust approver-issuer`,
+  `approvers=idp:GROUP` and the grant's `approver idp:...` line in the
+  decision procedure, the certificate checker and the oracle; IdP tokens on
+  the approvers' socket (`approve|deny ID idp-token -`), verified by
+  warden-secrets and checked by the Warden and the audit (D1's nonce, the
+  group, the age, the `jti` once a run); the approval relay
+  (`tools/varek_approval_relay.py`) for Slack and Teams, with OIDC's
+  authorization code flow and PKCE; revocation (`revoke-grant`, `varek
+  revoke-grant`, the `grant_end` record, the audit's check, the relay's
+  Revoke button); under the node agent, its approvals' endpoint
+  (`/run/varek-approve/node.sock`), `notify=` and `mode=hold`, standing
+  grants (`VarekGrant`) and approved plans (`VarekPlan`'s `spec.approval`,
+  `--require-approved-plan`); the chart's relay and its bridge
+  (`tools/varek_relay_bridge.py`), tested on a two-node kind cluster; the
+  person in the OCSF events and the SecOps, Sentinel, Splunk and
+  OpenTelemetry exports, each revocation an event; the threat model's trust
+  boundary 25.
+- v1.47.0, the release: the shared soak's run F
+  (`tests/soak_shared/agent_f.py`, `soak_relay_approver.py`), every approval
+  through the relay against stand-ins for Slack and an IdP.
+
+---
+
 ## [1.46.0] - 2026-11-29 — Data flow across calls
 
 A run now carries labels, the classes of data it has read, and every later

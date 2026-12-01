@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """soak_check.py — judge a shared soak (soak.sh) of v1.28.1, v1.29.0,
-v1.31.0, v1.42.0's approvals and v1.46.0's data flow. Five runs side by
-side:
+v1.31.0, v1.42.0's approvals, v1.46.0's data flow and v1.47.0's approvals
+from an identity provider. Six runs side by side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -45,6 +45,16 @@ side:
      approval and one grant for each granted send, each under phi and ending
      approved, the send allowed under its grant with phi certified; nothing
      else proposed; the audit passes, replaying the label.
+  F  (v1.47.0) approvals from an identity provider, through the relay: every
+     turn a held read approved by soak_relay_approver.py pressing Approve on
+     the relay's Slack card and signing in at the stand-in IdP; every tenth
+     turn another held read, its card denied, refused. Shown: each turn as
+     expected; one proposal a read, each posted to the relay (notify sent);
+     each approval a grant naming the IdP's subject (idp:ISSUER#00u1soak),
+     the rule's IdP group, a nonce and a jti never used twice, carried by
+     the relay's user (varek-soak-relay); each denial an ending naming the same
+     subject; nothing timed out; the approver's answers agree; the audit
+     passes (each token's nonce, group, age and jti checked again).
 
 It also reports the time each task took, the Warden's time per decision for
 each subject, and each process's memory over the run (rss.tsv).
@@ -582,6 +592,99 @@ def check_e(a, say, problems, D):
         problems.append("E: the audit did not replay the run's one label record")
 
 
+def check_f(a, say, problems, D):
+    W = os.path.join(D, "f")
+    agent = load(os.path.join(W, "agent.jsonl"))
+    recs = load(os.path.join(W, "verdicts.log"))
+    apv = load(os.path.join(W, "approvals.jsonl"))
+    rs = next((r for r in recs if r.get("event") == "run_start"), {})
+    say(f"F (v1.47.0): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
+        + ("" if any(r.get("event") == "run_end" for r in recs) else " (no run_end)"))
+    if not rs:
+        problems.append("F: no run_start (see f/verdicts.log)")
+        return
+    if not any(r.get("event") == "run_end" for r in recs):
+        problems.append("F: the stream has no run_end")
+    try:
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 47):
+            problems.append(f"F: the Warden is {rs.get('warden')}, not 1.47 or later")
+    except ValueError:
+        problems.append(f"F: the Warden's version {rs.get('warden')!r}")
+    iss = None
+    try:
+        for ln in open(os.path.join(W, "policy.txt")):
+            m = re.match(r"trust approver-issuer (\S+) ", ln)
+            if m:
+                iss = m.group(1)
+    except OSError:
+        pass
+    if not iss:
+        problems.append("F: the policy trusts no approver issuer (f/policy.txt)")
+        return
+    who = f"idp:{iss}#00u1soak"
+    turns = [r for r in agent if "task" in r]
+    want = int(a.hours * 3600 / a.interval)
+    held_ok = sum(1 for r in turns if r.get("held") is True)
+    dturns = [r for r in turns if "denied" in r]
+    d_ref = sum(1 for r in dturns if r.get("denied") == 13)
+    say(f"  turns: {len(turns)} (about {want} expected); held reads approved through the relay {held_ok}/{len(turns)}, "
+        f"denied {d_ref}/{len(dturns)}")
+    if len(turns) < 0.9 * want:
+        problems.append(f"F: only {len(turns)} turns of about {want}")
+    for r in [r for r in turns if not r.get("ok")][:10]:
+        problems.append(f"F: turn {r.get('turn')} not as expected: {r}")
+    if len(turns) >= 10 and not dturns:
+        problems.append("F: no denial ran")
+    props = [r for r in recs if r.get("event") == "step_up"]
+    ends = {}
+    for r in recs:
+        if r.get("event") == "step_up_end":
+            ends[r.get("ending")] = ends.get(r.get("ending"), 0) + 1
+    grants = [r for r in recs if r.get("event") == "grant"]
+    sent = sum(1 for r in recs if r.get("event") == "notify" and r.get("outcome") == "sent")
+    ap_ok = sum(1 for r in apv if r.get("verb") == "approve" and "approved" in str(r.get("answer", "")))
+    dn_ok = sum(1 for r in apv if r.get("verb") == "deny" and "denied" in str(r.get("answer", "")))
+    errs = [r for r in apv if "error" in r or not (("approved" if r.get("verb") == "approve" else "denied")
+                                                 in str(r.get("answer", "")))]
+    say(f"  records: {len(props)} proposals (held), {sent} posted to the relay, endings {ends}, {len(grants)} grants")
+    say(f"  the approver (Slack and the IdP): {ap_ok} approvals, {dn_ok} denials"
+        + (f", {len(errs)} not answered as pressed" if errs else ""))
+    for r in errs[:5]:
+        problems.append(f"F: the approver's press not answered as pressed: {r}")
+    if not (ends.get("approved", 0) == len(grants) == held_ok == ap_ok):
+        problems.append(f"F: {held_ok} held reads approved, but {ends.get('approved', 0)} approved endings, "
+                        f"{len(grants)} grants and {ap_ok} approvals through the relay")
+    if not (ends.get("denied", 0) == d_ref == dn_ok):
+        problems.append(f"F: {d_ref} denied reads refused, but {ends.get('denied', 0)} denied endings and {dn_ok} denials")
+    if len(props) != ends.get("approved", 0) + ends.get("denied", 0) + ends.get("abandoned", 0) \
+            or ends.get("abandoned", 0) > 1 or ends.get("timeout"):
+        problems.append(f"F: proposals {len(props)}, endings {ends}: a proposal not answered through the relay")
+    if sent < len(props) - 1:
+        problems.append(f"F: {len(props)} proposals, but {sent} posted to the relay")
+    relay_uid = None
+    try:
+        import pwd
+        relay_uid = pwd.getpwnam("varek-soak-relay").pw_uid
+    except (KeyError, ImportError):
+        pass
+    bad = [g for g in grants if g.get("approver") != who or not isinstance(g.get("approver_idp"), dict)
+           or g["approver_idp"].get("group") != "leads" or (relay_uid is not None and g.get("approver_uid") != relay_uid)]
+    if bad:
+        problems.append(f"F: {len(bad)} grants not naming {who} (group leads), carried by the relay's user: {bad[0]}")
+    jtis = [g["approver_idp"].get("jti") for g in grants if isinstance(g.get("approver_idp"), dict)]
+    if len(set(jtis)) != len(jtis):
+        problems.append("F: a token's jti approved twice")
+    if any(r.get("approver") != who for r in recs if r.get("event") == "step_up_end" and r.get("ending") in ("approved", "denied")):
+        problems.append(f"F: an ending not naming {who}")
+    hl = sorted(r["held_ms"] for r in turns if r.get("held") is True)
+    if hl:
+        say(f"  a held read, proposed to approved through Slack and the IdP and done: p50 {pct(hl, .5)} ms, "
+            f"p99 {pct(hl, .99)} ms")
+    out = audit(say, problems, "F", os.path.join(W, "policy.txt"), a.checker, os.path.join(W, "verdicts.log"), a.pubkey, 0)
+    if "PASS" not in out:
+        problems.append("F: the audit did not pass")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
@@ -599,12 +702,13 @@ def main():
     say = out.append
     D = a.dir
     values = json.load(open(a.values))
-    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0) in {D}: {a.hours} h, a turn every {a.interval} s")
+    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0) in {D}: {a.hours} h, a turn every {a.interval} s")
     check_a(a, say, problems, values, D)
     check_work(a, say, problems, D, "b", False)
     check_work(a, say, problems, D, "c", True)
     check_d(a, say, problems, D)
     check_e(a, say, problems, D)
+    check_f(a, say, problems, D)
     try:
         lines = open(os.path.join(D, "rss.tsv")).read().splitlines()
         head = lines[0].split("\t")

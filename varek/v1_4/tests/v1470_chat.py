@@ -5,6 +5,9 @@ and on a cluster (v1470_kind.sh): a Slack button press, the sign-in link the
 relay answers it with, and a browser following that link through the IdP's
 sign-in to the relay's callback.
 
+Each is also a function, returning what the command prints (the shared
+soak's soak_relay_approver.py imports them, v1.47 step 7).
+
   v1470_chat.py press RELAY VALUE VERB SECRET RESPONSE_URL
       Slack's request for a button press (varek_VERB, VALUE "RUN:ID"), signed
       v0 with the app's signing secret; prints the relay's HTTP status
@@ -42,9 +45,9 @@ def press(relay, value, verb, secret, response_url):
         "X-Slack-Signature": sig})
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        print(op.open(rq, timeout=30).status)
+        return op.open(rq, timeout=30).status
     except urllib.error.HTTPError as e:
-        print(e.code)
+        return e.code
 
 
 def link(log):
@@ -53,7 +56,7 @@ def link(log):
     except OSError:
         L = []
     m = re.search(r"(https?://\S+/login/[A-Za-z0-9_-]+)", L[-1].get("text", "")) if L else None
-    print(m[1] if m else "")
+    return m[1] if m else ""
 
 
 class Named(http.client.HTTPSConnection):
@@ -89,26 +92,24 @@ def browse(login, ca, maps):
 
     st, h, body = get(login)
     if st != 200:
-        print(st, " ".join(re.sub(r"<[^>]+>", " ", body).split()))
-        return
+        return "%s %s" % (st, " ".join(re.sub(r"<[^>]+>", " ", body).split()))
     ck = (h.get("Set-Cookie") or "").split(";")[0]
     go = html.unescape(re.search(r'<a href="([^"]+)">Sign in', body)[1])
     st, h, _ = get(go)
     cb = h.get("Location", "")
     if st != 302 or "/callback" not in cb:
-        print("idp", st, cb)
-        return
+        return "idp %s %s" % (st, cb)
     st, h, body = get(cb, ck)
-    print(st, " ".join(re.sub(r"<[^>]+>", " ", html.unescape(body)).split()))
+    return "%s %s" % (st, " ".join(re.sub(r"<[^>]+>", " ", html.unescape(body)).split()))
 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["press"] and len(a) == 6:
-        press(*a[1:])
+        print(press(*a[1:]))
     elif a[:1] == ["link"] and len(a) == 2:
-        link(a[1])
+        print(link(a[1]))
     elif a[:1] == ["browse"] and len(a) >= 3:
-        browse(a[1], a[2], a[3:])
+        print(browse(a[1], a[2], a[3:]))
     else:
         sys.exit(__doc__)

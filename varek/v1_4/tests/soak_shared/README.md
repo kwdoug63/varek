@@ -1,8 +1,9 @@
-# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0 and v1.46.0
+# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0 and v1.47.0
 
 One 24-hour soak, first for the three releases after v1.28.0 (run from the
 v1.31 branch, its Warden all three), since run for each release; v1.42.0
-adds run D, its approvals, and v1.46.0 run E, data flow. Five runs side by
+adds run D, its approvals, v1.46.0 run E, data flow, and v1.47.0 run F,
+approvals from an identity provider through the relay. Six runs side by
 side, each a turn a minute,
 every tenth turn a probe; then `soak_check.py` judges them and writes
 `report.txt`. Everything they talk to runs on the same host, so what
@@ -15,6 +16,7 @@ each run let through can be checked where it arrives.
 | C | v1.29.0 | The same work as a dry run of a narrower policy (the project read-only but `build/` and `.git/`). At the end, `varek policy suggest` drafts a policy from the run, and a short dry run under the draft checks it. |
 | D | v1.42.0 | Approvals (`docs/security/v1.42-step-up-defer.md`). Each turn the agent (`agent_d.py`) reads a file a `step_up` rule holds (`mode=hold`) until `soak_approver.py`, as root, approves the runtime grant it proposes; and a file a standing grant allows, signed beforehand by the run's approver key (pinned in the policy, `--grants`). Every tenth turn it reads a file a `defer` rule holds until its marker, which is never written: its timeout refuses it. |
 | E | v1.46.0 | Data flow (`docs/security/v1.46-data-flow.md`). Each turn the agent (`agent_e.py`) reads a file a `label=phi` rule allows, so the run holds `phi` from its first turn, then connects to a host an `allow host` rule naming no label allows: refused while `phi` is held (D4). Every tenth turn it connects to a host a `step_up host ... holding=phi mode=hold` rule names: held until `soak_approver.py` approves the grant it proposes, whose `holding phi` line releases `phi` for that one send. Both hosts are listeners on the soak's own address, so a refused send is the Warden's. |
+| F | v1.47.0 | Approvers from an identity provider (`docs/security/v1.47-approver-identity.md`), every approval through the approval relay. Each turn the agent (`agent_f.py`) reads a file a `step_up` rule (`approvers=idp:leads`, `mode=hold`, `notify=` to the relay) holds. The relay (`tools/varek_approval_relay.py`, as its own user `varek-soak-relay`: the agents run as `nobody`, whom a Warden never takes as an approver) posts its card to a Slack stand-in; `soak_relay_approver.py` presses Approve, follows the sign-in link through the stand-in IdP (`tests/v1470_standins.py`), and the relay brings the ID token to the run's socket. Every tenth turn the agent reads a second held file, whose card gets Deny: refused. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -72,6 +74,13 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
   `phi`, one approval and one grant, ending approved, and the send allowed
   under its grant with `phi` certified; nothing else proposed; the audit
   passing, its replay ending with the run holding `phi`.
+- F: every turn's held read approved through the relay; every tenth turn's
+  second read denied, refused. In the stream, one proposal a read, each
+  posted to the relay (`notify` sent); each approval a grant naming the
+  IdP's subject (`idp:ISSUER#00u1soak`), the rule's IdP group, a nonce and a
+  `jti` never used twice, carried by the relay's user; each denial an
+  ending naming the same subject; nothing timed out; the approver's answers
+  agreeing with the records; the audit passing (each token checked again).
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run
@@ -80,17 +89,19 @@ two MCP servers).
 
 | File | What it does |
 |---|---|
-| `soak.sh` | Runs the soak: the stand-ins, the policies, the five runs, the OCSF export, then `policy suggest` and the checker. |
+| `soak.sh` | Runs the soak: the stand-ins, the policies, the six runs, the OCSF export, then `policy suggest` and the checker. |
 | `agent_a.py` | Run A's agent: its tasks and probes. |
 | `fs_server.py`, `gh_server.py` | Run A's stdio MCP servers (confined). |
 | `soak_remote.py` | Run A's remote MCP server: checks the token where it arrives, and logs no value. |
 | `build_agent.py` | Runs B's and C's agent: the work, and B's probes. |
 | `agent_d.py`, `soak_approver.py` | Run D's agent, and its approver (as root, on the run's approvers' socket). |
 | `agent_e.py` | Run E's agent; `soak_approver.py` approves its granted sends, as D's. |
+| `agent_f.py`, `soak_relay_approver.py` | Run F's agent, and its approver: a person in the Slack stand-in signing in at the stand-in IdP (`tests/v1470_chat.py`), every answer through the relay. |
 | `soak_check.py` | Judges the runs and writes `report.txt`. |
 
 It reuses `tests/v1310_as.py` (the user's issuer, which also mints the
-tokens), `tests/dns_test_server.py` and `tests/v1281_sub` (the sub-agents).
+tokens), `tests/dns_test_server.py`, `tests/v1281_sub` (the sub-agents), and
+for run F `tests/v1470_standins.py`, `tests/v1470_chat.py` and the relay.
 
 ## Running it
 

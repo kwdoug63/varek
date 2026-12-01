@@ -1,6 +1,6 @@
 # VAREK and the AARM specification: a mapping
 
-Status: draft, current as of v1.46.0 (November 2026): STEP_UP and DEFER built in v1.42.0 (`docs/security/v1.42-step-up-defer.md`), data flow across calls in v1.46.0 (`docs/security/v1.46-data-flow.md`), and AARM's conformance tests for R1 to R6 run in `mode=hold` (`make test-v1420`, section 15, and `make test-v1460`, section 11, for R2 and R3's data flow; the results below). **VAREK does not claim AARM conformance.** This page maps each AARM requirement to what VAREK does today, with the code and the test behind each claim. It also names what is missing.
+Status: draft, current as of v1.47.0 (December 2026): STEP_UP and DEFER built in v1.42.0 (`docs/security/v1.42-step-up-defer.md`), data flow across calls in v1.46.0 (`docs/security/v1.46-data-flow.md`), approvers from an identity provider in v1.47.0 (`docs/security/v1.47-approver-identity.md`), and AARM's conformance tests for R1 to R6 run in `mode=hold` (`make test-v1420`, section 15, and `make test-v1460`, section 11, for R2 and R3's data flow; the results below). **VAREK does not claim AARM conformance.** This page maps each AARM requirement to what VAREK does today, with the code and the test behind each claim. It also names what is missing.
 
 ## The specification, and the version checked
 
@@ -37,7 +37,7 @@ This page is none of those. It is VAREK's own reading, so that a reader can chec
 | R3 | Policy evaluation with intent alignment | MUST | **v1.42.0: partly,** DEFER on missing context, STEP_UP where a person decides. **v1.46.0: met,** an allowed send denied after sensitive data was read, or put to a person. |
 | R4 | Five authorization decisions | MUST | **v1.41.0: not met** (ALLOW and DENY; MODIFY only for credentials). **v1.42.0: four of five,** adding STEP_UP and DEFER; MODIFY still only for credentials. |
 | R5 | Tamper-evident receipts | MUST | **Largely met;** v1.42.0 adds approval and deferral receipts. |
-| R6 | Identity binding | MUST | **Largely met;** v1.42.0 keeps it across a deferral. |
+| R6 | Identity binding | MUST | **Largely met;** v1.42.0 keeps it across a deferral; v1.47.0 binds an approver to the company's identity provider. |
 | R7 | Semantic distance tracking | SHOULD | **Not met.** |
 | R8 | Telemetry export | SHOULD | **Met;** v1.42.0 exports STEP_UP and DEFER events. |
 | R9 | Least privilege enforcement | SHOULD | **Largely met.** |
@@ -145,7 +145,7 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 v1.42.0 adds STEP_UP and DEFER (`docs/security/v1.42-step-up-defer.md`), with approvals that go beyond AARM's model:
 - **An approval is a grant, not a verdict.** A person approves a signed, scoped rule (this object, this many times, until this time, for this user or sub-agent), within the policy's `step_up` rule. The approved call is then decided by the machine against the policy plus the grant, with a certificate the checker verifies.
 - **The audit replays every approval.** Each call falls within its grant, and each grant within its `step_up` rule, approved by a member of its group (and signed by a pinned key, where the policy pins them).
-- **Routing to approvers** (AARM's R4 MUST): `approvers=GROUP` names who may answer, on the run's approvers' socket (the Unix user from the kernel's peer credentials); `varek pending` shows them what waits, and `notify=URL` posts each proposal to a webhook (a chat or a ticketing system), notification only.
+- **Routing to approvers** (AARM's R4 MUST): `approvers=GROUP` names who may answer, on the run's approvers' socket (the Unix user from the kernel's peer credentials); `varek pending` shows them what waits, and `notify=URL` posts each proposal to a webhook (a chat or a ticketing system), notification only. From v1.47.0, `approvers=idp:GROUP` routes it to an IdP group, answered from a Slack or Teams card through the approval relay.
 - **People approve ahead of time where they can.** That means a plan approved before the run, or standing grants. At run time the default is `mode=grant`: the call is refused at once, and its retry passes once the grant is approved, so the agent never waits on a person.
 - **AARM's hold mode** (`mode=hold`) keeps the call held at the kernel (seccomp user-notify) until the approver answers. AARM's conformance test uses that mode.
 
@@ -180,6 +180,8 @@ v1.42.0 adds STEP_UP and DEFER (`docs/security/v1.42-step-up-defer.md`), with ap
 - **Binding:** records are bound to all of this by the signed chain.
 
 **v1.42.0:** a held or deferred call keeps its process and its `obo`: it is decided again for the same process, and its records name the call (the export carries its `obo`). An approver is identified by the kernel's peer credentials, and by a pinned key where signatures are required.
+
+**v1.47.0:** an approver may be a person the company's identity provider signs in (`approvers=idp:GROUP`). The approval is an ID token whose nonce binds it to the run, the proposal and the grant's exact text; `warden-secrets` verifies it against the issuer's keys, and the Warden checks the rule's IdP group, the token's age and a `jti` used once. The grant, a denial and a revocation name `idp:ISSUER#SUBJECT`, and the exports name that person (`make test-v1470`).
 
 **Not done:**
 - an SVID's revocation status is not checked (CRL/OCSP);

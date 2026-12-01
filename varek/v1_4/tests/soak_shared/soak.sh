@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 #
 # soak.sh — the shared soak of v1.28.1, v1.29.0, v1.31.0 and, from v1.42.0,
-# its approvals and, from v1.46.0, data flow: five runs of the Warden side by
-# side for 24 hours, then soak_check.py judges them.
+# its approvals, from v1.46.0, data flow and, from v1.47.0, approvals from an
+# identity provider through the relay: six runs of the Warden side by side
+# for 24 hours, then soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
 #      Warden verified, the egress proxy in inspecting mode: two confined MCP
@@ -30,6 +31,15 @@
 #      held (D4); every tenth turn it connects to a host a step_up rule under
 #      holding=phi holds (mode=hold) until soak_approver.py approves the
 #      grant it proposes, which releases phi for that one send.
+#   F  (v1.47.0) approvals from an identity provider, every one through the
+#      approval relay (tools/varek_approval_relay.py, as its own user,
+#      varek-soak-relay: the agents run as nobody, who may not approve) against
+#      stand-ins for Slack and an IdP (tests/v1470_standins.py): each turn
+#      the agent reads a file a step_up rule (approvers=idp:leads,
+#      mode=hold, notify= to the relay) holds; the relay posts its card,
+#      soak_relay_approver.py presses Approve and signs in at the IdP, and
+#      the relay brings the ID token to the run's socket. Every tenth turn a
+#      read of another held file, whose card gets Deny: refused.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -40,7 +50,7 @@
 # --check-only redoes the steps after the runs (C's draft, then soak_check.py)
 # on a finished soak's DIR.
 #
-# It writes DIR/{a,b,c,d,e}/ and, at the end, DIR/report.txt. It holds the
+# It writes DIR/{a,b,c,d,e,f}/ and, at the end, DIR/report.txt. It holds the
 # terminal for the whole run: start it with setsid nohup (see README.md).
 set -u
 
@@ -58,7 +68,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ "$(id -u)" = 0 ] || { echo "soak.sh: run as root (the Warden, its proxy and warden-secrets need it)"; exit 2; }
-for b in warden warden-proxy warden-secrets tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
+for b in warden warden-proxy warden-secrets warden-notify tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
     [ -x "$V14/$b" ] || { echo "soak.sh: build first: make -C $V14 all tests/v1281_sub"; exit 2; }
 done
 python3 -c 'import cryptography' 2>/dev/null || { echo "soak.sh: needs python3-cryptography (apt-get install -y python3-cryptography)"; exit 2; }
@@ -67,6 +77,7 @@ CGM="$(awk '$3 == "cgroup2" { print $2; exit }' /proc/self/mounts)"
 [ -n "$CGM" ] || { echo "soak.sh: needs cgroup v2 (the sub-agents and the MCP servers run in control groups)"; exit 2; }
 id nobody > /dev/null 2>&1 || { echo "soak.sh: needs the user nobody"; exit 2; }
 command -v groupadd > /dev/null || { echo "soak.sh: needs groupadd (run D's approvers' group)"; exit 2; }
+command -v useradd > /dev/null || { echo "soak.sh: needs useradd (run F's relay's own user)"; exit 2; }
 SECS=$(python3 -c "print(int(float('$HOURS') * 3600))")
 # run A's revocation: the user's token expires LEAD seconds before the end
 LEAD=$(python3 -c "print(int(min(max(5 * float('$INTERVAL'), 30), $SECS / 2)))")
@@ -101,7 +112,7 @@ finish() {
 # --interval and --sign-key
 if [ "$CHECK_ONLY" = 1 ]; then
     [ -n "$OUT" ] && [ -s "$OUT/a/verdicts.log" ] && [ -s "$OUT/b/verdicts.log" ] && [ -s "$OUT/c/verdicts.log" ] &&
-        [ -s "$OUT/d/verdicts.log" ] && [ -s "$OUT/e/verdicts.log" ] ||
+        [ -s "$OUT/d/verdicts.log" ] && [ -s "$OUT/e/verdicts.log" ] && [ -s "$OUT/f/verdicts.log" ] ||
         { echo "soak.sh: --check-only needs --out DIR of a soak whose runs finished"; exit 2; }
     echo "soak.sh: the steps after the runs again, on $OUT (--check-only)"
     rm -f "$OUT/c/draft.txt" "$OUT/c/draft.log" "$OUT/c/draft.jsonl" "$OUT/c/draft.err"
@@ -113,13 +124,14 @@ fi
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
     echo "soak.sh: $OUT is not empty: give the soak a directory of its own (--out)"; exit 2
 fi
-mkdir -p "$OUT/a" "$OUT/b/work" "$OUT/b/outside" "$OUT/c/work" "$OUT/d/grants" "$OUT/e" "$OUT/as"
-chmod 755 "$OUT" "$OUT/a" "$OUT/b" "$OUT/c" "$OUT/d" "$OUT/d/grants" "$OUT/e" "$OUT/as"
+mkdir -p "$OUT/a" "$OUT/b/work" "$OUT/b/outside" "$OUT/c/work" "$OUT/d/grants" "$OUT/e" "$OUT/f/relay" "$OUT/f/si" "$OUT/as"
+chmod 755 "$OUT" "$OUT/a" "$OUT/b" "$OUT/c" "$OUT/d" "$OUT/d/grants" "$OUT/e" "$OUT/f" "$OUT/f/relay" "$OUT/as"
+chmod 700 "$OUT/f/si"                        # the stand-ins' keys and logs: root's
 chmod 1777 "$OUT/b/outside"                  # its owner's rights would let the agent write: only the policy refuses
 chown nobody "$OUT/b/work" "$OUT/c/work"
 mkdir -p "$AG/bin" "$AG/srv" "$AG/proj" "$S"; chmod 755 "$AG" "$AG/bin" "$AG/srv" "$AG/proj"; chmod 700 "$S"
-cp "$HERE/agent_a.py" "$HERE/build_agent.py" "$HERE/agent_d.py" "$HERE/agent_e.py" "$AG/"
-chmod 644 "$AG/agent_a.py" "$AG/build_agent.py" "$AG/agent_d.py" "$AG/agent_e.py"
+cp "$HERE/agent_a.py" "$HERE/build_agent.py" "$HERE/agent_d.py" "$HERE/agent_e.py" "$HERE/agent_f.py" "$AG/"
+chmod 644 "$AG/agent_a.py" "$AG/build_agent.py" "$AG/agent_d.py" "$AG/agent_e.py" "$AG/agent_f.py"
 cp "$HERE/fs_server.py" "$HERE/gh_server.py" "$AG/srv/"; chmod 755 "$AG/srv/fs_server.py" "$AG/srv/gh_server.py"
 for n in coder tester; do cp "$V14/tests/v1281_sub" "$AG/bin/$n"; chmod 755 "$AG/bin/$n"; done
 echo "project file a" > "$AG/proj/a"; echo "project file b" > "$AG/proj/b"
@@ -323,8 +335,67 @@ EOPTS=()
 "$V14/warden" "$POLE" "${EOPTS[@]}" --check-startup > "$OUT/e/check.out" 2>&1 ||
     { cat "$OUT/e/check.out"; echo "soak.sh: run E's Warden would not start"; exit 1; }
 
-# --- the five runs -------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- run F (v1.47.0): approvals from an identity provider, through the relay -----
+# the stand-ins for Slack and the IdP (as localhost, a CA of their own), the
+# relay as a user of its own (its secrets root's, its group's to read; not
+# nobody, the agents' user, whom a Warden never takes as an approver), the two
+# held files
+mkdir -p "$AG/f"; chmod 755 "$AG/f"
+for f in held denied; do echo "run F's $f file" > "$AG/f/$f"; chmod 644 "$AG/f/$f"; done
+rm -f "$OUT/f/si/port"
+python3 "$V14/tests/v1470_standins.py" serve "$OUT/f/si" > "$OUT/f/serve.out" 2>&1 &
+PIDS="$PIDS $!"
+for _ in $(seq 100); do [ -s "$OUT/f/si/port" ] && break; sleep 0.1; done
+[ -s "$OUT/f/si/port" ] || { echo "soak.sh: run F's stand-ins did not start (f/serve.out)"; exit 1; }
+FSP="$(cat "$OUT/f/si/port")"; FISS="https://localhost:$FSP/idp"
+FRP=$((44000 + RANDOM % 4000)); FRB="http://127.0.0.1:$FRP"
+id varek-soak-relay > /dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin varek-soak-relay ||
+    { echo "soak.sh: could not make the user varek-soak-relay (run F's relay)"; exit 1; }
+NG="$(id -gn varek-soak-relay)"
+rnd() { python3 -c 'import secrets, sys; print(sys.argv[1] + secrets.token_hex(24))' "$1"; }
+FNT="$(rnd nt)"
+for k in notify:nt signing:ss bot:xoxb- client:cs; do
+    rnd "${k#*:}" > "$OUT/f/relay/${k%%:*}"; chown "0:$NG" "$OUT/f/relay/${k%%:*}"; chmod 640 "$OUT/f/relay/${k%%:*}"
+done
+printf '%s\n' "$FNT" > "$OUT/f/relay/notify"
+cp "$OUT/f/relay/bot" "$OUT/f/si/slack_bot_token"
+printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$(cat "$OUT/f/relay/client")" "$FRB" \
+    > "$OUT/f/si/client.json"
+printf '{"sub": "00u1soak", "email": "soak@example.test", "preferred_username": "soak-approver", "groups": ["leads"]}\n' \
+    > "$OUT/f/si/user.json"
+cp "$OUT/f/si/ca.pem" "$OUT/f/relay/ca.pem"; chmod 644 "$OUT/f/relay/ca.pem"
+cp "$V14/tools/varek_approval_relay.py" "$AG/varek_approval_relay.py"; chmod 644 "$AG/varek_approval_relay.py"
+{ printf 'listen 127.0.0.1:%s\npublic_url %s\nnotify_token_file %s/notify\nca_file %s/ca.pem\n' "$FRP" "$FRB" "$OUT/f/relay" "$OUT/f/relay"
+  printf 'slack_signing_secret_file %s/signing\nslack_bot_token_file %s/bot\nslack_channel C0SOAK\n' "$OUT/f/relay" "$OUT/f/relay"
+  printf 'slack_api https://localhost:%s/slack/api\nslack_response_host localhost\n' "$FSP"
+  printf 'oidc_issuer %s\noidc_client_id varek-relay\noidc_client_secret_file %s/client\n' "$FISS" "$OUT/f/relay"; } \
+    > "$OUT/f/relay/relay.conf"
+chmod 644 "$OUT/f/relay/relay.conf"
+runuser -u varek-soak-relay -- python3 -I "$AG/varek_approval_relay.py" --config "$OUT/f/relay/relay.conf" > "$OUT/f/relay.log" 2>&1 &
+PIDS="$PIDS $!"
+for _ in $(seq 100); do python3 -c "import urllib.request; urllib.request.urlopen('$FRB/health', timeout=1)" 2>/dev/null && break; sleep 0.2; done
+python3 -c "import urllib.request; urllib.request.urlopen('$FRB/health', timeout=2)" 2>/dev/null ||
+    { cat "$OUT/f/relay.log"; echo "soak.sh: run F's relay did not start (f/relay.log)"; exit 1; }
+printf 'oidc_ca = %s/ca.pem\n' "$OUT/f/relay" > "$S/f-secrets.conf"; chmod 600 "$S/f-secrets.conf"
+POLF="$OUT/f/policy.txt"
+{
+    echo "# the shared soak, run F (soak.sh): v1.47.0's approvals from an identity provider, through the relay"
+    echo "require warden 1.47"
+    echo "trust approver-issuer $FISS audience varek-relay"
+    for d in $SL; do echo "allow path $d readonly"; done
+    echo "allow path exact /etc/ld.so.cache readonly"
+    echo "allow path exact $AG/agent_f.py readonly"
+    echo "step_up path exact $AG/f/held approvers=idp:leads mode=hold notify=$FRB/notify/$FNT timeout=$HT"
+    echo "step_up path exact $AG/f/denied approvers=idp:leads mode=hold notify=$FRB/notify/$FNT timeout=$HT"
+} > "$POLF"
+chmod 600 "$POLF"                            # its notify= URL holds the relay's token
+FOPTS=(--secrets-conf "$S/f-secrets.conf")
+[ -n "$KEY" ] && FOPTS+=(--sign-key "$KEY")
+"$V14/warden" "$POLF" "${FOPTS[@]}" --check-startup > "$OUT/f/check.out" 2>&1 ||
+    { cat "$OUT/f/check.out"; echo "soak.sh: run F's Warden would not start"; exit 1; }
+
+# --- the six runs --------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
@@ -353,22 +424,32 @@ python3 "$HERE/soak_approver.py" --log "$OUT/e/verdicts.log" --pid "$WE" --out "
     > "$OUT/e/approver.out" 2>&1 &
 WEP=$!
 PIDS="$PIDS $WEP"
+( cd "$AG" && exec env -i PATH=/usr/bin:/bin "$V14/warden" "$POLF" "${FOPTS[@]}" -- \
+    /usr/bin/python3 "$AG/agent_f.py" --interval "$INTERVAL" --seconds "$SECS" --dir "$AG" ) \
+    > "$OUT/f/agent.jsonl" 2> "$OUT/f/verdicts.log" &
+WF=$!
+python3 "$HERE/soak_relay_approver.py" --si "$OUT/f/si" --relay "$FRB" --secret-file "$OUT/f/relay/signing" \
+    --ca "$OUT/f/si/ca.pem" --deny "$AG/f/denied" --port "$FSP" --pid "$WF" --out "$OUT/f/approvals.jsonl" \
+    > "$OUT/f/approver.out" 2>&1 &
+WFP=$!
+PIDS="$PIDS $WFP"
 # the OCSF export follows A's stream until its run_end
 python3 "$V14/tools/varek_ocsf.py" --follow "$OUT/a/verdicts.log" --policy "$POLA" --checker "$V14/tools/vdp_cert_check" \
     -o "$OUT/a/events.jsonl" > "$OUT/a/ocsf.out" 2>&1 &
 WO=$!
 # each process's memory, every ten turns (and once at the start)
 SAMPLE=$(python3 -c "print(max(int(10 * float('$INTERVAL')), 30))")
-( printf 't\twarden_a\tproxy_a\tsecrets_a\tfs\tgh\twarden_b\twarden_c\twarden_d\twarden_e\n'
+( printf 't\twarden_a\tproxy_a\tsecrets_a\tfs\tgh\twarden_b\twarden_c\twarden_d\twarden_e\twarden_f\trelay_f\n'
   sleep 5
   rss() { [ -n "$1" ] && ps -o rss= -p "$1" 2>/dev/null | tr -d ' '; }
   while kill -0 "$WA" 2>/dev/null || kill -0 "$WB" 2>/dev/null || kill -0 "$WC" 2>/dev/null || kill -0 "$WD" 2>/dev/null ||
-        kill -0 "$WE" 2>/dev/null; do
+        kill -0 "$WE" 2>/dev/null || kill -0 "$WF" 2>/dev/null; do
       px=$(pgrep -fx 'warden-proxy [0-9]+:[0-9]+' | head -1); sx=$(pgrep -fx 'warden-secrets [0-9]+:[0-9]+' | head -1)
       fs=$(pgrep -f "^/usr/bin/python3 $AG/srv/fs_server.py\$" | head -1); gh=$(pgrep -f "^/usr/bin/python3 $AG/srv/gh_server.py " | head -1)
       wb=$(pgrep -f "^$V14/warden $OUT/b/lib/" | head -1); wc=$(pgrep -f "^$V14/warden $OUT/c/narrow.txt" | head -1)
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WA")" "$(rss "$px")" "$(rss "$sx")" \
-          "$(rss "$fs")" "$(rss "$gh")" "$(rss "$wb")" "$(rss "$wc")" "$(rss "$WD")" "$(rss "$WE")"
+      rl=$(pgrep -f "^python3 -I $AG/varek_approval_relay.py --config $OUT/f/" | head -1)   # the relay, not runuser
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WA")" "$(rss "$px")" "$(rss "$sx")" \
+          "$(rss "$fs")" "$(rss "$gh")" "$(rss "$wb")" "$(rss "$wc")" "$(rss "$WD")" "$(rss "$WE")" "$(rss "$WF")" "$(rss "$rl")"
       sleep "$SAMPLE"
   done ) > "$OUT/rss.tsv" &
 PIDS="$PIDS $!"
@@ -377,8 +458,9 @@ wait "$WB"; RB=$?
 wait "$WC"; RC=$?
 wait "$WD"; RD=$?
 wait "$WE"; RE=$?
-wait "$WAP" "$WEP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE)"
+wait "$WF"; RF=$?
+wait "$WAP" "$WEP" "$WFP" 2>/dev/null
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF)"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 
