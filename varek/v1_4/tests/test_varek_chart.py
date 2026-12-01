@@ -924,7 +924,7 @@ def test_the_crds_chart_test_schema_and_annotations():
     assert meta["kubeVersion"] and os.path.exists(os.path.join(CRDS, "README.md"))
     assert os.path.exists(os.path.join(CRDS, "values.schema.json"))
     docs = render_crds()
-    assert sorted(d["kind"] for d in docs) == ["CustomResourceDefinition"] * 4 + ["Pod"]
+    assert sorted(d["kind"] for d in docs) == ["CustomResourceDefinition"] * 5 + ["Pod"]   # v1.47 step 5b: VarekGrant
     t = one(docs, "Pod")
     assert t["metadata"]["name"] == "c-test-served"
     assert t["metadata"]["annotations"] == {"helm.sh/hook": "test", "helm.sh/hook-delete-policy": "before-hook-creation"}
