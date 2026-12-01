@@ -124,9 +124,9 @@ published release.
 
 | Version | Security fixes |
 |---|---|
-| 1.46.x | Yes (the latest) |
-| 1.42.x | Yes, until 1.47.0 is released |
-| 1.41.x and earlier | No: upgrade to 1.46 |
+| 1.47.x | Yes (the latest) |
+| 1.46.x | Yes, until 1.48.0 is released |
+| 1.45.x and earlier | No: upgrade to 1.47 |
 
 The container images, the charts and VAREK Enterprise's Marketplace image
 follow the same lines.
