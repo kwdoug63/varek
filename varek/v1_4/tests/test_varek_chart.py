@@ -934,7 +934,7 @@ def test_the_crds_chart_test_schema_and_annotations():
     code = c["command"][2]
     assert '/apis/varek.dev/v1alpha1' in code and "KUBERNETES_SERVICE_HOST" in code and 'cafile=sa + "/ca.crt"' in code
     plurals = {d["spec"]["names"]["plural"] for d in docs if d["kind"] == "CustomResourceDefinition"}
-    assert all(f'"{n}"' in code for n in plurals) and len(plurals) == 4
+    assert all(f'"{n}"' in code for n in plurals) and len(plurals) == 5   # v1.47 step 5b: varekgrants
     assert all(d["spec"]["versions"][0]["name"] == "v1alpha1" for d in docs if d["kind"] == "CustomResourceDefinition")
     # as restricted-v2 allows; the user the namespace's on OpenShift
     assert t["spec"]["securityContext"]["runAsNonRoot"] and t["spec"]["securityContext"]["runAsUser"] == 65532
