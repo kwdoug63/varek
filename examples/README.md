@@ -11,6 +11,24 @@ The examples below let you see this on your own machine.
 
 ## Start here
 
+### [`varek demo`](../docs/aws-deployment-guide.md#74-first-see-varek-work-about-a-minute): three industries, one command
+
+```bash
+sudo varek demo all          # or: secops, healthcare, defense
+```
+
+Illustrative scenarios for Security Operations, Healthcare and Defense. In
+each, a scripted agent (no AI model, no API keys, no outside network) takes
+six actions under the Warden with that industry's Core policy pack. Some
+run (SATISFIED); others are refused because a rule forbids them
+(UNSATISFIED) or because no rule allows them (UNKNOWN). In Security
+Operations, isolating a production server waits for a person's approval.
+Each run is then audited from its saved evidence, and three kinds of
+tampering are shown being caught. Plain-language output by default;
+`--technical` for every record. Needs root on Linux (the AWS Marketplace
+image included); changes nothing on the host. Built into the `varek`
+command from v1.46.1.
+
 ### [Audit reconstructibility demo](./audit-demo/)
 
 One script that builds VAREK from a release tag and runs an agent under the

@@ -942,11 +942,13 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * Security Operations; v1.46.0: data flow across calls, the run's labels,
  * the grammar 1.46 with it; 1.43.0 to 1.45.0 were not released) */
 #define VDP_WARDEN_REL_MINOR 46
-#define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
+#define VDP_WARDEN_PATCH 1      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
                                  * for varek-crds; v1.36.3: the container a
-                                 * connection names, confirmed) */
+                                 * connection names, confirmed; v1.46.1: the
+                                 * `varek demo` command, nothing the Warden
+                                 * decides changed) */
 
 /* v1.27: a note on exec rule i, for lint and the Warden's load-time notes,
  * in buf (empty: none); returns its length. An allow exec rule naming a shell

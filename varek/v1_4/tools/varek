@@ -50,6 +50,7 @@ import varek_vm  # noqa: E402
 
 import varek_container  # noqa: E402  (v1.32)
 import varek_mcp_tools  # noqa: E402  (v1.43)
+import varek_demo  # noqa: E402  (v1.46.1)
 
 CLI_VERSION = "1.3.0"
 DEFAULT_CONFIG = "/etc/varek/varek.conf"
@@ -4302,11 +4303,35 @@ def build_parser():
                                                    "was written from")
     x.set_defaults(fn=cmd_mcp_tools)
 
+    # v1.46.1: illustrative scenarios for Security Operations, Healthcare and Defense
+    sp = add("demo", cmd_demo, "see VAREK work: a scripted agent under a Core pack, then the audit (root)",
+             epilog="Illustrative scenarios with synthetic data and a scripted agent: no AI model, no API "
+                    "keys, no outside network. Run in private mount and network namespaces; only the "
+                    "evidence folder is kept.")
+    sp.add_argument("scenario", nargs="?", choices=("secops", "healthcare", "defense", "all"),
+                    help="which scenario (none: list them)")
+    sp.add_argument("--technical", action="store_true",
+                    help="show each decision's full record, every command run and the audit's output")
+    sp.add_argument("--you-approve", action="store_true",
+                    help="secops: answer the held call yourself, with `varek approve` in a second terminal")
+    sp.add_argument("--out", default="/var/tmp/varek-demo",
+                    help="where each run's evidence is kept (default /var/tmp/varek-demo)")
+
     add("license", cmd_license, "check the VAREK Enterprise subscription (AWS Marketplace)")
     add("version", cmd_version, "show the varek command and Warden versions")
     # v1.30: on a Mac, the Linux VM VAREK runs in
     varek_vm.add_parser(sub).set_defaults(fn=cmd_vm)
     return p
+
+
+def cmd_demo(args):
+    """v1.46.1: `varek demo secops|healthcare|defense|all` (tools/varek_demo.py)"""
+    if not args.scenario:
+        return varek_demo.describe()
+    try:
+        return varek_demo.run(args, tool, warden_bin, varek_home)
+    except varek_demo.DemoError as e:
+        raise CliError(str(e), fix=e.fix)
 
 
 def cmd_vm(args):

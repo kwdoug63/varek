@@ -11,6 +11,49 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.46.1] - unreleased — `varek demo`: three industries, one command
+
+A patch release: nothing the Warden decides changes (no policy line, rule,
+record or option), and the grammar stays 1.46. The Warden reports 1.46.1.
+
+### Added
+- **`varek demo secops|healthcare|defense|all`** (`tools/varek_demo.py`).
+  Illustrative scenarios for Security Operations, Healthcare and Defense. In
+  each, a scripted agent (no AI model, no API keys, no outside network)
+  takes six actions under the Warden with its industry's public Core pack
+  (cybersecurity, healthcare, national-defense): some SATISFIED and run,
+  some UNSATISFIED or UNKNOWN and refused. In Security Operations, isolating
+  a production server is held at the kernel by a `step_up` rule the demo
+  adds to the pack (two lines, shown in its `policy.txt`) until a person
+  approves it; the demo plays the approver, or `--you-approve` lets the
+  viewer answer with `varek approve` from a second terminal. Healthcare and
+  Defense run their packs unchanged. Each demo then audits the run from four
+  saved files alone (log, policy, public key, anchor) and shows a loosened
+  policy, a deleted refusal and a refusal rewritten as allowed each caught.
+  Plain-language output by default, `--technical` for each decision's full
+  record, the commands and the audit's output. The run is isolated in
+  private mount and network namespaces: the sample data exists on tmpfs
+  mounts there only, the sample services on that namespace's loopback, and
+  the agent starts with only `PATH` and `LANG`. Only the evidence folder is
+  kept (`--out`, default `/var/tmp/varek-demo`). Works without an Enterprise
+  license, on the AWS Marketplace image (Amazon Linux 2023) and any
+  supported Linux.
+- `tests/test_varek_demo.py` (in `make test-cli`): the scenarios cover the
+  three verdicts, use only public Core packs, dial nothing outside the
+  namespace, follow the project's wording conventions and lint with no rule
+  that can never fire; as root, each scenario runs and passes, the agent
+  sees only `PATH` and `LANG`, and the host is left as it was.
+- `tests/soak_v1461/soak_demo.sh`: `varek demo all` on a loop, for the
+  release's soak.
+
+### Changed
+- `docs/aws-deployment-guide.md`: `sudo varek demo all` is the first thing
+  to run after connecting (section 7.4; the sections after it move up one).
+- `examples/README.md`: the demo heads "Start here".
+- The Helm charts, `varek_plan.py` and `verify_on_openshift.sh`'s example: 1.46.1.
+
+---
+
 ## [1.46.0] - 2026-11-29 — Data flow across calls
 
 A run now carries labels, the classes of data it has read, and every later
