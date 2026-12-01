@@ -22,8 +22,8 @@
 #      trusts for approvals, of the idp: group of the line its `step_up line`
 #      names; each malformed or misplaced one refused by both. The Warden
 #      loads a 1.47 policy, its two readings agreeing, one naming an approver
-#      from an identity provider too (from step 2); --oci-filter refuses one
-#      for the node agent until step 5.
+#      from an identity provider too (from step 2); --oci-filter carries one
+#      for the node agent (from step 5).
 #
 # Step 2, approvers' ID tokens verified (root, warden-secrets, and Python's
 # cryptography package for the stand-in IdP, tests/v1310_as.py):
@@ -224,8 +224,8 @@ grep -q "startup checks passed" <<<"$o" && ! grep -q "read .* differently" <<<"$
   && pass "... one naming an approver from an identity provider too (step 2), its readings agreeing" \
   || flunk "the Warden on an IdP approver: $o"
 o="$("$WARDEN" "$T/w2.txt" --oci-filter 2>&1)"
-grep -q "the node agent does not carry approvers from an identity provider" <<<"$o" \
-  && pass "--oci-filter refuses it, for the node agent (step 5)" || flunk "--oci-filter: $o"
+grep -q '"defaultAction"' <<<"$o" && ! grep -q "approvers from an identity provider" <<<"$o" \
+  && pass "--oci-filter carries it, for the node agent (step 5: its approvals' endpoint)" || flunk "--oci-filter: $o"
 
 echo "== 2. approvers' ID tokens, verified =="
 WS="$HERE/warden-secrets"

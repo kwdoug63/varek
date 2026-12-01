@@ -11,6 +11,8 @@
 //   connect        127.0.0.1:9 (no connect rule)
 //   exec_again     itself (a launch after the first, launches not decided)
 // With the argument "wait" it prints "waiting" and waits.
+// v1.47 step 5: "open FILE" (open: ok|ERRNO) and "retry FILE SECS" (retry:
+// first ERRNO, then retry: ok after N, or retry: gave up).
 // Step 3, with the argument "launch" (under the launcher, a policy that
 // decides launches):
 //   launch_ok      /ok, which the policy allows to launch
@@ -227,6 +229,27 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "wait")) { printf("waiting\n"); fflush(stdout); for (;;) sleep(1); }
+    /* v1.47 step 5: "open FILE", one open (a held call waits for its
+     * approval); "retry FILE SECS", an open every 250 ms until one is
+     * allowed (a grant approved meanwhile), the first refusal said at once */
+    if (argc > 2 && !strcmp(argv[1], "open")) {
+        int fd = open(argv[2], O_RDONLY);
+        printf("open: %s\n", fd >= 0 ? "ok" : en(errno));
+        return 0;
+    }
+    if (argc > 3 && !strcmp(argv[1], "retry")) {
+        setvbuf(stdout, NULL, _IONBF, 0);
+        long n = atol(argv[3]) * 4;
+        for (long i = 0; i < n; i++) {
+            int fd = open(argv[2], O_RDONLY);
+            if (fd >= 0) { printf("retry: ok after %ld\n", i); close(fd); return 0; }
+            if (i == 0) printf("retry: first %s\n", en(errno));
+            struct timespec t = { 0, 250000000 };
+            nanosleep(&t, NULL);
+        }
+        printf("retry: gave up\n");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "launch")) {
         setvbuf(stdout, NULL, _IONBF, 0);
         launch("launch_ok", "/ok");
