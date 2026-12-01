@@ -201,9 +201,10 @@ int main(int argc, char **argv) {
                       strcmp(argv[2], "launches") && strcmp(argv[2], "matches") &&
                       strcmp(argv[2], "openas") &&
                       strcmp(argv[2], "credentials") && strcmp(argv[2], "identity") &&
-                      strcmp(argv[2], "approvers") && strcmp(argv[2], "notify") && strcmp(argv[2], "labels"))) {
+                      strcmp(argv[2], "approvers") && strcmp(argv[2], "notify") && strcmp(argv[2], "labels") &&
+                      strcmp(argv[2], "args"))) {
         fprintf(stderr, "usage: %s <policy> digest|batch [GRANT...|@LIST]|grant GRANT|holds|openable|kinds|rules|matches|proxy|launches|"
-                "openas|credentials|identity|approvers|notify|labels\n", argv[0]);
+                "openas|credentials|identity|approvers|notify|labels|args\n", argv[0]);
         return 2;
     }
 args_ok:;
@@ -327,6 +328,28 @@ args_ok:;
     }
 
     /* v1.46 step 1: the labels and the rules that name them (vdp_check labels) */
+    /* v1.48 step 1: each mcp rule's arguments, as `vdp_check POLICY args` prints them */
+    if (!strcmp(argv[2], "args")) {
+        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set" };
+        for (size_t i = 0; i < pol.n; i++) {
+            int na;
+            bool only, hash;
+            if (vdpc_rule_args(&pol, i, &na, &only, &hash) != 1) continue;
+            vdpc_rule_info_t ri;
+            vdpc_rule_info(&pol, i, &ri);
+            printf("args\t%d\t%s\t%s\n", ri.line, only ? "only" : "-", hash ? "hash" : "-");
+            for (int k = 0; k < na; k++) {
+                vdpc_arg_info_t a;
+                vdpc_rule_arg(&pol, i, k, &a);
+                printf("arg\t%d\t%s\t%s", ri.line, a.ptr, arg_ops[a.op]);
+                if (a.op == VDPC_ARG_RANGE) printf("\t%lld..%lld", a.lo, a.hi);
+                else for (int q = 0; q < a.nval; q++) printf("\t%s", a.val[q]);
+                printf("\n");
+            }
+        }
+        vdpc_free(&pol);
+        return 0;
+    }
     if (!strcmp(argv[2], "labels")) {
         for (size_t k = 0; k < pol.nlabels; k++)
             printf("label %s %s %d\n", pol.labels[k].name, pol.labels[k].open ? "open" : "sticky", pol.labels[k].line);

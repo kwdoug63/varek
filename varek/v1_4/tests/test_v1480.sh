@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+#
+# test_v1480.sh — regression test for VAREK v1.48: an MCP call's arguments
+# (docs/security/v1.48-mcp-arguments.md). Built in steps; each step adds its
+# section.
+#
+# Step 1, the grammar and the decision, in the procedure, the checker and the
+# oracle (no Warden code but its refusal; no root):
+#   1. An mcp tools/call rule's `arg POINTER MATCHER` (=LITERAL, in [...],
+#      range LO..HI, prefix "S", glob "P", absent; drop and set on allow
+#      rules), `only` and `record-args=hash`, read the same by the decision
+#      procedure (vdp_check), the certificate checker (vdp_cert_check) and the
+#      cross-check's oracle: each form accepted by all three, the three
+#      readings of its arguments identical (literals in their canonical
+#      form); each malformed one refused by all three (before 1.48, on another
+#      method, a pointer RFC 6901 or D2 refuses, a pointer twice, a ninth
+#      matcher, a literal not printable ASCII or not JSON, an integer beyond
+#      2^53, a value twice in a list, a bad range, an empty or malformed glob,
+#      drop or set on a rule other than allow, an unknown matcher). Before
+#      1.48 a tool named "only" or "arg" is a name, as it was. The grammar is
+#      1.48. lint names each rule whose arguments constrain as not analysed.
+#      Calls with arguments (D4's object) decided as the plan says by the
+#      procedure; the checker accepts each certificate and refuses claims the
+#      arguments or an earlier rule defeat; its matchers agree. A grant's
+#      rule with arguments is refused by both C parsers (they come with step
+#      5). The Warden refuses a policy naming arguments at load, and so does
+#      --oci-filter (they are decided from step 3). With z3: the cross-check's
+#      v1.48 fuzz stream (--fuzz-v148), every reading, decision, certificate,
+#      pointer set and object against the oracle.
+#
+# Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
+set -u
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+VDP="$HERE/tools/vdp_check"
+CERT="$HERE/tools/vdp_cert_check"
+WARDEN="$HERE/warden"
+fail=0
+n=0
+pass() { printf '  %-6s %s\n' PASS "$1"; n=$((n + 1)); }
+flunk() { printf '  %-6s %s\n' FAIL "$1"; fail=1; }
+skip() { printf '  %-6s %s\n' SKIP "$1"; }
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+oracle_args() {   # the oracle's reading of the arguments, or exit 1 if it refuses the policy
+    python3 -c "
+import sys; sys.path.insert(0, '$HERE/tools')
+import smt_crosscheck as sc
+try:
+    rules, rx = sc.parse_policy(sys.argv[1])
+except sc.PolicyError:
+    sys.exit(1)
+out = sc.args_lines(rules)
+if out:
+    print('\n'.join(out))" "$1" 2>/dev/null
+}
+# accepted NAME POLICY [WANT]: all three read it, their readings of the
+# arguments the same (and WANT, a line of them, among them)
+accepted() {
+    printf "$2" > "$T/a.txt"
+    if "$VDP" "$T/a.txt" lint > "$T/a.out" 2>&1 && "$CERT" "$T/a.txt" digest > /dev/null 2>&1 &&
+       oracle_args "$T/a.txt" > "$T/a.o" && "$VDP" "$T/a.txt" args > "$T/a.p" && "$CERT" "$T/a.txt" args > "$T/a.c" &&
+       cmp -s "$T/a.p" "$T/a.c" && cmp -s "$T/a.p" "$T/a.o" && { [ -z "${3:-}" ] || grep -qxF -- "$(printf "$3")" "$T/a.p"; }; then
+        pass "$1"
+    else
+        flunk "$1"; sed 's/^/        /' "$T/a.out"
+        for f in p c o; do [ -s "$T/a.$f" ] && sed "s/^/        $f: /" "$T/a.$f"; done
+    fi
+}
+# refused NAME POLICY [WHY]: all three refuse it (the procedure saying WHY)
+refused() {
+    printf "$2" > "$T/r.txt"
+    local o; o="$("$VDP" "$T/r.txt" lint 2>&1)"
+    if ! "$VDP" "$T/r.txt" lint > /dev/null 2>&1 && ! "$CERT" "$T/r.txt" digest > /dev/null 2>&1 &&
+       ! oracle_args "$T/r.txt" > /dev/null && { [ -z "${3:-}" ] || grep -q -- "$3" <<<"$o"; }; then pass "refused: $1"
+    else flunk "refused: $1"; echo "        $o"; fi
+}
+hx() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+
+R='require warden 1.48\n'
+P='proxy inspect\nallow host t.example:443\n'
+M='allow mcp https://t.example/mcp tools/call'
+echo "== 1. the grammar and the decision =="
+accepted "=LITERAL: a string, numbers, true, false, null" \
+  "${R}${P}${M} search arg /q =\"x\" arg /n =1.50 arg /m =-0 arg /e =1e2 arg /b =true arg /f =false arg /z =null\n" \
+  'arg\t4\t/n\teq\t1.5'
+accepted "... literals in canonical form: \\\\u0041, \\\\/ and a space as \\\\u0020; -0 as 0, 1e2 as 100" \
+  "${R}${P}${M} search arg /q =\"\\\\u0041\\\\/b\\\\u0020c\" arg /m =-0 arg /e =1e2\n" 'arg\t4\t/q\teq\t"A/b c"'
+accepted "in [...]: strings and numbers, a comma inside a string" \
+  "${R}${P}${M} search arg /mode in [\"fast\",\"a,b\",1,0.25,true]\n" 'arg\t4\t/mode\tin\t"fast"\t"a,b"\t1\t0.25\ttrue'
+accepted "range LO..HI, to 2^53 - 1 either way" \
+  "${R}${P}${M} search arg /limit range 1..50 arg /k range -9007199254740991..9007199254740991\n" \
+  'arg\t4\t/k\trange\t-9007199254740991..9007199254740991'
+accepted "prefix and glob (a path glob), absent" \
+  "${R}${P}${M} fs_read arg /path prefix \"/srv/\" arg /name glob \"*.md\" arg /force absent\n" 'arg\t4\t/name\tglob\t*.md'
+accepted "drop and set on an allow rule, only and record-args=hash" \
+  "${R}${P}${M} search arg /debug drop arg /lang set \"en\" only record-args=hash\n" 'args\t4\tonly\thash'
+accepted "deeper pointers, RFC 6901's ~0 and ~1, eight tokens, eight matchers" \
+  "${R}${P}${M} x arg /a/b =1 arg /a~1b =2 arg /a~0b =3 arg /1/2/3/4/5/6/7/8 =4 arg /e =5 arg /f =6 arg /g =7 arg /h =8\n"
+accepted "on deny, step_up and defer rules (their matchers), the name left out" \
+  "${R}${P}deny mcp https://t.example/mcp tools/call arg /path prefix \"/etc\"\nstep_up mcp https://t.example/mcp tools/call rm arg /r =true mode=hold\ndefer mcp https://t.example/mcp tools/call x only until=/run/varek/ok\n"
+accepted "a pointer of 256 bytes, a literal of 128 canonical bytes" \
+  "${R}${P}${M} x arg /$(printf 'p%.0s' $(seq 255)) =\"$(printf 'a%.0s' $(seq 126))\"\n"
+accepted "before 1.48 a tool named only or arg is a name, as it was" \
+  "require warden 1.47\n${P}${M} only\n${M} arg\n"
+refused "arg before 1.48" "require warden 1.47\n${P}${M} x arg /q =1\n" "need .require warden 1.48."
+refused "only before 1.48 (after a name)" "require warden 1.47\n${P}${M} x only\n"
+refused "arguments on tools/list" "${R}${P}allow mcp https://t.example/mcp tools/list arg /q =1\n" "on a tools/call rule only"
+refused "... on tools/* (a method glob)" "${R}${P}allow mcp https://t.example/mcp tools/* x only\n"
+refused "a pointer without '/'" "${R}${P}${M} x arg q =1\n" "a pointer is RFC 6901's"
+refused "a pointer \"/\" (an empty token)" "${R}${P}${M} x arg / =1\n"
+refused "a pointer with an empty token" "${R}${P}${M} x arg /a//b =1\n"
+refused "a pointer to the array's end (\"-\")" "${R}${P}${M} x arg /a/- =1\n"
+refused "'~' not before 0 or 1" "${R}${P}${M} x arg /a~2 =1\n"
+refused "nine tokens" "${R}${P}${M} x arg /1/2/3/4/5/6/7/8/9 =1\n"
+refused "a pointer of 257 bytes" "${R}${P}${M} x arg /$(printf 'p%.0s' $(seq 256)) =1\n"
+refused "a pointer twice" "${R}${P}${M} x arg /q =1 arg /q =2\n" "a pointer is named once a rule"
+refused "a ninth matcher" "${R}${P}${M} x arg /a =1 arg /b =1 arg /c =1 arg /d =1 arg /e =1 arg /f =1 arg /g =1 arg /h =1 arg /i =1\n" "at most 8"
+refused "a literal outside printable ASCII (\\\\u00e9)" "${R}${P}${M} x arg /q =\"\\\\u00e9\"\n" "a literal is a JSON scalar"
+refused "... a control character (\\\\n)" "${R}${P}${M} x arg /q =\"a\\\\nb\"\n"
+refused "a number with a leading zero" "${R}${P}${M} x arg /q =01\n"
+refused "1. (not JSON)" "${R}${P}${M} x arg /q =1.\n"
+refused "NaN" "${R}${P}${M} x arg /q =NaN\n"
+refused "1e999 (infinite)" "${R}${P}${M} x arg /q =1e999\n"
+accepted "an integer of 2^53 - 1" "${R}${P}${M} x arg /q =9007199254740991 arg /r =-9007199254740991\n"
+refused "an integer of 2^53" "${R}${P}${M} x arg /q =9007199254740992\n"
+refused "2^53 + 1 (as a double it reads as 2^53)" "${R}${P}${M} x arg /q =9007199254740993\n"
+refused "9007199254740991.5 (as a double it reads as 2^53)" "${R}${P}${M} x arg /q =9007199254740991.5\n"
+refused "a literal of 129 canonical bytes" "${R}${P}${M} x arg /q =\"$(printf 'a%.0s' $(seq 127))\"\n"
+refused "an unterminated string" "${R}${P}${M} x arg /q =\"x\n"
+refused "an empty =" "${R}${P}${M} x arg /q =\n"
+refused "in []" "${R}${P}${M} x arg /q in []\n"
+refused "in [1,]" "${R}${P}${M} x arg /q in [1,]\n"
+refused "in [1,1.0] (a value twice, canonically)" "${R}${P}${M} x arg /q in [1,1.0]\n" "a value given twice"
+refused "in, seventeen values" "${R}${P}${M} x arg /q in [$(seq -s, 1 17)]\n" "at most 16"
+refused "in without brackets" "${R}${P}${M} x arg /q in 1\n"
+refused "range HI..LO" "${R}${P}${M} x arg /q range 5..1\n" "range LO..HI"
+refused "range with a leading zero" "${R}${P}${M} x arg /q range 01..2\n"
+refused "range of a fraction" "${R}${P}${M} x arg /q range 1.5..2\n"
+refused "range to 2^53" "${R}${P}${M} x arg /q range 1..9007199254740992\n"
+refused "prefix without quotes" "${R}${P}${M} x arg /q prefix /etc\n" "a JSON string"
+refused "glob \"\"" "${R}${P}${M} x arg /q glob \"\"\n" "an empty pattern"
+refused "glob \"[\"" "${R}${P}${M} x arg /q glob \"[\"\n"
+refused "drop on a deny rule" "${R}${P}deny mcp https://t.example/mcp tools/call x arg /q drop\n" "on allow rules only"
+refused "set on a step_up rule" "${R}${P}step_up mcp https://t.example/mcp tools/call x arg /q set 1 mode=hold\n"
+refused "set without its literal" "${R}${P}${M} x arg /q set\n"
+refused "an unknown matcher" "${R}${P}${M} x arg /q regex \"a.*\"\n" "a matcher is"
+refused "arg without a matcher" "${R}${P}${M} x arg /q\n" "need: arg POINTER MATCHER"
+refused "only twice" "${R}${P}${M} x only only\n" "only given twice"
+refused "record-args=all" "${R}${P}${M} x record-args=all\n" "record-args=hash"
+refused "record-args= twice" "${R}${P}${M} x record-args=hash record-args=hash\n"
+refused "require warden 1.49 (the grammar is 1.48)" "require warden 1.49\n${P}" "requires Warden 1.49; this is 1.48"
+printf "${R}${P}${M} search arg /q prefix \"a\"\n${M} search\n" > "$T/l.txt"
+o="$("$VDP" "$T/l.txt" lint 2>&1)"
+grep -q ":4: reachability not decided (the rule's arg matchers are not part of this analysis)" <<<"$o" &&
+  grep -q "0 can never fire" <<<"$o" && pass "lint: a rule whose arguments constrain is not analysed; the rule after it is" ||
+  flunk "lint: $o"
+
+# Decisions on D4's object: "<URL>#tools/call#<name>#" its segments, each
+# with '&', then +N
+cat > "$T/d.txt" <<'EOF'
+require warden 1.48
+proxy inspect
+allow host t.example:443
+deny mcp https://t.example/mcp tools/call fs_write arg /path prefix "/etc"
+allow mcp https://t.example/mcp tools/call fs_write arg /path glob "/srv/**" arg /mode in ["append","create"] only
+allow mcp https://t.example/mcp tools/call search arg /limit range 1..50 arg /debug absent
+allow mcp https://t.example/mcp tools/call search arg /q drop
+allow mcp https://t.example/mcp tools/list
+EOF
+B='https://t.example:443/mcp#tools/call#fs_write'; S='https://t.example:443/mcp#tools/call#search'
+# OBJECT, the verdict and line, what it shows
+cat > "$T/cases" <<EOF
+$B#/mode="append"&/path="/srv/a/b"&+0	SATISFIED 5	a call the allow rule's matchers all take
+$B#/mode="append"&/path="/etc/passwd"&+0	UNSATISFIED 4	the deny rule's prefix, first
+$B#/mode="append"&/path="/srv/a/b"&+1	UNKNOWN -1	only: a member beyond the rule's
+$B#/mode&/path="/srv/a"&+0	UNKNOWN -1	in: the member absent
+$B#/mode="delete"&/path="/srv/a"&+0	UNKNOWN -1	in: a value not listed
+$B	UNKNOWN -1	v1.31's object: rules whose arguments constrain hold on none
+$B#/mode="append"&/path="\\/srv/a"&+0	UNKNOWN -1	a value not in canonical form: the part holds nothing
+$B#/path="/srv/a"&/mode="append"&+0	UNKNOWN -1	segments out of order
+$B#/mode="append"&/path="/srv/a"&	UNKNOWN -1	no +N
+$S#/debug&/limit=10&/q="x"&+0	SATISFIED 6	range and absent
+$S#/debug=true&/limit=10&/q?&+2	SATISFIED 7	absent refused; a rule whose arguments only drop holds
+$S#/debug&/limit=51&/q="x"&+0	SATISFIED 7	range refused
+$S	SATISFIED 7	v1.31's object: a rule that only drops holds
+https://t.example:443/mcp#tools/list#x#junk	SATISFIED 8	a plain rule decides on the base (D8)
+EOF
+: > "$T/q"; while IFS=$'\t' read -r o w d; do echo "mcp 0 $(hx "$o")" >> "$T/q"; done < "$T/cases"
+"$VDP" "$T/d.txt" batch < "$T/q" > "$T/res"
+k=0
+while IFS=$'\t' read -r o w d; do
+    k=$((k + 1))
+    r="$(sed -n "${k}p" "$T/res")"
+    got="$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(r["verdict"], r["line"])' "$r")"
+    [ "$got" = "$w" ] && pass "decided: $d ($w)" || flunk "decided: $d: want $w, got $r"
+done < "$T/cases"
+# the certificates: the procedure's accepted; claims the arguments or an earlier rule defeat refused
+q=($(cut -d' ' -f3 "$T/q"))
+printf 'mcp 0 %s 2 g:\nmcp 0 %s 3 g:\nmcp 0 %s 4 g:\nmcp 0 %s 5 g:37-38\nmcp 0 %s 2 g:\nmcp 0 %s 4 g:\nmcp 0 %s 2 g:\n' \
+  "${q[0]}" "${q[9]}" "${q[10]}" "${q[13]}" "${q[1]}" "${q[9]}" "${q[5]}" | "$CERT" "$T/d.txt" batch > "$T/c"
+want='ok ok ok ok reject:arguments reject:earlier reject:arguments'
+got="$(python3 -c '
+import json, sys
+out = []
+for l in open(sys.argv[1]):
+    r = json.loads(l)
+    w = r.get("why", "")
+    out.append(r["check"] + ("" if r["check"] == "ok" else ":arguments" if "arguments" in w else ":earlier" if "earlier" in w else ":" + w))
+print(" ".join(out))' "$T/c")"
+[ "$got" = "$want" ] && pass "the checker: the procedure's certificates accepted; claims its arguments or an earlier rule defeat refused" ||
+  flunk "the checker: want $want, got $got"
+printf '%s\n' "${q[0]}" "${q[5]}" "${q[10]}" "${q[13]}" | "$CERT" "$T/d.txt" holds > "$T/h"
+[ "$(tr '\n' ' ' < "$T/h")" = "001000 000000 000010 000001 " ] && pass "the checker's matchers, rule by rule, on the objects" ||
+  flunk "the checker's holds: $(tr '\n' ' ' < "$T/h")"
+
+# a grant's rule names no arguments yet (step 5)
+GP="${R}${P}step_up mcp https://t.example/mcp tools/call search approvers=ops\n"
+printf "$GP" > "$T/gp.txt"
+printf 'grant\nstep_up line 4\nallow mcp https://t.example/mcp tools/call search arg /q ="x"\ncount 1\n' > "$T/g"
+o="$("$VDP" "$T/gp.txt" grant "$T/g" 2>&1)"
+! "$VDP" "$T/gp.txt" grant "$T/g" > /dev/null 2>&1 && ! "$CERT" "$T/gp.txt" grant "$T/g" > /dev/null 2>&1 &&
+  grep -q "names no arguments" <<<"$o" && pass "refused by both C parsers: a grant's rule naming arguments (step 5)" ||
+  flunk "a grant with arguments: $o"
+printf 'grant\nstep_up line 4\nallow mcp https://t.example/mcp tools/call search\ncount 1\n' > "$T/g2"
+"$VDP" "$T/gp.txt" grant "$T/g2" > /dev/null 2>&1 && "$CERT" "$T/gp.txt" grant "$T/g2" > /dev/null 2>&1 &&
+  pass "... and read without them" || flunk "a grant without arguments"
+
+# the Warden: arguments are decided from step 3, so a policy naming them is refused
+if [ -x "$WARDEN" ]; then
+    o="$("$WARDEN" "$T/d.txt" --check-startup 2>&1)"
+    ! "$WARDEN" "$T/d.txt" --check-startup > /dev/null 2>&1 && grep -q "does not decide them yet (v1.48 step 3); refusing to start" <<<"$o" &&
+      pass "the Warden refuses a policy naming arguments (fails closed until step 3)" || flunk "the Warden: $o"
+    o="$("$WARDEN" "$T/d.txt" --oci-filter 2>&1)"
+    ! grep -q '"defaultAction"' <<<"$o" && grep -q "refusing to start" <<<"$o" && pass "... and so does --oci-filter" ||
+      flunk "--oci-filter: $o"
+    printf "${R}allow path /usr/ readonly\n" > "$T/w.txt"
+    o="$("$WARDEN" "$T/w.txt" --check-startup 2>&1)"
+    grep -q "startup checks passed" <<<"$o" && pass "... and loads a 1.48 policy without them" || flunk "the Warden on 1.48: $o"
+else
+    skip "the Warden's refusal (no ./warden)"
+fi
+
+# the cross-check's v1.48 stream (z3)
+if python3 -c 'import z3' 2>/dev/null; then
+    o="$(python3 "$HERE/tools/smt_crosscheck.py" --vdp "$VDP" --cert "$CERT" --fuzz 0 --fuzz-v142 0 --fuzz-v143 0 \
+         --fuzz-v148 60 --seed 148 --queries 40 2>&1)"
+    grep -q "smt_crosscheck: PASS" <<<"$o" &&
+      pass "the cross-check: $(grep -o 'v1.48 arguments: .*' <<<"$o" | cut -c1-150)..." ||
+      { flunk "the cross-check's v1.48 stream"; tail -20 <<<"$o" | sed 's/^/        /'; }
+else
+    skip "the cross-check's v1.48 stream (no z3: pip install -r tools/requirements-crosscheck.txt)"
+fi
+
+echo
+if [ "$fail" = 0 ]; then echo "test_v1480: PASS ($n checks)"; else echo "test_v1480: FAIL"; fi
+exit "$fail"

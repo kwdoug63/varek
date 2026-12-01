@@ -87,9 +87,10 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 47     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 48     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
-                                   * approver-issuer, approvers=idp:GROUP, a grant's approver line */
+                                   * approver-issuer, approvers=idp:GROUP, a grant's approver line;
+                                   * v1.48 step 1: an mcp rule's arg, only, record-args=hash */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -276,6 +277,22 @@ typedef struct {
     uint64_t    lbl_gain, lbl_need;   /* v1.46 step 1: label=, holding= (bits of the label table) */
 } vdpc_rule_info_t;
 int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *out);
+
+/* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an mcp tools/call
+ * rule's arguments, as this parser read them. vdpc_rule_args: 1 with *n
+ * matchers, `only` and `record-args=hash`; 0 if the rule names none; -1 if
+ * there is no rule i. vdpc_rule_arg: matcher k (0 to n - 1). */
+enum { VDPC_ARG_EQ = 1, VDPC_ARG_IN, VDPC_ARG_RANGE, VDPC_ARG_PREFIX, VDPC_ARG_GLOB, VDPC_ARG_ABSENT,
+       VDPC_ARG_DROP, VDPC_ARG_SET };
+typedef struct {
+    int         op;                   /* VDPC_ARG_* */
+    const char *ptr;                  /* the pointer, as written */
+    int         nval;                 /* EQ, SET: 1; IN: 1 to 16; PREFIX, GLOB: 1; else 0 */
+    const char *val[16];              /* EQ, IN, SET: canonical JSON; PREFIX, GLOB: the decoded string */
+    long long   lo, hi;               /* RANGE */
+} vdpc_arg_info_t;
+int vdpc_rule_args(const vdpc_policy_t *p, size_t i, int *n, bool *only, bool *hash);
+int vdpc_rule_arg(const vdpc_policy_t *p, size_t i, int k, vdpc_arg_info_t *out);
 
 /* v1.46 step 2: does rule i take part with labels held (bits of p->labels),
  * as vdpc_check_lbl counts it? 1, 0, or -1 if there is no rule i. (The

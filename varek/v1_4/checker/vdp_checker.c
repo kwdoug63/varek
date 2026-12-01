@@ -84,6 +84,8 @@ typedef struct {
     unsigned char set[32];            /* G_SET: bit b of set = byte b allowed */
 } gtok_t;
 
+struct vdpc_args;                     /* v1.48 step 1: below */
+
 struct vdpc_rule {
     bool     allow;
     bool     step_up;                 /* v1.42: a step_up rule (allow false) */
@@ -131,12 +133,16 @@ struct vdpc_rule {
     bool     mcp_server;              /* v1.31: an `mcp server` line */
     char     sha256[65];              /* v1.31: its sha256= */
     uint64_t lbl_gain, lbl_need;      /* v1.46 step 1: label=, holding= */
+    struct vdpc_args *args;           /* v1.48 step 1: an mcp rule's arguments, NULL: none */
 };
+
+static void args_free(struct vdpc_args *A);
 
 void vdpc_free(vdpc_policy_t *p) {
     for (size_t i = 0; i < p->n; i++) {
         free(p->rules[i].c);
         free(p->rules[i].g);
+        args_free(p->rules[i].args);  /* v1.48 step 1 */
     }
     free(p->rules);
     p->rules = NULL;
@@ -813,7 +819,296 @@ static int parse_mcp_server(const char *name, int ln, char **tok, int nt, int re
     return 0;
 }
 
-/* v1.31: <verb> mcp URL METHOD [NAME] [max_body=N] [credential=C [header=H[:S]]] [for=NAME] */
+/* ------------------------------------------------------------------------ */
+/* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an mcp tools/call   */
+/* rule's arguments. Written apart from smt_decide.c's.                      */
+/* ------------------------------------------------------------------------ */
+
+#define A_MAX     8                   /* matchers a rule (D2) */
+#define A_DEPTH   8                   /* a pointer's tokens */
+#define A_PTR     256                 /* a pointer's bytes */
+#define A_NIN     16                  /* values in an `in` list */
+#define A_VAL     128                 /* a literal's canonical bytes; a prefix's or glob's decoded bytes */
+#define A_INT_MAX 9007199254740991LL  /* 2^53 - 1 */
+
+typedef struct {
+    int       op;                     /* VDPC_ARG_* */
+    char      ptr[A_PTR + 1];
+    int       nval;
+    char      val[A_NIN][A_VAL + 1];
+    long long lo, hi;
+    gtok_t   *g;                      /* GLOB: its tokens */
+    size_t    ng;
+} vdpc_arg_t;
+
+struct vdpc_args {
+    int        n;
+    vdpc_arg_t a[A_MAX];
+    bool       only;                  /* D3 */
+    bool       hash;                  /* D7: record-args=hash */
+    bool       constrains;            /* a matcher other than drop and set, or only */
+};
+
+/* RFC 6901's pointer, bounded: '/' and 1 to 8 tokens; a token is 1 or more
+ * bytes 0x21 to 0x7e, not "-", with '~' only before '0' or '1'; 256 bytes
+ * at most */
+static bool a_ptr_ok(const char *p) {
+    size_t l = strlen(p);
+    if (l < 2 || l > A_PTR || p[0] != '/') return false;
+    int depth = 0;
+    const char *t = p;
+    while (*t == '/') {
+        const char *e = t + 1;
+        while (*e && *e != '/') e++;
+        size_t tl = (size_t)(e - t - 1);
+        if (tl == 0 || (tl == 1 && t[1] == '-')) return false;
+        if (++depth > A_DEPTH) return false;
+        for (const char *c = t + 1; c < e; c++) {
+            unsigned char b = (unsigned char)*c;
+            if (b < 0x21 || b > 0x7e) return false;
+            if (b == '~' && (c + 1 == e || (c[1] != '0' && c[1] != '1'))) return false;
+        }
+        t = e;
+    }
+    return *t == '\0';
+}
+
+/* JSON's number grammar, the whole of j: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)? */
+static bool a_num_text(const char *j, size_t jl) {
+    size_t i = 0;
+    if (i < jl && j[i] == '-') i++;
+    if (i >= jl || !isdigit((unsigned char)j[i])) return false;
+    if (j[i] == '0') i++;
+    else while (i < jl && isdigit((unsigned char)j[i])) i++;
+    if (i < jl && j[i] == '.') {
+        if (++i >= jl || !isdigit((unsigned char)j[i])) return false;
+        while (i < jl && isdigit((unsigned char)j[i])) i++;
+    }
+    if (i < jl && (j[i] == 'e' || j[i] == 'E')) {
+        i++;
+        if (i < jl && (j[i] == '+' || j[i] == '-')) i++;
+        if (i >= jl || !isdigit((unsigned char)j[i])) return false;
+        while (i < jl && isdigit((unsigned char)j[i])) i++;
+    }
+    return i == jl;
+}
+
+/* D4: a number's canonical form. Written at most 64 bytes. A value whose
+ * magnitude is below 2^53 and integral: that integer; any other below 2^53:
+ * the shortest "%.Ng" (N 1 to 17) that reads back to it; 2^53 or beyond
+ * (every such double is integral, and 2^53 + 1 as written reads as 2^53):
+ * refused. */
+static int a_num_canon(const char *j, size_t jl, char *out, size_t outn) {
+    if (jl > 64 || !a_num_text(j, jl)) return -1;
+    char b[65];
+    memcpy(b, j, jl);
+    b[jl] = '\0';
+    double x = strtod(b, NULL);
+    if (!(x <= 9007199254740991.0 && x >= -9007199254740991.0)) return -1;    /* and infinities */
+    int n;
+    if (x == (double)(long long)x) {
+        n = snprintf(out, outn, "%lld", (long long)x);
+        return n < 0 || (size_t)n >= outn ? -1 : n;
+    }
+    for (int prec = 1; prec <= 17; prec++) {
+        n = snprintf(out, outn, "%.*g", prec, x);
+        if (n < 0 || (size_t)n >= outn) return -1;
+        if (strtod(out, NULL) == x) return n;
+    }
+    return -1;
+}
+
+/* A policy's string literal (a JSON string whose decoded bytes are all 0x20
+ * to 0x7e), decoded into out. The length, or -1. */
+static int a_lit_str(const char *j, size_t jl, char *out, size_t outn) {
+    if (jl < 2 || j[0] != '"' || j[jl - 1] != '"') return -1;
+    size_t o = 0;
+    for (size_t i = 1; i < jl - 1; i++) {
+        unsigned char c = (unsigned char)j[i];
+        if (c == '\\') {
+            if (i + 1 >= jl - 1) return -1;
+            char e = j[++i];
+            if (e == 'u') {
+                if (i + 4 >= jl - 1) return -1;
+                int v = 0;
+                for (int k = 1; k <= 4; k++) {
+                    int h = hexd(j[i + k]);
+                    if (h < 0) return -1;
+                    v = v * 16 + h;
+                }
+                i += 4;
+                if (v < 0x20 || v > 0x7e) return -1;
+                c = (unsigned char)v;
+            } else if (e == '"' || e == '\\' || e == '/') c = (unsigned char)e;
+            else return -1;                   /* \b \f \n \r \t: not printable; anything else: not JSON */
+        } else if (c == '"' || c < 0x20 || c > 0x7e) return -1;
+        if (o + 1 >= outn) return -1;
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+/* printable ASCII d as a canonical JSON string: '"' and '\' escaped */
+static int a_quote(const char *d, size_t dl, char *out, size_t outn) {
+    size_t o = 0;
+    if (outn < 1) return -1;
+    out[o++] = '"';
+    for (size_t i = 0; i < dl; i++) {
+        if (d[i] == '"' || d[i] == '\\') {
+            if (o + 1 >= outn) return -1;
+            out[o++] = '\\';
+        }
+        if (o + 1 >= outn) return -1;
+        out[o++] = d[i];
+    }
+    if (o + 1 >= outn) return -1;
+    out[o++] = '"';
+    out[o] = '\0';
+    return (int)o;
+}
+
+/* A policy's literal, t (tl bytes), in canonical form into out (A_VAL + 1
+ * bytes). The length, or -1. */
+static int a_literal(const char *t, size_t tl, char *out) {
+    if (tl && t[0] == '"') {
+        char d[A_VAL * 8];
+        int dl = a_lit_str(t, tl, d, sizeof d);
+        return dl < 0 ? -1 : a_quote(d, (size_t)dl, out, A_VAL + 1);
+    }
+    if ((tl == 4 && (!memcmp(t, "true", 4) || !memcmp(t, "null", 4))) || (tl == 5 && !memcmp(t, "false", 5))) {
+        memcpy(out, t, tl);
+        out[tl] = '\0';
+        return (int)tl;
+    }
+    return a_num_canon(t, tl, out, A_VAL + 1);
+}
+
+/* An integer of a range: -?(0|[1-9][0-9]*), below 2^53 in magnitude */
+static bool a_range_int(const char *t, size_t tl, long long *v) {
+    size_t i = tl && t[0] == '-' ? 1 : 0;
+    if (i >= tl || (t[i] == '0' && tl > i + 1)) return false;
+    long long x = 0;
+    for (size_t k = i; k < tl; k++) {
+        if (!isdigit((unsigned char)t[k])) return false;
+        x = x * 10 + (t[k] - '0');
+        if (x > A_INT_MAX) return false;
+    }
+    *v = i ? -x : x;
+    return true;
+}
+
+/* The values of `in [V,...]` (no spaces): split at the commas outside
+ * strings, each a literal, none twice */
+static const char *a_in_list(const char *v, vdpc_arg_t *g) {
+    size_t vl = strlen(v);
+    if (vl < 3 || v[0] != '[' || v[vl - 1] != ']') return "in [LITERAL,...]";
+    size_t st = 1;
+    bool str = false;
+    for (size_t i = 1; i < vl; i++) {
+        if (str) {
+            if (v[i] == '\\') i++;
+            else if (v[i] == '"') str = false;
+            continue;
+        }
+        if (v[i] == '"') { str = true; continue; }
+        if (v[i] != ',' && i != vl - 1) continue;
+        if (g->nval == A_NIN) return "in: more than 16 values";
+        if (a_literal(v + st, i - st, g->val[g->nval]) < 0) return "in: a value is not a literal";
+        for (int k = 0; k < g->nval; k++)
+            if (!strcmp(g->val[k], g->val[g->nval])) return "in: a value twice";
+        g->nval++;
+        st = i + 1;
+    }
+    if (str) return "in: an unterminated string";
+    return NULL;
+}
+
+/* One of an mcp rule's argument options at tok[*k] (`arg POINTER MATCHER`,
+ * `only`, `record-args=hash`), *k left on its last token */
+static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, int req_maj, int req_min,
+                         size_t *glob_total, vdpc_rule_t *r, const char *method, char *err, size_t en) {
+    const char *t = tok[*k];
+    if (!ver_ge(req_maj, req_min, 1, 48)) return fail(err, en, name, ln, "arg, only or record-args= before 1.48");
+    if (strcmp(method, "tools/call")) return fail(err, en, name, ln, "arg, only or record-args= on a method not tools/call");
+    if (!r->args && !(r->args = calloc(1, sizeof *r->args))) return fail(err, en, name, ln, "out of memory");
+    struct vdpc_args *A = r->args;
+    if (!strcmp(t, "only")) {
+        if (A->only) return fail(err, en, name, ln, "only twice");
+        A->only = true;
+        A->constrains = true;
+        return 0;
+    }
+    if (!strncmp(t, "record-args=", 12)) {
+        if (strcmp(t + 12, "hash") || A->hash) return fail(err, en, name, ln, "bad record-args=");
+        A->hash = true;
+        return 0;
+    }
+    if (*k + 2 >= nt) return fail(err, en, name, ln, "arg without a pointer and a matcher");
+    const char *ptr = tok[*k + 1], *m = tok[*k + 2];
+    *k += 2;
+    if (!a_ptr_ok(ptr)) return fail(err, en, name, ln, "bad pointer");
+    for (int q = 0; q < A->n; q++)
+        if (!strcmp(A->a[q].ptr, ptr)) return fail(err, en, name, ln, "a pointer twice");
+    if (A->n == A_MAX) return fail(err, en, name, ln, "more than 8 arg matchers");
+    vdpc_arg_t *g = &A->a[A->n];
+    memset(g, 0, sizeof *g);
+    memcpy(g->ptr, ptr, strlen(ptr) + 1);
+    bool valued = !strcmp(m, "in") || !strcmp(m, "range") || !strcmp(m, "prefix") || !strcmp(m, "glob") ||
+                  !strcmp(m, "set");
+    const char *v = NULL;
+    if (valued) {
+        if (*k + 1 >= nt) return fail(err, en, name, ln, "a matcher without its value");
+        v = tok[++*k];
+    }
+    if (m[0] == '=') {
+        g->op = VDPC_ARG_EQ;
+        g->nval = 1;
+        if (a_literal(m + 1, strlen(m + 1), g->val[0]) < 0) return fail(err, en, name, ln, "bad literal");
+    } else if (!strcmp(m, "absent")) g->op = VDPC_ARG_ABSENT;
+    else if (!strcmp(m, "drop")) g->op = VDPC_ARG_DROP;
+    else if (!strcmp(m, "set")) {
+        g->op = VDPC_ARG_SET;
+        g->nval = 1;
+        if (a_literal(v, strlen(v), g->val[0]) < 0) return fail(err, en, name, ln, "bad literal");
+    } else if (!strcmp(m, "in")) {
+        g->op = VDPC_ARG_IN;
+        const char *e = a_in_list(v, g);
+        if (e) return fail(err, en, name, ln, "%s", e);
+    } else if (!strcmp(m, "range")) {
+        g->op = VDPC_ARG_RANGE;
+        const char *dd = strstr(v, "..");
+        if (!dd || !a_range_int(v, (size_t)(dd - v), &g->lo) || !a_range_int(dd + 2, strlen(dd + 2), &g->hi) ||
+            g->lo > g->hi)
+            return fail(err, en, name, ln, "bad range");
+    } else if (!strcmp(m, "prefix") || !strcmp(m, "glob")) {
+        g->op = m[0] == 'p' ? VDPC_ARG_PREFIX : VDPC_ARG_GLOB;
+        g->nval = 1;
+        int dl = a_lit_str(v, strlen(v), g->val[0], sizeof g->val[0]);
+        if (dl < 0) return fail(err, en, name, ln, "bad %s string", m);
+        if (g->op == VDPC_ARG_GLOB) {
+            if (dl == 0) return fail(err, en, name, ln, "an empty glob");
+            const char *ge = parse_glob(g->val[0], (size_t)dl, &g->g, &g->ng);
+            if (ge) return fail(err, en, name, ln, "%s", ge);
+            *glob_total += g->ng;
+            if (*glob_total > VDPC_GLOB_MAX_TOTAL) return fail(err, en, name, ln, "glob tokens over the policy total");
+        }
+    } else return fail(err, en, name, ln, "unknown matcher");
+    if ((g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) && !r->allow)
+        return fail(err, en, name, ln, "drop or set on a rule other than allow");
+    if (g->op != VDPC_ARG_DROP && g->op != VDPC_ARG_SET) A->constrains = true;
+    A->n++;
+    return 0;
+}
+
+static void args_free(struct vdpc_args *A) {
+    if (!A) return;
+    for (int k = 0; k < A_MAX; k++) free(A->a[k].g);
+    free(A);
+}
+
+/* v1.31: <verb> mcp URL METHOD [NAME] [max_body=N] [credential=C [header=H[:S]]] [for=NAME]
+ * v1.48 step 1: and on tools/call, arg POINTER MATCHER, only, record-args=hash */
 static int parse_mcp_rule(const char *name, int ln, char **tok, int nt, int req_maj, int req_min,
                           size_t *glob_total, vdpc_rule_t *r, char *err, size_t en, const vdpc_policy_t *pol) {
     if (!ver_ge(req_maj, req_min, 1, 31)) return fail(err, en, name, ln, "mcp rule before 1.31");
@@ -823,8 +1118,11 @@ static int parse_mcp_rule(const char *name, int ln, char **tok, int nt, int req_
     if (!mcp_method(tok[3], true)) return fail(err, en, name, ln, "bad MCP method");
     int k = 4;
     const char *nm = "**";
+    /* v1.48 step 1: from 1.48, arg, only and record-args= are options, not a name */
+    bool argopt = nt > 4 && ver_ge(req_maj, req_min, 1, 48) &&
+                  (!strcmp(tok[4], "arg") || !strcmp(tok[4], "only") || !strncmp(tok[4], "record-args=", 12));
     if (nt > 4 && strncmp(tok[4], "max_body=", 9) && strncmp(tok[4], "credential=", 11) &&
-        strncmp(tok[4], "header=", 7) && strncmp(tok[4], "for=", 4)) {
+        strncmp(tok[4], "header=", 7) && strncmp(tok[4], "for=", 4) && !argopt) {
         if (!printable(tok[4], 1, 4095) || strchr(tok[4], '#')) return fail(err, en, name, ln, "bad MCP name");
         nm = tok[4];
         k = 5;
@@ -861,6 +1159,10 @@ static int parse_mcp_rule(const char *name, int ln, char **tok, int nt, int req_
         if (!strncmp(t, "for=", 4)) {
             if (r->subj) return fail(err, en, name, ln, "for= given twice");
             if (!(r->subj = subj_named(pol, t + 4))) return fail(err, en, name, ln, "for= names no confined subject");
+            continue;
+        }
+        if (!strcmp(t, "arg") || !strcmp(t, "only") || !strncmp(t, "record-args=", 12)) {     /* v1.48 step 1 */
+            if (parse_mcp_arg(name, ln, tok, nt, &k, req_maj, req_min, glob_total, r, tok[3], err, en) < 0) return -1;
             continue;
         }
         /* v1.43 (D10): credential= and header= on a step_up mcp rule too */
@@ -1948,6 +2250,249 @@ static bool str_holds(const vdpc_rule_t *r, const char *s, size_t sl) {
 
 static bool flag_holds(const vdpc_rule_t *r, uint32_t f) { return ((f & r->mask) == r->value) != r->neg; }
 
+/* ------------------------------------------------------------------------ */
+/* v1.48 step 1: an mcp rule on an object that carries a call's arguments    */
+/* (D4: "<URL>#tools/call#<name>#<segments>+N", smt_decide.h)                */
+/* ------------------------------------------------------------------------ */
+
+/* The object's base: its bytes before the third '#', or all of it */
+static size_t obj_base(const char *s, size_t sl) {
+    int seen = 0;
+    for (size_t i = 0; i < sl; i++)
+        if (s[i] == '#' && ++seen == 3) return i;
+    return sl;
+}
+
+/* A segment's part, %XX-decoded (uppercase hex; bytes left as they are are
+ * 0x21 to 0x7e, none of % & # = ? +). The length, or -1. */
+static int a_unesc(const char *a, size_t al, char *out, size_t outn) {
+    size_t o = 0;
+    for (size_t i = 0; i < al; i++) {
+        unsigned char c = (unsigned char)a[i];
+        if (c == '%') {
+            if (i + 2 >= al) return -1;
+            char h1 = a[i + 1], h2 = a[i + 2];
+            if (!(isdigit((unsigned char)h1) || (h1 >= 'A' && h1 <= 'F')) ||
+                !(isdigit((unsigned char)h2) || (h2 >= 'A' && h2 <= 'F'))) return -1;
+            c = (unsigned char)(hexd(h1) * 16 + hexd(h2));
+            i += 2;
+        } else if (c < 0x21 || c > 0x7e || strchr("%&#=?+", c)) return -1;
+        if (o + 1 >= outn) return -1;
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+/* A JSON string in canonical form (D4), decoded into out (when out is not
+ * NULL): raw bytes are valid UTF-8, none below 0x20, no '"' or '\' but
+ * escaped; the escapes are \" \\ \b \f \n \r \t, and \u00xx (lowercase hex)
+ * for the other bytes below 0x20. The decoded length, or -1. */
+static int a_canon_str(const char *v, size_t vl, char *out, size_t outn) {
+    if (vl < 2 || v[0] != '"' || v[vl - 1] != '"') return -1;
+    size_t o = 0, end = vl - 1;
+    for (size_t i = 1; i < end;) {
+        unsigned char c = (unsigned char)v[i], b[4];
+        size_t take = 1, nb = 1;
+        if (c == '\\') {
+            if (i + 1 >= end) return -1;
+            char e = v[i + 1];
+            take = 2;
+            if (e == '"' || e == '\\') b[0] = (unsigned char)e;
+            else if (e == 'b') b[0] = 8;
+            else if (e == 'f') b[0] = 12;
+            else if (e == 'n') b[0] = 10;
+            else if (e == 'r') b[0] = 13;
+            else if (e == 't') b[0] = 9;
+            else if (e == 'u') {
+                if (i + 5 >= end || v[i + 2] != '0' || v[i + 3] != '0') return -1;
+                char h1 = v[i + 4], h2 = v[i + 5];
+                if (!(isdigit((unsigned char)h1) || (h1 >= 'a' && h1 <= 'f')) ||
+                    !(isdigit((unsigned char)h2) || (h2 >= 'a' && h2 <= 'f'))) return -1;
+                int x = hexd(h1) * 16 + hexd(h2);
+                if (x >= 0x20 || x == 8 || x == 9 || x == 10 || x == 12 || x == 13) return -1;
+                b[0] = (unsigned char)x;
+                take = 6;
+            } else return -1;
+        } else if (c < 0x20 || c == '"') return -1;
+        else if (c < 0x80) b[0] = c;
+        else {
+            /* UTF-8: the lead byte and its continuations, no overlong form,
+             * no surrogate, nothing beyond U+10FFFF */
+            unsigned char lo = 0x80, hi = 0xbf;
+            if (c >= 0xc2 && c <= 0xdf) nb = 2;
+            else if (c >= 0xe0 && c <= 0xef) { nb = 3; if (c == 0xe0) lo = 0xa0; if (c == 0xed) hi = 0x9f; }
+            else if (c >= 0xf0 && c <= 0xf4) { nb = 4; if (c == 0xf0) lo = 0x90; if (c == 0xf4) hi = 0x8f; }
+            else return -1;
+            if (i + nb > end) return -1;
+            for (size_t k = 1; k < nb; k++) {
+                unsigned char d = (unsigned char)v[i + k];
+                if (d < (k == 1 ? lo : 0x80) || d > (k == 1 ? hi : 0xbf)) return -1;
+            }
+            memcpy(b, v + i, nb);
+            take = nb;
+        }
+        if (out) {
+            if (o + nb >= outn) return -1;
+            memcpy(out + o, b, nb);
+        }
+        o += nb;
+        i += take;
+    }
+    if (out) out[o] = '\0';
+    return (int)o;
+}
+
+/* Is v (vl bytes) a JSON scalar in canonical form (D4)? */
+static bool a_canonical(const char *v, size_t vl) {
+    if ((vl == 4 && (!memcmp(v, "true", 4) || !memcmp(v, "null", 4))) || (vl == 5 && !memcmp(v, "false", 5)))
+        return true;
+    if (vl && v[0] == '"') return a_canon_str(v, vl, NULL, 0) >= 0;
+    char c[80];
+    int n = a_num_canon(v, vl, c, sizeof c);
+    return n >= 0 && (size_t)n == vl && !memcmp(c, v, vl);
+}
+
+/* does matcher g hold on a segment: state 0 absent, 1 present (not
+ * written), 2 the value v (canonical, vl bytes)? */
+static bool a_holds(const vdpc_arg_t *g, int state, const char *v, size_t vl) {
+    if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) return true;
+    if (g->op == VDPC_ARG_ABSENT) return state == 0;
+    if (state != 2) return false;
+    if (g->op == VDPC_ARG_EQ || g->op == VDPC_ARG_IN) {
+        for (int k = 0; k < g->nval; k++)
+            if (strlen(g->val[k]) == vl && !memcmp(g->val[k], v, vl)) return true;
+        return false;
+    }
+    if (g->op == VDPC_ARG_RANGE) {
+        /* a canonical integer: "0" or -?[1-9][0-9]* (a_range_int, and "-0" is not canonical) */
+        long long x;
+        if (vl == 0 || (v[0] == '-' && (vl < 2 || v[1] == '0'))) return false;
+        return a_range_int(v, vl, &x) && x >= g->lo && x <= g->hi;
+    }
+    if (vl == 0 || v[0] != '"') return false;
+    char *d = malloc(vl + 1);
+    if (!d) return false;
+    int dl = a_canon_str(v, vl, d, vl + 1);
+    bool ok = false;
+    if (dl >= 0 && g->op == VDPC_ARG_PREFIX) {
+        size_t pl = strlen(g->val[0]);
+        ok = (size_t)dl >= pl && !memcmp(d, g->val[0], pl);
+    } else if (dl >= 0 && g->op == VDPC_ARG_GLOB)
+        ok = glob_match(g->g, g->ng, d, (size_t)dl);
+    free(d);
+    return ok;
+}
+
+/* the length of a pointer's first token, with its '/' */
+static size_t a_head(const char *p) {
+    size_t i = 1;
+    while (p[i] && p[i] != '/') i++;
+    return i;
+}
+
+/* D2, D3, D4: do rule A's arguments hold on the arguments part t (after the
+ * base's '#')? Its segments come in byte order, each pointer once, then
+ * `+N`. Each of A's pointers has a segment, and its matcher holds; with
+ * `only`, each segment whose first token is none of A's pointers' is
+ * absent, and N is 0. A malformed part holds nothing. */
+static bool args_hold(const struct vdpc_args *A, const char *t, size_t tl) {
+    char prev[A_PTR + 1] = "", ptr[A_PTR + 1];
+    char *val = malloc(tl + 1);
+    if (!val) return false;
+    bool found[A_MAX] = { false }, ok = true;
+    size_t i = 0;
+    while (ok) {
+        if (i >= tl) { ok = false; break; }
+        if (t[i] == '+') {                                    /* the end: +N */
+            size_t nd = tl - i - 1;
+            if (nd < 1 || nd > 7 || (t[i + 1] == '0' && nd > 1)) { ok = false; break; }
+            unsigned long extra = 0;
+            for (size_t k = i + 1; k < tl; k++) {
+                if (!isdigit((unsigned char)t[k])) { ok = false; break; }
+                extra = extra * 10 + (unsigned long)(t[k] - '0');
+            }
+            if (ok && A->only && extra) ok = false;
+            break;
+        }
+        size_t e = i;
+        while (e < tl && t[e] != '&') e++;
+        if (e == tl) { ok = false; break; }
+        size_t eq = i;
+        while (eq < e && t[eq] != '=') eq++;
+        int state;
+        size_t pend;
+        if (eq < e) { state = 2; pend = eq; }
+        else if (e > i && t[e - 1] == '?') { state = 1; pend = e - 1; }
+        else { state = 0; pend = e; }
+        int vl = 0;
+        if (a_unesc(t + i, pend - i, ptr, sizeof ptr) < 0 || !a_ptr_ok(ptr) || (prev[0] && strcmp(prev, ptr) >= 0)) {
+            ok = false;
+            break;
+        }
+        if (state == 2) {
+            vl = a_unesc(t + eq + 1, e - eq - 1, val, tl + 1);
+            if (vl < 1 || !a_canonical(val, (size_t)vl)) { ok = false; break; }
+        }
+        memcpy(prev, ptr, strlen(ptr) + 1);
+        bool named = false;
+        size_t h = a_head(ptr);
+        for (int k = 0; k < A->n; k++) {
+            if (!strcmp(A->a[k].ptr, ptr)) {
+                found[k] = true;
+                if (!a_holds(&A->a[k], state, val, (size_t)vl)) ok = false;
+            }
+            if (a_head(A->a[k].ptr) == h && !strncmp(A->a[k].ptr, ptr, h)) named = true;
+        }
+        if (A->only && !named && state != 0) ok = false;
+        i = e + 1;
+    }
+    free(val);
+    for (int k = 0; ok && k < A->n; k++)
+        if (!found[k]) ok = false;
+    return ok;
+}
+
+/* D8: an mcp rule holds on the object's base as v1.31's did; one with
+ * arguments, also on the arguments the object carries (none carried: only
+ * a rule whose arguments constrain nothing holds) */
+static bool mcp_holds(const vdpc_rule_t *r, const char *s, size_t sl) {
+    size_t b = obj_base(s, sl);
+    if (!str_holds(r, s, b)) return false;
+    if (!r->args) return true;
+    if (b == sl) return !r->args->constrains;
+    return args_hold(r->args, s + b + 1, sl - b - 1);
+}
+
+/* a rule's string atom on s: an mcp rule's on its object's parts */
+static bool rule_holds(const vdpc_rule_t *r, const char *s, size_t sl) {
+    return r->kind == VDPC_MCP ? mcp_holds(r, s, sl) : str_holds(r, s, sl);
+}
+
+int vdpc_rule_args(const vdpc_policy_t *p, size_t i, int *n, bool *only, bool *hash) {
+    if (i >= p->n) return -1;
+    const struct vdpc_args *A = p->rules[i].args;
+    if (!A) return 0;
+    *n = A->n;
+    *only = A->only;
+    *hash = A->hash;
+    return 1;
+}
+
+int vdpc_rule_arg(const vdpc_policy_t *p, size_t i, int k, vdpc_arg_info_t *o) {
+    if (i >= p->n || !p->rules[i].args || k < 0 || k >= p->rules[i].args->n) return -1;
+    const vdpc_arg_t *g = &p->rules[i].args->a[k];
+    memset(o, 0, sizeof *o);
+    o->op = g->op;
+    o->ptr = g->ptr;
+    o->nval = g->nval;
+    for (int q = 0; q < g->nval; q++) o->val[q] = g->val[q];
+    o->lo = g->lo;
+    o->hi = g->hi;
+    return 0;
+}
+
+
 int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     if (i >= p->n) return -1;
     const vdpc_rule_t *r = &p->rules[i];
@@ -1991,7 +2536,7 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
 
 int vdpc_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl) {
     if (i >= p->n) return -1;
-    return str_holds(&p->rules[i], s, sl) ? 1 : 0;
+    return rule_holds(&p->rules[i], s, sl) ? 1 : 0;
 }
 
 /* The witness for rule r's string atom. */
@@ -2153,7 +2698,7 @@ int vdpc_check_grant_lbl(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj
         if (su->r >= 0) return reject(why, wn, "the certificate names a rule, under `on unknown`");
         for (size_t j = 0; j < p->n; j++) {
             const vdpc_rule_t *e = &p->rules[j];
-            if (e->kind == kind && e->subj == subj && part(e, held, p->sticky) && flag_holds(e, f) && str_holds(e, s, sl))
+            if (e->kind == kind && e->subj == subj && part(e, held, p->sticky) && flag_holds(e, f) && rule_holds(e, s, sl))
                 return reject(why, wn, "a rule of the policy holds, under `on unknown`");
         }
     } else {
@@ -2186,10 +2731,13 @@ static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, uint64_t he
                                    : step_up ? "deciding rule is not a step_up rule" : "deciding rule is not an allow rule");
         if (!flag_holds(r, f)) return reject(why, wn, "deciding rule's flag clause does not hold");
         const char *w = NULL;
-        if (!witness_holds(r, s, sl, c, &w)) return reject(why, wn, w);
+        /* v1.48 step 1 (D8): an mcp rule's witness is on the object's base,
+         * and its arguments are read from the object itself */
+        if (!witness_holds(r, s, r->kind == VDPC_MCP ? obj_base(s, sl) : sl, c, &w)) return reject(why, wn, w);
+        if (r->kind == VDPC_MCP && !mcp_holds(r, s, sl)) return reject(why, wn, "deciding rule's arguments do not hold");
         for (int j = 0; j < c->r; j++) {
             const vdpc_rule_t *e = &rules[j];
-            if (e->kind == kind && e->subj == subj && part(e, held, sticky) && flag_holds(e, f) && str_holds(e, s, sl))
+            if (e->kind == kind && e->subj == subj && part(e, held, sticky) && flag_holds(e, f) && rule_holds(e, s, sl))
                 return reject(why, wn, "an earlier rule holds");
         }
         return 1;
@@ -2504,6 +3052,8 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule of another kind than its step_up rule");
         else if (r->subj || r->cred || r->hdr[0] || r->subagent[0] || r->mcp_server || r->csubj || r->confined)
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with for=, credential=, header= or subagent=");
+        else if (r->args)                             /* v1.48 step 1: a grant's arguments come with step 5 */
+            rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with arguments");
         else if (r->wild)
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with a wildcard host");
     }

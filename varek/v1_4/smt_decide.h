@@ -242,7 +242,52 @@ typedef struct {
      * while one of them is held. 0: none. */
     uint64_t       lbl_gain;
     uint64_t       lbl_need;
+    /* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an mcp tools/call
+     * rule's arguments (`arg POINTER MATCHER`, `only`, `record-args=hash`),
+     * NULL when it names none. Owned by the policy (vdp_policy_free). */
+    struct vdp_args *args;
 } vdp_rule_t;
+
+/* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md, D2 to D5, D7): an mcp
+ * rule's argument matchers. A pointer is RFC 6901's: '/' then 1 to
+ * VDP_ARG_DEPTH tokens, each 1 or more bytes of 0x21 to 0x7e ('~' only as ~0
+ * or ~1; no token "-"), at most VDP_ARG_PTR bytes in all, held as written.
+ * A literal is a JSON scalar: a string (its decoded bytes 0x20 to 0x7e: an
+ * ASCII string is its own NFC), a number, true, false or null, held in its
+ * canonical form (vdp_mcp_json_canon). */
+#define VDP_ARG_MAX     8          /* arg matchers a rule (D2) */
+#define VDP_ARG_DEPTH   8          /* a pointer's tokens (D2) */
+#define VDP_ARG_PTR     256        /* a pointer's bytes */
+#define VDP_ARG_NIN     16         /* values in an `in` list */
+#define VDP_ARG_VAL     128        /* a literal's canonical bytes */
+#define VDP_ARG_INT_MAX 9007199254740991LL   /* 2^53 - 1: an integer below 2^53 is exact in a double,
+                                             * and 2^53 + 1 as written is not read as 2^53 */
+typedef enum {
+    VDP_ARG_EQ = 1,      /* =LITERAL */
+    VDP_ARG_IN,          /* in [LITERAL,...] */
+    VDP_ARG_RANGE,       /* range LO..HI: an integer, LO <= v <= HI */
+    VDP_ARG_PREFIX,      /* prefix "s": a string starting with s */
+    VDP_ARG_GLOB,        /* glob "p": a string the glob matches (path globs: '*' not over '/') */
+    VDP_ARG_ABSENT,      /* absent */
+    VDP_ARG_DROP,        /* drop: MODIFY, the member removed (D5; allow rules only) */
+    VDP_ARG_SET,         /* set LITERAL: MODIFY, the member set to it (D5; allow rules only) */
+} vdp_arg_op_t;
+typedef struct {
+    vdp_arg_op_t      op;
+    char              ptr[VDP_ARG_PTR + 1];
+    int               nval;                              /* EQ, SET: 1; IN: 1 to VDP_ARG_NIN */
+    char              val[VDP_ARG_NIN][VDP_ARG_VAL + 1];  /* canonical JSON; PREFIX, GLOB: the decoded string */
+    long long         lo, hi;                            /* RANGE */
+    struct vdp_prog  *prog;                              /* GLOB: compiled at load */
+} vdp_arg_t;
+struct vdp_args {
+    int        n;
+    vdp_arg_t  a[VDP_ARG_MAX];
+    bool       only;       /* D3: no top-level member beyond the first tokens the rule names */
+    bool       hash;       /* D7: record-args=hash */
+    bool       constrains; /* a matcher (not drop or set) or `only`: the rule holds on some arguments only */
+};
+typedef struct vdp_args vdp_args_t;
 
 /* v1.46 step 1: `label NAME [open]`, at most VDP_MAX_LABELS (D7: one machine
  * word). NAME is a lowercase letter, then up to 31 lowercase letters, digits
@@ -642,6 +687,42 @@ const char *vdp_verb_name(vdp_verb_t v);   /* v1.42: allow, deny, step_up */
 //       is given at most once a rule, anywhere after the rule's third token
 //       (before a step_up or defer rule's own options, or after them).
 //
+// v1.48 step 1 (docs/security/v1.48-mcp-arguments.md), on an mcp rule whose
+// METHOD is tools/call, after its NAME (or in place of it), each after
+// `require warden 1.48` (before it, a NAME "arg" or "only" is a name):
+//   arg POINTER MATCHER   (D2) at most VDP_ARG_MAX a rule, each pointer once;
+//       POINTER as vdp_args_t says; MATCHER one of
+//         =LITERAL            the member is present and equals LITERAL
+//         in [LITERAL,...]    ... equals one of them (1 to 16, no spaces,
+//                             each once in canonical form)
+//         range LO..HI        ... is an integer from LO to HI (each
+//                             -?(0|[1-9][0-9]*), below 2^53 in magnitude)
+//         prefix "S"          ... is a string starting with S
+//         glob "P"            ... is a string the path glob P matches
+//         absent              the member is absent
+//         drop | set LITERAL  MODIFY (D5), on allow rules only: no condition
+//                             (the member is dropped or set from step 4)
+//       A LITERAL is a JSON scalar: a string whose decoded bytes are 0x20 to
+//       0x7e (so its own NFC; \u0020 for a space), a number (at most 64
+//       bytes as written; an integer below 2^53 in magnitude), true, false or
+//       null. S and P are JSON strings of the same bytes, 1 to VDP_ARG_VAL of
+//       them decoded (P not empty). Literals are held canonical (D4).
+//   only   (D3): every top-level member of the arguments is the first token
+//       of one of the rule's pointers.
+//   record-args=hash   (D7): the call's record holds its arguments' digest,
+//       not their values (from step 3).
+//   The rule holds on an object (D8) when its glob holds on the object's base
+//   (the bytes before a third '#', v1.31's object) and, if it names
+//   arguments, they hold on the object's arguments part (vdp_mcp_args_object):
+//   each pointer it names has its segment and its matcher holds; with only,
+//   each segment whose first token is none of its pointers' is absent, and
+//   +N is +0. A malformed part holds nothing (a value not in canonical form,
+//   segments out of order). On v1.31's object (no arguments part) a rule
+//   whose matchers or only constrain holds on nothing. Such a rule's
+//   reachability is not decided (UNKNOWN, "arguments"), and it shadows no
+//   later rule. A grant's rule names no arguments (until step 5); the Warden
+//   refuses a policy that names them at load (until step 3).
+//
 // Refused at the end of the file: request or mcp rules or passthrough hosts
 // without `proxy inspect`; a request or mcp rule on a port that is not
 // proxied; a request or mcp rule whose host is, or (a wildcard) covers, a
@@ -683,6 +764,49 @@ int vdp_label_set(const vdp_policy_t *p, const char *names, uint64_t *out);
  * the object's length, or -1 if a part is outside these forms or the object
  * does not fit (the call is then outside the fragment: UNKNOWN). */
 int vdp_mcp_object(const char *url, const char *method, const char *name, char *out, size_t outn);
+
+/* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md, D4): the object of a
+ * tools/call whose arguments some rule names,
+ *   <canonical URL>#tools/call#<name>#<segments>
+ * where <segments> is, for each pointer vdp_mcp_pointers gives, in that
+ * order, one of
+ *   P=V   the member is present, a scalar, V its canonical JSON (vdp_mcp_json_canon)
+ *   P     the member is absent
+ *   P?    the member is present and its value is not written (an object or
+ *         an array; or a top-level member implied by a deeper pointer)
+ * each followed by '&', and last `+N`: how many top-level members of
+ * `arguments` are the first token of no pointer given (`only`, D3). In P and
+ * V each byte outside 0x21 to 0x7e, and '%' '&' '#' '=' '?' '+', is written
+ * %XX (uppercase hex). seg[i].state: 0 absent, 1 present (not written), 2 a
+ * value. Returns the object's length, or -1 if a part is malformed or the
+ * object is over VDP_STR_MAX (the call is then UNKNOWN). */
+typedef struct {
+    const char *ptr;
+    int         state;
+    const char *val;      /* state 2: canonical JSON */
+} vdp_mcp_seg_t;
+int vdp_mcp_args_object(const char *base, const vdp_mcp_seg_t *seg, size_t n, unsigned extra,
+                        char *out, size_t outn);
+/* v1.48 step 1: the pointers an object for (subject subj, base
+ * "<canonical URL>#tools/call#<name>") must carry: every pointer named by an
+ * mcp rule of subj with arguments whose glob holds on base, and the
+ * top-level pointer ("/t") of each deeper one, sorted by bytes, each once.
+ * Writes at most max to out (pointers into the policy, or into implied[],
+ * which holds the implied ones). Returns how many, or -1 when over max or
+ * nimplied. *needed: some such rule has arguments (pointers or `only`), so
+ * the call's object carries its arguments (vdp_mcp_args_object, even with
+ * no pointer: `+N` alone); false: the object is v1.31's (vdp_mcp_object). */
+int vdp_mcp_pointers(const vdp_policy_t *p, int subj, const char *base, const char **out, size_t max,
+                     char implied[][VDP_ARG_PTR + 1], size_t nimplied, bool *needed);
+/* v1.48 step 1 (D4): the canonical JSON of one scalar written as JSON text
+ * (a string, a number, true, false or null): a string re-escaped minimally
+ * ('"' and '\' escaped, \b \f \n \r \t, other bytes below 0x20 as
+ * \u00xx, everything else as its UTF-8, which the caller has normalised);
+ * a number with an integral value as that integer (below 2^53 in
+ * magnitude, else refused), any other as the shortest "%.Ng" that reads back
+ * to the same double. ascii_only: a string's decoded bytes must be 0x20 to
+ * 0x7e (a policy's literal). Returns the length, or -1. */
+int vdp_mcp_json_canon(const char *j, size_t jl, bool ascii_only, char *out, size_t outn);
 
 /* v1.31: the canonical form of an MCP server's URL: "https://" or "http://",
  * a host name (lowercase, as in host rules; no address, no wildcard), ':' and
@@ -965,13 +1089,16 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 47     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 48     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
                                  * approver line, which the Warden refuses at load until v1.47
                                  * step 2 verifies approvers' tokens, so a policy naming them
-                                 * fails closed) */
+                                 * fails closed; v1.48 step 1: an mcp rule's arg matchers, only
+                                 * and record-args=hash, which the Warden refuses at load until
+                                 * v1.48 step 3 decides them, so a policy naming them fails
+                                 * closed) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
