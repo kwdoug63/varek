@@ -343,7 +343,8 @@ test-v1460: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/v1281
 # identity provider. Step 1: trust approver-issuer, approvers=idp:GROUP and a
 # grant's approver line, in the decision procedure, the certificate checker
 # and the oracle (no root). Step 2: approvers' ID tokens, verified by
-# warden-secrets and the Warden, and the audit's checks (root)
+# warden-secrets and the Warden, and the audit's checks (root). Step 3a: the
+# approval relay, with Slack and an IdP's sign-in (stand-ins; root)
 test-v1470: warden warden-secrets tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1470.sh
 
@@ -709,6 +710,7 @@ INSTALL_TOOLS := tools/varek tools/vdp_check tools/vdp_cert_check tools/varek_ke
 	tools/varek_preflight.sh tools/varek_anchor_forward.py tools/varek_anchor_receiver.sh \
 	tools/varek_license.py tools/varek_vm.py tools/varek_bench.py tools/varek_bench_proxy.py tools/bench_proxy_client.py tools/varek_bench_launch.py \
 	tools/varek_baseline.py tools/varek_suggest.py tools/varek_container.py tools/varek_node_export.py tools/varek_mcp_tools.py \
+	tools/varek_approval_relay.py \
 	tools/bench_workload
 
 install: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
