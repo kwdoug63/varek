@@ -126,13 +126,15 @@ def test_each_path_is_the_nodes_own():
     spec = pod(render(), "DaemonSet")
     agent, plugin = ctr(spec, "node-agent"), ctr(spec, "plugin")
     for c, flag in ((agent, "--node-agent"), (agent, "--node-streams"), (agent, "--node-launcher"),
-                    (plugin, "-socket"), (plugin, "-policies")):
+                    (agent, "--node-approvals"), (plugin, "-socket"), (plugin, "-policies")):
         path = arg(c, flag)
         assert host_path(spec, c, path) == path, (c["name"], flag, path)
     assert agent["command"][1] == arg(plugin, "-policies") == "/var/lib/varek/policies"
     assert arg(agent, "--node-launcher") == arg(plugin, "-launcher") == "/opt/varek/bin/varek-init"
     assert arg(agent, "--node-agent") == arg(plugin, "-listener") == "/run/varek-node/node.sock"
     assert arg(plugin, "-socket") == "/var/run/nri/nri.sock"
+    # v1.47 step 5 (D6): the approvals' endpoint, where the relay's bridge on the node writes
+    assert arg(agent, "--node-approvals") == "/run/varek-approve/node.sock"
     assert "-sync" in plugin["command"]
     # the init container installs the launcher where both name it
     init = ctr(spec, "prepare", init=True)
@@ -711,6 +713,118 @@ def test_require_approved_plan():
     assert "--require-approved-plan" not in agent["command"]
     agent = ctr(pod(render("nodeAgent.requireApprovedPlan=true"), "DaemonSet"), "node-agent")
     assert "--require-approved-plan" in agent["command"]
+
+
+RELAY = ["relay.enabled=true", "relay.publicUrl=https://approvals.example.com", "relay.secretName=relay-secrets",
+         "relay.oidc.issuer=https://idp.example.com", "relay.oidc.clientId=varek-relay", "relay.slack.channel=C0APPROVE"]
+
+
+def conf(text):
+    return dict(ln.split(" ", 1) for ln in text.splitlines() if ln.strip())
+
+
+def test_the_relay_and_its_bridges():
+    """v1.47 step 5c (D4, D6): the relay, one pod behind a Service, and its
+    bridge in each node agent's pod (where warden-notify posts, from the node
+    agent's network namespace), writing to the node agent's endpoint; neither
+    root, neither with a capability; off by default"""
+    docs = render()
+    assert not [d for d in docs if d["metadata"]["name"].startswith("t-relay")]
+    assert "bridge" not in [c["name"] for c in pod(docs, "DaemonSet")["containers"]]
+    # the node agent's endpoint, its directory made by the init container, root's and written by no one else
+    spec = pod(docs, "DaemonSet")
+    assert "install -d -o 0 -g 0 -m 0755 /host/approve" in ctr(spec, "prepare", init=True)["command"][-1]
+    assert host_path(spec, ctr(spec, "prepare", init=True), "/host/approve") == "/run/varek-approve"
+    docs = render(*RELAY)
+    cm = one(docs, "ConfigMap", "t-relay")
+    rc, bc = conf(cm["data"]["relay.conf"]), conf(cm["data"]["bridge.conf"])
+    assert rc == {"listen": "0.0.0.0:8471", "public_url": "https://approvals.example.com",
+                  "notify_token_file": "/etc/varek-relay/secrets/notify-token",
+                  "bridge_key_file": "/etc/varek-relay/secrets/bridge-key",
+                  "oidc_issuer": "https://idp.example.com", "oidc_client_id": "varek-relay",
+                  "oidc_client_secret_file": "/etc/varek-relay/secrets/oidc-client-secret",
+                  "slack_channel": "C0APPROVE",
+                  "slack_signing_secret_file": "/etc/varek-relay/secrets/slack-signing-secret",
+                  "slack_bot_token_file": "/etc/varek-relay/secrets/slack-bot-token"}, rc
+    assert bc == {"listen": "127.0.0.1:8471", "relay_url": "http://t-relay.varek-system.svc:8471",
+                  "bridge_key_file": "/etc/varek-relay/secrets/bridge-key",
+                  "node_approvals": "/run/varek-approve/node.sock"}, bc
+    svc = one(docs, "Service", "t-relay")
+    assert svc["spec"]["selector"] == {"app.kubernetes.io/instance": "t", "app.kubernetes.io/component": "relay"}
+    dep = one(docs, "Deployment", "t-relay")
+    assert dep["spec"]["replicas"] == 1 and dep["spec"]["strategy"] == {"type": "Recreate"}
+    rs = dep["spec"]["template"]["spec"]
+    relay = ctr(rs, "relay")
+    assert relay["command"] == ["python3", "-I", "/opt/varek/tools/varek_approval_relay.py", "--config",
+                                "/etc/varek-relay/relay.conf"]
+    assert relay["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                        "capabilities": {"drop": ["ALL"]}}
+    psc = rs["securityContext"]
+    assert psc["runAsNonRoot"] is True and psc["runAsUser"] == psc["runAsGroup"] == psc["fsGroup"] == 65532
+    assert rs["automountServiceAccountToken"] is False and not rs.get("hostNetwork")
+    # the secrets' files the group's: the relay refuses a file others may read
+    assert volumes(rs)["secrets"]["secret"]["defaultMode"] == 0o440
+    assert mounts(relay)["/etc/varek-relay/secrets"]["readOnly"] is True
+    # the bridge: a container of each node agent's pod (warden-notify posts from its network namespace)
+    assert [d["metadata"]["name"] for d in docs if d["kind"] == "DaemonSet"] == ["t-node"]
+    ds = pod(docs, "DaemonSet")
+    bridge, agent = ctr(ds, "bridge"), ctr(ds, "node-agent")
+    assert not ds.get("hostNetwork") and "fsGroup" not in ds.get("securityContext", {})
+    sc = bridge["securityContext"]
+    assert sc["runAsNonRoot"] is True and sc["runAsUser"] == sc["runAsGroup"] == 65532
+    assert sc["capabilities"] == {"drop": ["ALL"]} and sc["allowPrivilegeEscalation"] is False
+    assert sc["readOnlyRootFilesystem"] is True and sc["seccompProfile"] == {"type": "RuntimeDefault"}
+    # its key: the init container's copy, the bridge's user's alone, in memory; of the Secret, that key alone
+    assert volumes(ds)["relay-secret"]["secret"] == {"secretName": "relay-secrets", "defaultMode": 0o400,
+                                                    "items": [{"key": "bridge-key", "path": "bridge-key"}]}
+    assert volumes(ds)["bridge-key"]["emptyDir"]["medium"] == "Memory"
+    init = ctr(ds, "prepare", init=True)
+    assert "install -o 65532 -g 65532 -m 0400 /relay-secret/bridge-key /host/bridge-key/bridge-key" in init["command"][-1]
+    assert mounts(bridge)["/etc/varek-relay/secrets"]["name"] == "bridge-key"
+    for c in ds["containers"]:
+        names = {m["name"] for m in c.get("volumeMounts", [])}
+        assert c["name"] == "bridge" or not names & {"relay-secret", "bridge-key"}, c["name"]
+    assert "relay-secret" not in {m["name"] for m in bridge["volumeMounts"]}
+    # the node agent's endpoint, read-only, the node agent's own path
+    assert mounts(bridge)["/run/varek-approve"]["readOnly"] is True
+    assert host_path(ds, bridge, bc["node_approvals"]) == "/run/varek-approve/node.sock"
+    assert arg(agent, "--node-approvals") == bc["node_approvals"]
+    assert bridge["command"][-6:] == ["--node", "$(NODE_NAME)", "--ip", "$(POD_IP)", "--port", "8472"]
+    env = {e["name"]: e["valueFrom"]["fieldRef"]["fieldPath"] for e in bridge["env"]}
+    assert env == {"NODE_NAME": "spec.nodeName", "POD_IP": "status.podIP"}
+    # Teams, a CA, a scope; and the paths moved
+    docs = render(*RELAY, "relay.slack.channel=", "relay.teams.appId=a", "relay.teams.tenantId=b",
+                  "relay.teams.serviceUrl=https://smba.example/amer/", "relay.teams.conversationId=c",
+                  "relay.caConfigMap=idp-ca", "relay.oidc.scope=openid email", "node.approvals=/run/va",
+                  "relay.bridge.notifyPort=9471", "relay.bridge.answerPort=9472")
+    cm = one(docs, "ConfigMap", "t-relay")
+    rc, bc = conf(cm["data"]["relay.conf"]), conf(cm["data"]["bridge.conf"])
+    assert "slack_channel" not in rc and rc["teams_app_id"] == "a" and rc["teams_conversation_id"] == "c"
+    assert rc["teams_app_password_file"] == "/etc/varek-relay/secrets/teams-app-password"
+    assert rc["ca_file"] == "/etc/varek-relay/ca/ca.crt" and rc["oidc_scope"] == "openid email"
+    assert bc["listen"] == "127.0.0.1:9471" and bc["node_approvals"] == "/run/va/node.sock"
+    rs = one(docs, "Deployment", "t-relay")["spec"]["template"]["spec"]
+    assert volumes(rs)["ca"]["projected"]["sources"][0]["configMap"]["name"] == "idp-ca"
+    assert ctr(pod(docs, "DaemonSet"), "bridge")["command"][-1] == "9472"
+    # http:// on a loopback address, a port-forward's, as the relay takes it (the kind test's)
+    cm = one(render(*RELAY, "relay.publicUrl=http://127.0.0.1:18471"), "ConfigMap", "t-relay")
+    assert conf(cm["data"]["relay.conf"])["public_url"] == "http://127.0.0.1:18471"
+
+
+@pytest.mark.parametrize("sets, why", [
+    (["relay.publicUrl="], "relay.publicUrl: https://"),
+    (["relay.publicUrl=http://approvals.example.com"], "relay.publicUrl: https://"),
+    (["relay.secretName="], "relay.secretName"),
+    (["relay.oidc.issuer=http://idp.example.com"], "relay.oidc.issuer"),
+    (["relay.oidc.clientId="], "relay.oidc.clientId"),
+    (["relay.slack.channel="], "no chat"),
+    (["relay.teams.appId=a"], "appId, tenantId, serviceUrl and conversationId together"),
+    (["relay.bridge.answerPort=8471"], "notifyPort and answerPort differ"),
+    (["openshift.enabled=true"], "not yet on OpenShift"),
+])
+def test_the_relays_values_refused(sets, why):
+    p = render(*RELAY, *sets, ok=False)
+    assert p.returncode != 0 and why in p.stderr, p.stderr
 
 
 def test_node_keys():

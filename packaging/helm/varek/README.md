@@ -248,6 +248,66 @@ agent verifies the signature, and refuses a container of that policy whose
 grant does not verify (fix or delete the `VarekGrant`). The grant is recorded
 in each run as a host's `--grants` are.
 
+## Approvals from chat (from 1.47)
+
+A `step_up` rule can be approved by someone your identity provider signs in,
+from a button in Slack or Teams. The policy trusts the IdP to approve and names
+an IdP group, and the rule posts its proposal to the node's loopback:
+
+```text
+require warden 1.47
+trust approver-issuer https://idp.example.com/oauth2/default audience varek-relay
+step_up path /srv/exports/ approvers=idp:data-leads notify=http://127.0.0.1:8471/notify/TOKEN
+```
+
+With `relay.enabled=true` the chart runs:
+
+- **the relay**, one pod (a Deployment behind the Service `RELEASE-relay`). It
+  posts each proposal's card, answers a press with a sign-in link for the one
+  who pressed it, and runs the sign-in at the IdP with the proposal's digest as
+  the nonce. It holds the open proposals in memory, so there is one replica.
+- **a bridge on every node**, a container of the node agent's pod. The node
+  agent posts `notify=` from its own network namespace, the pod's, so the
+  bridge takes those posts on the pod's `127.0.0.1:8471` and forwards them to
+  the relay. It takes the relay's answers for that node's runs on the pod's
+  address (port 8472) and writes them to the node agent's endpoint
+  (`/run/varek-approve/node.sock`). Each message between them is signed with a
+  key they share; the bridge takes an answer only for its own node, once. Its
+  copy of the key is made at the pod's start, so restart the node agent's pods
+  after changing `bridge-key`.
+
+Neither decides anything or runs as root. Each answer carries the approver's ID
+token, which the node agent verifies (`warden-secrets`): the nonce, the group,
+the token's age, and that it was not used before.
+
+Give the relay a Secret and its settings:
+
+```sh
+kubectl -n varek-system create secret generic varek-relay \
+  --from-file=notify-token=./notify-token --from-file=bridge-key=./bridge-key \
+  --from-file=oidc-client-secret=./client-secret \
+  --from-file=slack-signing-secret=./slack-signing-secret --from-file=slack-bot-token=./slack-bot-token
+helm upgrade varek oci://ghcr.io/kwdoug63/charts/varek -n varek-system --reuse-values \
+  --set relay.enabled=true --set relay.secretName=varek-relay \
+  --set relay.publicUrl=https://approvals.example.com \
+  --set relay.oidc.issuer=https://idp.example.com/oauth2/default --set relay.oidc.clientId=varek-relay \
+  --set relay.slack.channel=C0123APPROVE
+```
+
+Then expose the Service to Slack or Teams and the approvers' browsers, through
+an Ingress or a load balancer that terminates TLS at `relay.publicUrl`. The
+paths are `/slack/actions` (Slack's interactivity URL), `/api/messages` (the
+Teams bot's messaging endpoint), `/login/` and `/callback` (the IdP's redirect
+URI, `PUBLIC_URL/callback`). The IdP's client is the policy's
+`trust approver-issuer` audience. Set `onBehalfOf.issuerCaConfigMap` if the
+node agents need a CA of yours to verify the IdP.
+
+The answers go from the relay to the bridges across the cluster's network
+without encryption. Each carries a token good for one approval of one
+proposal, for 300 seconds. A CNI that encrypts the pod network (WireGuard)
+keeps even that from being seen. On OpenShift the relay is not offered yet: its
+fixed user (`relay.user`) is not one that `restricted-v2` gives.
+
 ## Credentials (from 1.36)
 
 A policy names a credential as on a host (`credential gh_token from
@@ -546,6 +606,15 @@ the chart's `fail`s name a value it cannot render with.
 | `spire.adminSocket`, `spire.self`, `spire.bundleConfigMap` | `""` | the SPIRE agent's admin socket on the node, the node agent's own SPIFFE ID, a ConfigMap holding the trust bundle |
 | `flowPolicy.stateDir` | `/var/lib/varek/flow` | where each node keeps a flow policy's breaker table (a host path, root's) |
 | `trustBundles.configMap` | `""` | a ConfigMap of trust bundles a `VarekPolicy` names by key (`spec.trustBundle`) |
+| `node.approvals` | `/run/varek-approve` | the node agent's approvals' endpoint (`node.sock`), root's directory; the relay's bridge writes there |
+| `nodeAgent.requireApprovedPlan` | `false` | run no pod whose plan has no approval, or one that does not verify (`--require-approved-plan`) |
+| `relay.enabled` | `false` | the approval relay and a bridge on each node ([Approvals from chat](#approvals-from-chat-from-147)) |
+| `relay.publicUrl`, `relay.secretName` | `""` | where browsers, Slack and Teams reach the relay (`https://`); the Secret with `notify-token`, `bridge-key`, `oidc-client-secret`, and Slack's or Teams' secrets |
+| `relay.oidc.*` | `issuer: ""`, `clientId: ""`, `scope: ""` | the IdP and the relay's client there |
+| `relay.slack.*`, `relay.teams.*` | `""` | `channel` turns Slack on; `appId`, `tenantId`, `serviceUrl` and `conversationId` together turn Teams on |
+| `relay.caConfigMap` | `""` | a ConfigMap whose `ca.crt` verifies the IdP's, Slack's and Teams' TLS; `""` the image's trust store |
+| `relay.user`, `relay.port`, `relay.bridge.notifyPort`, `relay.bridge.answerPort` | `65532`, `8471`, `8471`, `8472` | the relay's and the bridges' user; the relay's port; the bridge's on the node agent's pod's loopback and on its address |
+| `relay.nodeSelector`, `relay.tolerations` | `{}`, `[]` | where the relay runs (the bridges run on every node) |
 | `streams.rotateBytes` | `268435456` (256 MiB) | a stream past this size goes on in a new segment beside it (`.jsonl.2`, `.jsonl.3`, ...); 65536 or more, or `0` for none (the chart then leaves the Warden's `--node-stream-rotate` out) |
 
 ## What it does not do yet

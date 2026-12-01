@@ -84,6 +84,9 @@
               "type": "string"
             }
           }
+        },
+        "approvals": {
+          "type": "string"
         }
       }
     },
@@ -259,6 +262,104 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "relay": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "publicUrl": {
+          "type": "string"
+        },
+        "secretName": {
+          "type": "string"
+        },
+        "oidc": {
+          "type": "object",
+          "properties": {
+            "issuer": {
+              "type": "string"
+            },
+            "clientId": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            }
+          }
+        },
+        "slack": {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "api": {
+              "type": "string"
+            },
+            "responseHost": {
+              "type": "string"
+            }
+          }
+        },
+        "teams": {
+          "type": "object",
+          "properties": {
+            "appId": {
+              "type": "string"
+            },
+            "tenantId": {
+              "type": "string"
+            },
+            "serviceUrl": {
+              "type": "string"
+            },
+            "conversationId": {
+              "type": "string"
+            }
+          }
+        },
+        "caConfigMap": {
+          "type": "string"
+        },
+        "user": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "bridge": {
+          "type": "object",
+          "properties": {
+            "notifyPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "answerPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "resources": {
+              "type": "object"
+            }
           }
         }
       }

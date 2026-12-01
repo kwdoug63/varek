@@ -45,6 +45,10 @@ node:
   socket: /run/varek-node               # the node agent's listener (the filters' listenerPath)
   bin: /opt/varek/bin                   # the launcher the plugin binds at /varek/init
   control: /run/varek                   # each run's control socket (varek revoke, on the node)
+  # v1.47 step 5 (D6): the node agent's approvals' endpoint, node.sock in this
+  # directory (root's, 0755; the socket 0666): approvals from an identity
+  # provider for the node's runs, which the relay's bridge writes (relay below)
+  approvals: /run/varek-approve
   exportState: /var/lib/varek/export    # the exporter's record of the streams it has exported
   # the kubelet's seccomp root: VAREK's unsupervised profile is put at
   # varek/unsupervised.json under it, which each container of a supervised
@@ -210,6 +214,74 @@ nodeAgent:
     limits: { memory: 1Gi }
   # extra arguments to the node agent (the Warden's options: --dns-server ...)
   extraArgs: []
+
+# v1.47 step 5c (docs/security/v1.47-approver-identity.md, D4, D6): approvals
+# from chat, signed by your identity provider. A pod's policy trusts the IdP
+# (trust approver-issuer URL audience CLIENT-ID) and names an IdP group on a
+# step_up rule (approvers=idp:GROUP notify=http://127.0.0.1:8471/notify/TOKEN).
+# The chart runs:
+#   - the relay (tools/varek_approval_relay.py), one pod, a Deployment behind
+#     the Service RELEASE-relay (port relay.port): it posts each proposal's
+#     card to Slack or Teams, answers a press with a sign-in link, and runs
+#     the sign-in at the IdP. It keeps the proposals in memory: one replica;
+#   - a bridge on every node (tools/varek_relay_bridge.py), a container of
+#     the node agent's pod: warden-notify posts from the node agent's own
+#     network namespace, the pod's, so the bridge takes the node's notify=
+#     posts on the pod's loopback (relay.bridge.notifyPort) and forwards
+#     them to the relay; it takes the relay's answers for the node's runs on
+#     the pod's address (relay.bridge.answerPort), writing them to the node
+#     agent's endpoint (node.approvals). Each message
+#     between them is signed with a key they share (bridge-key); each answer
+#     still carries the approver's ID token, which the node agent verifies.
+# Expose the Service to Slack, Teams and the approvers' browsers yourself,
+# through an Ingress or a load balancer terminating TLS at relay.publicUrl
+# (the paths /slack/actions, /api/messages, /login/ and /callback). Answers
+# go from the relay to the bridges over the cluster's network unencrypted:
+# each carries a token good for one approval of one proposal, for 300 s; a
+# CNI that encrypts the pod network (WireGuard) keeps even that unseen.
+relay:
+  enabled: false
+  # https://..., where browsers, Slack and Teams reach the relay
+  publicUrl: ""
+  # a Secret of this release's namespace holding the relay's secrets, a key each:
+  #   notify-token        the TOKEN in the rules' notify= URL (16 or more of A-Z a-z 0-9 _ -)
+  #   bridge-key          the key the relay and the bridges sign with (32 characters or more)
+  #   oidc-client-secret  the relay's client's secret at the IdP
+  #   slack-signing-secret, slack-bot-token   with Slack
+  #   teams-app-password                      with Teams
+  secretName: ""
+  oidc:
+    issuer: ""             # the IdP (https://...), the policies' `trust approver-issuer` URL
+    clientId: ""           # the relay's client at the IdP, that line's audience
+    scope: ""              # "" openid email profile
+  slack:
+    channel: ""            # a channel's ID (C0123...): Slack on
+    api: ""                # "" https://slack.com/api
+    responseHost: ""       # "" hooks.slack.com
+  teams:
+    appId: ""              # the bot's Microsoft app ID: Teams on (the four together)
+    tenantId: ""
+    serviceUrl: ""         # e.g. https://smba.trafficmanager.net/amer/
+    conversationId: ""     # the channel's conversation, where cards are posted
+  # a ConfigMap of this release's namespace whose ca.crt verifies the IdP's,
+  # Slack's and Teams' TLS; "" the image's trust store
+  caConfigMap: ""
+  # the relay's and the bridges' user and group (neither runs as root)
+  user: 65532
+  port: 8471
+  nodeSelector: {}
+  tolerations: []
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 256Mi }
+  bridge:
+    # on the node agent's pod's loopback: notify=http://127.0.0.1:8471/notify/TOKEN
+    notifyPort: 8471
+    # on the node agent's pod's address (status.podIP), for the relay's signed answers
+    answerPort: 8472
+    resources:
+      requests: { cpu: 5m, memory: 24Mi }
+      limits: { memory: 128Mi }
 
 plugin:
   resources:

@@ -1,0 +1,164 @@
+{{/* SPDX-License-Identifier: MIT
+  v1.47 step 5c (docs/security/v1.47-approver-identity.md, D4, D6): the
+  approval relay, one pod behind a Service. It posts each proposal's card
+  to Slack or Teams, answers a press with a sign-in link and runs the
+  sign-in at the IdP. Its bridge is a container of each node agent's pod
+  (templates/daemonset.yaml), where warden-notify posts: it forwards the
+  node's notify= posts to the relay and writes its answers, signed, to the
+  node agent's endpoint. Neither decides, nor runs as root, nor holds a
+  capability: each answer carries the approver's ID token, which the node
+  agent verifies. */}}
+{{- $r := .Values.relay -}}
+{{- if $r.enabled }}
+{{- if .Values.openshift.enabled }}{{ fail "relay.enabled: not yet on OpenShift (the relay's user, relay.user, is not one restricted-v2 gives)" }}{{ end }}
+{{- if not (or (hasPrefix "https://" $r.publicUrl) (regexMatch "^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?$" $r.publicUrl)) }}{{ fail (printf "relay.publicUrl: https://..., where browsers, Slack and Teams reach the relay; http:// only on a loopback address, a port-forward's (it is %q)" $r.publicUrl) }}{{ end }}
+{{- if not $r.secretName }}{{ fail "relay.secretName: a Secret with notify-token, bridge-key and oidc-client-secret (and Slack's or Teams' secrets)" }}{{ end }}
+{{- if not (hasPrefix "https://" $r.oidc.issuer) }}{{ fail "relay.oidc.issuer: the IdP, https://..." }}{{ end }}
+{{- if not $r.oidc.clientId }}{{ fail "relay.oidc.clientId: the relay's client at the IdP" }}{{ end }}
+{{- $teams := list $r.teams.appId $r.teams.tenantId $r.teams.serviceUrl $r.teams.conversationId -}}
+{{- if and (has "" $teams) (not (eq (join "" $teams) "")) }}{{ fail "relay.teams: appId, tenantId, serviceUrl and conversationId together" }}{{ end }}
+{{- if not (or $r.slack.channel $r.teams.appId) }}{{ fail "relay: no chat: give relay.slack.channel, relay.teams, or both" }}{{ end }}
+{{- if eq (int $r.bridge.notifyPort) (int $r.bridge.answerPort) }}{{ fail "relay.bridge: notifyPort and answerPort differ" }}{{ end }}
+{{- $name := printf "%s-relay" .Release.Name -}}
+{{- $sec := "/etc/varek-relay/secrets" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "varek.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+data:
+  # tools/varek_approval_relay.py's: no secret here, each a file of the Secret
+  relay.conf: |
+    listen 0.0.0.0:{{ int $r.port }}
+    public_url {{ $r.publicUrl }}
+    notify_token_file {{ $sec }}/notify-token
+    bridge_key_file {{ $sec }}/bridge-key
+    oidc_issuer {{ $r.oidc.issuer }}
+    oidc_client_id {{ $r.oidc.clientId }}
+    oidc_client_secret_file {{ $sec }}/oidc-client-secret
+    {{- with $r.oidc.scope }}
+    oidc_scope {{ . }}
+    {{- end }}
+    {{- if $r.caConfigMap }}
+    ca_file /etc/varek-relay/ca/ca.crt
+    {{- end }}
+    {{- if $r.slack.channel }}
+    slack_channel {{ $r.slack.channel }}
+    slack_signing_secret_file {{ $sec }}/slack-signing-secret
+    slack_bot_token_file {{ $sec }}/slack-bot-token
+    {{- with $r.slack.api }}
+    slack_api {{ . }}
+    {{- end }}
+    {{- with $r.slack.responseHost }}
+    slack_response_host {{ . }}
+    {{- end }}
+    {{- end }}
+    {{- if $r.teams.appId }}
+    teams_app_id {{ $r.teams.appId }}
+    teams_app_password_file {{ $sec }}/teams-app-password
+    teams_tenant_id {{ $r.teams.tenantId }}
+    teams_service_url {{ $r.teams.serviceUrl }}
+    teams_conversation_id {{ $r.teams.conversationId }}
+    {{- end }}
+  # tools/varek_relay_bridge.py's, in each node agent's pod
+  bridge.conf: |
+    listen 127.0.0.1:{{ int $r.bridge.notifyPort }}
+    relay_url http://{{ $name }}.{{ .Release.Namespace }}.svc:{{ int $r.port }}
+    bridge_key_file {{ $sec }}/bridge-key
+    node_approvals {{ .Values.node.approvals }}/node.sock
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "varek.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: relay
+  ports:
+    - { name: http, port: {{ int $r.port }}, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "varek.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+spec:
+  # the open proposals and sign-ins are in the relay's memory: one relay,
+  # the old one stopped before the new one starts
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: relay
+  template:
+    metadata:
+      labels:
+        {{- include "varek.labels" . | nindent 8 }}
+        app.kubernetes.io/component: relay
+      annotations:
+        # a changed configuration starts a new relay
+        checksum/config: {{ printf "%v" $r | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ int $r.user }}
+        runAsGroup: {{ int $r.user }}
+        # the Secret's files the group's (0440): read by the relay, by no other
+        fsGroup: {{ int $r.user }}
+        seccompProfile: { type: RuntimeDefault }
+      {{- with $r.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relay
+          image: {{ include "varek.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [python3, -I, /opt/varek/tools/varek_approval_relay.py, --config, /etc/varek-relay/relay.conf]
+          ports:
+            - { name: http, containerPort: {{ int $r.port }} }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml $r.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/varek-relay/relay.conf, subPath: relay.conf, readOnly: true }
+            - { name: secrets, mountPath: {{ $sec }}, readOnly: true }
+            {{- if $r.caConfigMap }}
+            - { name: ca, mountPath: /etc/varek-relay/ca, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: config, configMap: { name: {{ $name }} } }
+        - name: secrets
+          secret: { secretName: {{ $r.secretName }}, defaultMode: 0440 }
+        {{- if $r.caConfigMap }}
+        - name: ca
+          projected: { defaultMode: 0444, sources: [{ configMap: { name: {{ $r.caConfigMap }}, items: [{ key: ca.crt, path: ca.crt }] } }] }
+        {{- end }}
+{{- end }}

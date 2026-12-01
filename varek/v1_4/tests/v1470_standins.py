@@ -5,7 +5,11 @@ flow and PKCE, and Slack's Web API and response URLs, over HTTPS on
 localhost (a CA of their own, DIR/ca.pem). Tokens are signed here with the
 cryptography package, apart from the C verifier in warden-secrets.
 
-  v1470_standins.py serve DIR      serve; write DIR/port when ready
+  v1470_standins.py serve DIR [NAME BIND PORT]
+                                   serve; write DIR/port when ready. By default as
+                                   localhost on 127.0.0.1, a port of its own; on a
+                                   cluster (v1470_kind.sh, step 5c) as its Service's
+                                   NAME, on BIND:PORT (its certificate names NAME too)
     /idp/.well-known/openid-configuration   issuer https://localhost:P/idp, with
                                             authorization and token endpoints, S256
     /idp/jwks                               the key
@@ -69,13 +73,14 @@ def cert(cn, key, issuer, issuer_key, ca, san=None):
     return b.sign(issuer_key, hashes.SHA256())
 
 
-def serve(d):
+def serve(d, host="localhost", bind="127.0.0.1", port=0):
     ck = ec.generate_private_key(ec.SECP256R1())
     cn = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "v1470 test CA")])
     open(os.path.join(d, "ca.pem"), "wb").write(cert("v1470 test CA", ck, cn, ck, True).public_bytes(PEM))
     sk = ec.generate_private_key(ec.SECP256R1())
     leaf = cert("localhost", sk, cn, ck, False,
-                san=[x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
+                san=[x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))] +
+                    ([x509.DNSName(host)] if host != "localhost" else []))
     open(os.path.join(d, "tls.pem"), "wb").write(
         leaf.public_bytes(PEM) + sk.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     key = ec.generate_private_key(ec.SECP256R1())
@@ -122,7 +127,7 @@ def serve(d):
             self.wfile.write(body)
 
         def do_GET(self):
-            base = "https://localhost:%d" % self.server.server_port
+            base = "https://%s:%d" % (host, self.server.server_port)
             u = urllib.parse.urlsplit(self.path)
             if u.path == "/idp/.well-known/openid-configuration":
                 return self._send(200, {"issuer": base + "/idp", "jwks_uri": base + "/idp/jwks",
@@ -236,7 +241,7 @@ def serve(d):
                 return self._send(200, b"ok", "text/plain")
             return self._send(404, b"", "text/plain")
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv = http.server.ThreadingHTTPServer((bind, int(port)), H)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(os.path.join(d, "tls.pem"))
@@ -261,4 +266,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "mintbf":
         print(mintbf(*sys.argv[2:8], sys.argv[8] if len(sys.argv) > 8 else ""))
     else:
-        serve(sys.argv[2])
+        serve(*sys.argv[2:6])
