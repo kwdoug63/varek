@@ -11,7 +11,8 @@
  * run, the proposal's id, its rule's line, mode and approvers= group, the
  * grant's exact text (so the approver sees what they would authorise), for
  * whom (the user and sub-agent the grant names) and until when. Nothing of
- * the call beyond the grant's object, and not the user's request
+ * the call beyond the grant's object (v1.48 step 5: and the arguments its
+ * rule names, as the grant's literals), and not the user's request
  * (--intent), which approvers read with `varek pending`. The webhook only
  * notifies; it can approve nothing.
  *
@@ -40,7 +41,8 @@ static unsigned char *g_nt_fmt;              /* ... and how its receiver renders
  * Any other receiver gets the line as before (&, < and > as entities). A
  * relay on a loopback address is formatted as the service its path names
  * (/services/... Slack's, /webhookb2/... or /webhook/... Teams'). A grant's
- * object is one token of printable ASCII (gr_token_ok), so no line break,
+ * rule line is printable ASCII (an object: gr_token_ok; v1.48 step 5: an
+ * argument's literal, a space in it written \u0020), so no line break,
  * control or non-ASCII character reaches the line. */
 enum { NT_PLAIN, NT_SLACK, NT_TEAMS };
 
@@ -164,7 +166,7 @@ static void nt_record(const char *id, int rule, const char *outcome, int status,
  * record says). Its length, or 0 when it does not fit. */
 static size_t nt_body(char *b, size_t n, const struct proposal *pp, const vdp_rule_t *su, const char *mode) {
     /* the grant's own line: the proposal's third ("allow ...") */
-    char rule[PATH_LIMIT + 200] = "";
+    char rule[PROP_TEXT_MAX + 1] = "";            /* v1.48 step 5: with its arguments */
     const char *l1 = strchr(pp->text, '\n'), *l2 = l1 ? strchr(l1 + 1, '\n') : NULL;
     const char *l3 = l2 ? strchr(l2 + 1, '\n') : NULL;
     if (l2 && l3 && (size_t)(l3 - l2 - 1) < sizeof rule) {

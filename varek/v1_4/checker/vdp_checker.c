@@ -2965,10 +2965,31 @@ void vdpc_grant_free(vdpc_grant_t *g) {
     for (size_t i = 0; i < g->n; i++) {
         free(g->rules[i].c);
         free(g->rules[i].g);
+        args_free(g->rules[i].args);     /* v1.48 step 5 */
     }
     free(g->rules);
     g->rules = NULL;
     g->n = 0;
+}
+
+/* v1.48 step 5 (D6): a grant's rule names matchers and `only`, never drop,
+ * set or record-args=, and each pointer is one its step_up rule su names or
+ * the first token of one (what a call that rule decides carries). Under the
+ * `on unknown` line (su NULL) it names none. */
+static bool grant_args_ok(const struct vdpc_args *A, const vdpc_rule_t *su) {
+    if (A->hash || !su) return false;
+    for (int k = 0; k < A->n; k++) {
+        const vdpc_arg_t *g = &A->a[k];
+        if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) return false;
+        bool named = false;
+        for (int j = 0; su->args && !named && j < su->args->n; j++) {
+            const char *q = su->args->a[j].ptr;
+            size_t h = a_head(q);
+            named = !strcmp(q, g->ptr) || (strlen(g->ptr) == h && !memcmp(q, g->ptr, h));
+        }
+        if (!named) return false;
+    }
+    return true;
 }
 
 /* A scope word: 1 to max bytes of 0x21 to 0x7e. */
@@ -3148,8 +3169,9 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule of another kind than its step_up rule");
         else if (r->subj || r->cred || r->hdr[0] || r->subagent[0] || r->mcp_server || r->csubj || r->confined)
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with for=, credential=, header= or subagent=");
-        else if (r->args)                             /* v1.48 step 1: a grant's arguments come with step 5 */
-            rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with arguments");
+        else if (r->args && !grant_args_ok(r->args, su))   /* v1.48 step 5 (D6) */
+            rc = fail(err, en, "grant", r->line - hdr, "a grant's arguments: drop, set or record-args=, a pointer "
+                      "its step_up rule names not (nor the first token of one), or under the `on unknown` line");
         else if (r->wild)
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with a wildcard host");
     }

@@ -357,7 +357,7 @@ test-v1470: warden warden-secrets warden-notify tools/vdp_check tools/vdp_cert_c
 # reading of a call's arguments and its NFC, against Python's (no root).
 # Step 3: calls decided on their arguments under a real Warden in gateway
 # mode, recorded, and the audit's checks (root)
-test-v1480: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check tests/mcp_args_test
+test-v1480: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/vdp_cert_check tests/mcp_args_test
 	@sudo ./tests/test_v1480.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as

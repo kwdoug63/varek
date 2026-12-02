@@ -6,7 +6,8 @@
 # connection (a refusal ends one). After initialize, each call in CALLS (a
 # JSON file: [[TAG, TOOL, ARGUMENTS as JSON text, or null for none], ...]) is
 # sent with its arguments exactly as written, so a test can spell them with
-# escapes. For each it prints
+# escapes. An entry ["WAIT", NAME, null] waits for a line on stdin (step 5:
+# while the test approves a proposal). For each call it prints
 #   CALL TAG STATUS-LINE | BODY        or        CALL TAG ERR <exception>
 #   v1480_args_agent.py CALLS
 import json, os, socket, sys, time
@@ -63,6 +64,9 @@ hd = post("init", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
 SESSION[0] = hd.get("mcp-session-id", "")
 post("notify", b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
 for n, (tag, tool, args) in enumerate(json.load(open(sys.argv[1])), start=10):
+    if tag == "WAIT":                   # v1.48 step 5: until the test says go (a line on stdin): an approval
+        print("WAIT", tool, sys.stdin.readline().strip() or "eof", flush=True)
+        continue
     body = '{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%s%s}}' % (
         n, json.dumps(tool), "" if args is None else ',"arguments":' + args)
     post(tag, body.encode("utf-8"))

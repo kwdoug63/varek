@@ -29,7 +29,10 @@
  * Built since: mode=hold (step 3), proposals for requests and MCP calls
  * (step 3b), scope=run (step 4), DEFER (steps 5 and 5b), signed approvals
  * (step 6), notify= (step 7: warden_notify.inc.c posts each proposal of
- * such a rule, after its step_up record). */
+ * such a rule, after its step_up record). v1.48 step 5 (D6): a step_up mcp
+ * rule with arguments proposes a grant naming the call's values at its
+ * pointers (vdp_mcp_grant_args); a call whose arguments are recorded by
+ * their digest, or that no literal can name, is refused with no proposal. */
 
 #define GRANT_MAX 64
 #define PROP_TEXT_MAX 8192
@@ -266,7 +269,7 @@ static void gr_utc(int64_t t, char out[21]) {
  * the reason in why. */
 static char *proposal_text(const struct action *a, const vdp_rule_t *su, uint32_t timeout, int64_t *until,
                            const char **why) {
-    char rule[PATH_LIMIT + 160];
+    char rule[PATH_LIMIT + 160 + VDP_ARG_MAX * (VDP_ARG_PTR + VDP_ARG_VAL * 6 + 16)];
     const char *obj = a->resolved;
     switch (su->kind) {
         case VDP_KIND_PATH: {
@@ -302,11 +305,28 @@ static char *proposal_text(const struct action *a, const vdp_rule_t *su, uint32_
             break;
         }
         case VDP_KIND_MCP: {
-            /* v1.42 step 3b: the object is <URL>#<method>#<name> */
+            /* v1.42 step 3b: the object is <URL>#<method>#<name>; v1.48 step 1: then
+             * #<arguments> when some rule names them (vdp_mcp_args_object) */
             const char *h1 = strchr(obj, '#'), *h2 = h1 ? strchr(h1 + 1, '#') : NULL;
-            if (!h2 || h2 == h1 + 1 || strpbrk(obj, "*?[]")) { *why = "the MCP call is not one a rule can name exactly"; return NULL; }
-            if (h2[1]) snprintf(rule, sizeof rule, "allow mcp %.*s %.*s %s", (int)(h1 - obj), obj, (int)(h2 - h1 - 1), h1 + 1, h2 + 1);
-            else snprintf(rule, sizeof rule, "allow mcp %.*s %.*s", (int)(h1 - obj), obj, (int)(h2 - h1 - 1), h1 + 1);
+            const char *h3 = h2 ? strchr(h2 + 1, '#') : NULL;
+            size_t bl = h3 ? (size_t)(h3 - obj) : strlen(obj);
+            if (!h2 || h2 == h1 + 1) { *why = "the MCP call is not one a rule can name exactly"; return NULL; }
+            for (size_t q = 0; q < bl; q++)
+                if (strchr("*?[]", obj[q])) { *why = "the MCP call is not one a rule can name exactly"; return NULL; }
+            /* v1.48 step 5 (D6): the arguments the step_up rule decided the call
+             * on, each as the call holds it, so the approver approves exactly
+             * this call; none when its record holds only their digest */
+            if (a->args_hashed && su->args && su->args->n) {
+                *why = "the call's arguments are recorded by their digest (record-args=hash), and a proposal would name them";
+                return NULL;
+            }
+            char args[VDP_ARG_MAX * (VDP_ARG_PTR + VDP_ARG_VAL * 6 + 16) + 8];
+            const char *aw = NULL;
+            if (vdp_mcp_grant_args(su, obj, args, sizeof args, &aw) < 0) { *why = aw; return NULL; }
+            if (h2 + 1 < obj + bl)
+                snprintf(rule, sizeof rule, "allow mcp %.*s %.*s %.*s%s", (int)(h1 - obj), obj, (int)(h2 - h1 - 1), h1 + 1,
+                         (int)(obj + bl - h2 - 1), h2 + 1, args);
+            else snprintf(rule, sizeof rule, "allow mcp %.*s %.*s%s", (int)(h1 - obj), obj, (int)(h2 - h1 - 1), h1 + 1, args);
             break;
         }
         default:
@@ -334,6 +354,11 @@ static char *proposal_text(const struct action *a, const vdp_rule_t *su, uint32_
     char *t = malloc(tl);
     if (!t) { *why = "out of memory"; return NULL; }
     snprintf(t, tl, "grant\nstep_up line %d\n%s\n%s\ncount 1\n%suntil %s\n", su->line, rule, scope, held, ut);
+    if (strlen(t) > PROP_TEXT_MAX) {                 /* v1.48 step 5: what `pending` and notify= carry whole */
+        free(t);
+        *why = "the proposal is over 8192 bytes";
+        return NULL;
+    }
     return t;
 }
 
@@ -1555,7 +1580,7 @@ static void apv_intent(int c, char *line, size_t n) {
 }
 
 static void apv_pending(int c, const struct ucred *cr) {
-    char line[PROP_TEXT_MAX * 2 + 512];
+    char line[PROP_TEXT_MAX * 4 + 512];          /* v1.48 step 5: a proposal's arguments, escaped */
     long long now = gr_now_ms();
     /* v1.42 step 7: first the user's request, to a peer who may answer
      * something open in this run (and to no one else) */

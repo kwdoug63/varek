@@ -284,6 +284,7 @@ struct action {
     char          resolved[PATH_LIMIT]; /* v1.12: canonical path of the object
                                          * the policy actually decided on */
     char          narrowed[PATH_LIMIT]; /* v1.48 step 4: an MCP call's object as its rule narrowed it ("" : not) */
+    bool          args_hashed;          /* v1.48 step 5: its arguments are recorded by their digest (record-args=hash) */
     int           open_flags;
     int           open_mode;
     bool          flags_known;          /* v1.13: open_flags came from the syscall */
@@ -599,17 +600,6 @@ static int policy_load(const char *path, struct policy *p) {
                 return -1;
             }
     }
-    /* v1.48 step 3: a step_up or defer rule's approval is a grant, and a
-     * grant names no arguments until step 5 (D6): a grant made for a call
-     * held on its arguments would allow its tool with any. Refused until then. */
-    for (size_t i = 0; i < p->v.n; i++)
-        if (p->v.rules[i].args && (p->v.rules[i].verb == VDP_STEP_UP || p->v.rules[i].verb == VDP_DEFER)) {
-            fprintf(stderr, "[warden] policy %s: line %d holds an MCP call on its arguments for a person, whose "
-                    "approval (a grant) cannot name them yet (v1.48 step 5); refusing to start\n",
-                    path, p->v.rules[i].line);
-            free(buf);
-            return -1;
-        }
     if (vdpc_load(path, buf, len, &p->c, err, sizeof err) < 0) {
         fprintf(stderr, "[warden] policy %s (certificate checker)\n", err);
         free(buf);
