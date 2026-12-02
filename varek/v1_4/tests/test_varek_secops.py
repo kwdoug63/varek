@@ -215,14 +215,16 @@ class Google:
                         good = True
                     except Exception:
                         good = False
-                    outer.tokens.append({"form": form, "head": head, "claims": claims, "signed": good})
+                    outer.tokens.append({"form": form, "head": head, "claims": claims, "signed": good,
+                                         "app": self.headers.get("x-app-name"), "ua": self.headers.get("User-Agent")})
                     if outer.token_status != 200 or not good:
                         return self.reply(outer.token_status if outer.token_status != 200 else 400,
                                           {"error": "invalid_grant", "error_description": "Invalid JWT Signature."})
                     outer.issued += 1
                     return self.reply(200, {"access_token": f"sa-token-{outer.issued}", "expires_in": 3599})
                 body = json.loads(raw)
-                outer.posts.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+                outer.posts.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body,
+                                    "app": self.headers.get("x-app-name"), "ua": self.headers.get("User-Agent")})
                 n = len(body["inline_source"]["events"])
                 if outer.too_big and n > outer.too_big:
                     if outer.too_big_400:
@@ -277,6 +279,8 @@ def test_events_reach_the_instance_with_the_vms_own_token():
                                "flavor": "Google"}]                       # one token, kept
         assert [p["path"] for p in g.posts] == [PATH] * 3
         assert all(p["auth"] == "Bearer vm-token-1" for p in g.posts)
+        # the partner agreement's section 1.3: every request names the product
+        assert all(p["app"] == "VAREK" and p["ua"].startswith("VAREK ") for p in g.posts)
         assert [u["security_result"][0]["action"] for u in g.events()] == [["BLOCK"]] * 5
         assert json.loads(g.events()[0]["additional"]["ocsf_event"]) == DENIED
         assert "vm-token-1" not in r.stderr
@@ -303,6 +307,7 @@ def test_a_key_files_signed_jwt_and_a_token_from_the_environment(tmp_path):
                                                     g.base + "/token", "https://www.googleapis.com/auth/cloud-platform")
         assert c["exp"] - c["iat"] == 3600
         assert g.posts[0]["auth"] == "Bearer sa-token-1"
+        assert t["app"] == "VAREK" and t["ua"].startswith("VAREK ")       # the token request too
         assert "PRIVATE KEY" not in r.stderr and "sa-token-1" not in r.stderr
         r = run(g, ["--auth", "token"], [DENIED], {"GOOGLE_OAUTH_ACCESS_TOKEN": "had-before"})
         assert r.returncode == 0 and g.posts[-1]["auth"] == "Bearer had-before", r.stderr
