@@ -78,7 +78,14 @@ def test_the_template_table_rule_and_rows_agree():
     assert (ar["UserId"], ar["Approver"], ar["IdpIssuer"]) == ("00u1lee", "idp:https://idp.example/x#00u1lee",
                                                               "https://idp.example/x")
     assert "Approver" not in sen.row(DENIED) and "IdpIssuer" not in sen.row(DENIED)
-    for ev in (DENIED, labelled, approved, {"class_uid": 6002, "time": 1, "metadata": {},
+    data = {"arguments": [{"pointer": "/task_id", "value": "t3"}, {"pointer": "/note", "absent": True}],
+            "other_members": 0, "narrowed": {"arguments": [{"pointer": "/status", "value": "closed"}], "other_members": 0},
+            "sent": {"length": 120, "sha256": "ab" * 32}}
+    mcp = {"class_uid": 6003, "time": 1, "metadata": {}, "api": {"operation": "tools/call", "request": {"data": data}},
+           "unmapped": {"varek": {"decision_final": "ALLOW"}}}           # v1.48 step 6: an MCP call's arguments
+    mr = sen.row(mcp)
+    assert mr["McpArguments"] == data and mr["McpNarrowed"] is True and "McpArguments" not in sen.row(DENIED)
+    for ev in (DENIED, labelled, approved, mcp, {"class_uid": 6002, "time": 1, "metadata": {},
                                             "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
         for k, v in sen.row(ev).items():
             assert k in tcols, k

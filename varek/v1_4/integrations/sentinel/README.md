@@ -126,6 +126,13 @@ az deployment group create -g RESOURCE_GROUP --template-file /opt/varek/integrat
   `idp:ISSUER#SUBJECT` for one an identity provider signed in) and
   `IdpIssuer`; `UserId` is then the IdP's subject. Redeploy
   `azuredeploy.json` to add the columns.
+- **An MCP call's arguments** (v1.48): `McpArguments` holds what the call
+  was decided on, as OCSF's `api.request.data` has it. That is each pointer
+  the policy names, with its value, absent or present, and the count of
+  members no rule names. With `record-args=hash`, it holds their SHA-256
+  instead. For a call its rule narrowed, it also holds the narrowed form
+  and the body sent (its length and SHA-256), and `McpNarrowed` is true.
+  Redeploy `azuredeploy.json` to add the columns.
 - **The workbook, *VAREK: the Warden's decisions***: counts; refusals over
   time, by policy line and by agent; runs; the latest refusals; dry runs;
   failed audits.

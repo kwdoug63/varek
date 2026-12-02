@@ -30,12 +30,12 @@ This page is none of those. It is VAREK's own reading, so that a reader can chec
 
 ## Summary
 
-| | Requirement | Level | VAREK v1.41.0, v1.42.0 and v1.46.0 |
+| | Requirement | Level | VAREK v1.41.0, v1.42.0, v1.46.0 and v1.48.0 |
 |---|---|---|---|
 | R1 | Pre-execution interception | MUST | **Met for ALLOW and DENY.** v1.42.0: STEP_UP and DEFER held at the kernel or the proxy (`mode=hold`). |
 | R2 | Context accumulation | MUST | **v1.42.0: partly,** the original request recorded. **v1.46.0: met,** the data classifications accessed at runtime (the run's labels) in every decision. |
 | R3 | Policy evaluation with intent alignment | MUST | **v1.42.0: partly,** DEFER on missing context, STEP_UP where a person decides. **v1.46.0: met,** an allowed send denied after sensitive data was read, or put to a person. |
-| R4 | Five authorization decisions | MUST | **v1.41.0: not met** (ALLOW and DENY; MODIFY only for credentials). **v1.42.0: four of five,** adding STEP_UP and DEFER; MODIFY still only for credentials. |
+| R4 | Five authorization decisions | MUST | **v1.41.0: not met** (ALLOW and DENY; MODIFY only for credentials). **v1.42.0: four of five,** adding STEP_UP and DEFER; MODIFY still only for credentials. **v1.48.0: five of five,** MODIFY narrowing an MCP call's arguments (`drop`, `set`), each narrowing verified by the checker. |
 | R5 | Tamper-evident receipts | MUST | **Largely met;** v1.42.0 adds approval and deferral receipts. |
 | R6 | Identity binding | MUST | **Largely met;** v1.42.0 keeps it across a deferral; v1.47.0 binds an approver to the company's identity provider. |
 | R7 | Semantic distance tracking | SHOULD | **Not met.** |
@@ -47,6 +47,10 @@ This page is none of those. It is VAREK's own reading, so that a reader can chec
 **v1.42.0** (`docs/security/v1.42-step-up-defer.md`) adds STEP_UP and DEFER, the largest gap, and runs AARM's minimum test for each of R1 to R6 in `mode=hold` (`make test-v1420`, section 15; [the results](#against-aarms-conformance-tests)). Every one passes but those two the table marks: R3's "an allowed action denied after sensitive data was read" (no data flow across runtime calls), and R2's "all prior actions and data classifications" (in part). R4 stays four of five decisions: MODIFY is only the credential swap. So v1.42.0 still makes a claim of partial conformance only, now R1, R4 but for MODIFY, R5 and R6 met or largely met, and R2 and R3 in part. It is VAREK's own reading, as above: not the CSA's evidence package.
 
 **v1.46.0** (`docs/security/v1.46-data-flow.md`) adds data flow across calls, and runs AARM's tests for R2 and R3 in `mode=hold` (`make test-v1460`, section 11): the policy engine receives the data classifications accessed, a context entry tampered with is detected, and an allowed action is denied after sensitive data was read. Each passes. With them every minimum test for R1 to R6 passes but R4's MODIFY, which is still only the credential swap (v1.48.0 plans one for MCP arguments). So v1.46.0 makes a claim of partial conformance: R1 to R3, R5, R6, R8 and R9 met or largely met, R4 four of five decisions, R7 not met. It is VAREK's own reading, as above, not the CSA's conformance.
+
+**v1.48.0** (`docs/security/v1.48-mcp-arguments.md`) adds a MODIFY beyond the credential swap. An allow rule's `arg POINTER drop` and `arg POINTER set VALUE` narrow the arguments of the MCP `tools/call` it allows. The Warden narrows the call's object. The checker confirms in process that the narrowed object is the call's with exactly those changes, and that the rule holds on it. The proxy sends the narrowed body and reports its SHA-256. The audit checks each narrowing again by the checker's reading, and that a body report follows. `make test-v1480` (section 3) runs it against an MCP server: a member dropped, one set in place, one added, and the body the server got is the one recorded. With it, R4's five decisions are each made: ALLOW, DENY, MODIFY, STEP_UP and DEFER. A STEP_UP on an MCP call now proposes a grant naming the arguments it was held on (D6). So v1.48.0's claim of partial conformance is R1 to R6, R8 and R9 met or largely met, and R7 not met. It is VAREK's own reading, as above, not the CSA's conformance.
+
+MODIFY stays narrow by design. It is only `tools/call` arguments, and only a member dropped or set to the rule's literal: no computed value, no clamping, and no rewrite of a system call's arguments, which would race (v1.42's reason).
 
 ## How VAREK is built, against AARM's four architectures
 
@@ -132,13 +136,13 @@ VAREK is also designed to keep the human out of the loop at run time (HOOTL). Pe
 
 ### R4: Five authorization decisions (MUST)
 
-**v1.41.0: not met. v1.42.0: four of five.**
+**v1.41.0: not met. v1.42.0: four of five. v1.48.0: five of five.**
 
 | Decision | VAREK |
 |---|---|
 | ALLOW | Yes. |
 | DENY | Yes. |
-| MODIFY | Only one transformation: credential release replaces a placeholder with the real credential in an allowed request (v1.28, `warden_proxy_helper.c`). There is no general parameter rewrite. |
+| MODIFY | Credential release replaces a placeholder with the real credential in an allowed request (v1.28, `warden_proxy_helper.c`). v1.48.0: an allow rule's `drop` and `set` narrow an MCP `tools/call`'s arguments. The checker verifies each narrowing (`vdpc_check_narrow`), the proxy sends the narrowed body and reports its SHA-256 (`mcp_body`), and the audit checks both. There is no rewrite of a system call's arguments. |
 | STEP_UP | v1.42.0: `step_up` rules. `mode=grant` (the default) refuses the call with a proposal and allows its retry once a person approves; `mode=hold` holds it until they answer. |
 | DEFER | v1.42.0: `defer` rules, `on unknown defer escalate` and `on outside_plan defer`. UNKNOWN is still refused unless the policy defers it. |
 
@@ -233,7 +237,7 @@ The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1
 | R3: an allowed action denied after sensitive data was read | No (data flow is checked on the plan, not across runtime calls) | v1.42.0: no. v1.46.0: PASS: the send allowed twice before the read is refused at once after it (no proposal, no hold), decided with `phi` held; the send a `step_up ... holding=phi` rule names is held, approved under `phi` and goes on |
 | R3: a context-dependent allow gives STEP_UP or ALLOW | Partly (ALLOW through the plan) | PASS: STEP_UP, held; approved, ALLOW under the grant |
 | R3: ambiguous context gives DEFER | No | PASS: a read no rule names (UNKNOWN) is deferred and escalated to a person; approved, it is allowed under the `on unknown` line |
-| R4: each of five decisions | No (two, and a narrow MODIFY) | Four in one run (ALLOW, DENY, STEP_UP, DEFER): PASS; MODIFY only for credentials (`make test-v1280`) |
+| R4: each of five decisions | No (two, and a narrow MODIFY) | Four in one run (ALLOW, DENY, STEP_UP, DEFER): PASS; MODIFY only for credentials (`make test-v1280`). v1.48.0: MODIFY of an MCP call's arguments, PASS (`make test-v1480`, section 3: dropped, set and added members reach the server as recorded) |
 | R4: STEP_UP or DEFER timing out gives DENY | No | PASS: each held read refused at its timeout, its ending `timeout` |
 | R5: receipts with requester context, delegation chain and policy hash | Yes (ALLOW and DENY) | PASS for approvals: the run, the process and `obo`, the approver and their reason, the grant, the policy's SHA-256 and the request |
 | R5: a receipt's signature verifies offline; tampering fails it | Yes | PASS: `varek_audit --pubkey` verifies the signed run; the approver changed, or a deferral's resolution, and the signatures fail |
@@ -254,6 +258,6 @@ The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1
    With AARM's conformance tests recorded above, this closes R4 but for a general MODIFY, and the DEFER parts of R1, R3, R5 and R6.
 2. **Recording the original request** (R2): `varek run --intent`, recorded in `run_start` and shown to approvers. Built in v1.42.0.
 3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Released in v1.46.0 (`docs/security/v1.46-data-flow.md`), with AARM's tests for both recorded above. This is not the roadmap's v1.11, the plan gate's bounded sequence fragment: that checks a plan's edges before the run, this every call during it.
-4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify. Planned as v1.48.0 (`docs/security/v1.48-mcp-arguments.md`), for `tools/call` arguments.
+4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify. Built for v1.48.0 (`docs/security/v1.48-mcp-arguments.md`): `drop` and `set` on `tools/call` arguments, each narrowing checked by the checker and the audit. This closes R4.
 5. **SVID revocation checks** (R6).
 6. **Semantic drift** (R7), if wanted; it needs an embedding model in the decision path.

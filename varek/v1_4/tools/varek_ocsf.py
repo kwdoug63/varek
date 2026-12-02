@@ -49,6 +49,15 @@ of its own (activity Other, unmapped.varek.event "label"), naming the labels
 the run now holds, the policy line and the object that conferred them; a
 proposal names the labels its approval would release (labels, label_seqs).
 
+v1.48 step 6 (docs/security/v1.48-mcp-arguments.md): an MCP call decided on
+its arguments carries them in api.request.data, as its object holds them
+(D4, D7). That is each pointer the policy names with its value (decoded),
+"absent" or "present", and "other_members"; with record-args=hash, only
+"arguments_sha256". A call its rule narrowed (D5) also carries the
+narrowed form ("narrowed", or "narrowed_sha256"), and its mcp_body is
+folded in as "sent" (the body's length and SHA-256). If the proxy could
+not narrow it, "sent" holds the refusal, and the status is Failure.
+
 Usage:
     varek_ocsf.py --log STREAM --policy POLICY --checker vdp_cert_check
         [--pubkey KEY] [--anchor FILE] [--allow-incomplete] [--device NAME]
@@ -132,6 +141,53 @@ EGRESS = ("net.connect", "net.proxy", "net.request", "net.mcp")    # v1.46 step 
 
 class ExportError(Exception):
     pass
+
+
+def _seg_part(t):
+    """an object segment's part, %XX decoded (as the Warden writes it); None if malformed"""
+    out, i, b = bytearray(), 0, t.encode("latin-1", "replace")
+    while i < len(b):
+        if b[i] == 0x25:
+            h = b[i + 1:i + 3].decode("latin-1")
+            if not re.fullmatch(r"[0-9A-F]{2}", h):
+                return None
+            out.append(int(h, 16))
+            i += 3
+        else:
+            out.append(b[i])
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
+def mcp_arguments(obj):
+    """v1.48 step 6 (docs/security/v1.48-mcp-arguments.md): an MCP call's
+    arguments as its object holds them (D4), for api.request.data: a list,
+    in the object's order, of {"pointer", "value"} (the value decoded from
+    its canonical JSON), {"pointer", "absent": true} or {"pointer",
+    "present": true} (an object or an array, not written), and
+    "other_members", how many top-level members no pointer names. None when
+    the object carries no arguments part (v1.31's object, or a call whose
+    arguments are recorded by their digest)."""
+    parts = str(obj or "").split("#", 3)
+    if len(parts) != 4 or not parts[3]:
+        return None
+    pieces = parts[3].split("&")
+    out = []
+    for sg in pieces[:-1]:
+        if "=" in sg:
+            k, val = sg.split("=", 1)
+            raw = _seg_part(val)
+            try:
+                v = json.loads(raw) if raw is not None else None
+            except ValueError:
+                v = raw
+            out.append({"pointer": _seg_part(k), "value": v})
+        elif sg.endswith("?"):
+            out.append({"pointer": _seg_part(sg[:-1]), "present": True})
+        else:
+            out.append({"pointer": _seg_part(sg), "absent": True})
+    m = re.fullmatch(r"\+(\d{1,7})", pieces[-1])
+    return {"arguments": out, "other_members": int(m.group(1)) if m else None}
 
 
 def _endpoint(s):
@@ -358,6 +414,22 @@ class Exporter:
             api = {"operation": meth or "unreadable", "service": {"name": str(rec.get("mcp_url") or "")}}
             if rec.get("rpc_id") is not None:
                 api["request"] = {"uid": str(rec.get("rpc_id"))}
+            # v1.48 step 6: the arguments the call was decided on (D4, D7): as its
+            # object holds them, and as its rule narrowed them (D5); or, recorded by
+            # their digest (record-args=hash), the digest alone
+            data = {}
+            args = mcp_arguments(obj)
+            if args is not None:
+                data.update(args)
+            if rec.get("args_hashed") is True:
+                data["arguments_sha256"] = rec.get("args_sha256")
+            nar = mcp_arguments(rec.get("narrowed")) if rec.get("narrowed") else None
+            if nar is not None:
+                data["narrowed"] = nar
+            if rec.get("narrowed_sha256"):
+                data["narrowed_sha256"] = rec.get("narrowed_sha256")
+            if data:
+                api.setdefault("request", {})["data"] = data
             ev["api"] = api
             if rec.get("mcp_name") is not None:
                 kind = "tool" if meth == "tools/call" else "resource" if meth.startswith("resources/") else \
@@ -773,6 +845,8 @@ class Exporter:
             self._fold(("exec", rec.get("decision_seq")), "exec_result", rec)
         elif ev_name == "request_body":
             self._fold(("body", rec.get("proxy_conn"), rec.get("request_seq")), "request_body", rec)
+        elif ev_name == "mcp_body":                                      # v1.48 step 6 (D5)
+            self._fold(("mcp_body", rec.get("proxy_conn"), rec.get("request_seq")), "mcp_body", rec)
         elif ev_name == "proxy_unreadable":
             # v1.36 step 12: a connection handed to the proxy that it could
             # not read, refused with nothing dialed: Network Activity, Refuse,
@@ -818,6 +892,9 @@ class Exporter:
                     self.subagents[str(rec.get("subagent"))] = rec.get("mcp_server") is True
             elif a == "net.request" and rec.get("decision_final") == "ALLOW" and rec.get("body") in ("length", "chunked"):
                 wait = ("body", rec.get("proxy_conn"), rec.get("request_seq"))
+            elif a == "net.mcp" and rec.get("decision_final") == "ALLOW" and \
+                    (rec.get("narrowed") or rec.get("narrowed_sha256")):            # v1.48 step 6
+                wait = ("mcp_body", rec.get("proxy_conn"), rec.get("request_seq"))
             elif a == "file.rename_from":
                 wait = ("rename", rec.get("agent_pid"))
         if out_ev is not None:
@@ -832,6 +909,13 @@ class Exporter:
                 v[name]["chain"] = rec.get("chain")
                 if name == "request_body" and isinstance(rec.get("body_len"), int):
                     item[0]["http_request"]["body_length"] = rec["body_len"]
+                if name == "mcp_body":       # v1.48 step 6: the narrowed body sent, or why it was not
+                    d = item[0].setdefault("api", {}).setdefault("request", {}).setdefault("data", {})
+                    d["sent"] = ({"length": rec.get("body_len"), "sha256": rec.get("body_sha256")}
+                                 if rec.get("sent") is True else {"refused": rec.get("why")})
+                    if rec.get("sent") is not True:     # the proxy refused it: nothing of the call was sent
+                        item[0]["status_id"], item[0]["status"] = 2, "Failure"
+                        item[0]["status_detail"] = str(rec.get("why") or "")
                 item[1] = None
                 return
 
