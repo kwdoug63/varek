@@ -51,6 +51,12 @@ if [ "$DEPS" = 1 ]; then
         apt-get install -y -q build-essential libseccomp-dev libssl-dev openjdk-21-jdk-headless \
             musl-tools python3-cryptography python3-pip python3-pytest python3-yaml python3-venv git openssl &&
         apt-get install -y -q --no-install-recommends squid || { echo "arm64_sweep.sh: apt-get failed"; exit 1; }
+        # v1.49: test_v1490's token (SoftHSM2, through OpenSSL's pkcs11
+        # provider) and TPM (swtpm, through the tpm2 provider); each package
+        # the host's repositories lack is listed in unavailable.txt
+        V149="softhsm2 opensc pkcs11-provider swtpm swtpm-tools tpm2-tools tpm2-openssl"
+        for p in $V149; do apt-get install -y -q --no-install-recommends "$p" > /dev/null 2>&1; done
+        for p in $V149; do dpkg -s "$p" > /dev/null 2>&1 || echo "$p"; done > "$OUT/unavailable.txt"
     elif command -v dnf > /dev/null; then
         # RHEL 9 or a rebuild: glibc-static is CodeReady Builder's
         # (tests/vm_cell.sh enables it; v1.41: no EPEL). Amazon Linux 2023 (v1.36,
@@ -76,6 +82,14 @@ if [ "$DEPS" = 1 ]; then
         # gcc-c++ and cmake: z3 5 built from source (its aarch64 wheels need
         # glibc 2.38; RHEL 9 has 2.34), for the cross-check
         dnf -y install musl-gcc > /dev/null 2>&1 || echo "arm64_sweep.sh: note: no musl-gcc here (the musl checks skip)"
+        # v1.49: test_v1490's token (SoftHSM2, through OpenSSL's pkcs11
+        # provider) and TPM (swtpm, through the tpm2 provider). Each package
+        # the host's repositories lack is listed in unavailable.txt:
+        # tests/vm_cell.sh expects test_v1490 to skip the part that needs
+        # it there, and nothing else (plan A11: which hosts have them)
+        V149="softhsm opensc pkcs11-provider swtpm swtpm-tools tpm2-tools tpm2-openssl"
+        dnf -y --setopt=strict=0 install $V149 > /dev/null 2>&1
+        for p in $V149; do rpm -q "$p" > /dev/null 2>&1 || echo "$p"; done > "$OUT/unavailable.txt"
         # gcc-toolset-13 (RHEL 9's AppStream): z3 5.4 and later need C++20's
         # <format>, which RHEL 9's own GCC 11 lacks (November 10, 2026: z3
         # 5.4.0's source build failed in the Mac's RHEL 9.8 guest)
@@ -84,6 +98,8 @@ if [ "$DEPS" = 1 ]; then
     else
         echo "arm64_sweep.sh: --deps knows apt-get and dnf only"; exit 1
     fi
+    [ -s "$OUT/unavailable.txt" ] && echo "arm64_sweep.sh: note: not in this host's repositories:" \
+        "$(tr '\n' ' ' < "$OUT/unavailable.txt")(test_v1490 skips the parts that need them)"
     # --ignore-installed: beside the system's own copies (Ubuntu's jsonschema
     # cannot be uninstalled by pip, and the CycloneDX validator needs a newer
     # one); --break-system-packages where pip has it (not RHEL 9's)
