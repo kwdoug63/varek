@@ -44,6 +44,21 @@
 #include <string.h>
 
 static vdp_policy_t g_pol;
+static int hexval(int c);
+
+/* hex into a NUL-terminated string ("=" for the empty one): its length, or -1 */
+static int unhex(const char *h, char *out, size_t outn) {
+    if (!strcmp(h, "=")) { out[0] = '\0'; return 0; }
+    size_t hl = strlen(h), o = 0;
+    if (hl % 2 || hl / 2 >= outn) return -1;
+    for (size_t i = 0; i < hl; i += 2) {
+        int a = hexval(h[i]), b = hexval(h[i + 1]);
+        if (a < 0 || b < 0 || (a == 0 && b == 0)) return -1;
+        out[o++] = (char)(a * 16 + b);
+    }
+    out[o] = '\0';
+    return (int)o;
+}
 /* v1.42: the grants batch decides within (batch GRANT_FILE...) */
 #define MAX_GRANTS 16
 static vdp_grant_t *g_grants[MAX_GRANTS];
@@ -185,7 +200,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -236,6 +251,80 @@ int main(int argc, char **argv) {
             printf("approver-issuer %d %s %s %s %s\n", g_pol.apv_issuers[k].line, g_pol.apv_issuers[k].iss,
                    g_pol.apv_issuers[k].aud, g_pol.apv_issuers[k].jwks[0] ? g_pol.apv_issuers[k].jwks : "-",
                    g_pol.apv_issuers[k].groups);
+        return 0;
+    }
+    /* v1.48 step 1: the two halves of the object a call with arguments is
+     * decided on, for the cross-check. `pointers`: each stdin line is
+     * "HEX(base) [@SUBJ]"; the answer is "-" when no rule names arguments
+     * for that base, else "needed" and the pointers vdp_mcp_pointers gives,
+     * tab-separated. `object`: each line is "HEX(base) EXTRA [HEX(ptr):STATE[:HEX(value)]...]";
+     * the answer is vdp_mcp_args_object's object in hex, or "error". */
+    if (!strcmp(argv[2], "pointers") || !strcmp(argv[2], "object")) {
+        bool ptrs = argv[2][0] == 'p';
+        char *ln = NULL;
+        size_t lc = 0;
+        ssize_t ll;
+        static char buf[VDP_STR_MAX + 64], out[VDP_STR_MAX + 64];
+        static char pbuf[64][VDP_ARG_PTR + 1], vbuf[64][VDP_STR_MAX + 1];
+        static char implied[64][VDP_ARG_PTR + 1];
+        while ((ll = getline(&ln, &lc, stdin)) >= 0) {
+            while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = '\0';
+            char *save = NULL, *t = strtok_r(ln, " ", &save);
+            if (!t || unhex(t, buf, sizeof buf) < 0) { printf("error\n"); continue; }
+            if (ptrs) {
+                char *sj = strtok_r(NULL, " ", &save);
+                int subj = sj && sj[0] == '@' ? atoi(sj + 1) : 0;
+                const char *pp[64];
+                bool needed;
+                int n = vdp_mcp_pointers(&g_pol, subj, buf, pp, 64, implied, 64, &needed);
+                if (n < 0) { printf("error\n"); continue; }
+                printf("%s", needed ? "needed" : "-");
+                for (int k = 0; k < n; k++) printf("\t%s", pp[k]);
+                printf("\n");
+                continue;
+            }
+            char *ex = strtok_r(NULL, " ", &save);
+            vdp_mcp_seg_t seg[64];
+            size_t ns = 0;
+            bool bad = !ex;
+            while (!bad && (t = strtok_r(NULL, " ", &save))) {
+                char *c1 = strchr(t, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
+                if (!c1 || ns == 64) { bad = true; break; }
+                *c1 = '\0';
+                if (c2) *c2 = '\0';
+                if (unhex(t, pbuf[ns], sizeof pbuf[ns]) < 0 || (c2 && unhex(c2 + 1, vbuf[ns], sizeof vbuf[ns]) < 0)) { bad = true; break; }
+                seg[ns].ptr = pbuf[ns];
+                seg[ns].state = atoi(c1 + 1);
+                seg[ns].val = c2 ? vbuf[ns] : NULL;
+                ns++;
+            }
+            int ol = bad ? -1 : vdp_mcp_args_object(buf, seg, ns, (unsigned)strtoul(ex, NULL, 10), out, sizeof out);
+            if (ol < 0) { printf("error\n"); continue; }
+            for (int k = 0; k < ol; k++) printf("%02x", (unsigned char)out[k]);
+            printf("\n");
+        }
+        free(ln);
+        return 0;
+    }
+    /* v1.48 step 1: each mcp rule's arguments as this parser read them, the
+     * lines `vdp_cert_check POLICY args` and the oracle print, so the three
+     * can be compared: `args LINE only|- hash|-`, then per matcher `arg LINE
+     * POINTER OP [VALUE...]`, tab-separated (a value: canonical JSON for eq,
+     * in and set; LO..HI; a prefix's or glob's string as decoded) */
+    if (!strcmp(argv[2], "args")) {
+        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set" };
+        for (size_t i = 0; i < g_pol.n; i++) {
+            const vdp_rule_t *r = &g_pol.rules[i];
+            if (!r->args) continue;
+            printf("args\t%d\t%s\t%s\n", r->line, r->args->only ? "only" : "-", r->args->hash ? "hash" : "-");
+            for (int k = 0; k < r->args->n; k++) {
+                const vdp_arg_t *g = &r->args->a[k];
+                printf("arg\t%d\t%s\t%s", r->line, g->ptr, arg_ops[g->op]);
+                if (g->op == VDP_ARG_RANGE) printf("\t%lld..%lld", g->lo, g->hi);
+                else for (int q = 0; q < g->nval; q++) printf("\t%s", g->val[q]);
+                printf("\n");
+            }
+        }
         return 0;
     }
     /* v1.46 step 1: the labels and the rules that name them, as this parser

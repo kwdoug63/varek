@@ -680,6 +680,384 @@ def trust_parse(toks, issuers, spiffe, where):
     raise PolicyError(f"{where}: bad trust directive")
 
 
+# ---------------------------------------------------------- v1.48 arguments --
+# v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an mcp tools/call rule's
+# `arg POINTER MATCHER`, `only`, `record-args=hash`, and the object a call
+# with arguments is decided on (D4), written from the plan apart from both C
+# readings.
+
+ARG_MAX, ARG_DEPTH, ARG_PTR, ARG_NIN, ARG_VAL = 8, 8, 256, 16, 128
+ARG_INT_MAX = (1 << 53) - 1             # below 2^53: 2^53 + 1 as written reads as 2^53
+ARG_NUM_RX = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+ARG_OPS = ("eq", "in", "range", "prefix", "glob", "absent", "drop", "set")
+
+
+def arg_ptr_ok(p):
+    """RFC 6901's pointer, bounded (D2)"""
+    if not 2 <= len(p) <= ARG_PTR or p[0] != "/":
+        return False
+    parts = p[1:].split("/")
+    if len(parts) > ARG_DEPTH:
+        return False
+    for t in parts:
+        if not t or t == "-" or any(not "!" <= ch <= "~" for ch in t) or re.search(r"~(?![01])", t):
+            return False
+    return True
+
+
+def arg_num_canon(t):
+    """D4: a number's canonical text, or None"""
+    if len(t) > 64 or not ARG_NUM_RX.fullmatch(t):
+        return None
+    x = float(t)
+    if not abs(x) <= ARG_INT_MAX:
+        return None
+    if x == int(x):
+        return str(int(x))
+    for p in range(1, 18):
+        o = "%.*g" % (p, x)
+        if float(o) == x:
+            return o
+    return None
+
+
+def arg_lit_str(t):
+    """a policy's string literal, decoded (printable ASCII only), or None"""
+    if len(t) < 2 or t[0] != '"' or t[-1] != '"':
+        return None
+    out, i, end = [], 1, len(t) - 1
+    while i < end:
+        c = t[i]
+        if c == "\\":
+            e = t[i + 1] if i + 1 < end else ""
+            if e == "u":
+                h = t[i + 2:i + 6]
+                if i + 5 >= end or not re.fullmatch(r"[0-9A-Fa-f]{4}", h):
+                    return None
+                c, i = chr(int(h, 16)), i + 6
+            elif e and e in '"\\/':
+                c, i = e, i + 2
+            else:
+                return None
+        elif c == '"':
+            return None
+        else:
+            i += 1
+        if not " " <= c <= "~":
+            return None
+        out.append(c)
+    return "".join(out)
+
+
+def arg_canon_str(d):
+    """D4: a decoded string's canonical JSON"""
+    out = ['"']
+    for ch in d:
+        o = ord(ch)
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ch in "\b\f\n\r\t":
+            out.append({"\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch])
+        elif o < 0x20:
+            out.append("\\u%04x" % o)
+        else:
+            out.append(ch)
+    return "".join(out) + '"'
+
+
+def arg_literal(t):
+    """a policy's literal in canonical form, or None"""
+    if t[:1] == '"':
+        d = arg_lit_str(t)
+        c = None if d is None else arg_canon_str(d)
+    elif t in ("true", "false", "null"):
+        c = t
+    else:
+        c = arg_num_canon(t)
+    return c if c is not None and len(c) <= ARG_VAL else None
+
+
+def arg_in_list(v):
+    """the canonical values of `in [V,...]`, or None"""
+    if len(v) < 3 or v[0] != "[" or v[-1] != "]":
+        return None
+    body, vals, i = v[1:-1], [], 0
+    while True:
+        if body[i:i + 1] == '"':
+            j = i + 1
+            while j < len(body) and body[j] != '"':
+                j += 2 if body[j] == "\\" else 1
+            if j >= len(body):
+                return None
+            j += 1
+        else:
+            j = body.find(",", i)
+            j = len(body) if j < 0 else j
+        c = arg_literal(body[i:j])
+        if c is None or c in vals or len(vals) == ARG_NIN:
+            return None
+        vals.append(c)
+        if j == len(body):
+            return vals
+        if body[j] != "," or j + 1 >= len(body):
+            return None
+        i = j + 1
+
+
+def arg_int(t):
+    m = re.fullmatch(r"-?(0|[1-9][0-9]*)", t)
+    if not m or len(t) > 20 or abs(int(t)) > ARG_INT_MAX:
+        return None
+    return int(t)
+
+
+def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
+    """one of an mcp rule's argument options at toks[k] into args; returns
+    (the index of its last token, the glob tokens it adds)"""
+    t = toks[k]
+    if req < (1, 48):
+        raise PolicyError(f"{where}: arg, only and record-args= need require warden 1.48")
+    if method != "tools/call":
+        raise PolicyError(f"{where}: arg, only and record-args= on tools/call only")
+    if t == "only":
+        if args["only"]:
+            raise PolicyError(f"{where}: only twice")
+        args["only"] = args["constrains"] = True
+        return k, 0
+    if t.startswith("record-args="):
+        if t != "record-args=hash" or args["hash"]:
+            raise PolicyError(f"{where}: bad record-args=")
+        args["hash"] = True
+        return k, 0
+    if k + 2 >= len(toks):
+        raise PolicyError(f"{where}: arg POINTER MATCHER")
+    ptr, m = toks[k + 1], toks[k + 2]
+    k += 2
+    if not arg_ptr_ok(ptr) or any(a["ptr"] == ptr for a in args["a"]) or len(args["a"]) >= ARG_MAX:
+        raise PolicyError(f"{where}: bad pointer, or twice, or a ninth")
+    a = {"ptr": ptr, "vals": [], "lo": 0, "hi": 0, "glob": None}
+    nt = 0
+    if m[:1] == "=":
+        a["op"], c = "eq", arg_literal(m[1:])
+        if c is None:
+            raise PolicyError(f"{where}: bad literal")
+        a["vals"] = [c]
+    elif m in ("absent", "drop"):
+        a["op"] = m
+    elif m in ("in", "range", "prefix", "glob", "set"):
+        if k + 1 >= len(toks):
+            raise PolicyError(f"{where}: {m} without a value")
+        k += 1
+        v = toks[k]
+        a["op"] = m
+        if m == "set":
+            c = arg_literal(v)
+            if c is None:
+                raise PolicyError(f"{where}: bad literal")
+            a["vals"] = [c]
+        elif m == "in":
+            a["vals"] = arg_in_list(v)
+            if a["vals"] is None:
+                raise PolicyError(f"{where}: bad in [...]")
+        elif m == "range":
+            lo, sep, hi = v.partition("..")
+            lo, hi = arg_int(lo), arg_int(hi) if sep else None
+            if lo is None or hi is None or lo > hi:
+                raise PolicyError(f"{where}: bad range")
+            a["lo"], a["hi"] = lo, hi
+        else:
+            d = arg_lit_str(v)
+            if d is None or len(d) > ARG_VAL or (m == "glob" and not d):
+                raise PolicyError(f"{where}: bad {m} string")
+            a["vals"] = [d]
+            if m == "glob":
+                a["glob"], nt, _ = parse_glob(rx, d, where)
+    else:
+        raise PolicyError(f"{where}: unknown matcher {m}")
+    if a["op"] in ("drop", "set") and verb != "allow":
+        raise PolicyError(f"{where}: drop and set on allow rules only")
+    if a["op"] not in ("drop", "set"):
+        args["constrains"] = True
+    args["a"].append(a)
+    return k, nt
+
+
+def args_lines(rules):
+    """the `args` reading, as vdp_check and vdp_cert_check print it"""
+    out = []
+    for r in rules:
+        A = r.get("args")
+        if not A:
+            continue
+        out.append(f"args\t{r['line']}\t{'only' if A['only'] else '-'}\t{'hash' if A['hash'] else '-'}")
+        for a in A["a"]:
+            vals = [f"{a['lo']}..{a['hi']}"] if a["op"] == "range" else a["vals"]
+            out.append("\t".join(["arg", str(r["line"]), a["ptr"], a["op"]] + vals))
+    return out
+
+
+def mcp_base_len(s):
+    """D8: the object's base, up to its third '#'"""
+    k = -1
+    for _ in range(3):
+        k = s.find("#", k + 1)
+        if k < 0:
+            return len(s)
+    return k
+
+
+def seg_unescape(a):
+    out, i = [], 0
+    while i < len(a):
+        c = a[i]
+        if c == "%":
+            h = a[i + 1:i + 3]
+            if not re.fullmatch(r"[0-9A-F]{2}", h):
+                return None
+            out.append(chr(int(h, 16)))
+            i += 3
+            continue
+        if not "!" <= c <= "~" or c in "%&#=?+":
+            return None
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def seg_escape(x):
+    return "".join(c if "!" <= c <= "~" and c not in "%&#=?+" else "%%%02X" % ord(c) for c in x)
+
+
+def value_canonical(v):
+    """is v (bytes as latin-1 chars) a scalar in canonical JSON (D4)?"""
+    if v in ("true", "false", "null"):
+        return True
+    if v[:1] == '"':
+        try:
+            t = v.encode("latin-1").decode("utf-8")
+            d = json.loads(t)
+        except (UnicodeDecodeError, ValueError):
+            return False
+        return isinstance(d, str) and arg_canon_str(d) == t
+    return arg_num_canon(v) == v
+
+
+def value_string(v):
+    """a canonical JSON string's bytes, decoded (as latin-1 chars)"""
+    return json.loads(v.encode("latin-1").decode("utf-8")).encode("utf-8").decode("latin-1")
+
+
+def arg_holds(rx, a, state, v):
+    op = a["op"]
+    if op in ("drop", "set"):
+        return True
+    if op == "absent":
+        return state == 0
+    if state != 2:
+        return False
+    if op in ("eq", "in"):
+        return v in a["vals"]
+    if op == "range":
+        return bool(re.fullmatch(r"0|-?[1-9][0-9]*", v)) and a["lo"] <= int(v) <= a["hi"]
+    if v[:1] != '"':
+        return False
+    d = value_string(v)
+    if op == "prefix":
+        return d.startswith(a["vals"][0])
+    return rx.matches(a["glob"], d)
+
+
+def args_hold(rx, A, t):
+    """D2, D3: rule arguments A on an object's arguments part t"""
+    prev, found, i = None, set(), 0
+    while True:
+        if i >= len(t):
+            return False
+        if t[i] == "+":
+            if not re.fullmatch(r"0|[1-9][0-9]{0,6}", t[i + 1:]):
+                return False
+            if A["only"] and int(t[i + 1:]):
+                return False
+            break
+        e = t.find("&", i)
+        if e < 0:
+            return False
+        seg = t[i:e]
+        if "=" in seg:
+            p, v = seg.split("=", 1)
+            state = 2
+        elif seg.endswith("?"):
+            p, v, state = seg[:-1], None, 1
+        else:
+            p, v, state = seg, None, 0
+        ptr = seg_unescape(p)
+        if ptr is None or not arg_ptr_ok(ptr) or (prev is not None and ptr <= prev):
+            return False
+        prev = ptr
+        if state == 2:
+            v = seg_unescape(v)
+            if not v or not value_canonical(v):
+                return False
+        head = "/" + ptr[1:].split("/")[0]
+        mine = False
+        for k, a in enumerate(A["a"]):
+            if a["ptr"] == ptr:
+                found.add(k)
+                if not arg_holds(rx, a, state, v):
+                    return False
+            if "/" + a["ptr"][1:].split("/")[0] == head:
+                mine = True
+        if A["only"] and not mine and state != 0:
+            return False
+        i = e + 1
+    return len(found) == len(A["a"])
+
+
+def rule_matches(rx, r, s):
+    """rule r's string atom on s; an mcp rule's on its object's base and
+    arguments (D8)"""
+    if r["base"] != "mcp":
+        return rx.matches(r["lang"], s)
+    b = mcp_base_len(s)
+    if not rx.matches(r["lang"], s[:b]):
+        return False
+    A = r.get("args")
+    if not A:
+        return True
+    if b == len(s):
+        return not A["constrains"]
+    return args_hold(rx, A, s[b + 1:])
+
+
+def wit_target(r, s):
+    """the string a rule's witness is on: an mcp rule's object's base"""
+    return s[:mcp_base_len(s)] if r["base"] == "mcp" else s
+
+
+def constrains(r):
+    return bool(r.get("args") and r["args"]["constrains"])
+
+
+def mcp_pointers(rx, rules, kind, base):
+    """the pointers an object for base must carry (smt_decide.h's
+    vdp_mcp_pointers): those the rules of kind with arguments name whose
+    glob holds on base, and each one's first token; and whether any such rule"""
+    ptrs, needed = set(), False
+    for r in rules:
+        if r["kind"] != kind or not r.get("args") or not rx.matches(r["lang"], base):
+            continue
+        needed = True
+        for a in r["args"]["a"]:
+            ptrs.add(a["ptr"])
+            ptrs.add("/" + a["ptr"][1:].split("/")[0])
+    return sorted(ptrs, key=lambda x: x.encode("latin-1")), needed
+
+
+def args_object(base, segs, extra):
+    return base + "#" + "".join(seg_escape(p) + ("=" + seg_escape(v) if st == 2 else "?" if st == 1 else "") + "&"
+                                for p, st, v in segs) + f"+{extra}"
+
+
 def parse_policy(path):
     """Independent re-implementation of the policy grammar (smt_decide.h)."""
     with open(path, "rb") as fh:
@@ -866,7 +1244,8 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 47):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers
+                if v > (1, 48):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                    # v1.48 step 1: an mcp rule's arguments
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -1095,7 +1474,8 @@ def parse_lines(raw_lines, path):
                 if not re.fullmatch(r"[A-Za-z0-9_./*\-]{1,128}", toks[3]):
                     raise PolicyError(f"{where}: bad MCP method")
                 rest, nm = toks[4:], "**"
-                if rest and not rest[0].startswith(("max_body=", "credential=", "header=", "for=")):
+                argopt = req >= (1, 48) and rest and (rest[0] in ("arg", "only") or rest[0].startswith("record-args="))
+                if rest and not rest[0].startswith(("max_body=", "credential=", "header=", "for=")) and not argopt:
                     nm = rest[0]
                     if any(not 0x21 <= ord(ch) <= 0x7e for ch in nm) or "#" in nm:     # v1.31 review: no '#'
                         raise PolicyError(f"{where}: bad MCP name")
@@ -1110,7 +1490,19 @@ def parse_lines(raw_lines, path):
                 if glob_tokens > GLOB_MAX_TOTAL:
                     raise PolicyError(f"{where}: glob tokens over the policy total")
                 max_body, cred, header, rsubj = 0, None, None, 0
-                for t in rest:
+                # v1.48 step 1: the arguments' options, taken out first (each
+                # `arg` with the tokens it consumes), the rest as before
+                margs, kept, k = {"a": [], "only": False, "hash": False, "constrains": False}, [], 0
+                while k < len(rest):
+                    if rest[k] in ("arg", "only") or rest[k].startswith("record-args="):
+                        k, ant = parse_mcp_args(rx, rest, k, verb, req, toks[3], where, margs)
+                        glob_tokens += ant
+                        if glob_tokens > GLOB_MAX_TOTAL:
+                            raise PolicyError(f"{where}: glob tokens over the policy total")
+                    else:
+                        kept.append(rest[k])
+                    k += 1
+                for t in kept:
                     if t.startswith("for="):
                         if rsubj:
                             raise PolicyError(f"{where}: for= twice")
@@ -1153,6 +1545,8 @@ def parse_lines(raw_lines, path):
                      "mask": 0, "value": 0, "line": lineno, "portless": False, "name": False,
                      "wild": False, "max_body": max_body, "rhost": rhost, "rwild": False, "rport": rport,
                      "cred": cred or 0, "header": header or ("", ""), "subj": rsubj, "qmode": 0}
+                if margs["a"] or margs["only"] or margs["hash"]:
+                    r["args"] = margs
                 r["lang"] = atom_rx(rx, r)
                 rules.append(r)
                 continue
@@ -1501,6 +1895,20 @@ def oracle_first(rx, rules, kind, sval, fval):
     pin = [s == zstr(sval), f == smt.BitVecVal(fv, 32, ctx=CTX)]
     if not sat(domain(s, f), *pin):
         return "OUT"
+    if kbase(kind) == "mcp":
+        # v1.48 step 1 (D8): an mcp rule on the object's base (the solver's
+        # regex membership) and on its arguments (args_hold)
+        b = mcp_base_len(sval)
+        for i, r in enumerate(rules):
+            if r["kind"] != kind or not flags_hold(r, fv):
+                continue
+            if not sat(smt.InRe(zstr(sval[:b]), rx_to_smt(rx, r["lang"]))):
+                continue
+            A = r.get("args")
+            if A and not (not A["constrains"] if b == len(sval) else args_hold(rx, A, sval[b + 1:])):
+                continue
+            return i
+        return None
     for i, r in enumerate(rules):
         if r["kind"] != kind:
             continue
@@ -1694,6 +2102,9 @@ def oracle_reach_rx(rx, rules, i, stats):
 
 
 def oracle_reach(rx, rules, i, stats):
+    # v1.48 step 1: a rule whose arguments constrain holds on no object
+    # without arguments, so shadows nothing (moved to a kind of its own)
+    rules = [dict(r, kind="!" + r["kind"]) if constrains(r) and j != i else r for j, r in enumerate(rules)]
     k = rules[i]["kind"]
     if all(r["op"] in LEGACY_OPS for r in rules[:i + 1] if r["kind"] == k):
         return oracle_reach_bytes(rules, i)
@@ -1705,7 +2116,7 @@ def oracle_reach(rx, rules, i, stats):
 
 def run_vdp(vdp, policy, *mode, stdin=None):
     p = subprocess.run([vdp, policy, *mode], input=stdin, capture_output=True,
-                       text=True, timeout=600)
+                       text=True, errors="replace", timeout=600)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -1787,6 +2198,8 @@ def gen_queries(rules, rx, rng, n):
             o = mcp_object(r0["c"].split("#")[0], rng.choice(["tools/call", "tools/list", "resources/read", "x"]),
                            rng.choice(["", "get_issue", "delete_repo", "file:///projects/app/a", "a b"]))
             sval = o if o is not None else sval
+        if kbase(kind) == "mcp" and any(r.get("args") for r in by_kind[kind]) and rng.random() < 0.6:
+            sval = gen_args_object(rx, rules, kind, rng)          # v1.48 step 1: a call with arguments
         if kind == "path" or (kbase(kind) == "path" and rng.random() < 0.8):
             r = rng.random()
             if r < 0.2:
@@ -2501,7 +2914,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
             if w == "!":
                 fails.append(f"{policy}: {kind} {sval[:40]!r}: SATISFIED without a witness")
                 continue
-            if w.startswith("g:") and not trace_valid(rules[ri]["gtoks"], sval, parse_wit(w)):
+            if w.startswith("g:") and not trace_valid(rules[ri]["gtoks"], wit_target(rules[ri], sval), parse_wit(w)):
                 fails.append(f"{policy}: {kind} {sval[:40]!r}: the procedure's glob witness {w} is invalid")
             add(kind, sval, fval, ri, w, "ok", "procedure certificate")
             stats["certs_emitted"] += 1
@@ -2514,7 +2927,8 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 m = [tuple(x) for x in m]
                 if all(0 <= a and 0 <= b for a, b in m):
                     add(kind, sval, fval, ri, wit_str(m),
-                        "ok" if trace_valid(rules[ri]["gtoks"], sval, m) else "reject", "mutated witness")
+                        "ok" if trace_valid(rules[ri]["gtoks"], wit_target(rules[ri], sval), m) else "reject",
+                        "mutated witness")
                     stats["certs_mutated"] += 1
         # forged claims: another allow rule, or any rule when not SATISFIED
         if sym:
@@ -2535,7 +2949,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 k = sval.find(rr["c"])
                 w = f"c:{k if k >= 0 else 0}"
             elif rr and rr["op"] == "glob":
-                sp = find_spans(rr["gtoks"], sval)
+                sp = find_spans(rr["gtoks"], wit_target(rr, sval))
                 w = wit_str(sp) if sp is not None else wit_str([(0, 0)] * sum(
                     1 for t in rr["gtoks"] if t[0] in ("star", "dstar", "segs")))
             add(kind, sval, fval, fr, w, "reject", "forged claim")
@@ -2560,10 +2974,10 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 else:
                     out.append(rng.choice(["", "x", "a/x"]))
             sval = "".join(out)
-            if len(sval) > L or rx.matches(rr["lang"], sval):
+            if len(sval) > L or rule_matches(rx, rr, sval):
                 continue
             for relax in ("star", "segs"):
-                sp = find_spans(rr["gtoks"], sval, relax)
+                sp = find_spans(rr["gtoks"], wit_target(rr, sval), relax)
                 if sp is not None:
                     fv = 0 if rr["base"] != "path" else flags_of(rr)
                     add(rr["kind"], sval, fv, fr, wit_str(sp), "reject", f"witness wrong ({relax})")
@@ -2579,9 +2993,9 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
             elif rr["kind"] != kind and rr["verb"] == "allow" and rng.random() < 0.2:
                 add(kind, sval, fval, fr, "-", "reject", "claim with a rule of another kind")
                 stats["certs_forged"] += 1
-            elif rr["kind"] == kind and rr["op"] == "glob" and not rx.matches(rr["lang"], sval):
+            elif rr["kind"] == kind and rr["op"] == "glob" and not rule_matches(rx, rr, sval):
                 for relax in ("star", "segs"):
-                    sp = find_spans(rr["gtoks"], sval, relax)
+                    sp = find_spans(rr["gtoks"], wit_target(rr, sval), relax)
                     if sp is not None:
                         add(kind, sval, fval, fr, wit_str(sp), "reject", f"witness wrong ({relax})")
                         stats["certs_forged"] += 1
@@ -2608,7 +3022,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
     else:
         for sval, row in zip(strs, hl):
             for i, rr in enumerate(rules):
-                want = rx.matches(rr["lang"], sval)
+                want = rule_matches(rx, rr, sval)
                 stats["cert_holds"] += 1
                 if (row[i] == "1") != want:
                     fails.append(f"{policy}: checker says rule {i} (line {rr['line']}) "
@@ -2623,7 +3037,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 continue
             fv = fval if kbase(kind) == "path" else 0
             hold = [i for i, rr in enumerate(rules) if rr["kind"] == kind
-                    and flags_hold(rr, fv) and rx.matches(rr["lang"], sval)]
+                    and flags_hold(rr, fv) and rule_matches(rx, rr, sval)]
             if len(hold) < 2 or (kbase(kind) == "path" and ((fv & ~KNOWN) or (fv & ACC) == ACC)):
                 continue
             for fr in hold[1:]:
@@ -2634,7 +3048,7 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 if rr["op"] == "contains":
                     w = f"c:{sval.find(rr['c'])}"
                 elif rr["op"] == "glob":
-                    sp = find_spans(rr["gtoks"], sval)
+                    sp = find_spans(rr["gtoks"], wit_target(rr, sval))
                     if sp is None:
                         continue
                     w = wit_str(sp)
@@ -2732,6 +3146,16 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
         fails.append(f"{policy}: identity disagreement (oracle {want_i}, C {got_i})")
     if want_i:
         stats["identity_policies"] = stats.get("identity_policies", 0) + 1
+    # v1.48 step 1: and on each mcp rule's arguments
+    if any(r["base"] == "mcp" for r in rules):
+        want_a = args_lines(rules)
+        got_a = [run_vdp(vdp, policy, "args")[1].splitlines()]
+        if checker:
+            got_a.append(subprocess.run([checker, policy, "args"], capture_output=True, text=True, errors="replace").stdout.splitlines())
+        if any(g != want_a for g in got_a):
+            fails.append(f"{policy}: args disagreement (oracle {want_a}, C {got_a})")
+        if want_a:
+            stats["args_policies"] = stats.get("args_policies", 0) + 1
     if any(r["op"] in ("suffix", "contains", "glob") for r in rules):
         stats["string_policies"] += 1
     if any(r["base"] == "request" for r in rules):
@@ -2765,7 +3189,10 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
                 # Only a documented budget may give UNKNOWN; the answer is
                 # then conservative whatever the oracle would say.
                 why = res.get("why")
-                if why not in ("enumeration_bound", "state_budget", "witness_alphabet"):
+                if why == "arguments" and constrains(rules[i]):         # v1.48 step 1
+                    stats["reach_unknown_arguments"] = stats.get("reach_unknown_arguments", 0) + 1
+                    continue
+                if why not in ("enumeration_bound", "state_budget", "witness_alphabet", "mcp_object"):
                     fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} UNKNOWN "
                                  f"without a budget reason ({why!r})")
                 else:
@@ -2812,6 +3239,11 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
             stats["ground"] += 1
         got = r.get("verdict", f"error {r.get('error')}")
         wants.append(want)
+        if kbase(kind) == "mcp" and mcp_base_len(sval) < len(sval):          # v1.48 step 1
+            stats["v148_calls"] = stats.get("v148_calls", 0) + 1
+            if got == want and r.get("rule", -1) >= 0 and rules[r["rule"]].get("args"):
+                k = "v148_by_arg_" + want.lower()
+                stats[k] = stats.get(k, 0) + 1
         if r.get("why") == "enumeration_bound":
             stats["bound_seen"] += 1
         if got == want:
@@ -2861,7 +3293,7 @@ def fuzz_label_policy(rng, path):
     and then a malformed label line or option (both parsers must refuse it)."""
     nl = rng.randint(1, 4)
     names = [rng.choice(["phi", "pci", "src", "pub", "x_1", "l"]) + str(k) for k in range(nl)]
-    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.48"])]
+    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.49"])]
     proxied = rng.random() < 0.4                    # request and mcp rules, under proxy inspect
     if proxied:
         lines.append("proxy inspect")
@@ -2906,6 +3338,211 @@ def fuzz_label_policy(rng, path):
         lines.insert(rng.randint(1, len(lines)), "label late")      # declared after use is fine; use before is not
     with open(path, "w", encoding="latin-1") as fh:
         fh.write("\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------ v1.48 fuzz stream --
+
+ARG_PTRS = ["/q", "/path", "/limit", "/opts/x", "/opts/y", "/a~1b", "/mode", "/q/0", "/force", "/opts"]
+ARG_PTRS_BAD = ["q", "/", "//a", "/-", "/a~2", "/a~", "/" + "a/" * 8 + "a", "/\xe9", "/" + "p" * 256, "/a/"]
+ARG_LITS = ['"x"', '"/etc"', '"a\\"b"', '"\\u0041"', '"a\\/b"', '"sp\\u0020ce"', "1", "1.0", "-0", "1e2", "0.5",
+            "1.25e-3", "true", "false", "null", "-7", "9007199254740991", '"' + "a" * 126 + '"', '"\\\\"']
+ARG_LITS_BAD = ['"\\u00e9"', '"\\n"', "01", "1.", "NaN", '"x', "tru", "1e999", "9007199254740993", "9007199254740992", '"' + "a" * 127 + '"',
+                '"\xe9"', "+1", ".5", '"\\x"', "''"]
+ARG_IN_LITS = ['"x"', '"/etc"', "1", "0.5", "true", "null", '"a\\"b"', "-7", '"abc"', "50"]    # canonically distinct
+ARG_GLOBS = ['"*.md"', '"/etc/**"', '"a?c"', '"[ab]*"', '"**"', '"/srv/*/x"']
+ARG_GLOBS_BAD = ['""', '"["', '"***"', '"a\\\\"', "*.md"]
+ARG_NAMES = ["search", "rm", "get_*", "**", "*", "only"]
+ARG_VALUES = ['"x"', '"/etc"', '"/etc/passwd"', '"a\\"b"', '"A"', '"a/b"', '"sp ce"', '"a.md"', '"b/c.md"', '"/srv/a/x"',
+              '"abc"', '"\\n"', '"\\u0001"', '"\u00e9"', "1", "0", "-7", "100", "0.5", "1.5", "true", "false", "null",
+              '""', '"\\\\"', "9007199254740992", "50", "51", '"' + "a" * 126 + '"']
+ARG_VALUES_BAD = ["1.0", "01", "-0", '"\\u0041"', '"\\/"', "TRUE", '"\xc3"', '"\\u000a"', "1E2", '"a', "+1"]
+
+
+def fuzz_arg_opt(rng, bad):
+    if rng.random() < 0.1:
+        return rng.choice(["only", "record-args=hash"] + (["record-args=all", "only only"] if bad else []))
+    ptr = rng.choice(ARG_PTRS_BAD if bad and rng.random() < 0.3 else ARG_PTRS)
+    lits, globs = ARG_LITS, ARG_GLOBS
+    if bad and rng.random() < 0.3:
+        lits, globs = ARG_LITS_BAD, ARG_GLOBS_BAD
+    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set"])
+    if m == "eq":
+        mt = "=" + rng.choice(lits)
+    elif m == "in":
+        vals = rng.sample(lits if lits is ARG_LITS_BAD else ARG_IN_LITS, rng.randint(1, 4))
+        mt = "in [" + ",".join(vals) + "]" if not (bad and rng.random() < 0.2) else \
+            rng.choice(["in []", "in [1,]", "in [,1]", "in [1,1]", "in 1", "in [" + ",".join(['"v%d"' % i for i in range(17)]) + "]", "in"])
+    elif m == "range":
+        mt = "range " + rng.choice(["1..50", "0..0", "-5..5", "-9007199254740991..9007199254740991", "-0..3"] +
+                                   (["5..1", "1..", "..2", "01..2", "1.5..2", "a..b", "1...2", "1..9007199254740992"] if bad else []))
+    elif m in ("prefix", "glob"):
+        mt = m + " " + rng.choice((['"/etc"', '"a"', '"x\\"y"'] + (['"\\u00e9"', "/etc"] if bad else [])) if m == "prefix" else globs)
+    elif m == "set":
+        mt = "set " + rng.choice(lits)
+    else:
+        mt = m
+    return f"arg {ptr} {mt}"
+
+
+def fuzz_args_policy(rng, path):
+    """v1.48 step 1: a random policy of mcp rules with arguments, valid and
+    (when bad) malformed: a pointer, a literal, a matcher, drop or set on a
+    rule other than allow, arguments on another method or before 1.48"""
+    bad = rng.random() < 0.35
+    lines = [rng.choice(["require warden 1.48"] * 12 + ["require warden 1.47"] * bad + ["require warden 1.49"] * bad),
+             "proxy inspect", "proxy ports 80 443 8443", "allow host t.example:443", "allow host u.example:8443"]
+    urls = ["https://t.example/mcp", "https://u.example:8443/m"]
+    for _ in range(rng.randint(1, 8)):
+        verb = rng.choice(["allow", "allow", "allow", "deny", "deny", "step_up", "defer"])
+        meth = "tools/call" if not (bad and rng.random() < 0.15) else rng.choice(["tools/list", "tools/*", "**"])
+        toks = [verb, "mcp", rng.choice(urls), meth]
+        if rng.random() < 0.8:
+            toks.append(rng.choice(ARG_NAMES))
+        opts = []
+        if rng.random() < 0.85:
+            for p in rng.sample(ARG_PTRS, rng.randint(1, 4)):
+                o = fuzz_arg_opt(rng, bad)
+                if o.startswith("arg ") and o.count(" ") >= 2 and (not bad or rng.random() < 0.7):
+                    o = "arg " + p + " " + o.split(" ", 2)[2]          # mostly distinct pointers
+                opts.append(o)
+        if rng.random() < 0.25:
+            opts.append("only")
+        if rng.random() < 0.15:
+            opts.append("record-args=hash")
+        if bad and rng.random() < 0.2:
+            opts.append(rng.choice(["arg", "arg /q", "arg /q =1 arg /q =2", "arg " + " ".join("/p%d =1 arg" % i for i in range(9)) + " /z =1"]))
+        if not bad:
+            # drop and set on allow rules only
+            opts = [o for o in opts if verb == "allow" or not (o.endswith(" drop") or " set " in o)]
+        if verb == "step_up":
+            opts.append("mode=hold")
+        elif verb == "defer":
+            opts.append("until=/etc/varek/ok")
+        toks += opts
+        lines.append(" ".join(toks))
+    if rng.random() < 0.5:
+        lines.append("allow mcp " + rng.choice(urls) + " tools/call")
+    with open(path, "w", encoding="latin-1") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def gen_args_object(rx, rules, kind, rng):
+    """v1.48 step 1: an object for a tools/call to one of kind's rules' URLs,
+    with the segments the policy's rules need (mcp_pointers), values drawn
+    from the rules' literals and others, and now and then malformed"""
+    mine = [r for r in rules if r["kind"] == kind]
+    url = rng.choice(mine)["c"].split("#")[0]
+    name = rng.choice(["search", "rm", "get_x", "only", "x/y", "", "a b"])
+    base = mcp_object(url, rng.choice(["tools/call"] * 6 + ["tools/list"]), name)
+    if base is None:
+        base = url + "#tools/call#search"
+    ptrs, needed = mcp_pointers(rx, rules, kind, base)
+    if rng.random() < 0.1:
+        ptrs = sorted(set(ptrs) | {rng.choice(ARG_PTRS)}, key=lambda x: x.encode("latin-1"))
+    pool = list(ARG_VALUES)
+    for r in mine:
+        for a in (r.get("args") or {"a": []})["a"]:
+            if a["op"] in ("eq", "in", "set"):
+                pool += a["vals"]
+            elif a["op"] == "range":
+                pool += [str(a["lo"]), str(a["hi"]), str(a["hi"] + 1)]
+            elif a["op"] == "prefix":
+                pool.append(arg_canon_str(a["vals"][0] + "zz"))
+    segs = []
+    for p in ptrs:
+        st = rng.choice([0, 1, 2, 2, 2, 2])
+        v = rng.choice(pool)
+        ms = [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["ptr"] == p and a["op"] not in ("drop", "set")]
+        if ms and rng.random() < 0.7:
+            # a value one of the rules' matchers on p takes
+            a = rng.choice(ms)
+            st = 0 if a["op"] == "absent" else 2
+            if a["op"] in ("eq", "in"):
+                v = rng.choice(a["vals"])
+            elif a["op"] == "range":
+                v = str(rng.randint(a["lo"], min(a["hi"], a["lo"] + 100)))
+            elif a["op"] == "prefix":
+                v = arg_canon_str(a["vals"][0] + rng.choice(["", "/x", "z"]))
+            elif a["op"] == "glob":
+                v = arg_canon_str(sample(rx, a["glob"], rng)[:200].encode("latin-1").decode("utf-8", "replace"))
+        segs.append((p, st, v.encode("utf-8").decode("latin-1") if st == 2 else None))
+    extra = rng.choice([0, 0, 0, 0, 0, 1, 3])
+    o = args_object(base, segs, extra)
+    if rng.random() < 0.15:
+        # malformed or non-canonical, one way
+        how = rng.randrange(7)
+        if how == 0 and segs:
+            o = args_object(base, segs[1:], extra) if rng.random() < 0.5 else args_object(base, segs[::-1], extra)
+        elif how == 1:
+            o = o[: o.rfind("+")]
+        elif how == 2:
+            o = o + rng.choice(["0", "&", "#", "x"])
+        elif how == 3 and segs:
+            p, _, _ = segs[0]
+            o = args_object(base, [(p, 2, rng.choice(ARG_VALUES_BAD))] + segs[1:], extra)
+        elif how == 4:
+            o2 = re.sub(r"%([0-9A-F])([A-F])", lambda m: "%" + m.group(1) + m.group(2).lower(), o, count=1)
+            o = o2 if o2 != o else o[: o.rfind("+")] + "+0" + str(extra)
+        elif how == 5:
+            o = base + "#"
+        else:
+            o = o.replace("&", "&&", 1)
+    return o
+
+
+def check_args_extra(vdp, policy, rules, rx, rng, stats, fails):
+    """v1.48 step 1: the procedure's vdp_mcp_pointers and vdp_mcp_args_object
+    against the oracle's mcp_pointers and args_object"""
+    kinds = sorted({r["kind"] for r in rules if r["base"] == "mcp"})
+    if not kinds:
+        return
+    qs, want = [], []
+    for _ in range(12):
+        kind = rng.choice(kinds)
+        url = rng.choice([r for r in rules if r["kind"] == kind])["c"].split("#")[0]
+        base = mcp_object(url, rng.choice(["tools/call", "tools/call", "tools/list"]),
+                          rng.choice(["search", "rm", "get_x", "only", ""])) or url + "#tools/call#x"
+        b, sj = kline(kind)
+        qs.append(base.encode("latin-1").hex() + sj)
+        ptrs, needed = mcp_pointers(rx, rules, kind, base)
+        want.append("\t".join(["needed" if needed else "-"] + ptrs))
+    rc, out, _ = run_vdp(vdp, policy, "pointers", stdin="\n".join(qs) + "\n")
+    got = out.splitlines()
+    for q, g, w in zip(qs, got, want):
+        stats["v148_pointers"] = stats.get("v148_pointers", 0) + 1
+        if g != w:
+            fails.append(f"{policy}: pointers for {bytes.fromhex(q.split()[0]).decode('latin-1')!r}: C {g!r}, oracle {w!r}")
+    if len(got) != len(qs):
+        fails.append(f"{policy}: pointers answered {len(got)} of {len(qs)}")
+    # objects: the oracle's encoding and the procedure's, for sorted and unsorted segments
+    oq, ow = [], []
+    for _ in range(12):
+        base = rng.choice([r for r in rules if r["base"] == "mcp"])["c"].split("#")[0] + "#tools/call#search"
+        ps = sorted(rng.sample(ARG_PTRS + ["/sp ce", "/%&#=?+", "/\xe9"], rng.randint(0, 4)),
+                    key=lambda x: x.encode("latin-1"))
+        segs = []
+        for p in ps:
+            st = rng.choice([0, 1, 2, 2])
+            segs.append((p, st, rng.choice(ARG_VALUES).encode("utf-8").decode("latin-1") if st == 2 else None))
+        ok = all(arg_ptr_ok(p) for p in ps)
+        if segs and rng.random() < 0.2:
+            segs = segs[::-1]
+            ok = ok and len(segs) < 2
+        extra = rng.choice([0, 2, 17])
+        o = args_object(base, segs, extra)
+        ok = ok and len(o) <= L
+        oq.append(" ".join([base.encode("latin-1").hex(), str(extra)] +
+                           [f"{p.encode('latin-1').hex()}:{st}" + (f":{v.encode('latin-1').hex()}" if st == 2 else "")
+                            for p, st, v in segs]))
+        ow.append(o.encode("latin-1").hex() if ok else "error")
+    rc, out, _ = run_vdp(vdp, policy, "object", stdin="\n".join(oq) + "\n")
+    got = out.splitlines()
+    for q, g, w in zip(oq, got, ow):
+        stats["v148_objects"] = stats.get("v148_objects", 0) + 1
+        if g != w:
+            fails.append(f"{policy}: object for {q[:80]}: C {g[:80]}, oracle {w[:80]}")
+    if len(got) != len(oq):
+        fails.append(f"{policy}: object answered {len(got)} of {len(oq)}")
 
 
 def check_label_policy(vdp, policy, rng, nq, stats, checker):
@@ -3066,6 +3703,8 @@ def main():
     ap.add_argument("--fuzz-v146", type=int, default=0,
                     help="v1.46 step 1: random policies with labels (label, label=, holding=), each decided "
                          "with random held sets, from a random stream of their own (needs --cert)")
+    ap.add_argument("--fuzz-v148", type=int, default=0,
+                    help="v1.48 step 1: random policies whose mcp rules name a call's arguments (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -3133,6 +3772,27 @@ def main():
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
+        # v1.48 step 1: policies whose mcp rules name arguments, from their own stream
+        rng5 = random.Random(a.seed * 7919 + 148)
+        if a.fuzz_v148 and not a.cert:
+            ap.error("--fuzz-v148 needs --cert")
+        for k in range(a.fuzz_v148 if not fails else 0):
+            p = os.path.join(td, f"fuzz148_{k}.txt")
+            fuzz_args_policy(rng5, p)
+            before = stats["policies"]
+            fails += check_policy(a.vdp, p, rng5, a.queries, stats, a.verbose, a.cert)
+            if not fails and stats["policies"] > before:
+                rules5, rx5 = parse_policy(p)
+                check_args_extra(a.vdp, p, rules5, rx5, rng5, stats, fails)
+                stats["v148_policies"] = stats.get("v148_policies", 0) + 1
+            elif not fails:
+                stats["v148_rejected"] = stats.get("v148_rejected", 0) + 1
+            if fails and not a.verbose:
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_148_{k}.txt")
+                with open(p, encoding="latin-1") as src, open(keep, "w", encoding="latin-1") as dst:
+                    dst.write(src.read())
+                fails.append(f"(failing fuzz policy saved to {keep})")
+                break
     total = stats["reach"] + stats["reach_forced_checked"] + stats["ground"] + stats["symbolic"]
     print(f"smt_crosscheck: {stats['policies']} policies ({stats['string_policies']} with "
           f"suffix/contains/glob rules, {stats['request_policies']} with request rules, {stats['launch_policies']} with launches, {stats['open_as_agent_policies']} opening as the agent; "
@@ -3164,6 +3824,14 @@ def main():
               f"{g('v146_certs_refused', 0)} refused as the definition says; {g('v146_dead', 0)} DEAD rules "
               f"confirmed under every held set; witnesses {g('v146_witness_confirmed', 0)} confirmed under "
               f"some held set, {g('v146_witness_some_held_set', 0)} from the over-approximation")
+    if a.fuzz_v148:
+        g = stats.get
+        print(f"smt_crosscheck: v1.48 arguments: {g('v148_policies', 0)} policies ({g('v148_rejected', 0)} rejected by "
+              f"all three parsers), {g('args_policies', 0)} policies whose three readings of the arguments agree; "
+              f"{g('v148_pointers', 0)} pointer sets and {g('v148_objects', 0)} objects the procedure and the "
+              f"oracle build alike; {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
+              f"{g('v148_calls', 0)} calls with arguments decided alike, {g('v148_by_arg_satisfied', 0)} allowed and "
+              f"{g('v148_by_arg_unsatisfied', 0)} refused by a rule naming arguments")
     for fl in fails[:40]:
         print("  DISAGREE", fl)
     print(f"smt_crosscheck: {'PASS' if not fails else 'FAIL'} "

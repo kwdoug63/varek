@@ -551,6 +551,19 @@ static int policy_load(const char *path, struct policy *p) {
         free(buf);
         return -1;
     }
+    /* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an mcp rule's
+     * arguments (arg, only, record-args=) are in the grammar, but the proxy
+     * writes a call's arguments from step 2 and the Warden decides them from
+     * step 3. Until then a policy naming them is refused, so no rule's
+     * arguments are left undecided (a deny rule's would never hold). */
+    for (size_t i = 0; i < p->v.n; i++)
+        if (p->v.rules[i].args) {
+            fprintf(stderr, "[warden] policy %s: line %d names an MCP call's arguments (arg, only, record-args=): "
+                    "this Warden reads them but does not decide them yet (v1.48 step 3); refusing to start\n",
+                    path, p->v.rules[i].line);
+            free(buf);
+            return -1;
+        }
     if (vdpc_load(path, buf, len, &p->c, err, sizeof err) < 0) {
         fprintf(stderr, "[warden] policy %s (certificate checker)\n", err);
         free(buf);

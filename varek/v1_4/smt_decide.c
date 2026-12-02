@@ -654,6 +654,7 @@ out:
 }
 
 static int cert_rules(const vdp_rule_t *rules, size_t nr, int rule_index, const char *s, vdp_cert_t *c);
+static size_t mcp_base_len(const char *s, size_t sl);     /* v1.48 step 1 */
 
 int vdp_certificate(const vdp_policy_t *p, int rule_index, const char *s, vdp_cert_t *c) {
     return cert_rules(p->rules, p->n, rule_index, s, c);
@@ -688,6 +689,9 @@ static int cert_rules(const vdp_rule_t *rules, size_t nr, int rule_index, const 
     }
     if (a->op == VDP_STR_GLOB) {
         size_t ns = 0;
+        /* v1.48 step 1 (D8): an mcp rule's glob is on the object's base; its
+         * arguments, if any, the checker reads from the object itself */
+        if (rules[rule_index].kind == VDP_KIND_MCP) sl = mcp_base_len(s, sl);
         const char *q = a->qmode ? memchr(s, '?', sl) : NULL;   /* v1.26.1 review */
         if (q && a->qmode == VDP_Q_ALLOW) return -1;
         if (q) sl = (size_t)(q - s);              /* a deny rule without a query: on the path */
@@ -710,9 +714,18 @@ size_t vdp_policy_glob_tokens(const vdp_policy_t *p) {
 
 void vdp_policy_free(vdp_policy_t *p) {
     if (!p) return;
-    for (size_t i = 0; i < p->n; i++) {
-        prog_free(p->rules[i].s.prog);
-        p->rules[i].s.prog = NULL;
+    /* v1.48 step 1: and a rule's arguments, the one being read when the load
+     * failed too (rules[n], zeroed when it began) */
+    for (size_t i = 0; i < p->n + (p->n < VDP_MAX_RULES ? 1 : 0); i++) {
+        if (i < p->n) {
+            prog_free(p->rules[i].s.prog);
+            p->rules[i].s.prog = NULL;
+        }
+        vdp_args_t *A = p->rules[i].args;
+        if (!A) continue;
+        for (int k = 0; k < A->n + (A->n < VDP_ARG_MAX ? 1 : 0); k++) prog_free(A->a[k].prog);
+        free(A);
+        p->rules[i].args = NULL;
     }
 }
 
@@ -1321,6 +1334,330 @@ int vdp_gateway_of(const vdp_policy_t *p, const char *name) {
 const char *vdp_mcp_url(const char *u, bool https_only, char *out, size_t outn) {
     return mcp_url_x(u, https_only, out, outn, NULL, NULL);
 }
+
+/* ------------------------------------------------------------------------ */
+/* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an MCP call's        */
+/* arguments: pointers, canonical JSON scalars                               */
+/* ------------------------------------------------------------------------ */
+
+/* RFC 6901's pointer as D2 bounds it: '/' then 1 to VDP_ARG_DEPTH non-empty
+ * tokens of 0x21 to 0x7e, '~' only as ~0 or ~1, no token "-", at most
+ * VDP_ARG_PTR bytes */
+static bool arg_ptr_ok(const char *p) {
+    size_t l = strlen(p);
+    if (l < 2 || l > VDP_ARG_PTR || p[0] != '/') return false;
+    int depth = 0;
+    size_t tstart = 1;
+    for (size_t i = 1; i <= l; i++) {
+        if (i == l || p[i] == '/') {
+            size_t tl = i - tstart;
+            if (tl == 0) return false;                         /* "//" or a trailing '/' */
+            if (tl == 1 && p[tstart] == '-') return false;     /* the array's end: no element */
+            if (++depth > VDP_ARG_DEPTH) return false;
+            tstart = i + 1;
+            continue;
+        }
+        unsigned char c = (unsigned char)p[i];
+        if (c < 0x21 || c > 0x7e) return false;
+        if (c == '~' && (i + 1 >= l || (p[i + 1] != '0' && p[i + 1] != '1'))) return false;
+    }
+    return true;
+}
+
+
+/* A JSON string's bytes (j[0] == '"' ... j[jl - 1] == '"'), decoded into out
+ * (UTF-8; \uXXXX pairs joined). Returns the length, or -1: malformed, a lone
+ * surrogate, a raw byte below 0x20, invalid UTF-8, or over outn - 1. */
+static int json_str_decode(const char *j, size_t jl, char *out, size_t outn) {
+    if (jl < 2 || j[0] != '"' || j[jl - 1] != '"') return -1;
+    size_t o = 0;
+    for (size_t i = 1; i < jl - 1;) {
+        unsigned char c = (unsigned char)j[i];
+        unsigned long cp;
+        if (c == '"') return -1;
+        if (c < 0x20) return -1;
+        if (c != '\\') {
+            /* a raw UTF-8 sequence, checked whole */
+            size_t n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
+            if (!n || i + n > jl - 1) return -1;
+            cp = n == 1 ? c : n == 2 ? (c & 0x1f) : n == 3 ? (c & 0x0f) : (c & 0x07);
+            for (size_t k = 1; k < n; k++) {
+                unsigned char d = (unsigned char)j[i + k];
+                if ((d & 0xc0) != 0x80) return -1;
+                cp = (cp << 6) | (d & 0x3f);
+            }
+            if ((n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10ffff)) ||
+                (cp >= 0xd800 && cp <= 0xdfff)) return -1;
+            if (o + n >= outn) return -1;
+            memcpy(out + o, j + i, n);
+            o += n;
+            i += n;
+            continue;
+        }
+        if (i + 1 >= jl - 1) return -1;
+        char e = j[i + 1];
+        i += 2;
+        if (e == 'u') {
+            if (i + 4 > jl - 1) return -1;
+            cp = 0;
+            for (int k = 0; k < 4; k++) {
+                int h = hexval((char)j[i + k]);
+                if (h < 0) return -1;
+                cp = (cp << 4) | (unsigned long)h;
+            }
+            i += 4;
+            if (cp >= 0xdc00 && cp <= 0xdfff) return -1;
+            if (cp >= 0xd800 && cp <= 0xdbff) {
+                if (i + 6 > jl - 1 || j[i] != '\\' || j[i + 1] != 'u') return -1;
+                unsigned long lo = 0;
+                for (int k = 0; k < 4; k++) {
+                    int h = hexval((char)j[i + 2 + k]);
+                    if (h < 0) return -1;
+                    lo = (lo << 4) | (unsigned long)h;
+                }
+                if (lo < 0xdc00 || lo > 0xdfff) return -1;
+                cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+                i += 6;
+            }
+        } else {
+            cp = e == '"' ? '"' : e == '\\' ? '\\' : e == '/' ? '/' : e == 'b' ? 8 : e == 'f' ? 12 :
+                 e == 'n' ? 10 : e == 'r' ? 13 : e == 't' ? 9 : 0x110000;
+            if (cp == 0x110000) return -1;
+        }
+        unsigned char u[4];
+        size_t n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        if (n == 1) u[0] = (unsigned char)cp;
+        else if (n == 2) { u[0] = (unsigned char)(0xc0 | (cp >> 6)); u[1] = (unsigned char)(0x80 | (cp & 0x3f)); }
+        else if (n == 3) { u[0] = (unsigned char)(0xe0 | (cp >> 12)); u[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f));
+                           u[2] = (unsigned char)(0x80 | (cp & 0x3f)); }
+        else { u[0] = (unsigned char)(0xf0 | (cp >> 18)); u[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3f));
+               u[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f)); u[3] = (unsigned char)(0x80 | (cp & 0x3f)); }
+        if (o + n >= outn) return -1;
+        memcpy(out + o, u, n);
+        o += n;
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+/* D4: a decoded string's canonical JSON: '"' and '\\' escaped, \b \f \n \r
+ * \t, other bytes below 0x20 as \u00xx, the rest as they are */
+static int json_str_encode(const char *s, size_t sl, char *out, size_t outn) {
+    size_t o = 0;
+    if (outn < 3) return -1;
+    out[o++] = '"';
+    for (size_t i = 0; i < sl; i++) {
+        unsigned char c = (unsigned char)s[i];
+        char e[7];
+        size_t el;
+        if (c == '"' || c == '\\') { e[0] = '\\'; e[1] = (char)c; el = 2; }
+        else if (c == 8 || c == 12 || c == 10 || c == 13 || c == 9) {
+            e[0] = '\\'; e[1] = c == 8 ? 'b' : c == 12 ? 'f' : c == 10 ? 'n' : c == 13 ? 'r' : 't'; el = 2;
+        } else if (c < 0x20) { snprintf(e, sizeof e, "\\u%04x", c); el = 6; }
+        else { e[0] = (char)c; el = 1; }
+        if (o + el + 2 > outn) return -1;
+        memcpy(out + o, e, el);
+        o += el;
+    }
+    out[o++] = '"';
+    out[o] = '\0';
+    return (int)o;
+}
+
+int vdp_mcp_json_canon(const char *j, size_t jl, bool ascii_only, char *out, size_t outn) {
+    if (!jl || !outn) return -1;
+    if (j[0] == '"') {
+        char dec[VDP_STR_MAX + 1];
+        int dl = json_str_decode(j, jl, dec, sizeof dec);
+        if (dl < 0) return -1;
+        if (ascii_only)
+            for (int i = 0; i < dl; i++)
+                if ((unsigned char)dec[i] < 0x20 || (unsigned char)dec[i] > 0x7e) return -1;
+        return json_str_encode(dec, (size_t)dl, out, outn);
+    }
+    if ((jl == 4 && !memcmp(j, "true", 4)) || (jl == 5 && !memcmp(j, "false", 5)) || (jl == 4 && !memcmp(j, "null", 4))) {
+        if (jl + 1 > outn) return -1;
+        memcpy(out, j, jl);
+        out[jl] = '\0';
+        return (int)jl;
+    }
+    /* a number, by JSON's grammar: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)? */
+    size_t i = 0;
+    if (j[i] == '-') i++;
+    if (i >= jl || j[i] < '0' || j[i] > '9') return -1;
+    if (j[i] == '0') i++;
+    else while (i < jl && j[i] >= '0' && j[i] <= '9') i++;
+    if (i < jl && j[i] == '.') {
+        i++;
+        if (i >= jl || j[i] < '0' || j[i] > '9') return -1;
+        while (i < jl && j[i] >= '0' && j[i] <= '9') i++;
+    }
+    if (i < jl && (j[i] == 'e' || j[i] == 'E')) {
+        i++;
+        if (i < jl && (j[i] == '+' || j[i] == '-')) i++;
+        if (i >= jl || j[i] < '0' || j[i] > '9') return -1;
+        while (i < jl && j[i] >= '0' && j[i] <= '9') i++;
+    }
+    if (i != jl || jl > 64) return -1;
+    char num[65];
+    memcpy(num, j, jl);
+    num[jl] = '\0';
+    char *end = NULL;
+    double x = strtod(num, &end);
+    if (!end || *end || x != x || x - x != 0) return -1;              /* NaN or infinite */
+    if (x >= -9.2e18 && x <= 9.2e18 && x == (double)(long long)x) {   /* an integral value */
+        long long v = (long long)x;
+        if (v > VDP_ARG_INT_MAX || v < -VDP_ARG_INT_MAX) return -1;
+        int n = snprintf(out, outn, "%lld", v);
+        return n < 0 || (size_t)n >= outn ? -1 : n;
+    }
+    if (!(x > -9.2e18 && x < 9.2e18)) return -1;                     /* integral beyond the bound */
+    for (int prec = 1; prec <= 17; prec++) {
+        int n = snprintf(out, outn, "%.*g", prec, x);
+        if (n < 0 || (size_t)n >= outn) return -1;
+        if (strtod(out, NULL) == x) return n;
+    }
+    return -1;
+}
+
+/* v1.48 step 1: a literal's canonical form, or why not */
+static const char *arg_literal(const char *t, char *out, size_t outn) {
+    if (vdp_mcp_json_canon(t, strlen(t), true, out, outn) < 0)
+        return "a literal is a JSON scalar: a string of printable ASCII (\\u0020 for a space), an integer "
+               "below 2^53 in magnitude, a number, true, false or null";
+    return NULL;
+}
+
+/* v1.48 step 1: a decimal integer below 2^53 in magnitude, the whole of
+ * [t, t + tl) */
+static bool arg_int(const char *t, size_t tl, long long *v) {
+    if (!tl || tl > 20) return false;
+    char b[21];
+    memcpy(b, t, tl);
+    b[tl] = '\0';
+    size_t i = b[0] == '-' ? 1 : 0;
+    if (i >= tl) return false;
+    if (b[i] == '0' && tl > i + 1) return false;                  /* no leading zero */
+    for (size_t k = i; k < tl; k++) if (b[k] < '0' || b[k] > '9') return false;
+    errno = 0;
+    long long x = strtoll(b, NULL, 10);
+    if (errno || x > VDP_ARG_INT_MAX || x < -VDP_ARG_INT_MAX) return false;
+    *v = x;
+    return true;
+}
+
+/* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): one of an mcp rule's
+ * argument options at tok[*ip]: `arg POINTER MATCHER` (its tokens consumed,
+ * *ip left on the last), `only` or `record-args=hash`. 0, or -1 with why. */
+static int mcp_arg_opt(vdp_rule_t *r, char **tok, int nt, int *ip, const char *method, int req_maj, int req_min,
+                       size_t *glob_tokens, char *why, size_t wn) {
+    const char *t = tok[*ip];
+#define AFAIL(...) do { snprintf(why, wn, __VA_ARGS__); return -1; } while (0)
+    if (!(req_maj > 1 || (req_maj == 1 && req_min >= 48)))
+        AFAIL("arg, only and record-args= need `require warden 1.48` before them");
+    if (strcmp(method, "tools/call"))
+        AFAIL("arg, only and record-args= are on a tools/call rule only (D1: its arguments; other methods are "
+              "decided on their method and name)");
+    if (!r->args && !(r->args = calloc(1, sizeof *r->args))) AFAIL("out of memory");
+    vdp_args_t *A = r->args;
+    if (!strcmp(t, "only")) {
+        if (A->only) AFAIL("only given twice");
+        A->only = A->constrains = true;
+        return 0;
+    }
+    if (!strncmp(t, "record-args=", 12)) {
+        if (strcmp(t + 12, "hash")) AFAIL("'%s': record-args=hash (the arguments' SHA-256 recorded, not their values)", t);
+        if (A->hash) AFAIL("record-args= given twice");
+        A->hash = true;
+        return 0;
+    }
+    if (*ip + 2 >= nt) AFAIL("need: arg POINTER MATCHER");
+    const char *ptr = tok[++*ip], *m = tok[++*ip];
+    if (!arg_ptr_ok(ptr))
+        AFAIL("'%s': a pointer is RFC 6901's: '/' and 1 to %d tokens of printable bytes ('~' only as ~0 or ~1, "
+              "no token \"-\"), at most %d bytes", ptr, VDP_ARG_DEPTH, VDP_ARG_PTR);
+    for (int k = 0; k < A->n; k++)
+        if (!strcmp(A->a[k].ptr, ptr)) AFAIL("%s: a pointer is named once a rule", ptr);
+    if (A->n >= VDP_ARG_MAX) AFAIL("at most %d arg matchers a rule", VDP_ARG_MAX);
+    vdp_arg_t *g = &A->a[A->n];
+    memset(g, 0, sizeof *g);
+    snprintf(g->ptr, sizeof g->ptr, "%s", ptr);
+    const char *lw = NULL;
+    if (m[0] == '=') {
+        g->op = VDP_ARG_EQ;
+        g->nval = 1;
+        lw = arg_literal(m + 1, g->val[0], sizeof g->val[0]);
+    } else if (!strcmp(m, "absent")) g->op = VDP_ARG_ABSENT;
+    else if (!strcmp(m, "drop")) g->op = VDP_ARG_DROP;
+    else if (!strcmp(m, "in") || !strcmp(m, "range") || !strcmp(m, "prefix") || !strcmp(m, "glob") ||
+             !strcmp(m, "set")) {
+        if (*ip + 1 >= nt) AFAIL("need: arg POINTER %s VALUE", m);
+        const char *v = tok[++*ip];
+        size_t vl = strlen(v);
+        if (!strcmp(m, "in")) {
+            g->op = VDP_ARG_IN;
+            if (vl < 3 || v[0] != '[' || v[vl - 1] != ']') AFAIL("in [LITERAL,...]: a JSON array of scalars, no spaces");
+            size_t i = 1;
+            while (i < vl - 1) {
+                size_t st = i;
+                if (v[i] == '"') {
+                    i++;
+                    while (i < vl - 1 && v[i] != '"') i += v[i] == '\\' ? 2 : 1;
+                    if (i >= vl - 1) AFAIL("in [...]: an unterminated string");
+                    i++;
+                } else while (i < vl - 1 && v[i] != ',') i++;
+                if (g->nval >= VDP_ARG_NIN) AFAIL("in [...]: at most %d values", VDP_ARG_NIN);
+                char lit[VDP_ARG_VAL * 8];       /* as written: \u00XX escapes are 6 bytes a byte */
+                if (i - st >= sizeof lit) AFAIL("in [...]: a value over %d bytes", VDP_ARG_VAL);
+                memcpy(lit, v + st, i - st);
+                lit[i - st] = '\0';
+                if ((lw = arg_literal(lit, g->val[g->nval], sizeof g->val[0]))) break;
+                for (int k = 0; k < g->nval; k++)
+                    if (!strcmp(g->val[k], g->val[g->nval])) AFAIL("in [...]: a value given twice");
+                g->nval++;
+                if (i < vl - 1) {
+                    if (v[i] != ',' || i + 1 >= vl - 1) AFAIL("in [...]: values separated by ','");
+                    i++;
+                }
+            }
+            if (!lw && g->nval == 0) AFAIL("in [...]: at least one value");
+        } else if (!strcmp(m, "range")) {
+            g->op = VDP_ARG_RANGE;
+            const char *dd = strstr(v, "..");
+            if (!dd || !arg_int(v, (size_t)(dd - v), &g->lo) || !arg_int(dd + 2, strlen(dd + 2), &g->hi) || g->lo > g->hi)
+                AFAIL("'%s': range LO..HI, integers below 2^53 in magnitude, LO <= HI", v);
+        } else if (!strcmp(m, "prefix") || !strcmp(m, "glob")) {
+            g->op = m[0] == 'p' ? VDP_ARG_PREFIX : VDP_ARG_GLOB;
+            char c[VDP_ARG_VAL * 2 + 8];        /* every byte escaped, and the quotes */
+            int cl = vdp_mcp_json_canon(v, vl, true, c, sizeof c);
+            if (cl < 0 || v[0] != '"') AFAIL("%s \"STRING\": a JSON string of printable ASCII", m);
+            int dl = json_str_decode(c, (size_t)cl, g->val[0], sizeof g->val[0]);
+            if (dl < 0) AFAIL("%s: a string over %d bytes", m, VDP_ARG_VAL);
+            g->nval = 1;
+            if (g->op == VDP_ARG_GLOB) {
+                char gm[160] = "out of memory";
+                if (!dl) AFAIL("glob \"\": an empty pattern");
+                g->prog = prog_glob(g->val[0], (size_t)dl, gm, sizeof gm);
+                if (!g->prog) AFAIL("glob \"%s\": %s", g->val[0], gm);
+                *glob_tokens += g->prog->ntok;
+                if (*glob_tokens > VDP_GLOB_MAX_TOTAL) AFAIL("glob tokens over the policy's total (%d)", VDP_GLOB_MAX_TOTAL);
+            }
+        } else {
+            g->op = VDP_ARG_SET;
+            g->nval = 1;
+            lw = arg_literal(v, g->val[0], sizeof g->val[0]);
+        }
+    } else AFAIL("'%s': a matcher is =LITERAL, in [...], range LO..HI, prefix \"S\", glob \"P\", absent, drop or "
+                 "set LITERAL", m);
+    if (lw) AFAIL("%s %s: %s", ptr, m, lw);
+    if ((g->op == VDP_ARG_DROP || g->op == VDP_ARG_SET) && r->verb != VDP_ALLOW)
+        AFAIL("%s: drop and set narrow an allowed call: on allow rules only (D5)", ptr);
+    if (g->op != VDP_ARG_DROP && g->op != VDP_ARG_SET) A->constrains = true;
+    A->n++;
+    return 0;
+#undef AFAIL
+}
+
 
 /* v1.31: an MCP method as a call names it (smt_decide.h) */
 static bool mcp_method_ok(const char *m, size_t ml, bool glob) {
@@ -2124,7 +2461,11 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             int oi = 4;
             const char *name = NULL;
             if (nt > 4 && strncmp(tok[4], "max_body=", 9) && strncmp(tok[4], "credential=", 11) &&
-                strncmp(tok[4], "header=", 7) && strncmp(tok[4], "for=", 4)) {
+                strncmp(tok[4], "header=", 7) && strncmp(tok[4], "for=", 4) &&
+                /* v1.48 step 1: from 1.48, a rule's arguments, after its name or in
+                 * place of it (before, a tool named "only" or "arg" is a name) */
+                !((req_maj > 1 || (req_maj == 1 && req_min >= 48)) &&
+                  (!strcmp(tok[4], "arg") || !strcmp(tok[4], "only") || !strncmp(tok[4], "record-args=", 12)))) {
                 name = tok[4];
                 oi = 5;
                 for (const char *q = name; *q; q++)
@@ -2154,11 +2495,20 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                     }
                     continue;
                 }
+                /* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md, D1 to D5, D7):
+                 * arg POINTER MATCHER, only, record-args=hash */
+                if (!strcmp(t, "arg") || !strcmp(t, "only") || !strncmp(t, "record-args=", 12)) {
+                    char aw[200];
+                    int ar = mcp_arg_opt(r, tok, nt, &i, tok[3], req_maj, req_min, &glob_tokens, aw, sizeof aw);
+                    if (ar < 0) { rc = perr(err, errlen, path, lineno, "%s", aw); goto out; }
+                    continue;
+                }
                 bool is_cred = !strncmp(t, "credential=", 11), is_hdr = !strncmp(t, "header=", 7);
                 bool is_mb = !strncmp(t, "max_body=", 9);
                 if (!is_cred && !is_hdr && !is_mb) {
                     rc = perr(err, errlen, path, lineno, "unknown option '%s' on an mcp rule (max_body=N, "
-                              "credential=NAME, header=HEADER[:SCHEME], for=NAME)", t);
+                              "credential=NAME, header=HEADER[:SCHEME], for=NAME; from 1.48 arg POINTER "
+                              "MATCHER, only, record-args=hash)", t);
                     goto out;
                 }
                 /* v1.43 (D10): a step_up mcp rule may carry a credential too,
@@ -2817,6 +3167,264 @@ static inline bool bv_holds(const vdp_bv_atom_t *b, uint32_t f) {
     return ((f & b->mask) == b->value) != b->neg;      /* v1.46 step 5: `write` negates readonly's */
 }
 
+/* ------------------------------------------------------------------------ */
+/* v1.48 step 1: an mcp rule on an object that carries arguments             */
+/* ------------------------------------------------------------------------ */
+
+/* The object's base, "<URL>#<method>#<name>": up to its third '#' (neither
+ * the URL, the method nor the name has one) */
+static size_t mcp_base_len(const char *s, size_t sl) {
+    int h = 0;
+    for (size_t i = 0; i < sl; i++)
+        if (s[i] == '#' && ++h == 3) return i;
+    return sl;
+}
+
+/* D4: a part of a segment, %XX-decoded into out (uppercase hex only, as the
+ * object is written). Returns the length, or -1. */
+static int seg_unescape(const char *a, size_t al, char *out, size_t outn) {
+    size_t o = 0;
+    for (size_t i = 0; i < al; i++) {
+        unsigned char c = (unsigned char)a[i];
+        if (c == '%') {
+            if (i + 2 >= al) return -1;
+            int h1 = hexval((char)a[i + 1]), h2 = hexval((char)a[i + 2]);
+            if (h1 < 0 || h2 < 0 || (a[i + 1] >= 'a' && a[i + 1] <= 'f') || (a[i + 2] >= 'a' && a[i + 2] <= 'f')) return -1;
+            c = (unsigned char)(h1 * 16 + h2);
+            i += 2;
+        } else if (c < 0x21 || c > 0x7e || c == '&' || c == '#' || c == '=' || c == '?' || c == '+') return -1;
+        if (o + 1 >= outn) return -1;
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+/* One segment of the arguments part, decoded: its pointer, its state (0
+ * absent, 1 present not written, 2 a value) and value. */
+struct aseg {
+    char ptr[VDP_ARG_PTR + 1];
+    int  state;
+    char val[VDP_STR_MAX + 1];
+    int  vl;
+};
+
+/* The arguments part t (after the third '#'): its segments one by one.
+ * *pos is where the next begins. Returns 1 with a segment, 0 at the closing
+ * `+N` (*extra its N, pos past it, which must be the end), -1 malformed. */
+static int seg_next(const char *t, size_t tl, size_t *pos, struct aseg *g, unsigned long *extra) {
+    size_t i = *pos;
+    if (i >= tl) return -1;
+    if (t[i] == '+') {
+        size_t j = i + 1;
+        if (j >= tl) return -1;
+        unsigned long n = 0;
+        if (tl - j > 7 || (t[j] == '0' && tl - j > 1)) return -1;     /* 1 to 7 digits, no leading zero */
+        for (; j < tl; j++) {
+            if (t[j] < '0' || t[j] > '9') return -1;
+            n = n * 10 + (unsigned long)(t[j] - '0');
+        }
+        *extra = n;
+        *pos = tl;
+        return 0;
+    }
+    const char *amp = memchr(t + i, '&', tl - i);
+    if (!amp) return -1;
+    size_t e = (size_t)(amp - t);
+    const char *eq = memchr(t + i, '=', e - i);
+    size_t pe = eq ? (size_t)(eq - t) : (e > i && t[e - 1] == '?' ? e - 1 : e);
+    int pl = seg_unescape(t + i, pe - i, g->ptr, sizeof g->ptr);
+    if (pl < 0 || !arg_ptr_ok(g->ptr)) return -1;
+    if (eq) {
+        g->state = 2;
+        g->vl = seg_unescape(eq + 1, e - pe - 1, g->val, sizeof g->val);
+        if (g->vl <= 0) return -1;
+        /* D4: a value is written in its canonical form, and only so */
+        char c[VDP_STR_MAX + 1];
+        int cl = vdp_mcp_json_canon(g->val, (size_t)g->vl, false, c, sizeof c);
+        if (cl != g->vl || memcmp(c, g->val, (size_t)cl)) return -1;
+    } else {
+        g->state = pe < e ? 1 : 0;
+        g->vl = 0;
+        g->val[0] = '\0';
+    }
+    *pos = e + 1;
+    return 1;
+}
+
+/* a canonical integer (D4): "0", or -?[1-9][0-9]*, below 2^53 in magnitude */
+static bool canon_int(const char *v, int vl, long long *x) {
+    if (vl == 1 && v[0] == '0') { *x = 0; return true; }
+    int i = v[0] == '-' ? 1 : 0;
+    if (i >= vl || v[i] < '1' || v[i] > '9') return false;
+    return arg_int(v, (size_t)vl, x);
+}
+
+static bool arg_matches(const vdp_arg_t *g, const struct aseg *sg) {
+    switch (g->op) {
+        case VDP_ARG_DROP: case VDP_ARG_SET: return true;
+        case VDP_ARG_ABSENT: return sg->state == 0;
+        default: break;
+    }
+    if (sg->state != 2) return false;
+    switch (g->op) {
+        case VDP_ARG_EQ: case VDP_ARG_IN:
+            for (int k = 0; k < g->nval; k++) if (!strcmp(sg->val, g->val[k])) return true;
+            return false;
+        case VDP_ARG_RANGE: {
+            long long x;
+            return canon_int(sg->val, sg->vl, &x) && x >= g->lo && x <= g->hi;
+        }
+        case VDP_ARG_PREFIX: case VDP_ARG_GLOB: {
+            if (sg->val[0] != '"') return false;
+            char d[VDP_STR_MAX + 1];
+            int dl = json_str_decode(sg->val, (size_t)sg->vl, d, sizeof d);
+            if (dl < 0) return false;
+            if (g->op == VDP_ARG_PREFIX) {
+                size_t pl = strlen(g->val[0]);
+                return (size_t)dl >= pl && !memcmp(d, g->val[0], pl);
+            }
+            return g->prog && prog_match(g->prog, d, (size_t)dl);
+        }
+        default: return false;
+    }
+}
+
+/* the first token of a pointer, "/t", as its length */
+static size_t ptr_head(const char *p) {
+    const char *sl = strchr(p + 1, '/');
+    return sl ? (size_t)(sl - p) : strlen(p);
+}
+
+/* D2, D3: do a rule's arguments hold on the arguments part t? Every pointer
+ * it names has its segment and its matcher holds; with `only`, every
+ * segment whose first token the rule's pointers do not share is absent, and
+ * no member beyond them (+0). A malformed part holds nothing. */
+static bool args_hold(const vdp_args_t *A, const char *t, size_t tl) {
+    bool seen[VDP_ARG_MAX] = { false };
+    size_t pos = 0;
+    unsigned long extra = 0;
+    struct aseg *sg = malloc(sizeof *sg);
+    if (!sg) return false;
+    bool ok = true;
+    char last[VDP_ARG_PTR + 1] = "";
+    for (;;) {
+        int r = seg_next(t, tl, &pos, sg, &extra);
+        if (r < 0) { ok = false; break; }
+        if (r == 0) break;
+        if (last[0] && strcmp(sg->ptr, last) <= 0) { ok = false; break; }    /* in order, each once */
+        snprintf(last, sizeof last, "%s", sg->ptr);
+        bool mine_head = false;
+        for (int k = 0; k < A->n; k++) {
+            const vdp_arg_t *g = &A->a[k];
+            if (!strcmp(g->ptr, sg->ptr)) {
+                seen[k] = true;
+                if (!arg_matches(g, sg)) ok = false;
+            }
+            size_t h = ptr_head(g->ptr);
+            if (ptr_head(sg->ptr) == h && !memcmp(g->ptr, sg->ptr, h)) mine_head = true;
+        }
+        if (A->only && !mine_head && sg->state != 0) ok = false;
+    }
+    free(sg);
+    if (!ok) return false;
+    for (int k = 0; k < A->n; k++) if (!seen[k]) return false;
+    if (A->only && extra) return false;
+    return true;
+}
+
+/* D8: an mcp rule decides on the object's base (v1.31's object); one with
+ * arguments, also on its arguments part */
+static bool mcp_rule_holds(const vdp_rule_t *r, const char *s, size_t sl) {
+    size_t bl = mcp_base_len(s, sl);
+    if (!str_holds(&r->s, s, bl)) return false;
+    if (!r->args) return true;
+    if (bl == sl) return !r->args->constrains;      /* v1.31's object: no arguments decided */
+    return args_hold(r->args, s + bl + 1, sl - bl - 1);
+}
+
+/* the string atom of rule r on s, an mcp rule on its object's parts */
+static bool rule_s_holds(const vdp_rule_t *r, const char *s, size_t sl) {
+    return r->kind == VDP_KIND_MCP ? mcp_rule_holds(r, s, sl) : str_holds(&r->s, s, sl);
+}
+
+static int seg_escape(const char *a, char *out, size_t outn, size_t *o) {
+    static const char hx[] = "0123456789ABCDEF";
+    for (const unsigned char *c = (const unsigned char *)a; *c; c++) {
+        if (*c < 0x21 || *c > 0x7e || *c == '%' || *c == '&' || *c == '#' || *c == '=' || *c == '?' || *c == '+') {
+            if (*o + 3 >= outn) return -1;
+            out[(*o)++] = '%';
+            out[(*o)++] = hx[*c >> 4];
+            out[(*o)++] = hx[*c & 15];
+        } else {
+            if (*o + 1 >= outn) return -1;
+            out[(*o)++] = (char)*c;
+        }
+    }
+    return 0;
+}
+
+int vdp_mcp_args_object(const char *base, const vdp_mcp_seg_t *seg, size_t n, unsigned extra,
+                        char *out, size_t outn) {
+    size_t bl = strlen(base), o = 0;
+    if (mcp_base_len(base, bl) != bl || bl + 2 > outn) return -1;
+    memcpy(out, base, bl);
+    o = bl;
+    out[o++] = '#';
+    for (size_t i = 0; i < n; i++) {
+        if (!seg[i].ptr || !arg_ptr_ok(seg[i].ptr) || seg[i].state < 0 || seg[i].state > 2) return -1;
+        if (i && strcmp(seg[i - 1].ptr, seg[i].ptr) >= 0) return -1;
+        if (seg_escape(seg[i].ptr, out, outn, &o) < 0) return -1;
+        if (seg[i].state == 2) {
+            if (!seg[i].val || !seg[i].val[0] || o + 1 >= outn) return -1;
+            out[o++] = '=';
+            if (seg_escape(seg[i].val, out, outn, &o) < 0) return -1;
+        } else if (seg[i].state == 1) {
+            if (o + 1 >= outn) return -1;
+            out[o++] = '?';
+        }
+        if (o + 1 >= outn) return -1;
+        out[o++] = '&';
+    }
+    int k = snprintf(out + o, outn - o, "+%u", extra);
+    if (k < 0 || (size_t)k >= outn - o) return -1;
+    o += (size_t)k;
+    if (o > VDP_STR_MAX) return -1;
+    return (int)o;
+}
+
+static int cmp_strp(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+int vdp_mcp_pointers(const vdp_policy_t *p, int subj, const char *base, const char **out, size_t max,
+                     char implied[][VDP_ARG_PTR + 1], size_t nimplied, bool *needed) {
+    size_t n = 0, ni = 0, bl = strlen(base);
+    *needed = false;
+    for (size_t i = 0; i < p->n; i++) {
+        const vdp_rule_t *r = &p->rules[i];
+        if (r->kind != VDP_KIND_MCP || r->subj != subj || !r->args || !str_holds(&r->s, base, bl)) continue;
+        *needed = true;
+        for (int k = 0; k < r->args->n; k++) {
+            const char *q = r->args->a[k].ptr;
+            bool have = false;
+            for (size_t j = 0; j < n && !have; j++) have = !strcmp(out[j], q);
+            if (!have) { if (n >= max) return -1; out[n++] = q; }
+            size_t h = ptr_head(q);
+            if (h == strlen(q)) continue;
+            have = false;
+            for (size_t j = 0; j < n && !have; j++) have = strlen(out[j]) == h && !memcmp(out[j], q, h);
+            if (have) continue;
+            if (ni >= nimplied || n >= max) return -1;
+            memcpy(implied[ni], q, h);
+            implied[ni][h] = '\0';
+            out[n++] = implied[ni++];
+        }
+    }
+    qsort(out, n, sizeof *out, cmp_strp);
+    return (int)n;
+}
+
 static int popcount32(uint32_t x) { return __builtin_popcount(x); }
 
 /* Enumerate every subset of `bits` (as values of f). cb returns false to stop.
@@ -2945,7 +3553,7 @@ static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, 
         for (size_t i = 0; i < nr; i++) {
             const vdp_rule_t *r = &rules[i];
             if (r->kind != kind || r->subj != subj || !takes_part(r, held, sticky)) continue;
-            if (str_holds(&r->s, s, sl) && bv_holds(&r->b, flags)) {
+            if (rule_s_holds(r, s, sl) && bv_holds(&r->b, flags)) {
                 *rule_index = (int)i;
                 *why = VDP_WHY_RULE;
                 return r->verb == VDP_ALLOW ? VDP_SATISFIED : VDP_UNSATISFIED;
@@ -2961,7 +3569,7 @@ static vdp_verdict_t decide_rules(const vdp_rule_t *rules, size_t nr, int subj, 
     uint32_t bits = 0;
     for (size_t i = 0; i < nr; i++) {
         const vdp_rule_t *r = &rules[i];
-        if (r->kind != kind || r->subj != subj || !takes_part(r, held, sticky) || !str_holds(&r->s, s, sl)) continue;
+        if (r->kind != kind || r->subj != subj || !takes_part(r, held, sticky) || !rule_s_holds(r, s, sl)) continue;
         cand[n++] = (int)i;
         bits |= r->b.mask;
         if (r->b.mask == 0) break;          /* holds for every f: later rules unreachable */
@@ -3224,6 +3832,8 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
             rc = perr(err, errlen, "grant", gl, "a grant's rule takes no for=, credential=, header= or subagent=");
         else if (r->s.wild)
             rc = perr(err, errlen, "grant", gl, "a grant names no wildcard host");
+        else if (r->args)                          /* v1.48 step 1: a grant's arguments come with step 5 (D6) */
+            rc = perr(err, errlen, "grant", gl, "a grant's rule names no arguments (arg, only, record-args=) yet");
     }
     if (rc == 0 && (tmp->n != (size_t)nallow || tmp->nsubjects || tmp->ncreds))
         rc = perr(err, errlen, "grant", 0, "a grant's lines made more than its rules");
@@ -3384,6 +3994,8 @@ static __thread const char *g_reach_why = "";
 const char *vdp_reach_unknown_reason(void) { return g_reach_why; }
 const char *vdp_reach_unknown_text(void) {
     if (!strcmp(g_reach_why, "state_budget")) return "the automaton search hit its state budget";
+    if (!strcmp(g_reach_why, "arguments")) return "the rule's arg matchers are not part of this analysis";
+    if (!strcmp(g_reach_why, "mcp_object")) return "the only witness found has a third '#', so is no MCP call's object";
     if (!strcmp(g_reach_why, "witness_alphabet"))
         return "a constant is followed by every byte value in other constants";
     return "outside the enumeration bound";
@@ -3405,6 +4017,9 @@ static void put_witness(char *wit, size_t wcap, size_t *wlen, const char *s, siz
  * is an over-approximation of reachability: l is REACHABLE when it fires
  * first under some held set, which the witness does not name.) */
 static bool shadows(const vdp_policy_t *p, const vdp_rule_t *e, const vdp_rule_t *l) {
+    /* v1.48 step 1: a rule whose arguments constrain holds on some calls'
+     * arguments only, so shadows no later rule */
+    if (e->args && e->args->constrains) return false;
     /* holding=: some held set lets l take part but not e */
     if (e->lbl_need && !(l->lbl_need && !(l->lbl_need & ~e->lbl_need))) return false;
     /* D4: a held sticky label e does not name, under which l takes part */
@@ -3987,6 +4602,9 @@ vdp_reach_t vdp_rule_reachable_witness(const vdp_policy_t *p, size_t i,
     if (wlen) *wlen = 0;
     if (wit && wcap) wit[0] = '\0';
     if (i >= p->n) return VDP_REACH_UNKNOWN;
+    /* v1.48 step 1: a rule whose arguments constrain: not decided here (its
+     * arguments are matchers over the object's arguments part) */
+    if (p->rules[i].args && p->rules[i].args->constrains) { g_reach_why = "arguments"; return VDP_REACH_UNKNOWN; }
     vdp_kind_t kind = p->rules[i].kind;
     bool automaton = false;
     if (kind != VDP_KIND_HOST) {
@@ -3998,8 +4616,25 @@ vdp_reach_t vdp_rule_reachable_witness(const vdp_policy_t *p, size_t i,
                 automaton = true;
         }
     }
-    return automaton ? reach_automaton(p, i, wit, wcap, wlen, wflags)
-                     : reach_trie(p, i, wit, wcap, wlen, wflags);
+    if (kind != VDP_KIND_MCP)
+        return automaton ? reach_automaton(p, i, wit, wcap, wlen, wflags)
+                         : reach_trie(p, i, wit, wcap, wlen, wflags);
+    /* v1.48 step 1 (D8): an mcp rule decides on its object's base, the bytes
+     * before a third '#'. A witness with a third '#' is no object a call
+     * makes, and its base may not be one of the rule's: not decided here. */
+    static __thread char own[VDP_STR_MAX + 1];
+    size_t ol = 0;
+    char *w = wit ? wit : own;
+    size_t wc = wit ? wcap : sizeof own;
+    size_t *wl = wlen ? wlen : &ol;
+    vdp_reach_t rr = automaton ? reach_automaton(p, i, w, wc, wl, wflags) : reach_trie(p, i, w, wc, wl, wflags);
+    if (rr == VDP_REACHABLE && mcp_base_len(w, *wl) != *wl) {
+        g_reach_why = "mcp_object";
+        *wl = 0;
+        if (wc) w[0] = '\0';
+        return VDP_REACH_UNKNOWN;
+    }
+    return rr;
 }
 
 vdp_reach_t vdp_rule_reachable(const vdp_policy_t *p, size_t i) {
