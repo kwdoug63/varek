@@ -33,6 +33,7 @@ name a policy cannot name exactly. Prints "ready PORT" when listening.
 """
 
 import argparse
+import hashlib
 import json
 import ssl
 import sys
@@ -171,7 +172,11 @@ def make_handler(st):
                 self._log({"method": method, "refused": True})
                 return self._send(403, {"jsonrpc": "2.0", "id": rid, "error": {
                     "code": -32000, "message": "VAREK: this call was refused: no mcp rule allows it"}})
-            self._log({"method": method, "name": params.get("name"), "headers": hdrs, "token": ti})
+            # v1.48 step 4: and the call's arguments and its body's SHA-256, as received
+            # (a narrowed call's are the proxy's)
+            self._log({"method": method, "name": params.get("name"), "headers": hdrs, "token": ti,
+                       "arguments": params.get("arguments"), "body_sha256": hashlib.sha256(raw).hexdigest(),
+                       "body_len": len(raw)})
             sse = a.sse and "text/event-stream" in (self.headers.get("Accept") or "")
             sess = self.headers.get("Mcp-Session-Id")
 

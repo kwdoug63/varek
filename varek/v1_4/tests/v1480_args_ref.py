@@ -13,6 +13,11 @@ mcp_json.c) against Python's own: json for the body, unicodedata for NFC.
                                       JSON by the Warden's functions and read
                                       back by json (the round trip)
   v1480_args_ref.py DRIVER nfc        every code point, and combining sequences
+  v1480_args_ref.py DRIVER rewrite N SEED
+                                      v1.48 step 4: N calls narrowed (drops and
+                                      sets, ma_rewrite) as Python's own dicts
+                                      narrow them, each result read again as a
+                                      call
 
 Prints one line, "PASS ..." or "FAIL ..." with the first disagreements.
 """
@@ -191,6 +196,92 @@ def run_calls(driver, n, seed, vdp=None):
     return 0
 
 
+MISSING = object()       # a member not there (a JSON null is None)
+
+
+def run_rewrite(driver, n, seed):
+    """v1.48 step 4: ma_rewrite against a dict's"""
+    rng = random.Random(seed)
+    lits = ['"en"', "5", "true", "null", '"a\\"b"', "-1.5"]
+    lines, wants = [], []
+    for _ in range(n):
+        present = rng.random() < 0.9
+        args = {k: rand_value(rng, 1) for k in rng.sample(KEYS, rng.randint(0, 5))}
+        body = '{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"t"%s}}' % (
+            rng.randint(1, 99), (',"arguments":' + spell(args, rng)) if present else "")
+        ps = [p for p in paths(args) if ptr_ok(p)] + ["/new", "/a/new", "/x/y/z", "/0/q"]
+        mods = []
+        for _ in range(rng.randint(1, 3)):
+            p = rng.choice(ps)
+            mods.append((1, p, None) if rng.random() < 0.5 else (2, p, rng.choice(lits)))
+        # the reference: dicts, objects only on the way
+        def plain(v):
+            if isinstance(v, tuple):
+                return json.loads(v[1])
+            if isinstance(v, dict):
+                return {k: plain(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [plain(x) for x in v]
+            return v
+        cur = {"a": plain(args)} if present else {}
+        want = None
+        for op, p, val in mods:
+            toks = [t.replace("~1", "/").replace("~0", "~") for t in p[1:].split("/")]
+            node, ok = cur, True
+            for t in ["a"] + toks[:-1]:
+                if not isinstance(node, dict):
+                    ok, want = False, "fail"
+                    break
+                if t not in node:
+                    if op == 1:
+                        node = MISSING
+                        break
+                    ok, want = False, "fail"
+                    break
+                node = node[t]
+            if not ok:
+                break
+            if node is MISSING:
+                continue
+            if not isinstance(node, dict):
+                want = "fail"
+                break
+            if op == 1:
+                node.pop(toks[-1], None)
+            else:
+                node[toks[-1]] = json.loads(val)
+        if want is None:
+            want = cur.get("a")
+        lines.append(" ".join([body.encode().hex()] + [f"{op}:{p.encode().hex()}" + (f":{v.encode().hex()}" if v else "")
+                                                      for op, p, v in mods]))
+        wants.append((want, present))
+    got = subprocess.run([driver, "rewrite"], input="\n".join(lines) + "\n", capture_output=True, text=True,
+                         timeout=600).stdout.splitlines()
+    bad, nfail = [], 0
+    for l, g, (w, present) in zip(lines, got, wants):
+        if w == "fail":
+            nfail += 1
+            if not g.startswith("fail"):
+                bad.append((l, g, w))
+            continue
+        if g.startswith("fail"):
+            bad.append((l, g, w))
+            continue
+        r = json.loads(bytes.fromhex(g))
+        if r["params"].get("arguments") != w or (not present and w is not None and "arguments" not in r["params"]):
+            bad.append((l, g, w))
+    if len(got) != len(lines) or bad:
+        print(f"FAIL: {len(bad)} of {len(lines)} narrowings differ (answered {len(got)})")
+        for l, g, w in bad[:3]:
+            print("   in  ", bytes.fromhex(l.split()[0]).decode()[:200], l.split()[1:])
+            print("   got ", (bytes.fromhex(g).decode() if not g.startswith("fail") else g)[:300])
+            print("   want", str(w)[:300])
+        return 1
+    print(f"PASS: {n} calls narrowed as Python's dicts narrow them ({nfail} refused: a member set where there "
+          f"is no object, or through an array or a scalar), each read again as a call")
+    return 0
+
+
 def run_nfc(driver):
     rng = random.Random(1)
     cps = [c for c in range(0x110000) if not 0xD800 <= c <= 0xDFFF and ud.category(chr(c)) != "Cn"]
@@ -215,4 +306,6 @@ def run_nfc(driver):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[2] == "nfc":
         sys.exit(run_nfc(sys.argv[1]))
+    if len(sys.argv) == 5 and sys.argv[2] == "rewrite":
+        sys.exit(run_rewrite(sys.argv[1], int(sys.argv[3]), int(sys.argv[4])))
     sys.exit(run_calls(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] if len(sys.argv) > 4 else None))

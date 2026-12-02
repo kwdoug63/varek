@@ -200,7 +200,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -288,6 +288,27 @@ int main(int argc, char **argv) {
                                               : vdp_mcp_json_canon(buf, (size_t)n, false, out, sizeof out);
             if (ol < 0) { printf("error\n"); continue; }
             for (int k = 0; k < ol; k++) printf("%02x", (unsigned char)out[k]);
+            printf("\n");
+        }
+        free(ln);
+        return 0;
+    }
+    /* v1.48 step 4: each stdin line "RULE HEX(object)": the object narrowed
+     * by rule RULE's drops and sets (vdp_mcp_narrow), in hex; "none" when the
+     * rule has none; "error" when it cannot be */
+    if (!strcmp(argv[2], "narrow")) {
+        char *ln = NULL;
+        size_t lc = 0;
+        ssize_t ll;
+        static char obj[VDP_STR_MAX + 64], out[VDP_STR_MAX + 64];
+        while ((ll = getline(&ln, &lc, stdin)) >= 0) {
+            while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = '\0';
+            char *save = NULL, *ri = strtok_r(ln, " ", &save), *h = strtok_r(NULL, " ", &save);
+            if (!ri || !h || unhex(h, obj, sizeof obj) < 0) { printf("error\n"); continue; }
+            int r = vdp_mcp_narrow(&g_pol, (size_t)strtoul(ri, NULL, 10), obj, out, sizeof out);
+            if (r < 0) { printf("error\n"); continue; }
+            if (r == 0) { printf("none\n"); continue; }
+            for (int k = 0; k < r; k++) printf("%02x", (unsigned char)out[k]);
             printf("\n");
         }
         free(ln);

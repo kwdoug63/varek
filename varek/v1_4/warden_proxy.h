@@ -67,7 +67,10 @@ enum { WP_MSG_READY = 1, WP_MSG_CONN = 2, WP_MSG_REQUEST = 3, WP_MSG_UNREADABLE 
        /* v1.48 step 2 (docs/security/v1.48-mcp-arguments.md, D4): Warden ->
         * proxy, once, before the agent runs: the pointers into a tools/call's
         * arguments that the policy's rules name (struct wp_argptrs below) */
-       WP_MSG_ARGPTRS = 32 };
+       WP_MSG_ARGPTRS = 32,
+       /* v1.48 step 4 (D5): proxy -> Warden, after a verdict that narrows
+        * the call: the body it sent, or why it could not (struct wp_mcpsent) */
+       WP_MSG_MCPSENT = 33 };
 
 /* v1.48 step 2: the policy's argument pointers (vdp_mcp_policy_pointers:
  * every mcp rule's, each with its first token, sorted, each once; at most
@@ -257,6 +260,22 @@ struct wp_mcpverdict {
     uint32_t cred;
     char     hdr[65];
     char     scheme[33];
+    /* v1.48 step 4 (D5): the allowing rule's drops and sets, in its order
+     * (mcp_args.h's ma_rewrite): the proxy narrows the body before it sends
+     * it, and reports it (WP_MSG_MCPSENT); one it cannot narrow it refuses */
+    uint32_t nmod;
+    struct { uint32_t op; char ptr[257]; char val[129]; } mod[8];
+};
+/* v1.48 step 4: the narrowed body sent (ok 1: its JSON's length and SHA-256,
+ * without a chunked body's framing), or not (ok 0: why; the call refused) */
+struct wp_mcpsent {
+    uint32_t type;               /* WP_MSG_MCPSENT */
+    uint32_t ok;
+    uint64_t id;
+    uint64_t seq;
+    uint64_t len;
+    uint8_t  sha256[32];
+    char     why[96];
 };
 struct wp_httpbody {
     uint32_t type;               /* WP_MSG_HTTPBODY */

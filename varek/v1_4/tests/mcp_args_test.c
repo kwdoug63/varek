@@ -13,7 +13,9 @@
 //                             the two readers; any body mj_call accepts,
 //                             ma_resolve reads (never -1), every string it
 //                             gives is valid UTF-8 and its own NFC, and every
-//                             literal is a JSON number, true, false or null
+//                             literal is a JSON number, true, false or null;
+//                             and narrowed (ma_rewrite: drops and sets) it is
+//                             still one call mj_call reads
 //
 // Built with -DMA_LIBFUZZER (make fuzz-mcp-args), it is a libFuzzer target:
 // each input a body, read by both, with a fixed set of pointers.
@@ -88,6 +90,23 @@ static int check(const uint8_t *body, size_t n, const char *const *ptrs, size_t 
     }
     if (print) printf("\n");
     ma_free(&r);
+    /* v1.48 step 4: narrowed, the body must still be one call mj_call reads */
+    if (!print) {
+        static const ma_mod_t mods[4] = { { MA_DROP, "/a", "" }, { MA_SET, "/n", "5" }, { MA_SET, "/a/b", "\"x\"" },
+                                          { MA_DROP, "/s", "" } };
+        uint8_t *o;
+        size_t on;
+        char w2[128];
+        mj_call_t *c2 = calloc(1, sizeof *c2);
+        if (c2 && ma_rewrite(body, n, mods, 4, &o, &on, w2, sizeof w2) == 0) {
+            if (mj_call(o, on, c2, w2, sizeof w2) < 0) {
+                printf("FAIL a narrowed body is no call: %s\n", w2);
+                bad = 1;
+            }
+            free(o);
+        }
+        free(c2);
+    }
     return bad ? -1 : 0;
 }
 
@@ -163,8 +182,8 @@ static int fuzz(long iters) {
 
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "fuzz")) return fuzz(atol(argv[2]));
-    if (argc != 2 || (strcmp(argv[1], "nfc") && strcmp(argv[1], "resolve"))) {
-        fprintf(stderr, "usage: %s nfc|resolve|fuzz N\n", argv[0]);
+    if (argc != 2 || (strcmp(argv[1], "nfc") && strcmp(argv[1], "resolve") && strcmp(argv[1], "rewrite"))) {
+        fprintf(stderr, "usage: %s nfc|resolve|rewrite|fuzz N\n", argv[0]);
         return 2;
     }
     char *ln = NULL;
@@ -183,6 +202,48 @@ int main(int argc, char **argv) {
             for (size_t i = 0; i < on; i++) printf("%02x", o[i]);
             printf("\n");
             free(o);
+            continue;
+        }
+        if (argv[1][0] == 'r' && argv[1][2] == 'w') {
+            /* v1.48 step 4: "HEX(body) OP:HEX(ptr)[:HEX(val)]...": the body
+             * narrowed (ma_rewrite), then read again by mj_call: its hex, or
+             * "fail WHY" */
+            static ma_mod_t mods[16];
+            size_t nm = 0;
+            char *t, *why_s = NULL;
+            int bad = 0;
+            while (!bad && nm < 16 && (t = strtok_r(NULL, " ", &save))) {
+                char *c1 = strchr(t, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
+                if (!c1) { bad = 1; break; }
+                *c1 = '\0';
+                if (c2) *c2 = '\0';
+                memset(&mods[nm], 0, sizeof mods[nm]);
+                mods[nm].op = atoi(t);
+                uint8_t tmp[300];
+                int pl = unhex(c1 + 1, tmp, sizeof tmp - 1);
+                if (pl < 0) { bad = 1; break; }
+                memcpy(mods[nm].ptr, tmp, (size_t)pl);
+                int vl = c2 ? unhex(c2 + 1, tmp, 128) : 0;
+                if (vl < 0) { bad = 1; break; }
+                memcpy(mods[nm].val, tmp, (size_t)vl);
+                nm++;
+            }
+            uint8_t *o;
+            size_t on;
+            char why[128];
+            mj_call_t *c = calloc(1, sizeof *c);
+            if (bad || !c) printf("fail malformed\n");
+            else if (ma_rewrite(b, (size_t)n, mods, nm, &o, &on, why, sizeof why) < 0) printf("fail %s\n", why);
+            else {
+                if (mj_call(o, on, c, why, sizeof why) < 0) printf("fail not a call: %s\n", why);
+                else {
+                    for (size_t i = 0; i < on; i++) printf("%02x", o[i]);
+                    printf("\n");
+                }
+                free(o);
+            }
+            free(c);
+            (void)why_s;
             continue;
         }
         const char *ptrs[MA_MAX_PTRS];

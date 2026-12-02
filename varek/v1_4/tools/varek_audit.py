@@ -425,6 +425,16 @@ def policy_rules(checker, policy):
         raise ValueError("the checker's matches and rules differ in number")
     for r, m in zip(out, matches):
         r["match"] = m
+    # v1.48 step 4: the mcp rules that narrow a call (drop or set), by the checker's reading
+    aq = subprocess.run([checker, policy, "args"], capture_output=True)
+    narrows = set()
+    if aq.returncode == 0:
+        for ln in aq.stdout.decode(errors="replace").splitlines():
+            f = ln.split("\t")
+            if len(f) >= 4 and f[0] == "arg" and f[3] in ("drop", "set") and f[1].isdigit():
+                narrows.add(int(f[1]))
+    for r in out:
+        r["narrows"] = r["kind"] == "m" and r["line"] in narrows
     return out
 
 
@@ -3463,6 +3473,7 @@ REQUEST_REFUSE_RULES = ("policy_match", "default_deny_unknown", "certificate_ref
 # body is over the limit (max_body)
 MCP_REFUSE_RULES = ("policy_match", "default_deny_unknown", "certificate_refused", "max_body",
                     "mcp_arguments",              # v1.48 step 3: the arguments a rule needs could not be written
+                    "mcp_modify",                 # v1.48 step 4: its rule's drops and sets could not be applied
                     "fragment_escape_length", "revoked", "mcp_unreadable", "mcp_header_mismatch",
                     # step 5: the agent's own bearer token (D6), a credential past its expiry
                     "mcp_token_user", "mcp_token_audience", "mcp_token_expired", "mcp_token_malformed",
@@ -3538,8 +3549,9 @@ class RequestsCheck:
     it). v1.36 (D9): in stream order as it comes; what it keeps is the
     connections not yet closed (and the ids of those closed)."""
 
-    def __init__(self, rules, problems, refused, gateways=frozenset(), args=None):
+    def __init__(self, rules, problems, refused, gateways=frozenset(), args=None, narrowed=None):
         self.rules, self.problems, self.refused = rules, problems, refused
+        self.narrowed = narrowed         # v1.48 step 4: each narrowed call, for check_narrowed
         self.args = args                 # v1.48 step 3: each tools/call's object, for check_mcp_arguments
         self.gateways = gateways         # v1.43: the policy's gateways, as host:port
         self.conns = {}                  # proxy_conn -> (position, name:port, scheme): passed on to be inspected
@@ -3585,14 +3597,33 @@ class RequestsCheck:
 
     def ev(self, e):
         event = e.get("event")
-        if event not in ("proxy_close", "request_body"):
+        if event not in ("proxy_close", "request_body", "mcp_body"):
             return
         cid = e.get("proxy_conn")
         if type(cid) is not int:
             self.problems.append(f"a {e.get('event')} record with a malformed connection id {cid!r}")
             return
+        if event == "mcp_body":                          # v1.48 step 4
+            st, rs = self.state.get(cid), e.get("request_seq")
+            if cid in self.closed or not st or st.get("narrow") is None or st["narrow"] != rs:
+                self.problems.append(f"connection {cid}: an mcp_body for request {rs!r}, which no narrowed call awaits")
+                return
+            st["narrow"] = None
+            if e.get("narrowed") is not True or e.get("sent") not in (True, False):
+                self.problems.append(f"connection {cid}: an mcp_body that does not say it was narrowed and sent or not")
+            elif e["sent"] and not (type(e.get("body_len")) is int and e["body_len"] >= 0 and
+                                    isinstance(e.get("body_sha256"), str) and HEX64.fullmatch(e["body_sha256"])):
+                self.problems.append(f"connection {cid}: a narrowed body sent without its length and SHA-256")
+            elif not e["sent"]:
+                if not isinstance(e.get("why"), str) or not e["why"]:
+                    self.problems.append(f"connection {cid}: a narrowed call not sent, without why")
+                st["refused"] = True                     # the proxy refused it: the connection takes no more
+            return
         if event == "proxy_close":
             st = self.state.pop(cid, None)
+            if st and st.get("narrow") is not None and e.get("why") != "unreported":
+                self.problems.append(f"connection {cid}: closed with narrowed call {st['narrow']} never reported "
+                                     f"(an mcp_body is missing)")
             if st and st["body"] is not None and e.get("why") != "unreported":
                 self.problems.append(f"connection {cid}: closed with the body of request {st['body'][0]} never "
                                      f"recorded (a request_body is missing)")
@@ -3651,12 +3682,12 @@ class RequestsCheck:
         if st.get("cut"):
             problems.append(f"seq {seq}: a request of connection {cid} after its body passed max_body (it was cut)")
             return
-        if rs != st["next"] or st["body"] is not None:
+        if rs != st["next"] or st["body"] is not None or st.get("narrow") is not None:
             problems.append(f"seq {seq}: request {rs!r} of connection {cid} out of order, or before the last body")
             return
         st["next"] += 1
         if rec.get("action") == "net.mcp":                 # v1.31
-            check_mcp_call(rec, rules, st, self.conns[cid], problems)
+            check_mcp_call(rec, rules, st, self.conns[cid], problems, self.narrowed)
             return
         obj, (_, hp, scheme) = rec.get("target"), self.conns[cid]
         m = re.fullmatch(r"([A-Z]{1,20}) " + re.escape(f"{scheme}://{hp}") + r"(/[\x21-\x7e]*)", str(obj))
@@ -3712,7 +3743,7 @@ class RequestsCheck:
             problems.append(f"seq {seq}: a request decision {dfin!r} with rule {rule!r}, which the Warden does not write")
 
 
-def check_mcp_call(rec, rules, st, conn, problems):
+def check_mcp_call(rec, rules, st, conn, problems, narrowed=None):
     """v1.31 (section 3): a net.mcp record, in its connection's sequence. Its
     URL is an MCP endpoint of the connection (scheme://name:port/path, no
     query); its target is URL#METHOD#NAME, and the object decided (resolved)
@@ -3774,6 +3805,23 @@ def check_mcp_call(rec, rules, st, conn, problems):
         elif bl > want:
             problems.append(f"seq {seq}: an allowed MCP call with a body of {bl} bytes, over its rule's "
                             f"max_body={want}")
+        else:
+            # v1.48 step 4 (D5): a rule that narrows: the object as narrowed
+            # (or its digest), checked by check_narrowed, and the body sent
+            # reported after it (mcp_body); any other: neither
+            hashed = rec.get("args_hashed") is True
+            nr, nh = rec.get("narrowed"), rec.get("narrowed_sha256")
+            if not r.get("narrows"):
+                if nr is not None or nh is not None:
+                    problems.append(f"seq {seq}: an MCP call recorded as narrowed by a rule that narrows nothing")
+            elif hashed and not (isinstance(nh, str) and HEX64.fullmatch(nh) and nr is None):
+                problems.append(f"seq {seq}: an MCP call its rule narrows, without the narrowed arguments' digest")
+            elif not hashed and not (isinstance(nr, str) and nh is None):
+                problems.append(f"seq {seq}: an MCP call its rule narrows, recorded without the narrowed object")
+            else:
+                st["narrow"] = rec.get("request_seq")
+                if not hashed and narrowed is not None:
+                    narrowed.add(f"{cr} {rs.encode().hex()} {nr.encode().hex()}", {"seq": seq})
     elif dfin == "DENY" and rule in MCP_REFUSE_RULES:
         st["refused"] = rec.get("enforced") is not False
         unread = rule in ("mcp_unreadable", "mcp_header_mismatch")
@@ -3809,6 +3857,26 @@ def mcp_arg_pointers(part):
             return None
         out.append(p)
     return out
+
+
+def check_narrowed(checker, policy, narrowed, problems):
+    """v1.48 step 4 (D5): each narrowed object is its call's object with
+    exactly its rule's drops and sets, and its rule holds on it, by the
+    checker's own reading (`narrow`). Returns how many."""
+    if not len(narrowed):
+        return 0
+    ok, out, n, err = narrowed.ask(checker, policy, "narrow")
+    if not ok or n != len(narrowed):
+        problems.append(f"checker failed on the narrowed MCP calls: {err.strip()}")
+        return 0
+    good = 0
+    for c, ans in zip(narrowed.contexts(), out):
+        if ans.strip() == "ok":
+            good += 1
+        else:
+            problems.append(f"seq {c['seq']}: an MCP call's narrowed object is refused by the checker: "
+                            f"{ans.strip()[len('reject '):] or ans.strip()}")
+    return good
 
 
 def check_mcp_arguments(checker, policy, calls, problems):
@@ -6141,7 +6209,8 @@ def start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_
     k["closes"] = ClosesCheck(sec["closes"])
     k["refused_req"] = Spool()
     k["mcp_args"] = Spool()                                                       # v1.48 step 3
-    k["requests"] = RequestsCheck(prules, sec["requests"], k["refused_req"], gateways, k["mcp_args"])
+    k["narrowed"] = Spool()                                                       # v1.48 step 4
+    k["requests"] = RequestsCheck(prules, sec["requests"], k["refused_req"], gateways, k["mcp_args"], k["narrowed"])
     k["creds"] = CredentialsCheck(pcreds, pcred_rules, pcred_auds, rs, sec, cnotes,
                                   bool(apv and apv.get("issuers")))
     k["chain"] = ChainCheck(ident, rs, run, sec)
@@ -6285,6 +6354,7 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     if nreq:
         check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"], k["lt"])   # step 7
     nargs, nhashed = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"])      # v1.48 step 3
+    nnarrowed = check_narrowed(a.checker, a.policy, k["narrowed"], sec["refreq"])                # v1.48 step 4
     ncarried, nswap_refused, revoked = k["creds"].finish(complete)                     # v1.28
     per_sub = k["chain"].finish()                                                        # v1.28.1
     try:                                                                                   # v1.35 step 4b
@@ -6317,7 +6387,8 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     if nargs or nhashed:                                                                  # v1.48 step 3
         print(f"varek_audit: MCP arguments: {nargs} call(s) decided on the arguments the policy names, each "
               f"object carrying exactly those" + (f"; {nhashed} recorded as their digest (record-args=hash), "
-                                                   f"not decided again" if nhashed else ""))
+                                                   f"not decided again" if nhashed else "") +
+              (f"; {nnarrowed} narrowed by their rule's drops and sets, each checked" if nnarrowed else ""))
     if k["lt"]:                                                                           # v1.46 step 3
         print(f"varek_audit: labels: {nlabels} label record(s) replayed; the run held "
               f"{label_names(k['lt'], k['labels'].sets[-1]) or 'none'} at its end")
