@@ -150,6 +150,14 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1470
       - name: v1.48 an MCP call's arguments (arg, only, record-args=hash in all three readings; calls with arguments decided and their certificates checked; the Warden's refusal until step 3; the proxy's reading of arguments and its NFC against Python's)
         run: sudo make -C varek/v1_4 test-v1480
+      - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries)
+        timeout-minutes: 20
+        run: |
+          sudo apt-get install -y --no-install-recommends softhsm2 opensc pkcs11-provider swtpm swtpm-tools tpm2-tools tpm2-openssl
+          # Every part must run here: a part skipped for a missing package is a failure.
+          set -o pipefail
+          sudo make -C varek/v1_4 test-v1490 | tee "$RUNNER_TEMP/v1490.log"
+          ! grep -q 'SKIP' "$RUNNER_TEMP/v1490.log"
       - name: v1.42 the shared soak's harness, for six minutes (runs A to C, and D, v1.42's approvals)
         timeout-minutes: 20
         run: |

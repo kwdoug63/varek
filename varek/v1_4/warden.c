@@ -2595,6 +2595,7 @@ static unsigned char g_chain[VFIPS_CHAIN_LEN];
 static bool          g_signing = false;
 static char          g_pub_hex[VFIPS_PUB_HEX_MAX];   /* the signing key's public point */
 static vfips_key    *g_key;                /* held by OpenSSL (secure heap); never in the clear here */
+static void hwkey_run_start(FILE *f);       /* v1.49: run_start's "sign_key" (warden_hwkey.inc.c) */
 static int           g_anchor_fd = -1;
 static bool          g_anchor_fifo = false;  /* v1.16.2: held read-write; drained at exit */
 static char          g_anchor_lock[PATH_MAX + 8];  /* v1.16.2: the forwarder's liveness lock */
@@ -3081,6 +3082,8 @@ static void emit_run_start(const char *policy_path, const struct policy *p) {
         fprintf(f, "\"notify\":{\"helper_sha256\":\"%s\",\"uid\":%u,\"gid\":%u},", g_nt_bin_sha,
                 (unsigned)g_nt_uid, (unsigned)g_nt_gid);
     if (g_signing) {
+        hwkey_run_start(f);                 /* v1.49 (A3): where the key is held (before log_pubkey,
+                                             * which stays beside sigalg and checkpoint_every) */
         fprintf(f, "\"log_pubkey\":\"%s\",\"sigalg\":\"%s\",", g_pub_hex, VFIPS_SIGALG_P384);
     }
     if (checkpoints_on())
@@ -3834,7 +3837,7 @@ static int g_nraw_char_majors = 0;
 static void protect_fd(int fd, const char *what) {
     struct stat st;
     if (g_nprotected >= MAX_PROTECTED) {
-        /* Cannot happen (at most 8 are registered); never run unprotected. */
+        /* Cannot happen (at most 9 are registered); never run unprotected. */
         fprintf(stderr, "[warden] internal error: too many protected objects; stopping\n");
         abort();
     }
@@ -5554,10 +5557,23 @@ static int refuse_raw_devices(const struct policy *p) {
     return 0;
 }
 
-/* --sign-key FILE: an Ed25519 seed, 64 hex characters (tools/varek_keygen
- * makes one), in a regular file with one name that no one but its owner can
- * read or write. */
-static int load_sign_key(const char *path, const struct policy *p) {
+#include "warden_hwkey.inc.c"        /* v1.49 step 1: a signing key held in a device */
+
+/* --sign-key KEY: a PEM P-384 key (tools/varek_keygen makes one) or, from
+ * v1.49, a TSS2 key file (a TPM key), in a regular file with one name that
+ * no one but its owner can read or write; or a pkcs11: URI (an HSM or smart
+ * card; warden_hwkey.inc.c). pin_path: --sign-key-pin. hw_ok: false under
+ * the node agent, whose node key is a PEM key in v1.49 step 1. */
+static int load_sign_key(const char *path, const struct policy *p, const char *pin_path, bool hw_ok) {
+    if (!strncmp(path, "pkcs11:", 7)) {
+        if (!hw_ok) {
+            fprintf(stderr, "[warden] the node agent's key is a PEM key file; a pkcs11: key is not taken here. "
+                    "Refusing to start.\n");
+            return -1;
+        }
+        if (hwkey_load_pkcs11(path, p, pin_path) < 0) return -1;
+        goto have_key;
+    }
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         fprintf(stderr, "[warden] signing key %s: %s\n", path, strerror(errno));
@@ -5597,6 +5613,21 @@ static int load_sign_key(const char *path, const struct policy *p) {
         return -1;
     }
     buf[total] = '\0';
+    if (vfips_is_tss2(buf, total)) {                                   /* v1.49: a TPM key */
+        int rc = hw_ok ? hwkey_load_tss2(path, buf, total, p, pin_path) : -1;
+        if (!hw_ok)
+            fprintf(stderr, "[warden] the node agent's key is a PEM key file; a TPM key is not taken here. "
+                    "Refusing to start.\n");
+        vfips_memzero(buf, sizeof buf);
+        if (rc < 0) return -1;
+        goto have_key;
+    }
+    if (pin_path) {
+        vfips_memzero(buf, sizeof buf);
+        fprintf(stderr, "[warden] signing key %s is a PEM key file, which takes no PIN (--sign-key-pin is for a "
+                "TPM key's auth value or a token's PIN). Refusing to start.\n", path);
+        return -1;
+    }
     char why[160] = {0};
     g_key = vfips_key_load_pem(buf, total, why, sizeof why);
     vfips_memzero(buf, sizeof buf);
@@ -5605,6 +5636,7 @@ static int load_sign_key(const char *path, const struct policy *p) {
                 "P-384; make a key with tools/varek_keygen; a v1.40 Ed25519 key is no longer used)\n", path, why);
         return -1;
     }
+have_key:
     if (vfips_pubkey_hex(g_key, g_pub_hex, sizeof g_pub_hex) < 0) {
         vfips_key_free(g_key);
         g_key = NULL;
@@ -6447,7 +6479,8 @@ static void usage(const char *argv0) {
     fprintf(stderr,
         "usage: %s <policy.txt> [--plan <plan.txt> [--hold-to-plan] [--flow-policy <cfg>\n"
         "              [--session <id>] [--breaker-state <file>] [--gate-status <file>]]]\n"
-        "              [--sign-key <key>] [--grants <dir>] [--require-approved-plan] [--intent <file>]\n"
+        "              [--sign-key <key>] [--sign-key-pin <file>] [--require-hardware-key]\n"
+        "              [--grants <dir>] [--require-approved-plan] [--intent <file>]\n"
         "              [--notify-as <user>] [--notify-bin <warden-notify>]\n"
         "              [--anchor <path>] [--checkpoint-every <n>] [--run-as <user>]\n"
         "              [--dns-server <a.b.c.d[:port]>] [--dns-ttl-min <s>] [--dns-ttl-max <s>]\n"
@@ -6522,8 +6555,12 @@ static void usage(const char *argv0) {
         "  v1.16 log integrity: every record is hash-chained. --sign-key <key>\n"
         "  (from tools/varek_keygen) signs run_start, a checkpoint every <n>\n"
         "  records (default 64, and at least once a second) and run_end with\n"
-        "  Ed25519; --anchor <path> also appends each checkpoint to <path>\n"
+        "  ECDSA P-384; --anchor <path> also appends each checkpoint to <path>\n"
         "  (append-only or off-host storage). tools/varek_audit.py verifies both.\n"
+        "  v1.49: <key> may be a TPM key file (TSS2) or a pkcs11: URI with\n"
+        "  ?module-path=<token module>&pin-source=file:<PIN file>; --sign-key-pin\n"
+        "  <file> gives a TPM key's auth value. --require-hardware-key refuses a\n"
+        "  key file. A device key is refused in FIPS mode.\n"
         "\n"
         "  v1.21 decided connections: each connect is decided on the destination\n"
         "  the Warden will dial (host rules; the checker confirms any ALLOW),\n"
@@ -6648,6 +6685,7 @@ int main(int argc, char **argv) {
     const char *grants_dir  = NULL;     /* v1.42 step 6: --grants DIR (standing grants) */
     bool require_apv_plan   = false;    /* v1.42 step 6: --require-approved-plan */
     const char *key_path    = NULL;     /* v1.16 */
+    const char *key_pin_path = NULL;    /* v1.49 (A2): --sign-key-pin */
     const char *anchor_path = NULL;     /* v1.16 */
     const char *run_as_arg  = NULL;     /* v1.17.0 */
     const char *proxy_as_arg = NULL;    /* v1.26: the egress proxy's user */
@@ -6682,6 +6720,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--dry-run") == 0) { g_dry = true; continue; }                /* v1.29 */
         /* v1.42 step 6; v1.47 step 5b: the node agent's line may end with it (no "--") */
         if (strcmp(argv[i], "--require-approved-plan") == 0) { require_apv_plan = true; continue; }
+        if (strcmp(argv[i], "--require-hardware-key") == 0) { g_require_hw = true; continue; }   /* v1.49 (A4) */
         if (i + 1 >= argc) { usage(argv[0]); return 2; }
         if (strcmp(argv[i], "--plan") == 0 && !plan_path) {
             plan_path = argv[++i];
@@ -6695,6 +6734,8 @@ int main(int argc, char **argv) {
             gstatus_arg = argv[++i];
         } else if (strcmp(argv[i], "--sign-key") == 0 && !key_path) {
             key_path = argv[++i];
+        } else if (strcmp(argv[i], "--sign-key-pin") == 0 && !key_pin_path) {      /* v1.49 (A2) */
+            key_pin_path = argv[++i];
         } else if (strcmp(argv[i], "--anchor") == 0 && !anchor_path) {
             anchor_path = argv[++i];
         } else if (strcmp(argv[i], "--hold-to-plan") == 0) {             /* v1.35 step 4 */
@@ -7110,7 +7151,17 @@ int main(int argc, char **argv) {
     load_raw_char_majors();                 /* v1.17.0 */
     load_ancestors(&p);                     /* v1.17.0 */
     if (refuse_exposed_stream(&p) < 0) return 1;
-    if (key_path && load_sign_key(key_path, &p) < 0) return 1;
+    if (key_pin_path && !key_path) {
+        fprintf(stderr, "[warden] --sign-key-pin needs --sign-key. Refusing to start.\n");
+        return 1;
+    }
+    if (key_path && load_sign_key(key_path, &p, key_pin_path, !node_key_arg) < 0) return 1;
+    if (g_require_hw && (!g_key || vfips_key_store(g_key) == VFIPS_STORE_FILE)) {      /* v1.49 (A4) */
+        fprintf(stderr, "[warden] --require-hardware-key: %s. Refusing to start.\n",
+                !g_key ? "no signing key is given (--sign-key)"
+                       : "the signing key is a key file; give a TPM key file or a pkcs11: URI");
+        return 1;
+    }
     if (anchor_path && open_anchor(anchor_path, &p) < 0) return 1;
     if ((key_path || anchor_path) && refuse_raw_devices(&p) < 0) return 1;
     if (flow_path && flow_setup(&p, flow_path, state_arg, session_arg, gstatus_arg) < 0)

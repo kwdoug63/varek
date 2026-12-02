@@ -100,6 +100,56 @@ int  vfips_keygen_pem(char *pem, size_t pemn, char *pub_hex, size_t pubn);
 vfips_key *vfips_key_load_pem(const char *pem, size_t pem_len, char *why, size_t wn);
 void vfips_key_free(vfips_key *k);
 
+// ---- v1.49: a signing key held in a device (docs/security/v1.49-hardware-roots.md) ----
+//
+// A key in an HSM or smart card (PKCS#11, through OpenSSL's pkcs11 provider)
+// or in a TPM 2.0 (a TSS2 key file, through the tpm2 provider). The provider
+// is loaded only for such a key, and only by name, from OpenSSL's modules
+// directory; the key is found through OSSL_STORE (PKCS#11) or decoded by the
+// provider (TSS2). The private key never leaves the device: VAREK holds a
+// handle, and the provider signs. Each loader signs a test message and
+// verifies it under the public key alone before it returns the key.
+//
+// Neither provider is a FIPS provider, so a device key is refused whenever
+// the FIPS provider services VAREK's crypto, and always in the Defense build
+// (decision A7): the Warden could not show that the signing ran in a
+// validated module.
+
+#define VFIPS_STORE_FILE   0
+#define VFIPS_STORE_PKCS11 1
+#define VFIPS_STORE_TPM2   2
+
+typedef struct {
+    int  store;                       // VFIPS_STORE_*
+    char provider_module[4096];       // the provider's shared object, as loaded (pkcs11.so, tpm2.so)
+    char token_module[4096];          // PKCS#11: the token's module, resolved
+    bool token_known;                 // PKCS#11: the token below was told apart from any other
+    char token_label[33], token_manufacturer[33], token_model[17], token_serial[17];
+} vfips_key_where;
+
+// A key on a PKCS#11 token. uri is a pkcs11: URI with no query (no
+// module-path, pin-source or pin-value: the caller has taken them out);
+// module_path the token's module (an absolute path); pin the token's PIN, or
+// NULL for none. Exactly one private key must match the URI. NULL with a
+// reason in why[] otherwise.
+vfips_key *vfips_key_load_pkcs11(const char *uri, const char *module_path,
+                                 const char *pin, size_t pin_len,
+                                 vfips_key_where *w, char *why, size_t wn);
+
+// A TPM key from the bytes of its TSS2 key file ("-----BEGIN TSS2 PRIVATE
+// KEY-----"). auth is the key's auth value, or NULL for none. The TPM is the
+// one the tpm2 provider reaches (TPM2OPENSSL_TCTI, else the kernel's
+// resource manager). NULL with a reason in why[].
+vfips_key *vfips_key_load_tss2(const char *pem, size_t pem_len,
+                               const char *auth, size_t auth_len,
+                               vfips_key_where *w, char *why, size_t wn);
+
+// True if pem's first line says it is a TSS2 key file.
+bool vfips_is_tss2(const char *pem, size_t pem_len);
+
+// Where the key is held (VFIPS_STORE_*).
+int  vfips_key_store(const vfips_key *k);
+
 // The uncompressed public point as hex (NUL-terminated). Hex length or -1.
 int  vfips_pubkey_hex(const vfips_key *k, char *out, size_t outn);
 
