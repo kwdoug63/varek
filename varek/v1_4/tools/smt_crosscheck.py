@@ -3490,7 +3490,7 @@ def gen_args_object(rx, rules, kind, rng):
     return o
 
 
-def check_args_extra(vdp, policy, rules, rx, rng, stats, fails):
+def check_args_extra(vdp, policy, rules, rx, rng, stats, fails, checker=None):
     """v1.48 step 1: the procedure's vdp_mcp_pointers and vdp_mcp_args_object
     against the oracle's mcp_pointers and args_object"""
     kinds = sorted({r["kind"] for r in rules if r["base"] == "mcp"})
@@ -3516,6 +3516,23 @@ def check_args_extra(vdp, policy, rules, rx, rng, stats, fails):
         want.append("\t".join(["needed" if needed else "-"] + ptrs))
     rc, out, _ = run_vdp(vdp, policy, "pointers", stdin="\n".join(qs) + "\n")
     got = out.splitlines()
+    # v1.48 step 3: the checker's own reading (vdp_cert_check pointers, the
+    # audit's), with whether one of the rules says record-args=hash
+    if checker:
+        ck = subprocess.run([checker, policy, "pointers"], input="\n".join(qs) + "\n", capture_output=True,
+                            text=True, errors="replace").stdout.splitlines()
+        for q, g, w in zip(qs, ck, want):
+            base = bytes.fromhex(q.split()[0]).decode("latin-1")
+            kq = "mcp" if " @" not in q else "mcp@" + q.split(" @")[1]
+            hs = any(r["kind"] == kq and r.get("args") and r["args"]["hash"] and rx.matches(r["lang"], base)
+                     for r in rules)
+            wf = w.split("\t")
+            ww = "-" if wf == ["-"] else "\t".join([wf[0], "hash" if hs else "-"] + wf[1:])
+            stats["v148_checker_pointers"] = stats.get("v148_checker_pointers", 0) + 1
+            if g != ww:
+                fails.append(f"{policy}: the checker's pointers for {base!r}: {g!r}, oracle {ww!r}")
+        if len(ck) != len(qs):
+            fails.append(f"{policy}: the checker's pointers answered {len(ck)} of {len(qs)}")
     for q, g, w in zip(qs, got, want):
         stats["v148_pointers"] = stats.get("v148_pointers", 0) + 1
         if g != w:
@@ -3791,7 +3808,7 @@ def main():
             fails += check_policy(a.vdp, p, rng5, a.queries, stats, a.verbose, a.cert)
             if not fails and stats["policies"] > before:
                 rules5, rx5 = parse_policy(p)
-                check_args_extra(a.vdp, p, rules5, rx5, rng5, stats, fails)
+                check_args_extra(a.vdp, p, rules5, rx5, rng5, stats, fails, a.cert)
                 stats["v148_policies"] = stats.get("v148_policies", 0) + 1
             elif not fails:
                 stats["v148_rejected"] = stats.get("v148_rejected", 0) + 1
@@ -3837,7 +3854,7 @@ def main():
         print(f"smt_crosscheck: v1.48 arguments: {g('v148_policies', 0)} policies ({g('v148_rejected', 0)} rejected by "
               f"all three parsers), {g('args_policies', 0)} policies whose three readings of the arguments agree; "
               f"{g('v148_pointers', 0)} pointer sets and {g('v148_objects', 0)} objects the procedure and the "
-              f"oracle build alike; {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
+              f"oracle build alike ({g('v148_checker_pointers', 0)} pointer sets the checker reads alike too); {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
               f"{g('v148_calls', 0)} calls with arguments decided alike, {g('v148_by_arg_satisfied', 0)} allowed and "
               f"{g('v148_by_arg_unsatisfied', 0)} refused by a rule naming arguments")
     for fl in fails[:40]:

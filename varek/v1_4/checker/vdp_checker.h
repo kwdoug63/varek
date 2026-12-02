@@ -303,6 +303,11 @@ int vdpc_rule_takes_part(const vdpc_policy_t *p, size_t i, uint64_t held);
 /* Does rule i's string atom hold on s? (Testing and audit: which rules match
  * a path, by the checker's own matchers.) 1, 0, or -1 if there is no rule i. */
 int vdpc_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl);
+/* v1.48 step 3: does rule i's string atom alone (an mcp rule: its glob, not
+ * its arguments) hold on s? 1, 0, or -1 if there is no rule i. (Which rules a
+ * call's base brings in, for the audit's check of the arguments an object
+ * carries.) */
+int vdpc_glob_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl);
 
 /* v1.16: 1 if some admissible open(2) flags value of an open of path s is
  * decided by an allow rule (the agent could open s), 0 if none is. */

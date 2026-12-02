@@ -101,7 +101,7 @@ CHECKER := checker/vdp_checker.c checker/vdp_checker.h
 # uses the host's resolver library.
 RESOLVE := warden_resolve.c warden_resolve.h warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c shared_domains.c shared_domains.h warden_proxy.c warden_proxy.h proxy_parse.h warden_secrets.c warden_secrets.h warden_revoke.inc.c
 
-warden: warden.c warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c warden_exec.inc.c warden_noexec.inc.c warden_subagent.inc.c warden_revoke.inc.c warden_grant.inc.c warden_signed.inc.c varek_approval.h warden_notify.inc.c warden_notify.h warden_asagent.inc.c warden_change.inc.c warden_hold.inc.c warden_credfile.inc.c warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
+warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c warden_exec.inc.c warden_noexec.inc.c warden_subagent.inc.c warden_revoke.inc.c warden_grant.inc.c warden_signed.inc.c varek_approval.h warden_notify.inc.c warden_notify.h warden_asagent.inc.c warden_change.inc.c warden_hold.inc.c warden_credfile.inc.c warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
 	@$(MAKE) -s --no-print-directory deps-check
 	@# v1.27: Landlock does not govern a memfd, so the agent must never make one
 	@# (docs/security/v1.27-program-launches.md): memfd_create stays hard-denied
@@ -353,9 +353,12 @@ test-v1470: warden warden-secrets warden-notify tools/vdp_check tools/vdp_cert_c
 # v1.48 an MCP call's arguments (docs/security/v1.48-mcp-arguments.md).
 # Step 1: arg, only and record-args=hash in the procedure, the checker and the
 # oracle; calls with arguments decided on D4's object, their certificates
-# checked; the Warden's refusal until step 3 (no root)
-test-v1480: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/mcp_args_test
-	@./tests/test_v1480.sh
+# checked; the Warden's refusal until step 3 (no root). Step 2: the proxy's
+# reading of a call's arguments and its NFC, against Python's (no root).
+# Step 3: calls decided on their arguments under a real Warden in gateway
+# mode, recorded, and the audit's checks (root)
+test-v1480: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check tests/mcp_args_test
+	@sudo ./tests/test_v1480.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.

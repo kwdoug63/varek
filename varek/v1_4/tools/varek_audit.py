@@ -3462,6 +3462,7 @@ REQUEST_REFUSE_RULES = ("policy_match", "default_deny_unknown", "certificate_ref
 # Mcp-Name header disagrees with its body (mcp_header_mismatch), or whose
 # body is over the limit (max_body)
 MCP_REFUSE_RULES = ("policy_match", "default_deny_unknown", "certificate_refused", "max_body",
+                    "mcp_arguments",              # v1.48 step 3: the arguments a rule needs could not be written
                     "fragment_escape_length", "revoked", "mcp_unreadable", "mcp_header_mismatch",
                     # step 5: the agent's own bearer token (D6), a credential past its expiry
                     "mcp_token_user", "mcp_token_audience", "mcp_token_expired", "mcp_token_malformed",
@@ -3537,8 +3538,9 @@ class RequestsCheck:
     it). v1.36 (D9): in stream order as it comes; what it keeps is the
     connections not yet closed (and the ids of those closed)."""
 
-    def __init__(self, rules, problems, refused, gateways=frozenset()):
+    def __init__(self, rules, problems, refused, gateways=frozenset(), args=None):
         self.rules, self.problems, self.refused = rules, problems, refused
+        self.args = args                 # v1.48 step 3: each tools/call's object, for check_mcp_arguments
         self.gateways = gateways         # v1.43: the policy's gateways, as host:port
         self.conns = {}                  # proxy_conn -> (position, name:port, scheme): passed on to be inspected
         self.state = {}                  # proxy_conn -> {"next", "refused", "closed", "body": pending or None}
@@ -3561,9 +3563,18 @@ class RequestsCheck:
                                                       "http" if rec.get("proxy_kind") == "http" and not gw else "https"))
         if rec.get("action") in ("net.request", "net.mcp"):
             self.request(rec, pos)
+            # v1.48 step 3: a tools/call's object, for the arguments it must carry
+            rs = rec.get("resolved")
+            if self.args is not None and rec.get("action") == "net.mcp" and rec.get("mcp_method") == "tools/call" and \
+                    isinstance(rs, str) and rs:
+                b = mcp_base(rs)
+                self.args.add(rs[:b].encode().hex() or "=",
+                              {"seq": rec.get("seq"), "obo": rec.get("obo"), "part": rs[b + 1:] if b < len(rs) else None,
+                               "hashed": rec.get("args_hashed"), "sha": rec.get("args_sha256"), "rule": rec.get("rule")})
             # v1.26.1 (step 7): a refused request is asked of the policy again
-            # (check_refused_requests)
-            if rec.get("decision_final") == "DENY" and \
+            # (check_refused_requests); v1.48 step 3: not one whose arguments
+            # the record holds only the digest of (its object is not recorded)
+            if rec.get("decision_final") == "DENY" and rec.get("args_hashed") is not True and \
                     rec.get("rule") in ("policy_match", "default_deny_unknown", "max_body") and \
                     isinstance(rec.get("resolved" if rec.get("action") == "net.mcp" else "target"), str) and \
                     (rec.get("action") == "net.request" or rec.get("resolved")):
@@ -3720,8 +3731,11 @@ def check_mcp_call(rec, rules, st, conn, problems):
         problems.append(f"seq {seq}: an MCP call to {url!r}, which is not an MCP endpoint of connection "
                         f"{rec.get('proxy_conn')} ({scheme}://{hp})")
         return
+    # v1.48 step 3: a tools/call's object may carry its arguments after the
+    # base (check_mcp_arguments checks which)
     if not isinstance(tg, str) or not tg.startswith(url + "#") or tg.count("#") < 2 or \
-            not isinstance(rs, str) or (rs and rs != tg):
+            not isinstance(rs, str) or (rs and rs != tg and not (rec.get("mcp_method") == "tools/call" and
+                                                                 rs.startswith(tg + "#"))):
         problems.append(f"seq {seq}: an MCP call whose object {tg!r} (decided as {rs!r}) is not one of {url}")
         return
     # v1.31 review: only a call that could not be read, or one over the
@@ -3768,6 +3782,98 @@ def check_mcp_call(rec, rules, st, conn, problems):
                             f"or let through")
     else:
         problems.append(f"seq {seq}: an MCP call decision {dfin!r} with rule {rule!r}, which the Warden does not write")
+
+
+def mcp_base(s):
+    """v1.48 step 1 (D8): the length of an MCP object's base, up to its third '#'"""
+    k = -1
+    for _ in range(3):
+        k = s.find("#", k + 1)
+        if k < 0:
+            return len(s)
+    return k
+
+
+def mcp_arg_pointers(part):
+    """v1.48 step 1 (D4): the pointers of an object's arguments part, in
+    order, or None when it is not in the object's form"""
+    m = re.fullmatch(r"((?:[^&#+]+&)*)\+(0|[1-9][0-9]{0,6})", part)
+    if not m:
+        return None
+    out = []
+    for seg in m.group(1).split("&")[:-1]:
+        p = seg.split("=", 1)[0] if "=" in seg else seg[:-1] if seg.endswith("?") else seg
+        try:
+            p = re.sub(r"%([0-9A-F]{2})", lambda x: chr(int(x.group(1), 16)), p)
+        except ValueError:
+            return None
+        out.append(p)
+    return out
+
+
+def check_mcp_arguments(checker, policy, calls, problems):
+    """v1.48 step 3 (D4, D7): each tools/call's object carries exactly the
+    pointers the policy's rules for its subject whose glob holds on its base
+    name (and the first token of each), by the checker's own reading
+    (`pointers`): an object that left one out could pass a deny rule that
+    names it. None: v1.31's object. One a rule says record-args=hash for is
+    recorded with its base and the arguments' SHA-256 (args_hashed), and its
+    decision is not checked again here; one whose arguments could not be
+    written is refused (mcp_arguments). Returns how many carried arguments,
+    and how many were hashed."""
+    if not len(calls):
+        return 0, 0
+    try:
+        confined, _ = policy_confined(checker, policy)
+    except ValueError as e:
+        problems.append(f"checker failed: {e}")
+        return 0, 0
+    ask = Spool()
+    for c, row in zip(calls.contexts(), calls_rows(calls)):
+        ask.add(row + f" @{expected_subject(c.get('obo'), confined)}", c)
+    ok, out, n, err = ask.ask(checker, policy, "pointers")
+    if not ok or n != len(calls):
+        problems.append(f"checker failed on the MCP calls' arguments: {err.strip()}")
+        return 0, 0
+    carried = hashed = 0
+    for c, ans in zip(ask.contexts(), out):
+        f = ans.rstrip("\n").split("\t")
+        seq, part, rule = c["seq"], c["part"], c["rule"]
+        if f == ["-"]:
+            if part is not None or c["hashed"] is not None:
+                problems.append(f"seq {seq}: an MCP call recorded with arguments no rule of the policy names")
+            elif rule == "mcp_arguments":
+                problems.append(f"seq {seq}: an MCP call refused for its arguments, which no rule needs")
+            continue
+        if len(f) < 2 or f[0] != "needed":
+            problems.append(f"seq {seq}: the checker could not read the MCP call's base ({ans.strip()!r})")
+            continue
+        want_hash, want = f[1] == "hash", f[2:]
+        if rule == "mcp_arguments":
+            if part is not None or c["hashed"] is not None:
+                problems.append(f"seq {seq}: an MCP call refused for its arguments, recorded with them")
+        elif c["hashed"] is True:
+            hashed += 1
+            if not want_hash or part is not None or not (isinstance(c["sha"], str) and HEX64.fullmatch(c["sha"])):
+                problems.append(f"seq {seq}: an MCP call's arguments recorded as a digest, which no rule for it "
+                                f"asks (record-args=hash), or without the digest")
+        elif want_hash:
+            problems.append(f"seq {seq}: an MCP call recorded with the arguments a rule for it says to record "
+                            f"only the digest of (record-args=hash)")
+        elif part is None or mcp_arg_pointers(part) != want:
+            problems.append(f"seq {seq}: an MCP call's object carries the arguments {mcp_arg_pointers(part) if part is not None else None!r}, "
+                            f"not the ones the policy's rules for it name ({want!r})")
+        else:
+            carried += 1
+    return carried, hashed
+
+
+def calls_rows(spool):
+    """the rows a Spool was given, in order"""
+    spool.rows.flush()
+    spool.rows.seek(0)
+    for _ in range(spool.n):
+        yield spool.rows.readline().rstrip("\n")
 
 
 def check_refused_requests(checker, policy, rules, refused, problems, lt=None):
@@ -5505,6 +5611,12 @@ class MainLoop:
                                 f"port was dialed directly, not by a numeric rule")
         else:
             self.authorized += 1
+        # v1.48 step 3 (D7): a call whose arguments the record holds only the
+        # digest of has no object to check the certificate on (the Warden
+        # checked it on the whole object); check_mcp_arguments checks that a
+        # rule for it asks for the digest
+        if is_mcp and rec.get("args_hashed") is True:
+            return
         cr, cw = rec.get("cert_rule"), rec.get("cert_witness")
         if not isinstance(cr, int) or not isinstance(cw, str) or rec.get("check") != "ok":
             problems.append(f"seq {rec.get('seq')}: authorized open of {rec.get('resolved')!r} "
@@ -6028,7 +6140,8 @@ def start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_
     k["proxied"] = ProxiedCheck(res, sec["proxied"], k["dialed"], upstream, exact_hosts, passthrough, gateways)
     k["closes"] = ClosesCheck(sec["closes"])
     k["refused_req"] = Spool()
-    k["requests"] = RequestsCheck(prules, sec["requests"], k["refused_req"], gateways)
+    k["mcp_args"] = Spool()                                                       # v1.48 step 3
+    k["requests"] = RequestsCheck(prules, sec["requests"], k["refused_req"], gateways, k["mcp_args"])
     k["creds"] = CredentialsCheck(pcreds, pcred_rules, pcred_auds, rs, sec, cnotes,
                                   bool(apv and apv.get("issuers")))
     k["chain"] = ChainCheck(ident, rs, run, sec)
@@ -6171,6 +6284,7 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     nreq = k["requests"].n                                                               # v1.26.1
     if nreq:
         check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"], k["lt"])   # step 7
+    nargs, nhashed = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"])      # v1.48 step 3
     ncarried, nswap_refused, revoked = k["creds"].finish(complete)                     # v1.28
     per_sub = k["chain"].finish()                                                        # v1.28.1
     try:                                                                                   # v1.35 step 4b
@@ -6200,6 +6314,10 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
           f"{questions} stub questions ({budget_hits} over a budget), "
           f"{checked} certificates "
           f"re-checked, {loop.refused} refused in-line")
+    if nargs or nhashed:                                                                  # v1.48 step 3
+        print(f"varek_audit: MCP arguments: {nargs} call(s) decided on the arguments the policy names, each "
+              f"object carrying exactly those" + (f"; {nhashed} recorded as their digest (record-args=hash), "
+                                                   f"not decided again" if nhashed else ""))
     if k["lt"]:                                                                           # v1.46 step 3
         print(f"varek_audit: labels: {nlabels} label record(s) replayed; the run held "
               f"{label_names(k['lt'], k['labels'].sets[-1]) or 'none'} at its end")

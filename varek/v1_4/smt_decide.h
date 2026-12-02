@@ -720,8 +720,10 @@ const char *vdp_verb_name(vdp_verb_t v);   /* v1.42: allow, deny, step_up */
 //   segments out of order). On v1.31's object (no arguments part) a rule
 //   whose matchers or only constrain holds on nothing. Such a rule's
 //   reachability is not decided (UNKNOWN, "arguments"), and it shadows no
-//   later rule. A grant's rule names no arguments (until step 5); the Warden
-//   refuses a policy that names them at load (until step 3).
+//   later rule. A grant's rule names no arguments (until step 5). The Warden
+//   decides them (v1.48 step 3, warden_pxdecide.inc.c) and refuses at load
+//   a policy with drop or set (until step 4), or with arguments on a step_up
+//   or defer rule, whose grant could not name them (until step 5).
 //
 // Refused at the end of the file: request or mcp rules or passthrough hosts
 // without `proxy inspect`; a request or mcp rule on a port that is not
@@ -818,6 +820,9 @@ int vdp_mcp_json_str(const char *s, size_t sl, char *out, size_t outn);
  * know which rules a call's name and subject bring in). Returns how many, or
  * -1 when over max (the Warden then refuses the policy). */
 int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1], size_t max);
+/* v1.48 step 3: does rule i's string atom (an mcp rule: its glob) hold on
+ * s? (Which rules a call's base brings in: their record-args=.) */
+bool vdp_rule_glob_holds(const vdp_policy_t *p, size_t i, const char *s);
 
 /* v1.31: the canonical form of an MCP server's URL: "https://" or "http://",
  * a host name (lowercase, as in host rules; no address, no wildcard), ':' and

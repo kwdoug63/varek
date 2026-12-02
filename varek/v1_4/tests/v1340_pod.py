@@ -236,7 +236,9 @@ def main():
     # stand-in's own files are made as the node's would be
     umask = os.umask(0o022)
 
-    n = "%d-%d" % (os.getpid(), int(time.time() * 1000) % 100000)
+    # zero-padded: the node agent takes a pod uid of 8 to 64 hex digits and
+    # '-' (node_uid_ok), and an unpadded one (pid 56999, then 2 ms) was 7
+    n = "%06d-%05d" % (os.getpid() % 1000000, int(time.time() * 1000) % 100000)
     inv = os.path.join(D, "inv", n)
     pol_dir = os.path.join(inv, "pol")
     os.makedirs(os.path.join(pol_dir, "sweep"), mode=0o755)
