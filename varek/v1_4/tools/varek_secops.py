@@ -39,6 +39,11 @@ A UDM event carries (G4):
     OCSF event as JSON in
     ocsf_event, so nothing the OCSF export says is lost on the way.
 
+Every request to a Google API (events:import, and a service account's token
+from oauth2.googleapis.com) names VAREK: the header `x-app-name: VAREK` and a
+User-Agent `VAREK varek-secops`. The metadata server is the VM's own, not a
+Google API, and gets neither.
+
 Usage:
     varek_secops.py [EVENTS | -] --project ID --customer-id ID [--region us]
                     [--api-version v1alpha] [--endpoint URL]
@@ -102,6 +107,11 @@ METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 VENDOR = "Sober Agentic Infrastructure"
 PRODUCT = "VAREK"
+# Every request to a Google API names the product: the x-app-name header, and
+# a User-Agent that starts with it (the SecOps partner agreement's section 1.3:
+# "a specific user-agent ('x-app-name') ... identifying the Partner product")
+APP_NAME = "VAREK"
+API_HEADERS = {"x-app-name": APP_NAME, "User-Agent": APP_NAME + " varek-secops"}
 RETRY_STATUS = (429, 500, 502, 503, 504)
 MAX_BODY = 900_000             # the limit is measured in the development instance (section 6)
 
@@ -385,7 +395,7 @@ class Token:
             data = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
                                            "assertion": _signed_jwt(self.key, time.time())}).encode()
             req = urllib.request.Request(url, data=data, method="POST",
-                                         headers={"Content-Type": "application/x-www-form-urlencoded"})
+                                         headers={"Content-Type": "application/x-www-form-urlencoded", **API_HEADERS})
         else:
             base = self.env.get("VAREK_GCE_METADATA") or METADATA          # tests: a stand-in
             url = base + "?" + urllib.parse.urlencode({"scopes": SCOPE})
@@ -452,8 +462,7 @@ class Importer:
         body = body_of(events)
         while True:
             req = urllib.request.Request(self.url, data=body, method="POST", headers={
-                "Authorization": "Bearer " + self.token.get(), "Content-Type": "application/json",
-                "User-Agent": "varek-secops"})
+                "Authorization": "Bearer " + self.token.get(), "Content-Type": "application/json", **API_HEADERS})
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
                     r.read()
