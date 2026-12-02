@@ -348,6 +348,103 @@ static void mcp_collect(struct wp_held *h) {
     if (done) mcp_report(h, NULL, 0);
 }
 
+/* v1.48 step 4: the waiting head's Content-Length made len (it occurs once:
+ * mj_call's read checked the framing). NULL, or why not. */
+static const char *mcp_set_length(struct wp_held *h, size_t len) {
+    const uint8_t *v;
+    size_t vn;
+    if (mcp_header(h, "Content-Length", &v, &vn) != 1) return "the call's Content-Length is not one header";
+    char num[24];
+    size_t nl = (size_t)snprintf(num, sizeof num, "%zu", len);
+    size_t at = (size_t)(v - h->buf), cap = h->bufcap ? h->bufcap : PP_IN_MAX, need = h->len - vn + nl;
+    if (need > cap) {
+        uint8_t *nb = malloc(need + 64);
+        if (!nb) return "the proxy is out of memory";
+        memcpy(nb, h->buf, h->len);
+        if (h->credbuf) OPENSSL_cleanse(h->buf, cap);
+        free(h->buf);
+        h->buf = nb;
+        h->bufcap = need + 64;
+    }
+    memmove(h->buf + at + nl, h->buf + at + vn, h->len - at - vn);
+    memcpy(h->buf + at, num, nl);
+    h->len = need;
+    h->pend_head = h->pend_head - vn + nl;
+    return NULL;
+}
+
+/* v1.48 step 4 (D5): the call's body narrowed by the verdict's drops and
+ * sets, read again as one call, put in place of the one read (a chunked one
+ * framed as one chunk, a declared length's Content-Length made the new
+ * length), and reported (WP_MSG_MCPSENT). NULL, or why not: then the call is
+ * refused, and nothing of it is sent. */
+static const char *mcp_narrow(struct wp_held *h, const struct wp_mcpverdict *v) {
+    static ma_mod_t mods[8];
+    static struct wp_mcpsent s;
+    static char why[96];
+    memset(&s, 0, sizeof s);
+    s.type = WP_MSG_MCPSENT;
+    s.id = h->id;
+    s.seq = h->seq;
+    why[0] = '\0';
+    uint8_t *json = h->mbody, *out = NULL;
+    long jl = (long)h->mlen;
+    size_t on = 0;
+    mj_call_t *c = calloc(1, sizeof *c);
+    if (!c) snprintf(why, sizeof why, "the proxy is out of memory");
+    else if (v->nmod > 8) snprintf(why, sizeof why, "a malformed verdict");
+    for (uint32_t k = 0; !why[0] && k < v->nmod; k++) {
+        if (!memchr(v->mod[k].ptr, 0, sizeof v->mod[k].ptr) || !memchr(v->mod[k].val, 0, sizeof v->mod[k].val)) {
+            snprintf(why, sizeof why, "a malformed verdict");
+            break;
+        }
+        mods[k].op = (int)v->mod[k].op;
+        memcpy(mods[k].ptr, v->mod[k].ptr, sizeof mods[k].ptr);
+        memcpy(mods[k].val, v->mod[k].val, sizeof mods[k].val);
+    }
+    if (!why[0] && h->pend_body == WP_BODY_CHUNKED && (jl = mcp_dechunk(h->mbody, h->mlen, &json)) < 0)
+        snprintf(why, sizeof why, "a malformed chunked body");
+    char rw[72];
+    if (!why[0] && ma_rewrite(json ? json : (const uint8_t *)"", (size_t)jl, mods, v->nmod, &out, &on, rw, sizeof rw) < 0)
+        snprintf(why, sizeof why, "its arguments could not be narrowed: %.58s", rw);
+    if (!why[0] && mj_call(out, on, c, rw, sizeof rw) < 0)
+        snprintf(why, sizeof why, "its narrowed body is not one call: %.60s", rw);
+    if (json && json != h->mbody) free(json);
+    uint8_t *framed = NULL;
+    size_t fl = 0;
+    if (!why[0] && h->pend_body == WP_BODY_CHUNKED) {
+        framed = malloc(on + 40);
+        if (!framed) snprintf(why, sizeof why, "the proxy is out of memory");
+        else {
+            fl = (size_t)snprintf((char *)framed, 24, "%zx\r\n", on);
+            memcpy(framed + fl, out, on);
+            fl += on;
+            memcpy(framed + fl, "\r\n0\r\n\r\n", 7);
+            fl += 7;
+        }
+    } else if (!why[0]) {
+        const char *w = mcp_set_length(h, on);
+        if (w) snprintf(why, sizeof why, "%s", w);
+    }
+    if (!why[0]) {
+        unsigned ml = 0;
+        (void)EVP_Digest(out, on, s.sha256, &ml, EVP_sha256(), NULL);
+        s.ok = 1;
+        s.len = on;
+        free(h->mbody);
+        if (framed) { h->mbody = framed; h->mlen = h->mcap = fl; free(out); }
+        else { h->mbody = out; h->mlen = h->mcap = on; h->pend_blen = on; }
+        out = NULL;
+    } else {
+        free(framed);
+        snprintf(s.why, sizeof s.why, "%s", why);
+    }
+    free(out);
+    free(c);
+    (void)send(g_ctl, &s, sizeof s, MSG_NOSIGNAL);
+    return why[0] ? why : NULL;
+}
+
 /* The Warden's verdict on the call waiting */
 static void mcp_verdict(struct wp_held *h, const struct wp_mcpverdict *v) {
     if (h->ig != IG_MCPWAIT || v->seq != h->seq) return;
@@ -355,6 +452,14 @@ static void mcp_verdict(struct wp_held *h, const struct wp_mcpverdict *v) {
         h->mcp_refused = true;
         gate_stop(h, memchr(v->why, 0, sizeof v->why) && v->why[0] ? v->why : "refused by the policy");
         return;
+    }
+    if (v->nmod) {                                       /* v1.48 step 4 */
+        const char *w = mcp_narrow(h, v);
+        if (w) {
+            h->mcp_refused = true;
+            gate_stop(h, w);
+            return;
+        }
     }
     if (v->cred) {
         struct wp_reqverdict rv;

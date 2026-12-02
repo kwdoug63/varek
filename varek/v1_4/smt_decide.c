@@ -3399,6 +3399,71 @@ static int cmp_strp(const void *a, const void *b) {
 
 static int cmp_ptrbuf(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
+int vdp_mcp_narrow(const vdp_policy_t *p, size_t i, const char *obj, char *out, size_t outn) {
+    if (i >= p->n || p->rules[i].kind != VDP_KIND_MCP || !p->rules[i].args) return 0;
+    const vdp_args_t *A = p->rules[i].args;
+    int nmod = 0;
+    for (int k = 0; k < A->n; k++) nmod += A->a[k].op == VDP_ARG_DROP || A->a[k].op == VDP_ARG_SET;
+    if (!nmod) return 0;
+    size_t sl = strlen(obj), bl = mcp_base_len(obj, sl);
+    if (bl == sl) return -1;
+    enum { NSEG = 512 };
+    struct aseg *g = malloc(NSEG * sizeof *g);
+    vdp_mcp_seg_t *seg = malloc(NSEG * sizeof *seg);
+    char *base = malloc(bl + 1);
+    int rc = -1;
+    if (!g || !seg || !base) goto out;
+    memcpy(base, obj, bl);
+    base[bl] = '\0';
+    size_t pos = 0, n = 0;
+    unsigned long extra = 0;
+    for (;;) {
+        if (n == NSEG) goto out;
+        int r = seg_next(obj + bl + 1, sl - bl - 1, &pos, &g[n], &extra);
+        if (r < 0) goto out;
+        if (r == 0) break;
+        n++;
+    }
+    for (int k = 0; k < A->n; k++) {
+        const vdp_arg_t *m = &A->a[k];
+        if (m->op != VDP_ARG_DROP && m->op != VDP_ARG_SET) continue;
+        size_t pl = strlen(m->ptr), h = ptr_head(m->ptr);
+        if (m->op == VDP_ARG_SET && h < pl) {
+            /* a member set below the top: its first token's member must be
+             * there and not a scalar (deeper parents the proxy finds) */
+            bool parent = false;
+            for (size_t q = 0; q < n; q++)
+                if (strlen(g[q].ptr) == h && !memcmp(g[q].ptr, m->ptr, h)) parent = g[q].state == 1;
+            if (!parent) goto out;
+        }
+        for (size_t q = 0; q < n; q++) {
+            bool same = !strcmp(g[q].ptr, m->ptr);
+            bool under = strlen(g[q].ptr) > pl && !memcmp(g[q].ptr, m->ptr, pl) && g[q].ptr[pl] == '/';
+            if (same && m->op == VDP_ARG_SET) {
+                g[q].state = 2;
+                snprintf(g[q].val, sizeof g[q].val, "%s", m->val[0]);
+                g[q].vl = (int)strlen(g[q].val);
+            } else if (same || under) {
+                g[q].state = 0;
+                g[q].val[0] = '\0';
+                g[q].vl = 0;
+            }
+        }
+    }
+    for (size_t q = 0; q < n; q++) {
+        seg[q].ptr = g[q].ptr;
+        seg[q].state = g[q].state;
+        seg[q].val = g[q].state == 2 ? g[q].val : NULL;
+    }
+    rc = vdp_mcp_args_object(base, seg, n, (unsigned)extra, out, outn);
+    if (rc == 0) rc = -1;
+out:
+    free(g);
+    free(seg);
+    free(base);
+    return rc;
+}
+
 int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1], size_t max) {
     size_t n = 0;
     for (size_t i = 0; i < p->n; i++) {

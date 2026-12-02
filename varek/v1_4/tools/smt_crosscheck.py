@@ -1053,6 +1053,48 @@ def mcp_pointers(rx, rules, kind, base):
     return sorted(ptrs, key=lambda x: x.encode("latin-1")), needed
 
 
+def narrow_object(r, obj):
+    """v1.48 step 4 (D5): obj narrowed by rule r's drops and sets, in its
+    order (the oracle's own); "none" when it has none; None when it cannot be
+    (not an object with arguments, or a set below a top-level member that is
+    absent or a scalar)"""
+    mods = [a for a in (r.get("args") or {"a": []})["a"] if a["op"] in ("drop", "set")]
+    if not mods:
+        return "none"
+    b = mcp_base_len(obj)
+    if b == len(obj):
+        return None
+    part = obj[b + 1:]
+    m = re.fullmatch(r"((?:[^&+]+&)*)\+(0|[1-9][0-9]{0,6})", part)
+    if not m:
+        return None
+    segs = []
+    for seg in m.group(1).split("&")[:-1]:
+        if "=" in seg:
+            p, v = seg.split("=", 1)
+            segs.append([seg_unescape(p), 2, seg_unescape(v)])
+        elif seg.endswith("?"):
+            segs.append([seg_unescape(seg[:-1]), 1, None])
+        else:
+            segs.append([seg_unescape(seg), 0, None])
+    if any(s_[0] is None or not arg_ptr_ok(s_[0]) or (s_[1] == 2 and (not s_[2] or not value_canonical(s_[2])))
+           for s_ in segs):
+        return None
+    if any(segs[k][0].encode("latin-1") >= segs[k + 1][0].encode("latin-1") for k in range(len(segs) - 1)):
+        return None                                   # in order, each once
+    for a in mods:
+        p = a["ptr"]
+        head = "/" + p[1:].split("/")[0]
+        if a["op"] == "set" and head != p and not any(s_[0] == head and s_[1] == 1 for s_ in segs):
+            return None
+        for s_ in segs:
+            if s_[0] == p and a["op"] == "set":
+                s_[1], s_[2] = 2, a["vals"][0]
+            elif s_[0] == p or s_[0].startswith(p + "/"):
+                s_[1], s_[2] = 0, None
+    return args_object(obj[:b], [tuple(x) for x in segs], int(m.group(2)))
+
+
 def args_object(base, segs, extra):
     return base + "#" + "".join(seg_escape(p) + ("=" + seg_escape(v) if st == 2 else "?" if st == 1 else "") + "&"
                                 for p, st, v in segs) + f"+{extra}"
@@ -3568,6 +3610,45 @@ def check_args_extra(vdp, policy, rules, rx, rng, stats, fails, checker=None):
             fails.append(f"{policy}: object for {q[:80]}: C {g[:80]}, oracle {w[:80]}")
     if len(got) != len(oq):
         fails.append(f"{policy}: object answered {len(got)} of {len(oq)}")
+    # v1.48 step 4: narrowing, the procedure's against the oracle's; the
+    # checker accepts the procedure's, and refuses it changed
+    nr = [i for i, r in enumerate(rules) if r["base"] == "mcp" and r.get("args") and
+          any(a["op"] in ("drop", "set") for a in r["args"]["a"])]
+    if not nr:
+        return
+    nq, nw = [], []
+    for _ in range(16):
+        i = rng.choice(nr)
+        o = gen_args_object(rx, rules, rules[i]["kind"], rng)
+        nq.append(f"{i} {o.encode('latin-1').hex()}")
+        w = narrow_object(rules[i], o)
+        nw.append("error" if w is None else "none" if w == "none" else w.encode("latin-1").hex())
+    rc, out, _ = run_vdp(vdp, policy, "narrow", stdin="\n".join(nq) + "\n")
+    got = out.splitlines()
+    cq, cw = [], []
+    for q, g, w in zip(nq, got, nw):
+        stats["v148_narrowed"] = stats.get("v148_narrowed", 0) + 1
+        if g != w:
+            fails.append(f"{policy}: narrowing rule {q.split()[0]} on {bytes.fromhex(q.split()[1]).decode('latin-1')[:120]!r}: "
+                         f"C {g[:120]!r}, oracle {w[:120]!r}")
+        elif g not in ("none", "error"):
+            i, o = q.split()
+            nobj = bytes.fromhex(g).decode("latin-1")
+            holds = rule_matches(rx, rules[int(i)], nobj)
+            cq.append(f"{i} {o} {g}")
+            cw.append("ok" if holds else "reject")
+            bad = nobj.replace("&+", "&/zz&+", 1) if rng.random() < 0.5 else nobj[:-1] + str((int(nobj[-1]) + 1) % 10)
+            cq.append(f"{i} {o} {bad.encode('latin-1').hex()}")
+            cw.append("reject")
+    if len(got) != len(nq):
+        fails.append(f"{policy}: narrow answered {len(got)} of {len(nq)}")
+    if checker and cq:
+        ck = subprocess.run([checker, policy, "narrow"], input="\n".join(cq) + "\n", capture_output=True,
+                            text=True, errors="replace").stdout.splitlines()
+        for q, g, w in zip(cq, ck, cw):
+            stats["v148_narrow_checked"] = stats.get("v148_narrow_checked", 0) + 1
+            if g.split(" ")[0] != w:
+                fails.append(f"{policy}: the checker on a narrowing ({q[:60]}...): {g!r}, the definition {w!r}")
 
 
 def check_label_policy(vdp, policy, rng, nq, stats, checker):
@@ -3854,7 +3935,9 @@ def main():
         print(f"smt_crosscheck: v1.48 arguments: {g('v148_policies', 0)} policies ({g('v148_rejected', 0)} rejected by "
               f"all three parsers), {g('args_policies', 0)} policies whose three readings of the arguments agree; "
               f"{g('v148_pointers', 0)} pointer sets and {g('v148_objects', 0)} objects the procedure and the "
-              f"oracle build alike ({g('v148_checker_pointers', 0)} pointer sets the checker reads alike too); {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
+              f"oracle build alike ({g('v148_checker_pointers', 0)} pointer sets the checker reads alike too); "
+              f"{g('v148_narrowed', 0)} narrowings alike, {g('v148_narrow_checked', 0)} judged by the checker as the "
+              f"definition says; {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
               f"{g('v148_calls', 0)} calls with arguments decided alike, {g('v148_by_arg_satisfied', 0)} allowed and "
               f"{g('v148_by_arg_unsatisfied', 0)} refused by a rule naming arguments")
     for fl in fails[:40]:

@@ -283,6 +283,7 @@ struct action {
     int           open_dirfd;           /* v1.12: openat's dirfd argument */
     char          resolved[PATH_LIMIT]; /* v1.12: canonical path of the object
                                          * the policy actually decided on */
+    char          narrowed[PATH_LIMIT]; /* v1.48 step 4: an MCP call's object as its rule narrowed it ("" : not) */
     int           open_flags;
     int           open_mode;
     bool          flags_known;          /* v1.13: open_flags came from the syscall */
@@ -577,10 +578,27 @@ static int policy_load(const char *path, struct policy *p) {
         free(buf);
         return -1;
     }
-    /* v1.48 step 3 (docs/security/v1.48-mcp-arguments.md): an mcp rule's
-     * arguments are decided (warden_pxdecide.inc.c). Its MODIFY (drop and
-     * set, D5) comes with step 4: until then a policy naming one is refused,
-     * so no call is allowed that the policy meant to narrow first. */
+    /* v1.48 step 4 (docs/security/v1.48-mcp-arguments.md, D5): an allow
+     * rule's drops and sets narrow the body the proxy sends. Two of one rule
+     * where one's pointer is under the other's (drop /a, set /a/b) would
+     * leave the result to their order: refused, so the procedure, the
+     * checker and the proxy cannot read them differently. */
+    for (size_t i = 0; i < p->v.n; i++) {
+        const vdp_args_t *A = p->v.rules[i].args;
+        for (int k = 0; A && k < A->n; k++)
+            for (int j = 0; j < A->n; j++) {
+                const vdp_arg_t *x = &A->a[k], *y = &A->a[j];
+                size_t xl = strlen(x->ptr);
+                if (j == k || (x->op != VDP_ARG_DROP && x->op != VDP_ARG_SET) ||
+                    (y->op != VDP_ARG_DROP && y->op != VDP_ARG_SET) ||
+                    strncmp(y->ptr, x->ptr, xl) || y->ptr[xl] != '/')
+                    continue;
+                fprintf(stderr, "[warden] policy %s: line %d narrows %s and %s, one under the other: refusing to "
+                        "start\n", path, p->v.rules[i].line, x->ptr, y->ptr);
+                free(buf);
+                return -1;
+            }
+    }
     /* v1.48 step 3: a step_up or defer rule's approval is a grant, and a
      * grant names no arguments until step 5 (D6): a grant made for a call
      * held on its arguments would allow its tool with any. Refused until then. */
@@ -592,15 +610,6 @@ static int policy_load(const char *path, struct policy *p) {
             free(buf);
             return -1;
         }
-    for (size_t i = 0; i < p->v.n; i++)
-        for (int k = 0; p->v.rules[i].args && k < p->v.rules[i].args->n; k++)
-            if (p->v.rules[i].args->a[k].op == VDP_ARG_DROP || p->v.rules[i].args->a[k].op == VDP_ARG_SET) {
-                fprintf(stderr, "[warden] policy %s: line %d narrows an MCP call's arguments (drop, set): this "
-                        "Warden decides arguments but does not rewrite them yet (v1.48 step 4); refusing to start\n",
-                        path, p->v.rules[i].line);
-                free(buf);
-                return -1;
-            }
     if (vdpc_load(path, buf, len, &p->c, err, sizeof err) < 0) {
         fprintf(stderr, "[warden] policy %s (certificate checker)\n", err);
         free(buf);
@@ -3656,6 +3665,10 @@ static void emit_pathology(uint64_t seq,
     json_escape(f, a->target);
     fputs("\",\"resolved\":\"", f);
     json_escape(f, a->resolved[0] ? a->resolved : "");
+    if (a->narrowed[0]) {                     /* v1.48 step 4 (D5) */
+        fputs("\",\"narrowed\":\"", f);
+        json_escape(f, a->narrowed);
+    }
     fprintf(f,
         "\",\"decision_raw\":\"%s\","
         "\"decision_final\":\"%s\","

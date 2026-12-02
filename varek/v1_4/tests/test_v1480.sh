@@ -59,8 +59,20 @@
 #      for its reason (a deny rule's pointer left out, a value changed, a
 #      digest no rule asks for, a value a rule says to hash). The Warden
 #      loads a policy naming arguments (its two readings agreeing), and
-#      refuses one with drop or set (step 4), or with arguments on a step_up
-#      rule (step 5).
+#      refuses one with arguments on a step_up rule (step 5).
+#
+# Step 4, MODIFY (D5), in the same run and in section 2:
+#      drop and set narrow the body the server gets (a member dropped, one
+#      set in place, one added); the record holds the object and the narrowed
+#      one, and each narrowed body is reported (mcp_body), its SHA-256 the one
+#      the server got; a set below a scalar is refused by the Warden
+#      (mcp_modify), one below an array by the proxy, which says so. The audit
+#      checks each narrowing by the checker's own reading, and refuses a
+#      narrowed object changed, one left out, and a body report dropped. The
+#      Warden loads a rule with drop and set, and refuses one whose drops and
+#      sets overlap. Section 2: the proxy's narrowing (ma_rewrite) against
+#      Python's dicts, each result read again as a call; the mutation fuzz
+#      narrows each body it reads.
 #
 # Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden warden-proxy tools/vdp_check tools/vdp_cert_check
 #                           tests/mcp_args_test`)
@@ -263,14 +275,18 @@ printf 'grant\nstep_up line 4\nallow mcp https://t.example/mcp tools/call search
 # them, its two readings of each rule's arguments agreeing); drop and set
 # rewrite them from step 4, so a policy naming them is refused until then
 if [ -x "$WARDEN" ]; then
-    grep -v ' drop$' "$T/d.txt" > "$T/d2.txt"
+    cp "$T/d.txt" "$T/d2.txt"
     o="$("$WARDEN" "$T/d2.txt" --check-startup 2>&1)"
     grep -q "startup checks passed" <<<"$o" && ! grep -q "read this rule differently" <<<"$o" &&
       pass "the Warden loads a policy naming arguments, its two readings of them agreeing (step 3)" || flunk "the Warden: $o"
-    printf "${R}${P}${M} search arg /q drop\n" > "$T/w2.txt"
+    printf "${R}${P}${M} search arg /q drop arg /lang set \"en\"\n" > "$T/w4.txt"
+    o="$("$WARDEN" "$T/w4.txt" --check-startup 2>&1)"
+    grep -q "startup checks passed" <<<"$o" && pass "... and one with drop and set (step 4)" || flunk "the Warden on drop: $o"
+    printf "${R}${P}${M} search arg /opts drop arg /opts/x set 1\n" > "$T/w2.txt"
     o="$("$WARDEN" "$T/w2.txt" --check-startup 2>&1)"
-    ! "$WARDEN" "$T/w2.txt" --check-startup > /dev/null 2>&1 && grep -q "does not rewrite them yet (v1.48 step 4); refusing to start" <<<"$o" &&
-      pass "... and refuses one with drop or set (fails closed until step 4)" || flunk "the Warden on drop: $o"
+    ! "$WARDEN" "$T/w2.txt" --check-startup > /dev/null 2>&1 && grep -q "one under the other: refusing to start" <<<"$o" &&
+      pass "... and refuses a rule that narrows one pointer and another under it (their order would decide)" ||
+      flunk "the Warden on overlapping drops: $o"
     printf "${R}${P}step_up mcp https://t.example/mcp tools/call rm arg /r =true mode=hold\n" > "$T/w3.txt"
     o="$("$WARDEN" "$T/w3.txt" --check-startup 2>&1)"
     ! "$WARDEN" "$T/w3.txt" --check-startup > /dev/null 2>&1 && grep -q "cannot name them yet (v1.48 step 5); refusing to start" <<<"$o" &&
@@ -333,6 +349,8 @@ print(("same" if not any(missing.values()) else "DIFFERENT %s" % missing), hv, o
     if ! grep -q "FAIL" <<<"$o" && [ "$(grep -c '^PASS' <<<"$o")" = 2 ]; then
         while read -r l; do pass "${l#PASS: }"; done <<<"$o"
     else flunk "the arguments read: $o"; fi
+    o="$(python3 "$HERE/tests/v1480_args_ref.py" "$MA" rewrite 3000 1480 2>&1)"           # step 4
+    grep -q "^PASS" <<<"$o" && pass "${o#PASS: }" || flunk "the narrowing (ma_rewrite): $o"
     o="$("$MA" fuzz 100000 2>&1)"
     grep -q ": PASS" <<<"$o" && pass "$(sed 's/^mcp_args_test: //; s/: PASS$//' <<<"$o")" || flunk "the mutated bodies: $(tail -3 <<<"$o")"
     printf "${R}${P}${M} x arg /q =1 arg /opts/x/y =2\n${M} y arg /path prefix \"/a\" arg /opts/z absent only\nallow mcp https://t.example/mcp tools/list\n" > "$T/pp.txt"
@@ -390,6 +408,9 @@ else
         printf 'deny mcp %s tools/call delete-osdk-todo-task arg /task_id prefix "t1"\n' "$U"
         printf 'allow mcp %s tools/call delete-osdk-todo-task arg /task_id glob "t*" credential=tok\n' "$U"
         printf 'allow mcp %s tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok\n' "$U"
+        # step 4 (D5): drop and set narrow the body the server gets
+        printf 'allow mcp %s tools/call modify-osdk-todo-task-status arg /task_id in ["t3","t4"] arg /status set "closed" arg /note drop credential=tok\n' "$U"
+        printf 'allow mcp %s tools/call archive-osdk-todo-task arg /meta/x set 1 credential=tok\n' "$U"
         printf 'allow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ld.so.cache readonly\n'
         printf 'allow path exact %s/agent.py readonly\nallow path exact %s/calls.json readonly\n' "$X" "$X"
     } > "$POL"
@@ -410,7 +431,12 @@ else
  ["create_big", "create-osdk-todo-task", "{\"project_id\":\"p2\",\"title\":\"ok-x\",\"priority\":9007199254740993}"],
  ["delete_t1", "delete-osdk-todo-task", "{\"task_id\":\"t1\"}"],
  ["delete_t2", "delete-osdk-todo-task", "{\"task_id\":\"t2\"}"],
- ["overdue", "get-overdue-osdk-todo-tasks", "{\"as_of\":\"2026-12-01\"}"]]
+ ["overdue", "get-overdue-osdk-todo-tasks", "{\"as_of\":\"2026-12-01\"}"],
+ ["modify_set", "modify-osdk-todo-task-status", "{\"task_id\":\"t3\",\"status\":\"open\",\"note\":\"reopen it\"}"],
+ ["modify_add", "modify-osdk-todo-task-status", "{ \"task_id\" : \"t4\" }"],
+ ["modify_other", "modify-osdk-todo-task-status", "{\"task_id\":\"t1\",\"status\":\"open\"}"],
+ ["archive_scalar", "archive-osdk-todo-task", "{\"meta\":5}"],
+ ["archive_array", "archive-osdk-todo-task", "{\"meta\":[1]}"]]
 JSON
     chmod 644 "$X/calls.json"
     env -i PATH=/usr/bin:/bin timeout 180 "$WARDEN" "$POL" --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- \
@@ -427,17 +453,28 @@ sys.exit(0 if eval(sys.argv[2], {"json": json, "R": recs, "M": M, "by": by}) els
 PY
     }
     check() { if "${@:2}"; then pass "$1"; else flunk "$1"; fi; }
-    for t in search_p1 search_escaped create_ok create_float delete_t2 overdue; do
+    for t in search_p1 search_escaped create_ok create_float delete_t2 overdue modify_set modify_add; do
         check "allowed ($t): the server answered it" said "$t" "HTTP/1.1 200 OK"
     done
-    for t in search_p2 search_absent search_none search_array search_dup create_extra create_range create_title create_big delete_t1; do
+    for t in search_p2 search_absent search_none search_array search_dup create_extra create_range create_title create_big delete_t1 modify_other archive_scalar archive_array; do
         check "refused ($t): 403" said "$t" "HTTP/1.1 403 Forbidden"
     done
     check "the server got exactly the allowed calls" python3 -c "
 import json, sys
 got = [json.loads(l) for l in open('$T/got.jsonl')]
 names = sorted(r.get('name') for r in got if r.get('method') == 'tools/call')
-sys.exit(0 if names == sorted(['search-osdk-todo-task'] * 2 + ['create-osdk-todo-task'] * 2 + ['delete-osdk-todo-task', 'get-overdue-osdk-todo-tasks']) else 1)"
+sys.exit(0 if names == sorted(['search-osdk-todo-task'] * 2 + ['create-osdk-todo-task'] * 2 + ['delete-osdk-todo-task', 'get-overdue-osdk-todo-tasks'] + ['modify-osdk-todo-task-status'] * 2) else 1)"
+    got() { python3 - "$T/got.jsonl" "$1" <<'PY'
+import json, sys
+G = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+C = [r for r in G if r.get("method") == "tools/call"]
+sys.exit(0 if eval(sys.argv[2], {"C": C, "json": json}) else 1)
+PY
+    }
+    check "narrowed (set and drop): the server got status closed, and no note" got \
+      "[r['arguments'] for r in C if r['name'] == 'modify-osdk-todo-task-status'][0] == {'task_id': 't3', 'status': 'closed'}"
+    check "... and status added where the call had none" got \
+      "[r['arguments'] for r in C if r['name'] == 'modify-osdk-todo-task-status'][1] == {'task_id': 't4', 'status': 'closed'}"
     check "an allowed call's object carries its arguments, canonical (\\\\u0070\\\\u0031 as \"p1\", the spaces gone)" rec \
       "by('search-osdk-todo-task', 1)['resolved'].endswith('#tools/call#search-osdk-todo-task#/project_id=\"p1\"&+0') and by('search-osdk-todo-task', 1)['rule'] == 'mcp_allowed'"
     check "... 3.0 decided as the integer 3, the pointers in order, +0 (only)" rec \
@@ -455,8 +492,22 @@ sys.exit(0 if names == sorted(['search-osdk-todo-task'] * 2 + ['create-osdk-todo
     check "record-args=hash: the record holds the base and the arguments' SHA-256, not them" rec \
       "by('get-overdue-osdk-todo-tasks')['args_hashed'] is True and len(by('get-overdue-osdk-todo-tasks')['args_sha256']) == 64 and by('get-overdue-osdk-todo-tasks')['resolved'].endswith('#get-overdue-osdk-todo-tasks') and '2026-12-01' not in json.dumps(by('get-overdue-osdk-todo-tasks'))"
     check "the token is in no record" sh -c "! grep -q '$TOKV' '$T/a.log' '$T/a.out'"
+    check "a narrowed call's record holds its object and the narrowed one" rec \
+      "by('modify-osdk-todo-task-status')['resolved'].endswith('#/note=\"reopen%20it\"&/status=\"open\"&/task_id=\"t3\"&+0') and by('modify-osdk-todo-task-status')['narrowed'].endswith('#/note&/status=\"closed\"&/task_id=\"t3\"&+0')"
+    check "... and each narrowed body sent is reported (mcp_body), its SHA-256 the one the server got" python3 -c "
+import json, sys
+R = [json.loads(l[l.index('{'):]) for l in open('$T/a.log', errors='replace') if l.startswith('{')]
+B = [r for r in R if r.get('event') == 'mcp_body' and r.get('sent') is True]
+G = [json.loads(l) for l in open('$T/got.jsonl') if l.strip()]
+S = [r['body_sha256'] for r in G if r.get('name') == 'modify-osdk-todo-task-status']
+sys.exit(0 if len(B) == 2 and [b['body_sha256'] for b in B] == S else 1)"
+    check "a set below a scalar: refused by the Warden (mcp_modify)" rec \
+      "by('archive-osdk-todo-task', 0)['rule'] == 'mcp_modify' and 'narrowed' not in by('archive-osdk-todo-task', 0)"
+    check "a set below an array: allowed by the Warden, refused by the proxy, which says so (mcp_body, not sent)" rec \
+      "by('archive-osdk-todo-task', 1)['decision_final'] == 'ALLOW' and any(r.get('event') == 'mcp_body' and r.get('sent') is False and 'not an object' in r.get('why', '') for r in R)"
     o="$(python3 "$HERE/tools/varek_audit.py" --policy "$POL" --checker "$CERT" "$T/a.log" 2>&1)"
-    grep -q 'varek_audit: PASS' <<<"$o" && grep -q "MCP arguments: 12 call(s)" <<<"$o" && grep -q "1 recorded as their digest" <<<"$o" &&
+    grep -q 'varek_audit: PASS' <<<"$o" && grep -q "MCP arguments: 17 call(s)" <<<"$o" && grep -q "1 recorded as their digest" <<<"$o" &&
+      grep -q "3 narrowed by their rule's drops and sets, each checked" <<<"$o" &&
       pass "the audit passes the run: $(grep -o 'MCP arguments: .*' <<<"$o")" ||
       flunk "audit: $(grep -E 'PROBLEM|MCP arguments|FAIL' <<<"$o" | head -4)"
     qforge() {   # qforge LABEL PYTHON WORDS: the audit fails the forged stream for its reason
@@ -477,6 +528,12 @@ sys.exit(0 if names == sorted(['search-osdk-todo-task'] * 2 + ['create-osdk-todo
     qforge "a call's arguments hashed that no rule says to hash" \
       "$S1['args_hashed'] = True; $S1['args_sha256'] = '0' * 64; $S1['resolved'] = $S1['resolved'].split('#/')[0]" \
       "which no rule for it asks"
+    MS="[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.mcp' and r.get('mcp_name') == 'modify-osdk-todo-task-status'][0]"
+    qforge "a narrowed object changed (status open, not the rule's closed)" \
+      "$MS['narrowed'] = $MS['narrowed'].replace('closed', 'open')" "refused by the checker"
+    qforge "a narrowing call recorded without its narrowed object" "$MS.pop('narrowed')" "without the narrowed object"
+    qforge "a narrowed call's body report dropped (mcp_body)" \
+      "recs[:] = [r for r in recs if not (isinstance(r, dict) and r.get('event') == 'mcp_body')]" "an mcp_body is missing"
     qforge "a hashed call recorded with its arguments" \
       "$OV.pop('args_hashed'); $OV.pop('args_sha256'); $OV['resolved'] += '#+1'" "only the digest of"
 fi

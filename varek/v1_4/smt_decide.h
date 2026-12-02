@@ -721,9 +721,11 @@ const char *vdp_verb_name(vdp_verb_t v);   /* v1.42: allow, deny, step_up */
 //   whose matchers or only constrain holds on nothing. Such a rule's
 //   reachability is not decided (UNKNOWN, "arguments"), and it shadows no
 //   later rule. A grant's rule names no arguments (until step 5). The Warden
-//   decides them (v1.48 step 3, warden_pxdecide.inc.c) and refuses at load
-//   a policy with drop or set (until step 4), or with arguments on a step_up
-//   or defer rule, whose grant could not name them (until step 5).
+//   decides them (v1.48 step 3, warden_pxdecide.inc.c), narrows an allowed
+//   call by its rule's drops and sets (step 4: vdp_mcp_narrow; the proxy
+//   rewrites the body), and refuses at load a rule whose drops and sets
+//   overlap, or arguments on a step_up or defer rule, whose grant could not
+//   name them (until step 5).
 //
 // Refused at the end of the file: request or mcp rules or passthrough hosts
 // without `proxy inspect`; a request or mcp rule on a port that is not
@@ -823,6 +825,16 @@ int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1],
 /* v1.48 step 3: does rule i's string atom (an mcp rule: its glob) hold on
  * s? (Which rules a call's base brings in: their record-args=.) */
 bool vdp_rule_glob_holds(const vdp_policy_t *p, size_t i, const char *s);
+/* v1.48 step 4 (docs/security/v1.48-mcp-arguments.md, D5): the object of a
+ * call that rule i allows, narrowed by the rule's drops and sets, in the
+ * rule's order: a dropped pointer's segment absent, a set one's the rule's
+ * literal, and every segment under either (its pointer the other's and '/')
+ * absent; the rest, and +N, as they were. Returns the narrowed object's
+ * length (written to out), 0 when the rule drops and sets nothing (out
+ * untouched), or -1: obj is not an object with arguments, a set's parent is
+ * absent or a scalar in it (a member cannot be set there: the call is
+ * refused, mcp_modify), or out is too small. */
+int vdp_mcp_narrow(const vdp_policy_t *p, size_t i, const char *obj, char *out, size_t outn);
 
 /* v1.31: the canonical form of an MCP server's URL: "https://" or "http://",
  * a host name (lowercase, as in host rules; no address, no wildcard), ':' and

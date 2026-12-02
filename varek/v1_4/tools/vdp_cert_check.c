@@ -202,9 +202,9 @@ int main(int argc, char **argv) {
                       strcmp(argv[2], "openas") &&
                       strcmp(argv[2], "credentials") && strcmp(argv[2], "identity") &&
                       strcmp(argv[2], "approvers") && strcmp(argv[2], "notify") && strcmp(argv[2], "labels") &&
-                      strcmp(argv[2], "args") && strcmp(argv[2], "pointers"))) {
+                      strcmp(argv[2], "args") && strcmp(argv[2], "pointers") && strcmp(argv[2], "narrow"))) {
         fprintf(stderr, "usage: %s <policy> digest|batch [GRANT...|@LIST]|grant GRANT|holds|openable|kinds|rules|matches|proxy|launches|"
-                "openas|credentials|identity|approvers|notify|labels|args|pointers\n", argv[0]);
+                "openas|credentials|identity|approvers|notify|labels|args|pointers|narrow\n", argv[0]);
         return 2;
     }
 args_ok:;
@@ -334,6 +334,40 @@ args_ok:;
      * "hash" or "-" (one of them says record-args=hash), and the pointers
      * (theirs, and the first token of each), sorted, tab-separated. The audit
      * compares an object's segments with them. */
+    /* v1.48 step 4: each stdin line "RULE HEX(object) HEX(narrowed)": "ok"
+     * when the narrowed object is the call's with exactly the rule's drops and
+     * sets, and the rule holds on it (vdpc_check_narrow); else "reject WHY" */
+    if (!strcmp(argv[2], "narrow")) {
+        char *ln = NULL;
+        size_t lc = 0;
+        ssize_t ll;
+        static char o1[VDPC_MAX_S + 64], o2[VDPC_MAX_S + 64];
+        while ((ll = getline(&ln, &lc, stdin)) >= 0) {
+            while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = '\0';
+            char *save = NULL, *ri = strtok_r(ln, " ", &save), *h1 = strtok_r(NULL, " ", &save),
+                 *h2 = strtok_r(NULL, " ", &save);
+            char *bufs[2] = { o1, o2 }, *hs[2] = { h1, h2 };
+            size_t lens[2] = { 0, 0 };
+            int bad = !ri || !h1 || !h2;
+            for (int w = 0; !bad && w < 2; w++) {
+                size_t hl = strlen(hs[w]);
+                if (hl % 2 || hl / 2 >= sizeof o1) { bad = 1; break; }
+                for (size_t q = 0; q < hl; q += 2) {
+                    int x = hexval(hs[w][q]), y = hexval(hs[w][q + 1]);
+                    if (x < 0 || y < 0) { bad = 1; break; }
+                    bufs[w][lens[w]++] = (char)(x * 16 + y);
+                }
+                bufs[w][lens[w]] = '\0';
+            }
+            if (bad) { printf("reject malformed\n"); continue; }
+            const char *why = "";
+            if (vdpc_check_narrow(&pol, (size_t)strtoul(ri, NULL, 10), o1, lens[0], o2, lens[1], &why)) printf("ok\n");
+            else printf("reject %s\n", why);
+        }
+        free(ln);
+        vdpc_free(&pol);
+        return 0;
+    }
     if (!strcmp(argv[2], "pointers")) {
         char *ln = NULL;
         size_t lc = 0;

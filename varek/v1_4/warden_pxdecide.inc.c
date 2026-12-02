@@ -165,6 +165,7 @@ struct px_open {
     uint64_t mcp_seq;
     char     mcp_url[VDP_STR_MAX + 1];
     uint64_t mcp_limit;
+    uint64_t sent_seq;                   /* v1.48 step 4: a narrowed call whose body report (WP_MSG_MCPSENT) is awaited */
 };
 static struct px_open *g_px_open;
 static size_t g_px_nopen, g_px_capopen;
@@ -809,7 +810,7 @@ static bool px_mcp_variant(const struct policy *p, const char *url) {
 static int px_httpreq(const struct policy *p, const struct wp_httpreq *m) {
     struct px_open *o = NULL;
     for (size_t k = 0; k < g_px_nopen; k++) if (g_px_open[k].id == m->id) o = &g_px_open[k];
-    if (!o || !o->inspect || o->refused || o->cut || o->body_seq || o->mcp_seq || m->seq != o->next_seq ||
+    if (!o || !o->inspect || o->refused || o->cut || o->body_seq || o->mcp_seq || o->sent_seq || m->seq != o->next_seq ||
         m->body > WP_BODY_CHUNKED ||
         !memchr(m->object, 0, sizeof m->object))
         return -1;
@@ -1082,6 +1083,22 @@ static int px_mcpreq(const struct policy *p, struct wp_mcpreq *m) {
     return px_mcpreq_decide(p, o, m, PXH_DECIDE);
 }
 
+/* v1.48 step 4: rule i's drops and sets, in its order, into v. How many. */
+static uint32_t rl_mods(const struct policy *p, int i, struct wp_mcpverdict *v) {
+    v->nmod = 0;
+    if (i < 0 || (size_t)i >= p->v.n || !p->v.rules[i].args) return 0;
+    const vdp_args_t *A = p->v.rules[i].args;
+    for (int k = 0; k < A->n && v->nmod < 8; k++) {
+        const vdp_arg_t *g = &A->a[k];
+        if (g->op != VDP_ARG_DROP && g->op != VDP_ARG_SET) continue;
+        v->mod[v->nmod].op = g->op == VDP_ARG_DROP ? MA_DROP : MA_SET;
+        snprintf(v->mod[v->nmod].ptr, sizeof v->mod[v->nmod].ptr, "%s", g->ptr);
+        snprintf(v->mod[v->nmod].val, sizeof v->mod[v->nmod].val, "%s", g->op == VDP_ARG_SET ? g->val[0] : "");
+        v->nmod++;
+    }
+    return v->nmod;
+}
+
 /* v1.48 step 3 (docs/security/v1.48-mcp-arguments.md, D4): the object a
  * tools/call with arguments is decided on, from base (vdp_mcp_object's) and
  * the proxy's report. 0: no rule of subject subj that holds on base names
@@ -1165,6 +1182,8 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
      * its arguments too (the object below), or refused when they cannot be
      * written; args_hash: the record holds their digest, not the object */
     static char aobj[PATH_LIMIT], awhy[160];
+    const char *narrowed = NULL;                        /* v1.48 step 4: the object narrowed, if the rule narrows */
+    int nr_rule = -1;                                   /* ... by this rule */
     bool args_hash = false;
     int args_obj = 0;
     if (a->resolved[0] && !strcmp(m->method, "tools/call")) {
@@ -1241,7 +1260,30 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
             free(a);
             return 0;
         }
+        /* v1.48 step 4 (D5): an allowing rule's drops and sets narrow the
+         * object (the procedure), the checker confirms it, and the proxy
+         * narrows the body to it; one that cannot be narrowed is refused */
+        if (d_final == DEC_ALLOW && args_obj == 1 && a->rule_index >= 0) {
+            static char nb[PATH_LIMIT];
+            int nr = vdp_mcp_narrow(&p->v, (size_t)a->rule_index, a->resolved, nb, sizeof nb);
+            const char *cw = "";
+            if (nr < 0 || (nr > 0 && !vdpc_check_narrow(&p->c, (size_t)a->rule_index, a->resolved, strlen(a->resolved),
+                                                        nb, (size_t)nr, &cw))) {
+                d_final = DEC_DENY;
+                rule = "mcp_modify";
+                snprintf(why, sizeof why, "%s", nr < 0 ? "its arguments cannot be narrowed as its rule says (a member set "
+                                                         "where there is no object)" : "its narrowing was refused by the checker");
+                if (nr > 0) {
+                    log_line_start();
+                    fprintf(g_log, "[warden] narrowing refused (record seq %" PRIu64 "): %s\n", g_records, cw);
+                }
+            } else if (nr > 0) {
+                narrowed = nb;
+                nr_rule = a->rule_index;
+            }
+        }
         if (d_final == DEC_ALLOW) snprintf(why, sizeof why, "allowed");
+        else if (!strcmp(rule, "mcp_modify")) { }            /* said above */
         else if (!strcmp(rule, "max_body"))
             snprintf(why, sizeof why, "its body is over max_body=%llu (policy line %d)", (unsigned long long)maxb,
                      a->policy_line);
@@ -1309,6 +1351,19 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
      * rules name for this call (its resolved); with record-args=hash on one
      * of them, the record holds their SHA-256 and the object's base, not the
      * arguments (the audit cannot decide such a call again: it says so) */
+    if (narrowed && d_final == DEC_ALLOW) {                /* v1.48 step 4 (D5) */
+        size_t rl = strlen(narrowed), bl = rl;
+        int hc = 0;
+        for (size_t q = 0; q < rl; q++)
+            if (narrowed[q] == '#' && ++hc == 3) { bl = q; break; }
+        el = strlen(a->extra);
+        if (args_hash) {
+            unsigned char nd[VFIPS_SHA256_LEN];
+            char nh[65] = "";
+            if (bl < rl && vfips_sha256(narrowed + bl + 1, rl - bl - 1, nd) == 0) vfips_bin2hex(nh, sizeof nh, nd, sizeof nd);
+            snprintf(a->extra + el, sizeof a->extra - el, "\"narrowed_sha256\":\"%s\",", nh);
+        } else snprintf(a->narrowed, sizeof a->narrowed, "%s", narrowed);
+    } else narrowed = NULL;
     if (args_obj == 1 && args_hash) {
         size_t rl = strlen(a->resolved), bl = rl;
         int hc = 0;
@@ -1350,6 +1405,8 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
         o->cred_seq = m->seq;
         o->cred = v.cred;
     }
+    /* v1.48 step 4: the allowing rule's drops and sets, for the proxy to narrow the body with */
+    if (narrowed && d_final == DEC_ALLOW && rl_mods(p, nr_rule, &v) > 0) o->sent_seq = m->seq;
     if (v.allow) o->allowed = true;
     else o->refused = true;
     (void)send(g_proxy.ctl, &v, sizeof v, MSG_DONTWAIT | MSG_NOSIGNAL);
@@ -1386,6 +1443,36 @@ static int px_httpbody(const struct wp_httpbody *m) {
     return 0;
 }
 
+/* v1.48 step 4 (D5): the body of a narrowed call, as the proxy sent it (its
+ * JSON's length and SHA-256), or why it could not narrow it (the call was
+ * refused, nothing of it sent): chained as mcp_body. */
+static int px_mcpsent(struct wp_mcpsent *m) {
+    struct px_open *o = NULL;
+    for (size_t k = 0; k < g_px_nopen; k++) if (g_px_open[k].id == m->id) o = &g_px_open[k];
+    if (!o || !o->sent_seq || m->seq != o->sent_seq || m->ok > 1 || !memchr(m->why, 0, sizeof m->why) ||
+        (m->ok && m->why[0]) || (!m->ok && (!m->why[0] || m->len)))
+        return -1;
+    o->sent_seq = 0;
+    if (!m->ok) o->refused = true;
+    for (char *c = m->why; *c; c++) if (*c < ' ' || *c > '~' || *c == '"' || *c == '\\') *c = '?';
+    char hx[65];
+    vfips_bin2hex(hx, sizeof hx, m->sha256, sizeof m->sha256);
+    FILE *f = rec_begin();
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if (m->ok)
+        fprintf(f, "{\"event\":\"mcp_body\",\"run\":\"%s\",\"proxy_conn\":%llu,\"request_seq\":%llu,\"narrowed\":true,"
+                "\"sent\":true,\"body_len\":%llu,\"body_sha256\":\"%s\",\"timestamp_ns\":%lld}\n", g_run_id,
+                (unsigned long long)m->id, (unsigned long long)m->seq, (unsigned long long)m->len, hx,
+                (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec);
+    else
+        fprintf(f, "{\"event\":\"mcp_body\",\"run\":\"%s\",\"proxy_conn\":%llu,\"request_seq\":%llu,\"narrowed\":true,"
+                "\"sent\":false,\"why\":\"%s\",\"timestamp_ns\":%lld}\n", g_run_id, (unsigned long long)m->id,
+                (unsigned long long)m->seq, m->why, (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec);
+    rec_end(NULL);
+    return 0;
+}
+
 /* v1.28: the proxy refused to put a credential into an allowed request (its
  * header did not hold exactly the placeholder): recorded, and the
  * connection takes no more requests. The why is the proxy's, made safe. */
@@ -1413,7 +1500,7 @@ static int proxy_service(const struct policy *p) {
     for (;;) {
         static union { struct wp_req r; struct wp_close c; struct wp_msg f; struct wp_httpreq hr;
                        struct wp_httpbody hb; struct wp_credfail cf; struct wp_creds cr;
-                       struct wp_mcpreq mr; struct wp_credone co; uint32_t type; } u;
+                       struct wp_mcpreq mr; struct wp_credone co; struct wp_mcpsent ms; uint32_t type; } u;
         ssize_t n = recv(g_proxy.ctl, &u, sizeof u, MSG_DONTWAIT);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
         if (n <= 0) return -1;                                  /* the proxy is gone */
@@ -1428,6 +1515,10 @@ static int proxy_service(const struct policy *p) {
         }
         if (n == (ssize_t)sizeof u.mr && u.type == WP_MSG_MCPREQ) {            /* v1.31 */
             if (px_mcpreq(p, &u.mr) < 0) return -1;
+            continue;
+        }
+        if (n == (ssize_t)sizeof u.ms && u.type == WP_MSG_MCPSENT) {           /* v1.48 step 4 */
+            if (px_mcpsent(&u.ms) < 0) return -1;
             continue;
         }
         if (n == (ssize_t)sizeof u.cf && u.type == WP_MSG_CREDFAIL) {          /* v1.28 */

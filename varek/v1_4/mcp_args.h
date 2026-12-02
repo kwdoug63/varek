@@ -59,6 +59,23 @@ int  ma_resolve(const uint8_t *a, size_t an, bool present, const char *const *pt
                 char *why, size_t wn);
 void ma_free(ma_result_t *r);
 
+/* v1.48 step 4 (D5): narrow a call's arguments. Each mod, in order, on
+ * params.arguments of the JSON-RPC body body[0, n) (which mj_call read):
+ * MA_DROP removes the member its pointer names (none there: nothing to do);
+ * MA_SET makes it val (canonical JSON, a scalar), in place, or added to its
+ * parent object. A pointer is followed through objects only: an array, a
+ * scalar or a missing member on the way, or no arguments object for a
+ * MA_SET, fails the call (why). The result, malloc'd, is in *out (*on bytes);
+ * the caller reads it again with mj_call before it sends it. 0, or -1. */
+enum { MA_DROP = 1, MA_SET = 2 };
+typedef struct {
+    int  op;
+    char ptr[MA_PTR_MAX + 1];
+    char val[129];
+} ma_mod_t;
+int ma_rewrite(const uint8_t *body, size_t n, const ma_mod_t *mods, size_t nm, uint8_t **out, size_t *on,
+               char *why, size_t wn);
+
 /* Is p a pointer as D2 bounds it ('/' and 1 to 8 tokens of 0x21 to 0x7e,
  * '~' only as ~0 or ~1, no token "-", at most MA_PTR_MAX bytes)? */
 bool ma_ptr_ok(const char *p);

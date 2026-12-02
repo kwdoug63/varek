@@ -308,6 +308,12 @@ int vdpc_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl);
  * call's base brings in, for the audit's check of the arguments an object
  * carries.) */
 int vdpc_glob_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl);
+/* v1.48 step 4 (D5): is nar exactly orig narrowed by rule i's drops and sets
+ * (in the rule's order: a dropped pointer absent, a set one the rule's
+ * literal, everything under either absent, the rest and +N as they were),
+ * and does rule i hold on nar? 1, or 0 with *why. */
+int vdpc_check_narrow(const vdpc_policy_t *p, size_t i, const char *orig, size_t ol, const char *nar, size_t nl,
+                      const char **why);
 
 /* v1.16: 1 if some admissible open(2) flags value of an open of path s is
  * decided by an allow rule (the agent could open s), 0 if none is. */

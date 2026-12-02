@@ -2534,6 +2534,97 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     return 0;
 }
 
+/* v1.48 step 4: an arguments part as its segments: pointer, state (0 absent,
+ * 1 present, 2 a value), value (decoded); and N. The count, or -1. */
+struct a_seg { char ptr[A_PTR + 1]; int state; char *val; };
+static long a_segments(const char *t, size_t tl, struct a_seg *out, size_t max, unsigned long *extra) {
+    size_t i = 0, n = 0;
+    while (i < tl && t[i] != '+') {
+        size_t e = i;
+        while (e < tl && t[e] != '&') e++;
+        if (e == tl || n == max) return -1;
+        size_t eq = i;
+        while (eq < e && t[eq] != '=') eq++;
+        size_t pend = eq < e ? eq : (e > i && t[e - 1] == '?') ? e - 1 : e;
+        struct a_seg *g = &out[n];
+        g->state = eq < e ? 2 : pend < e ? 1 : 0;
+        g->val = NULL;
+        if (a_unesc(t + i, pend - i, g->ptr, sizeof g->ptr) < 0 || !a_ptr_ok(g->ptr) ||
+            (n && strcmp(out[n - 1].ptr, g->ptr) >= 0))           /* in order, each once */
+            return -1;
+        if (g->state == 2) {
+            g->val = malloc(e - eq + 1);
+            int vl = g->val ? a_unesc(t + eq + 1, e - eq - 1, g->val, e - eq + 1) : -1;
+            if (vl < 1 || !a_canonical(g->val, (size_t)vl)) { n++; return -1; }
+        }
+        n++;
+        i = e + 1;
+    }
+    if (i >= tl) return -1;
+    size_t nd = tl - i - 1;
+    if (nd < 1 || nd > 7 || (t[i + 1] == '0' && nd > 1)) return -1;
+    *extra = 0;
+    for (size_t k = i + 1; k < tl; k++) {
+        if (!isdigit((unsigned char)t[k])) return -1;
+        *extra = *extra * 10 + (unsigned long)(t[k] - '0');
+    }
+    return (long)n;
+}
+
+static void a_segs_free(struct a_seg *s, long n) {
+    for (long k = 0; k < n; k++) free(s[k].val);
+    free(s);
+}
+
+int vdpc_check_narrow(const vdpc_policy_t *p, size_t i, const char *orig, size_t ol, const char *nar, size_t nl,
+                      const char **why) {
+    *why = "";
+    if (i >= p->n || p->rules[i].kind != VDPC_MCP || !p->rules[i].args) { *why = "the rule names no arguments"; return 0; }
+    const struct vdpc_args *A = p->rules[i].args;
+    size_t ob = obj_base(orig, ol), nb = obj_base(nar, nl);
+    if (ob != nb || memcmp(orig, nar, ob) || ob == ol || nb == nl) { *why = "the narrowed object's base is not the call's"; return 0; }
+    enum { MAXS = 512 };
+    struct a_seg *a = calloc(MAXS, sizeof *a), *b = calloc(MAXS, sizeof *b);
+    unsigned long ea = 0, eb = 0;
+    long na = a ? a_segments(orig + ob + 1, ol - ob - 1, a, MAXS, &ea) : -1;
+    long nb2 = b ? a_segments(nar + nb + 1, nl - nb - 1, b, MAXS, &eb) : -1;
+    int ok = 0;
+    if (na < 0 || nb2 < 0) { *why = "an object not in the object's form"; goto done; }
+    if (na != nb2 || ea != eb) { *why = "the narrowed object has other pointers, or another +N"; goto done; }
+    /* the original's segments, narrowed here by the rule's ops in order */
+    for (int k = 0; k < A->n; k++) {
+        const vdpc_arg_t *g = &A->a[k];
+        if (g->op != VDPC_ARG_DROP && g->op != VDPC_ARG_SET) continue;
+        size_t pl = strlen(g->ptr);
+        for (long q = 0; q < na; q++) {
+            size_t ql = strlen(a[q].ptr);
+            if (!strcmp(a[q].ptr, g->ptr) && g->op == VDPC_ARG_SET) {
+                free(a[q].val);
+                a[q].val = strdup(g->val[0]);
+                a[q].state = 2;
+            } else if (!strcmp(a[q].ptr, g->ptr) || (ql > pl && !strncmp(a[q].ptr, g->ptr, pl) && a[q].ptr[pl] == '/')) {
+                free(a[q].val);
+                a[q].val = NULL;
+                a[q].state = 0;
+            }
+        }
+    }
+    for (long q = 0; q < na; q++)
+        if (strcmp(a[q].ptr, b[q].ptr) || a[q].state != b[q].state ||
+            (a[q].state == 2 && (!a[q].val || !b[q].val || strcmp(a[q].val, b[q].val)))) {
+            *why = "the narrowed object is not the call's with exactly its rule's drops and sets";
+            goto done;
+        }
+    if (!mcp_holds(&p->rules[i], nar, nl)) { *why = "its rule does not hold on the narrowed object"; goto done; }
+    ok = 1;
+done:
+    if (a) a_segs_free(a, na > 0 ? na : MAXS);
+    else free(a);
+    if (b) a_segs_free(b, nb2 > 0 ? nb2 : MAXS);
+    else free(b);
+    return ok;
+}
+
 int vdpc_glob_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl) {
     if (i >= p->n) return -1;
     return str_holds(&p->rules[i], s, sl) ? 1 : 0;
