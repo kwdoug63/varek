@@ -2596,6 +2596,14 @@ static bool          g_signing = false;
 static char          g_pub_hex[VFIPS_PUB_HEX_MAX];   /* the signing key's public point */
 static vfips_key    *g_key;                /* held by OpenSSL (secure heap); never in the clear here */
 static void hwkey_run_start(FILE *f);       /* v1.49: run_start's "sign_key" (warden_hwkey.inc.c) */
+/* v1.49 step 2 (A5, A6): a device key's checkpoints signed by a thread (warden_signer.inc.c) */
+static bool          g_sg_on;
+static void sg_queue(const unsigned char *chain, uint64_t records);
+static void sg_stop(void);
+static void sg_start(void);
+static void sg_drain(int how);
+static int  sg_fd(void);
+static void sign_error_stop(const char *signing, uint64_t records, const char *chain_hex, const char *err);
 static int           g_anchor_fd = -1;
 static bool          g_anchor_fifo = false;  /* v1.16.2: held read-write; drained at exit */
 static char          g_anchor_lock[PATH_MAX + 8];  /* v1.16.2: the forwarder's liveness lock */
@@ -2640,7 +2648,7 @@ static void emit_anchor_error(const char *event, int err);
 /* Append one checkpoint-type record to the anchor, in a single write(). The
  * descriptor is non-blocking: a slow or absent reader never stalls the
  * Warden; the failure is recorded instead. */
-static void anchor_write(const char *event, const char *chain_hex, const char *sig_hex) {
+static void anchor_write(const char *event, uint64_t records, const char *chain_hex, const char *sig_hex) {
     if (g_anchor_fd < 0) return;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -2648,7 +2656,7 @@ static void anchor_write(const char *event, const char *chain_hex, const char *s
     int n = snprintf(line, sizeof line,
                      "{\"run\":\"%s\",\"event\":\"%s\",\"records\":%" PRIu64 ","
                      "\"chain\":\"%s\"%s%s%s,\"timestamp_ns\":%lld}\n",
-                     g_run_id, event, g_records, chain_hex,
+                     g_run_id, event, records, chain_hex,
                      sig_hex ? ",\"sig\":\"" : "", sig_hex ? sig_hex : "", sig_hex ? "\"" : "",
                      (long long)(ts.tv_sec * 1000000000LL + ts.tv_nsec));
     ssize_t w;
@@ -2679,6 +2687,8 @@ static void rec_end(const char *ckpt_event) {
         abort();
     }
     size_t bl = g_rl - 2;
+    unsigned char prev_chain[VFIPS_CHAIN_LEN];          /* v1.49 step 2 (A6): run_end left out */
+    memcpy(prev_chain, g_chain, sizeof prev_chain);
     /* A chain or signature the provider cannot compute stops supervision
      * (fail closed), as a stream that cannot be written does. */
     vfips_md *st = vfips_md_new(384);
@@ -2692,14 +2702,24 @@ static void rec_end(const char *ckpt_event) {
     char chain_hex[2 * VFIPS_CHAIN_LEN + 1], sig_hex[VFIPS_SIG_HEX_MAX];
     vfips_bin2hex(chain_hex, sizeof chain_hex, g_chain, sizeof g_chain);
     bool sign = ckpt_event && g_signing;
-    if (sign) {
+    /* v1.49 step 2 (A5): with the signing thread, a checkpoint's signature
+     * follows in a checkpoint_sig record (warden_signer.inc.c) */
+    bool later = sign && g_sg_on && strcmp(ckpt_event, "checkpoint") == 0;
+    char sign_err[200] = "";
+    if (sign && !later) {
         unsigned char msg[sizeof LOG_SIG_DOMAIN - 1 + VFIPS_CHAIN_LEN];
         memcpy(msg, LOG_SIG_DOMAIN, sizeof LOG_SIG_DOMAIN - 1);
         memcpy(msg + sizeof LOG_SIG_DOMAIN - 1, g_chain, VFIPS_CHAIN_LEN);
-        if (vfips_sign(g_key, msg, sizeof msg, sig_hex, sizeof sig_hex) < 0) {
-            fprintf(stderr, "[warden] verdict stream: ECDSA P-384 signing failed; stopping\n");
-            abort();
-        }
+        if (vfips_sign(g_key, msg, sizeof msg, sig_hex, sizeof sig_hex) < 0)
+            vfips_err_text(sign_err, sizeof sign_err);   /* A6: the record goes out unsigned, then sign_error */
+    }
+    if (later || sign_err[0]) sign = false;
+    if (sign_err[0] && strcmp(ckpt_event, "run_end") == 0) {
+        /* A6: nothing may follow run_end, so it is left out and the stream
+         * ends with the sign_error that says why */
+        memcpy(g_chain, prev_chain, sizeof prev_chain);
+        vfips_bin2hex(chain_hex, sizeof chain_hex, g_chain, sizeof g_chain);   /* the stream's last */
+        sign_error_stop("run_end", g_records, chain_hex, sign_err);
     }
     log_line_start();
     fwrite(g_rb, 1, bl, g_log);
@@ -2712,7 +2732,11 @@ static void rec_end(const char *ckpt_event) {
     if (ckpt_event) {
         g_since_ckpt = 0;
         clock_gettime(CLOCK_MONOTONIC, &g_last_ckpt);
-        anchor_write(ckpt_event, chain_hex, sign ? sig_hex : NULL);
+        if (sign_err[0]) sign_error_stop(ckpt_event, g_records, chain_hex, sign_err);   /* A6: stops */
+        /* the anchor holds signed lines only: a checkpoint signed later is
+         * anchored then (sg_drain) */
+        if (!later) anchor_write(ckpt_event, g_records, chain_hex, sign ? sig_hex : NULL);
+        else sg_queue(g_chain, g_records);                 /* last: it may write records itself */
     }
 }
 
@@ -3461,6 +3485,7 @@ static void emit_run_end(int exit_status) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     char dry_count[160] = "";
+    sg_stop();                          /* v1.49 step 2: every checkpoint's signature first; run_end signed inline */
     if (g_dry) snprintf(dry_count, sizeof dry_count, "\"not_enforced\":%" PRIu64 ",", g_dry_unenforced);
     else if (g_nr.on)                     /* v1.34 step 2: the runtime's own, let through */
         snprintf(dry_count, sizeof dry_count, "\"runtime_calls_before_exec\":%ld,\"launcher_calls_before_exec\":%ld,"
@@ -4735,7 +4760,7 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
          * finished for the agent (warden_net.inc.c). */
         /* v1.24: also on the resolver helper's results. */
         /* v1.25: and on the stub resolver's sockets (warden_stub.inc.c). */
-        struct pollfd pfds[4 + MAX_PENDING + 2 + STUB_MAX_CONN + 1 + PX_MAX_DIAL + 5] = {
+        struct pollfd pfds[4 + MAX_PENDING + 2 + STUB_MAX_CONN + 1 + PX_MAX_DIAL + 6] = {
             { .fd = notify_fd,    .events = POLLIN },
             { .fd = target_pidfd, .events = POLLIN },
             { .fd = agent_err_fd, .events = POLLIN },
@@ -4757,6 +4782,7 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
         int pxi = 4 + npoll + nstub;
         pfds[pxi] = (struct pollfd){ .fd = g_proxy.ctl, .events = POLLIN };
         int npx = px_poll_fill(&pfds[pxi + 1]);
+        sg_drain(0);                                /* v1.49 step 2: signatures the thread has made */
         int to = maybe_checkpoint(), pto = pend_timeout_ms();
         if (pto >= 0 && (to < 0 || pto < to)) to = pto;
         if (g_names_on) {
@@ -4774,6 +4800,7 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
         pfds[rvi + 2] = (struct pollfd){ .fd = g_cn, .events = POLLIN };     /* v1.28.1 review: process events */
         pfds[rvi + 3] = (struct pollfd){ .fd = g_apv_listen, .events = POLLIN };   /* v1.42: approvers */
         pfds[rvi + 4] = (struct pollfd){ .fd = g_nt_ctl, .events = POLLIN };       /* v1.42 step 7: posts' outcomes */
+        pfds[rvi + 5] = (struct pollfd){ .fd = sg_fd(), .events = POLLIN };        /* v1.49 step 2: the signing thread */
         /* v1.28.1 step 4: and the user's token's expiry */
         int oto = obo_timeout_ms();
         if (oto >= 0 && (to < 0 || oto < to)) to = oto;
@@ -4781,7 +4808,7 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
         if (gto >= 0 && (to < 0 || gto < to)) to = gto;
         int cto = credfile_timeout_ms();                                     /* v1.43 (D4) */
         if (cto >= 0 && (to < 0 || cto < to)) to = cto;
-        int pr = poll(pfds, (nfds_t)(rvi + 5), to);
+        int pr = poll(pfds, (nfds_t)(rvi + 6), to);
         if (pr >= 0) obo_check(notify_fd);
         if (pr >= 0) grant_expire();
         if (pr >= 0) held_check();                  /* v1.42 step 3: a held call's caller gone */
@@ -5558,6 +5585,7 @@ static int refuse_raw_devices(const struct policy *p) {
 }
 
 #include "warden_hwkey.inc.c"        /* v1.49 step 1: a signing key held in a device */
+#include "warden_signer.inc.c"       /* v1.49 step 2: its checkpoints signed off the decision path */
 
 /* --sign-key KEY: a PEM P-384 key (tools/varek_keygen makes one) or, from
  * v1.49, a TSS2 key file (a TPM key), in a regular file with one name that
@@ -7887,6 +7915,14 @@ int main(int argc, char **argv) {
     int errpipe[2];
     if (pipe2(errpipe, O_CLOEXEC) < 0) { perror("pipe2"); return 1; }
 
+    /* v1.49 step 2: a device key's signing thread (warden_signer.inc.c),
+     * started here: after every helper process has been forked and has
+     * exec'd, and before the agent's PID namespace (after unshare(CLONE_NEWPID)
+     * the kernel refuses new threads). It waits for work until supervise()
+     * writes the first checkpoint, so the agent's fork below is made while it
+     * holds no lock and is in no library call; that fork, by this thread,
+     * stays the supervisor's (the agent's PDEATHSIG follows it). */
+    sg_start();
     if (pidns) {
         int rc = wd_supervisor_isolate_pids();
         if (rc < 0) {

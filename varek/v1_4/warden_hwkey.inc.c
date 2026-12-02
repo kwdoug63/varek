@@ -223,6 +223,11 @@ static int hwkey_load_tss2(const char *path, const char *pem, size_t pem_len, co
     char auth[256], why[512] = {0};
     size_t al = 0;
     if (auth_path && hwkey_read_secret(auth_path, p, auth, sizeof auth, &al) < 0) return -1;
+    /* v1.49 step 2: the TPM software stack logs its errors to stderr, which
+     * is the verdict stream, from whichever thread called it (the signing
+     * thread's lines could split a record): kept quiet unless the operator
+     * asks for its log. A failure is in sign_error, as the provider says it. */
+    if (!getenv("TSS2_LOG")) setenv("TSS2_LOG", "all+NONE", 1);
     g_key = vfips_key_load_tss2(pem, pem_len, auth_path ? auth : NULL, al, &g_key_where, why, sizeof why);
     vfips_memzero(auth, sizeof auth);
     if (!g_key) {
@@ -266,4 +271,7 @@ static void hwkey_run_start(FILE *f) {
         fputc('"', f);
     }
     fprintf(f, ",\"hardware_required\":%s},", g_require_hw ? "true" : "false");
+    /* v1.49 step 2 (A5): a device key's checkpoints may be signed in a
+     * checkpoint_sig record of their own (warden_signer.inc.c) */
+    if (s != VFIPS_STORE_FILE) fputs("\"checkpoint_sig\":\"separate\",", f);
 }

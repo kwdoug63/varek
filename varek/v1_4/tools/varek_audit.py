@@ -5295,13 +5295,19 @@ class Integrity:
             self.anchor_errors.append(f"line {c['line']}: the Warden could not anchor a {c['anchoring']} "
                                       f"record (errno {c['errno']})")
             return
+        if kind == "sign_error":                 # v1.49 step 2 (A6)
+            self.sec["integ_sigs"].append(f"line {c['line']}: the Warden stopped: the signing key "
+                                          f"({c.get('store')}) could not sign the {c.get('signing')} after "
+                                          f"{c.get('of_records')} decision records ({c.get('error')})")
+            return
         if not self.chained or self.mode == "malformed":
             return
         self.last_event = c["event"]
         self.nsigned += 1
         if self.mode == "signed":
             if c["sig"] is None:
-                self.sec["integ_sigs"].append(f"line {c['line']}: {c['event']} record is not signed")
+                self.sec["integ_sigs"].append(f"line {c['line']}: {c['event']} record is not signed" +
+                                              (" (no checkpoint_sig follows it)" if c.get("awaited") else ""))
             else:
                 try:
                     good = self.fmt["verify"](self.pk, self.fmt["domain"] + c["chain"], bytes.fromhex(c["sig"]))

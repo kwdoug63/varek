@@ -188,6 +188,16 @@ def _chain_step(st, raw, rec, lineno, ndecisions, fail):
     st["n"] += 1
     st["since_signed"] += 1
     event = rec.get("event")
+    # v1.36 (D9): handed on as it comes (the audit keeps none), or kept
+    hand = st["on_signed"] if "on_signed" in st else \
+        (lambda kind, c: st.setdefault({"signed": "signed", "anchor_error": "anchor_errors",
+                                        "sign_error": "sign_errors"}[kind], []).append(c))
+    pending = st.setdefault("pending", [])
+    if event == "run_start":
+        # v1.49 step 2 (A5): a device key's checkpoints are signed by the
+        # Warden's signing thread, each signature in a checkpoint_sig record
+        # of its own, after the checkpoint
+        st["separate"] = rec.get("checkpoint_sig") == "separate"
     if event in CHECKPOINT_EVENTS:
         if event == "checkpoint" and rec.get("records") != ndecisions:
             fail(lineno, f"checkpoint counts {rec.get('records')} decision records, "
@@ -195,13 +205,41 @@ def _chain_step(st, raw, rec, lineno, ndecisions, fail):
         sig = m.group(2).decode() if m.group(2) else None
         c = {"event": event, "chain": h, "sig": sig, "line": lineno,
              "records": rec.get("records", 0), "ndec": ndecisions, "ts": rec.get("timestamp_ns")}
-        # v1.36 (D9): handed on as it comes (the audit keeps none), or kept
-        st["on_signed"]("signed", c) if "on_signed" in st else st["signed"].append(c)
+        if event == "checkpoint" and sig is None and st.get("separate"):
+            c["n_at"] = st["n"]
+            pending.append(c)           # its signature follows (checkpoint_sig)
+            return
+        # anything signed inline comes after every checkpoint still waiting
+        # (the Warden signs run_end only once they are written): those are
+        # handed on unsigned
+        while pending:
+            hand("signed", dict(pending.pop(0), awaited=True))
+        hand("signed", c)
         if sig:
             st["since_signed"] = 0
+    elif event == "checkpoint_sig":
+        if not st.get("separate"):
+            fail(lineno, "checkpoint_sig in a stream whose run_start does not say its checkpoints are signed "
+                         "separately (\"checkpoint_sig\":\"separate\").")
+        sig = rec.get("signature")
+        if not pending or rec.get("of_records") != pending[0]["records"] or \
+                rec.get("of_chain") != pending[0]["chain"].hex():
+            fail(lineno, "checkpoint_sig names no checkpoint waiting for its signature (the Warden signs them in "
+                         "order, each once).")
+        if not isinstance(sig, str) or not re.fullmatch(r"[0-9a-f]+", sig) or not sig_form_ok(st["fmt"], sig):
+            fail(lineno, f"checkpoint_sig whose signature is not of the stream's format ({st['fmt']['name']}).")
+        c = pending.pop(0)
+        c["sig"], c["sig_line"] = sig, lineno
+        hand("signed", c)
+        st["since_signed"] = st["n"] - c.pop("n_at")
     elif event == "anchor_error":
         ae = {"line": lineno, "anchoring": rec.get("anchoring"), "errno": rec.get("errno")}
-        st["on_signed"]("anchor_error", ae) if "on_signed" in st else st["anchor_errors"].append(ae)
+        hand("anchor_error", ae)
+    elif event == "sign_error":
+        # v1.49 step 2 (A6): the signing key's device failed; the Warden
+        # stopped after this record
+        hand("sign_error", {"line": lineno, "signing": rec.get("signing"), "of_records": rec.get("of_records"),
+                            "store": rec.get("store"), "error": rec.get("error")})
 
 
 # v1.28: the events of credential release and revocation (varek_audit.py)

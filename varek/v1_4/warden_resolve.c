@@ -541,7 +541,9 @@ void wr_format_record(FILE *f, const char *run, const wr_table_t *t, size_t i,
 /* The lookups run in a helper process, not a thread: the Warden creates the
  * agent's PID namespace with unshare(CLONE_NEWPID), after which the kernel
  * refuses new threads (clone(CLONE_THREAD) fails with EINVAL), and a thread
- * started before the agent is forked would make that fork unsafe. A process
+ * busy in a library when the agent is forked would make that fork unsafe
+ * (v1.49's signing thread is started just before, and has no work until the
+ * first checkpoint: warden_signer.inc.c). A process
  * also keeps the resolver library, which parses data from the network, out of
  * the Warden's address space (which holds the log signing key). The helper is
  * a grandchild, so its exit is not the Warden's SIGCHLD; it exits when the

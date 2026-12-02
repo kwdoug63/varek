@@ -820,6 +820,23 @@ class Exporter:
             out_ev = self._life(99, rec, "checkpoint")
             out_ev["unmapped"]["varek"]["checkpoint"] = {"records": rec.get("records"), "chain": rec.get("chain"),
                                                          "signed": "sig" in rec}
+            if "sig" not in rec and (self.rs or {}).get("checkpoint_sig") == "separate":
+                out_ev["unmapped"]["varek"]["checkpoint"]["signed"] = "in its checkpoint_sig record"
+        elif ev_name == "checkpoint_sig":                                  # v1.49 step 2 (A5)
+            out_ev = self._life(99, rec, "checkpoint_sig")
+            out_ev["unmapped"]["varek"]["checkpoint_sig"] = {k: rec.get(k) for k in ("of_records", "of_chain",
+                                                                                    "signature")}
+            out_ev["message"] = (f"the signature of the checkpoint after {rec.get('of_records')} decision records, "
+                                 f"made by the signing key's device off the decision path")
+        elif ev_name == "sign_error":                                      # v1.49 step 2 (A6)
+            out_ev = self._life(4, rec, "sign_error")
+            out_ev["unmapped"]["varek"]["sign_error"] = {k: rec.get(k) for k in ("signing", "of_records", "of_chain",
+                                                                                "store", "error")}
+            out_ev["status_id"], out_ev["status"], out_ev["status_detail"] = 2, "Failure", str(rec.get("error") or "")
+            out_ev["severity_id"], out_ev["severity"] = 4, "High"
+            out_ev["message"] = (f"the Warden stopped: the signing key ({rec.get('store')}) could not sign the "
+                                 f"{rec.get('signing')} after {rec.get('of_records')} decision records "
+                                 f"({rec.get('error')})")
         elif ev_name == "dns_question":
             out_ev = self._base(DNS, 1, rec, rec.get("timestamp_ns"), f"{rec.get('run')}/dns/{self.n}")
             t = rec.get("type")
