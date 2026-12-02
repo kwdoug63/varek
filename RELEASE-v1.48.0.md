@@ -1,4 +1,4 @@
-# VAREK v1.48.0 — Deciding and Narrowing an MCP Call's Arguments
+# VAREK v1.48.0 — MCP Call Arguments and Approvers From Your Identity Provider
 
 Since v1.31, VAREK decided an MCP call over HTTP on its method and tool name, never on its arguments. For a tool that changes things, the arguments say what it changes. v1.48 decides them:
 - **A rule can match a `tools/call`'s arguments,** by JSON pointer: `arg /project_id in ["p1","p2"]`, `arg /priority range 1..5`, `arg /title prefix "ok-"`, `glob`, `=`, `absent`. With `only`, it refuses any argument it doesn't name.

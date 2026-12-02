@@ -11,7 +11,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [1.48.0] - 2026-12-02 — Deciding and narrowing an MCP call's arguments
+## [1.48.0] - 2026-12-02 — MCP call arguments, and approvers from your identity provider
 
 An mcp `tools/call` rule may decide on the call's arguments, by JSON
 pointer (`arg POINTER MATCHER`: `=`, `in`, `range`, `prefix`, `glob`,
