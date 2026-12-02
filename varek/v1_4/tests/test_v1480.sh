@@ -33,7 +33,9 @@
 #   2. NFC (mcp_nfc.c) as Python's unicodedata has it, on every assigned code
 #      point and 100,000 combining sequences; the tables as
 #      tools/gen_nfc_tables.py writes them from this Python, when its Unicode
-#      is theirs. The arguments read at pointers (mcp_args.c, after mj_call)
+#      is theirs, and otherwise holding every entry of the older version's
+#      tables unchanged (Unicode's stability policy; RHEL 9's and Amazon
+#      Linux 2023's Python have Unicode 13.0). The arguments read at pointers (mcp_args.c, after mj_call)
 #      as Python's json reads them, NFC'd: 3,000 calls spelled at random
 #      (escapes, whitespace, member order), with pointers into them and
 #      beside them; each value written in canonical JSON by the Warden's
@@ -279,7 +281,25 @@ else
           pass "the NFC tables are as tools/gen_nfc_tables.py writes them (Unicode $want_v)" ||
           flunk "mcp_nfc_tables.h differs from what tools/gen_nfc_tables.py writes"
     else
-        skip "the NFC tables against this Python's (Unicode $want_v in the tables, another here)"
+        # another Unicode here: Unicode's stability policy keeps every entry
+        # of the older version's tables, unchanged, in the newer one's
+        o="$(python3 "$HERE/tools/gen_nfc_tables.py" | python3 -c '
+import re, sys
+def entries(t):
+    out = {}
+    for name in ("mn_ccc", "mn_dec", "mn_comp"):
+        body = re.search(name + r"\[\d+\] = \{(.*?)\};", t, re.S).group(1)
+        out[name] = set(re.findall(r"\{([^{}]*)\}", body))
+    return out, re.search(r"MN_UNICODE_VERSION \"([0-9.]+)\"", t).group(1)
+here, hv = entries(sys.stdin.read())
+ours, ov = entries(open(sys.argv[1]).read())
+key = lambda v: tuple(map(int, v.split(".")))
+old, new = (here, ours) if key(hv) < key(ov) else (ours, here)
+missing = {n: len(old[n] - new[n]) for n in old}
+print(("same" if not any(missing.values()) else "DIFFERENT %s" % missing), hv, ov)' "$HERE/mcp_nfc_tables.h" 2>&1)"
+        grep -q "^same " <<<"$o" &&
+          pass "the NFC tables (Unicode $want_v) keep every entry of this Python's (Unicode $(cut -d' ' -f2 <<<"$o")), or this Python's keep theirs" ||
+          flunk "the NFC tables against this Python's: $o"
     fi
     o="$(python3 "$HERE/tests/v1480_args_ref.py" "$MA" 3000 1480 "$VDP" 2>&1)"
     if ! grep -q "FAIL" <<<"$o" && [ "$(grep -c '^PASS' <<<"$o")" = 2 ]; then
