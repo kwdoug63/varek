@@ -200,7 +200,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -259,6 +259,47 @@ int main(int argc, char **argv) {
      * for that base, else "needed" and the pointers vdp_mcp_pointers gives,
      * tab-separated. `object`: each line is "HEX(base) EXTRA [HEX(ptr):STATE[:HEX(value)]...]";
      * the answer is vdp_mcp_args_object's object in hex, or "error". */
+    /* v1.48 step 2: a value as the proxy reports it (mcp_args.h), "s HEX"
+     * (a string's decoded bytes, in NFC) or "l HEX" (a number, true, false
+     * or null as written), in canonical JSON (hex), or "error"; and
+     * `policy-pointers`, what the Warden sends the proxy (one a line) */
+    if (!strcmp(argv[2], "canon")) {
+        char *ln = NULL;
+        size_t lc = 0;
+        ssize_t ll;
+        static char buf[VDP_STR_MAX * 4 + 64], out[VDP_STR_MAX + 64];
+        while ((ll = getline(&ln, &lc, stdin)) >= 0) {
+            while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = '\0';
+            int n = ll > 2 && (ln[0] == 's' || ln[0] == 'l') && ln[1] == ' ' ? unhex(ln + 2, buf, sizeof buf) : -1;
+            /* unhex refuses a NUL byte; a string may hold one (\u0000) */
+            if (n < 0 && ll > 2 && ln[0] == 's') {
+                size_t hl = strlen(ln + 2);
+                n = -1;
+                if (!(hl % 2) && hl / 2 < sizeof buf) {
+                    n = 0;
+                    for (size_t i = 0; i < hl; i += 2) {
+                        int a = hexval(ln[2 + i]), b = hexval(ln[3 + i]);
+                        if (a < 0 || b < 0) { n = -1; break; }
+                        buf[n++] = (char)(a * 16 + b);
+                    }
+                }
+            }
+            int ol = n < 0 ? -1 : ln[0] == 's' ? vdp_mcp_json_str(buf, (size_t)n, out, sizeof out)
+                                              : vdp_mcp_json_canon(buf, (size_t)n, false, out, sizeof out);
+            if (ol < 0) { printf("error\n"); continue; }
+            for (int k = 0; k < ol; k++) printf("%02x", (unsigned char)out[k]);
+            printf("\n");
+        }
+        free(ln);
+        return 0;
+    }
+    if (!strcmp(argv[2], "policy-pointers")) {
+        static char pp[64][VDP_ARG_PTR + 1];
+        int n = vdp_mcp_policy_pointers(&g_pol, pp, 64);
+        if (n < 0) { printf("over\n"); return 1; }
+        for (int k = 0; k < n; k++) printf("%s\n", pp[k]);
+        return 0;
+    }
     if (!strcmp(argv[2], "pointers") || !strcmp(argv[2], "object")) {
         bool ptrs = argv[2][0] == 'p';
         char *ln = NULL;

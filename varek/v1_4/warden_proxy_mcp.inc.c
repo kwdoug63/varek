@@ -17,7 +17,47 @@
  */
 
 #include "mcp_json.h"
+#include "mcp_args.h"                 /* v1.48 step 2 */
 #include <ctype.h>
+
+/* v1.48 step 2: the policy's argument pointers (WP_MSG_ARGPTRS) */
+static char g_argp[WP_ARGP_MAX][257];
+static uint32_t g_argp_n;
+static bool g_argp_set, g_argp_bad;
+
+/* v1.48 step 2 (docs/security/v1.48-mcp-arguments.md, D4): a tools/call's
+ * arguments at the policy's pointers, into m (json: the body without its
+ * framing; c: as mj_call read it) */
+static void mcp_args_report(struct wp_mcpreq *m, const uint8_t *json, const mj_call_t *c) {
+    m->argk = WP_ARGK_UNREAD;
+    if (strcmp(c->method, "tools/call")) return;
+    if (g_argp_bad) { snprintf(m->argwhy, sizeof m->argwhy, "the policy's pointers were malformed"); return; }
+    if (!g_argp_n) return;
+    const char *ptrs[WP_ARGP_MAX];
+    for (uint32_t k = 0; k < g_argp_n; k++) ptrs[k] = g_argp[k];
+    ma_result_t r;
+    char why[72] = "";
+    if (ma_resolve(c->has_args ? json + c->args_off : (const uint8_t *)"", c->has_args ? c->args_len : 0,
+                   c->has_args, ptrs, g_argp_n, &r, why, sizeof why) < 0) {
+        snprintf(m->argwhy, sizeof m->argwhy, "%s", why);
+        return;
+    }
+    m->argk = (uint32_t)r.args;
+    m->argtop = r.top;
+    m->argn = (uint32_t)r.n;
+    for (size_t k = 0; k < r.n; k++) {
+        const ma_val_t *v = &r.v[k];
+        m->argp[k].state = (uint32_t)v->state;
+        if (v->state != MA_VALUE) continue;
+        if (v->len > WP_ARGV_MAX - m->argv_len) { m->argp[k].state = MA_OVER; continue; }
+        m->argp[k].kind = (uint32_t)v->kind;
+        m->argp[k].off = m->argv_len;
+        m->argp[k].len = (uint32_t)v->len;
+        memcpy(m->argv + m->argv_len, r.buf + v->off, v->len);
+        m->argv_len += (uint32_t)v->len;
+    }
+    ma_free(&r);
+}
 
 static bool mcp_body_put(struct wp_held *h, const uint8_t *b, size_t n) {
     if (h->mlen + n > h->mlimit) return false;
@@ -125,6 +165,7 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
     static struct wp_mcpreq m;
     memset(&m, 0, sizeof m);
     m.type = WP_MSG_MCPREQ;
+    m.argk = WP_ARGK_UNREAD;                  /* v1.48 step 2: until read */
     m.id = h->id;
     m.seq = h->seq;
     m.body_len = h->mlen;
@@ -151,7 +192,9 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
             char jwhy[72];
             if (mj_call(json ? json : (const uint8_t *)"", (size_t)jl, c, jwhy, sizeof jwhy) < 0)
                 snprintf(why, sizeof why, "not one JSON-RPC call: %s", jwhy);
-            else if (c->has_args && json) {
+            else
+                mcp_args_report(&m, json ? json : (const uint8_t *)"", c);      /* v1.48 step 2 */
+            if (!why[0] && c->has_args && json) {
                 /* v1.43: the arguments, for an approver to see (never decided on) */
                 size_t n = c->args_len < WP_ARGS_MAX - 1 ? c->args_len : WP_ARGS_MAX - 1;
                 for (size_t q = 0; q < n; q++) {

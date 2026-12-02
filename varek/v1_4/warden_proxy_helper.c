@@ -1112,7 +1112,7 @@ static int wp_drain_ctl(int ctl) {
         union { struct wp_conn c; struct wp_verdict v; struct wp_verdict_up u; struct wp_inspect in;
                 struct wp_ca_name cn; struct wp_reqverdict rv; struct wp_ph ph; struct wp_creds cr;
                 struct wp_mcpverdict mv; struct wp_heldnote hn; struct wp_gateway gw;
-                struct wp_credone co; uint32_t type; } m;
+                struct wp_credone co; struct wp_argptrs ap; uint32_t type; } m;
         union { char b[CMSG_SPACE(sizeof(int))]; struct cmsghdr al; } cb;
         struct iovec iv = { &m, sizeof m };
         struct msghdr mh = { .msg_iov = &iv, .msg_iovlen = 1, .msg_control = cb.b, .msg_controllen = sizeof cb.b };
@@ -1369,6 +1369,21 @@ static int wp_drain_ctl(int ctl) {
                 g_gw_ready = true;
             }
             (void)send(ctl, &d, sizeof d, MSG_NOSIGNAL);
+            continue;
+        }
+        /* v1.48 step 2: the policy's argument pointers (once, before the agent
+         * runs). Malformed ones are not taken: then no call's arguments are
+         * read, and a call a rule needs them for is UNKNOWN (from step 3). */
+        if (n == (ssize_t)sizeof m.ap && m.type == WP_MSG_ARGPTRS && !g_argp_set) {
+            if (fd >= 0) close(fd);
+            g_argp_set = true;
+            bool good = m.ap.n <= WP_ARGP_MAX;
+            for (uint32_t k = 0; good && k < m.ap.n; k++)
+                good = memchr(m.ap.ptr[k], 0, sizeof m.ap.ptr[k]) && ma_ptr_ok(m.ap.ptr[k]);
+            if (good) {
+                for (uint32_t k = 0; k < m.ap.n; k++) memcpy(g_argp[k], m.ap.ptr[k], sizeof g_argp[k]);
+                g_argp_n = m.ap.n;
+            } else g_argp_bad = true;
             continue;
         }
 #endif /* VAREK_NO_TLS_INSPECT: a Defense build ignores these messages */
