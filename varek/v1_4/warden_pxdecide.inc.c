@@ -1068,8 +1068,76 @@ static int px_mcpreq(const struct policy *p, struct wp_mcpreq *m) {
         !memchr(m->token_why, 0, sizeof m->token_why) || (m->token != WP_TOK_JWT && (m->naud || m->has_exp)))
         return -1;
     for (uint32_t k = 0; k < WP_AUD_MAX; k++) if (!memchr(m->aud[k], 0, sizeof m->aud[k])) return -1;
+    /* v1.48 step 3: the arguments' report (mcp_args.h), within its bounds */
+    if (!memchr(m->argwhy, 0, sizeof m->argwhy) || m->argv_len > WP_ARGV_MAX ||
+        (m->argk != WP_ARGK_UNREAD && (m->argk > MA_ARGS_OTHER || m->argn != g_argp_nsent)))
+        return -1;
+    for (uint32_t k = 0; m->argk != WP_ARGK_UNREAD && k < m->argn; k++) {
+        const uint32_t st = m->argp[k].state;
+        if (st > MA_OVER || (st == MA_VALUE && ((m->argp[k].kind != MA_STRING && m->argp[k].kind != MA_LITERAL) ||
+                                                m->argp[k].off > m->argv_len || m->argp[k].len > m->argv_len - m->argp[k].off)))
+            return -1;
+    }
     o->mcp_seq = 0;
     return px_mcpreq_decide(p, o, m, PXH_DECIDE);
+}
+
+/* v1.48 step 3 (docs/security/v1.48-mcp-arguments.md, D4): the object a
+ * tools/call with arguments is decided on, from base (vdp_mcp_object's) and
+ * the proxy's report. 0: no rule of subject subj that holds on base names
+ * arguments, out untouched (v1.31's object); 1: out the object, and *hash
+ * whether one of those rules says record-args=hash; -1: it cannot be written
+ * (why): the call is refused (mcp_arguments) */
+static int px_mcp_args_object(const struct policy *p, int subj, const struct wp_mcpreq *m, const char *base,
+                              char *out, size_t outn, bool *hash, char *why, size_t wn) {
+    const char *ptrs[WP_ARGP_MAX];
+    static char implied[WP_ARGP_MAX][VDP_ARG_PTR + 1];
+    bool needed = false;
+    *hash = false;
+    int n = vdp_mcp_pointers(&p->v, subj, base, ptrs, WP_ARGP_MAX, implied, WP_ARGP_MAX, &needed);
+    if (n < 0) { snprintf(why, wn, "its rules name more than %d argument pointers", WP_ARGP_MAX); return -1; }
+    if (!needed) return 0;
+    for (size_t i = 0; i < p->v.n; i++) {
+        const vdp_rule_t *r = &p->v.rules[i];
+        if (r->kind == VDP_KIND_MCP && r->subj == subj && r->args && r->args->hash && vdp_rule_glob_holds(&p->v, i, base))
+            *hash = true;
+    }
+    if (m->argk == WP_ARGK_UNREAD) {
+        snprintf(why, wn, "the proxy did not read its arguments%s%s", m->argwhy[0] ? ": " : "", m->argwhy);
+        return -1;
+    }
+    if (m->argk == MA_ARGS_OTHER) { snprintf(why, wn, "its arguments are not a JSON object"); return -1; }
+    vdp_mcp_seg_t seg[WP_ARGP_MAX];
+    static char vals[WP_ARGP_MAX][VDP_STR_MAX + 1];
+    uint32_t present_heads = 0;
+    for (int k = 0; k < n; k++) {
+        size_t j = 0;
+        while (j < g_argp_nsent && strcmp(g_argp_sent[j], ptrs[k])) j++;
+        if (j == g_argp_nsent) { snprintf(why, wn, "the proxy was not given the pointer %.80s", ptrs[k]); return -1; }
+        const uint32_t st = m->argp[j].state;
+        seg[k].ptr = ptrs[k];
+        seg[k].val = NULL;
+        if (st == MA_OVER) { snprintf(why, wn, "an argument (%.80s) too long to decide on", ptrs[k]); return -1; }
+        seg[k].state = st == MA_ABSENT ? 0 : st == MA_PRESENT ? 1 : 2;
+        if (st != MA_ABSENT && !strchr(ptrs[k] + 1, '/')) present_heads++;
+        if (st != MA_VALUE) continue;
+        const char *v = (const char *)m->argv + m->argp[j].off;
+        int cl = m->argp[j].kind == MA_STRING ? vdp_mcp_json_str(v, m->argp[j].len, vals[k], sizeof vals[k])
+                                              : vdp_mcp_json_canon(v, m->argp[j].len, false, vals[k], sizeof vals[k]);
+        if (cl < 0) {
+            snprintf(why, wn, "an argument (%.80s) with no canonical form (a number of 2^53 or beyond, or too long)",
+                     ptrs[k]);
+            return -1;
+        }
+        seg[k].val = vals[k];
+    }
+    uint32_t top = m->argk == MA_ARGS_OBJECT ? m->argtop : 0;
+    if (present_heads > top) { snprintf(why, wn, "the proxy's report of its arguments is inconsistent"); return -1; }
+    if (vdp_mcp_args_object(base, seg, (size_t)n, top - present_heads, out, outn) < 0) {
+        snprintf(why, wn, "its arguments' object is over %d bytes", VDP_STR_MAX);
+        return -1;
+    }
+    return 1;
 }
 
 /* v1.42 step 3b: an MCP call decided (after px_mcpreq's checks, once);
@@ -1093,6 +1161,16 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     for (char *c = a->target; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) *c = '?';
     if (m->ok != WP_MCP_OK || vdp_mcp_object(o->mcp_url, m->method, m->name, a->resolved, sizeof a->resolved) < 0)
         a->resolved[0] = '\0';
+    /* v1.48 step 3: a tools/call some rule names arguments for is decided on
+     * its arguments too (the object below), or refused when they cannot be
+     * written; args_hash: the record holds their digest, not the object */
+    static char aobj[PATH_LIMIT], awhy[160];
+    bool args_hash = false;
+    int args_obj = 0;
+    if (a->resolved[0] && !strcmp(m->method, "tools/call")) {
+        args_obj = px_mcp_args_object(p, a->subject, m, a->resolved, aobj, sizeof aobj, &args_hash, awhy, sizeof awhy);
+        if (args_obj == 1) snprintf(a->resolved, sizeof a->resolved, "%s", aobj);
+    }
     decision_t d_raw, d_final;
     const char *rule;
     char why[96];
@@ -1106,6 +1184,10 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     } else if (tok_rule) {
         d_raw = d_final = DEC_DENY;
         rule = tok_rule;
+    } else if (args_obj < 0) {                          /* v1.48 step 3 */
+        d_raw = d_final = DEC_DENY;
+        rule = "mcp_arguments";
+        snprintf(why, sizeof why, "%.95s", awhy);
     } else {
         d_raw = policy_decide(p, a);
         d_final = d_raw == DEC_ALLOW ? DEC_ALLOW : DEC_DENY;
@@ -1223,6 +1305,22 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     el = strlen(a->extra);
     snprintf(a->extra + el, sizeof a->extra - el, "\"body_len\":%llu,\"body_sha256\":\"%s\",",
              (unsigned long long)m->body_len, hx);
+    /* v1.48 step 3 (D7): the object decided holds the arguments the policy's
+     * rules name for this call (its resolved); with record-args=hash on one
+     * of them, the record holds their SHA-256 and the object's base, not the
+     * arguments (the audit cannot decide such a call again: it says so) */
+    if (args_obj == 1 && args_hash) {
+        size_t rl = strlen(a->resolved), bl = rl;
+        int hc = 0;
+        for (size_t q = 0; q < rl; q++)
+            if (a->resolved[q] == '#' && ++hc == 3) { bl = q; break; }
+        unsigned char ad[VFIPS_SHA256_LEN];
+        char ah[65] = "";
+        if (bl < rl && vfips_sha256(a->resolved + bl + 1, rl - bl - 1, ad) == 0) vfips_bin2hex(ah, sizeof ah, ad, sizeof ad);
+        a->resolved[bl] = '\0';
+        el = strlen(a->extra);
+        snprintf(a->extra + el, sizeof a->extra - el, "\"args_hashed\":true,\"args_sha256\":\"%s\",", ah);
+    }
     if (d_final == DEC_ALLOW) {
         el = strlen(a->extra);
         snprintf(a->extra + el, sizeof a->extra - el, "\"max_body\":%llu,", (unsigned long long)maxb);

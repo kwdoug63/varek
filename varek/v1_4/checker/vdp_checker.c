@@ -2534,6 +2534,11 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     return 0;
 }
 
+int vdpc_glob_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl) {
+    if (i >= p->n) return -1;
+    return str_holds(&p->rules[i], s, sl) ? 1 : 0;
+}
+
 int vdpc_holds(const vdpc_policy_t *p, size_t i, const char *s, size_t sl) {
     if (i >= p->n) return -1;
     return rule_holds(&p->rules[i], s, sl) ? 1 : 0;

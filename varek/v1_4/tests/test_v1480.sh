@@ -45,6 +45,23 @@
 #      reads too. The pointers the Warden sends the proxy (every mcp rule's,
 #      and their first tokens; over 64 refused).
 #
+# Step 3, calls decided on their arguments under a real Warden (root):
+#   3. In gateway mode (v1.43), against the Ontology MCP stand-in: calls with
+#      arguments allowed (=, in, prefix, range, glob, a value spelled with
+#      escapes and spaces, 3.0 as 3) and refused (another value, absent, no
+#      arguments, a member beyond `only`, out of range, the deny rule's
+#      prefix first); arguments that are not an object, and a number of 2^53
+#      or beyond, refused as mcp_arguments; a member named twice, unreadable.
+#      The server gets exactly the allowed calls. Each record's object
+#      carries the arguments, canonical; record-args=hash records their
+#      SHA-256 and the base instead. The audit passes the run, each object
+#      carrying exactly the pointers its rules name, and refuses each forgery
+#      for its reason (a deny rule's pointer left out, a value changed, a
+#      digest no rule asks for, a value a rule says to hash). The Warden
+#      loads a policy naming arguments (its two readings agreeing), and
+#      refuses one with drop or set (step 4), or with arguments on a step_up
+#      rule (step 5).
+#
 # Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden warden-proxy tools/vdp_check tools/vdp_cert_check
 #                           tests/mcp_args_test`)
 set -u
@@ -242,19 +259,30 @@ printf 'grant\nstep_up line 4\nallow mcp https://t.example/mcp tools/call search
 "$VDP" "$T/gp.txt" grant "$T/g2" > /dev/null 2>&1 && "$CERT" "$T/gp.txt" grant "$T/g2" > /dev/null 2>&1 &&
   pass "... and read without them" || flunk "a grant without arguments"
 
-# the Warden: arguments are decided from step 3, so a policy naming them is refused
+# the Warden: arguments are decided from step 3 (it loads a policy naming
+# them, its two readings of each rule's arguments agreeing); drop and set
+# rewrite them from step 4, so a policy naming them is refused until then
 if [ -x "$WARDEN" ]; then
-    o="$("$WARDEN" "$T/d.txt" --check-startup 2>&1)"
-    ! "$WARDEN" "$T/d.txt" --check-startup > /dev/null 2>&1 && grep -q "does not decide them yet (v1.48 step 3); refusing to start" <<<"$o" &&
-      pass "the Warden refuses a policy naming arguments (fails closed until step 3)" || flunk "the Warden: $o"
-    o="$("$WARDEN" "$T/d.txt" --oci-filter 2>&1)"
+    grep -v ' drop$' "$T/d.txt" > "$T/d2.txt"
+    o="$("$WARDEN" "$T/d2.txt" --check-startup 2>&1)"
+    grep -q "startup checks passed" <<<"$o" && ! grep -q "read this rule differently" <<<"$o" &&
+      pass "the Warden loads a policy naming arguments, its two readings of them agreeing (step 3)" || flunk "the Warden: $o"
+    printf "${R}${P}${M} search arg /q drop\n" > "$T/w2.txt"
+    o="$("$WARDEN" "$T/w2.txt" --check-startup 2>&1)"
+    ! "$WARDEN" "$T/w2.txt" --check-startup > /dev/null 2>&1 && grep -q "does not rewrite them yet (v1.48 step 4); refusing to start" <<<"$o" &&
+      pass "... and refuses one with drop or set (fails closed until step 4)" || flunk "the Warden on drop: $o"
+    printf "${R}${P}step_up mcp https://t.example/mcp tools/call rm arg /r =true mode=hold\n" > "$T/w3.txt"
+    o="$("$WARDEN" "$T/w3.txt" --check-startup 2>&1)"
+    ! "$WARDEN" "$T/w3.txt" --check-startup > /dev/null 2>&1 && grep -q "cannot name them yet (v1.48 step 5); refusing to start" <<<"$o" &&
+      pass "... and one whose step_up or defer rule names arguments (its grant could not: until step 5)" || flunk "the Warden on step_up: $o"
+    o="$("$WARDEN" "$T/w2.txt" --oci-filter 2>&1)"
     ! grep -q '"defaultAction"' <<<"$o" && grep -q "refusing to start" <<<"$o" && pass "... and so does --oci-filter" ||
       flunk "--oci-filter: $o"
     printf "${R}allow path /usr/ readonly\n" > "$T/w.txt"
     o="$("$WARDEN" "$T/w.txt" --check-startup 2>&1)"
     grep -q "startup checks passed" <<<"$o" && pass "... and loads a 1.48 policy without them" || flunk "the Warden on 1.48: $o"
 else
-    skip "the Warden's refusal (no ./warden)"
+    skip "the Warden's checks (no ./warden)"
 fi
 
 # the cross-check's v1.48 stream (z3)
@@ -315,6 +343,142 @@ print(("same" if not any(missing.values()) else "DIFFERENT %s" % missing), hv, o
     { printf "${R}${P}"; for i in $(seq 0 8); do printf "${M} t$i"; for j in $(seq 0 7); do printf " arg /p$i/q$j =1"; done; printf "\n"; done; } > "$T/pp2.txt"
     o="$("$VDP" "$T/pp2.txt" policy-pointers)"
     [ "$o" = "over" ] && pass "... more than 64 in all: over (the Warden refuses to start)" || flunk "policy-pointers over 64: $o"
+fi
+
+echo "== 3. calls decided on their arguments, under a real Warden (gateway mode) =="
+WP="$HERE/warden-proxy"
+WS="$HERE/warden-secrets"
+if [ "$(id -u)" != 0 ] || [ ! -x "$WARDEN" ] || [ ! -x "$WP" ] || [ ! -x "$WS" ] || ! command -v openssl > /dev/null; then
+    skip "section 3 (needs root, the warden, warden-proxy, warden-secrets and openssl)"
+else
+    X="$(mktemp -d /tmp/varek_v1480.XXXXXX)"; chmod 755 "$X"
+    SRV=""
+    trap 'kill $SRV 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $T $X" || rm -rf "$T" "$X"' EXIT
+    HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
+    PS=$((43000 + RANDOM % 5000))
+    ( cd "$X" &&
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout tca.key -out tca.pem -days 2 \
+          -subj "/CN=VAREK v1.48 test root" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" &&
+      openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout s.key -out s.csr -subj "/CN=omcp.example.com" &&
+      printf 'subjectAltName=DNS:omcp.example.com\nextendedKeyUsage=serverAuth\n' > s.ext &&
+      openssl x509 -req -in s.csr -CA tca.pem -CAkey tca.key -CAcreateserial -out s.pem -days 1 -extfile s.ext ) > "$T/certs.log" 2>&1
+    cat "$(python3 -c 'import ssl; print(ssl.get_default_verify_paths().openssl_cafile)')" "$X/tca.pem" > "$X/bundle.pem"
+    chmod 644 "$X"/*.pem
+    TOKV="omcp-token-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf '%s\n' "$TOKV" > "$X/tok"; chmod 600 "$X/tok"
+    python3 "$HERE/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS" --token "$TOKV" --log "$T/got.jsonl" \
+        --tls "$X/s.pem" "$X/s.key" > "$T/srv.log" 2>&1 &
+    SRV=$!
+    DP=$((20000 + RANDOM % 20000))
+    printf '{"omcp.example.com": {"ttl": 30, "a": ["%s"]}}\n' "$HOSTIP" > "$T/zone.json"
+    python3 "$HERE/tests/dns_test_server.py" --port "$DP" --zone "$T/zone.json" --log "$T/q.log" --ready "$T/ready" > /dev/null 2>&1 &
+    SRV="$SRV $!"
+    for _ in $(seq 50); do
+        [ -e "$T/ready" ] && python3 -c "import socket; socket.create_connection(('$HOSTIP', $PS), 0.2)" 2>/dev/null && break
+        sleep 0.1
+    done
+    cp "$HERE/tests/v1480_args_agent.py" "$X/agent.py"; chmod 644 "$X/agent.py"
+    U="https://omcp.example.com:$PS/mcp/app1"
+    POL="$T/args.policy"
+    {
+        printf 'require warden 1.48\nproxy on\nproxy ports 80 %s\ncredential tok from file:%s/tok\n' "$PS" "$X"
+        printf 'mcp gateway %s\nallow host omcp.example.com:%s\n' "$U" "$PS"
+        printf 'allow mcp %s initialize credential=tok\n' "$U"
+        printf 'allow mcp %s notifications/initialized credential=tok\n' "$U"
+        printf 'allow mcp %s tools/call search-osdk-todo-task arg /project_id ="p1" credential=tok\n' "$U"
+        printf 'allow mcp %s tools/call create-osdk-todo-task arg /project_id in ["p1","p2"] arg /title prefix "ok-" arg /priority range 1..5 only credential=tok\n' "$U"
+        printf 'deny mcp %s tools/call delete-osdk-todo-task arg /task_id prefix "t1"\n' "$U"
+        printf 'allow mcp %s tools/call delete-osdk-todo-task arg /task_id glob "t*" credential=tok\n' "$U"
+        printf 'allow mcp %s tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok\n' "$U"
+        printf 'allow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ld.so.cache readonly\n'
+        printf 'allow path exact %s/agent.py readonly\nallow path exact %s/calls.json readonly\n' "$X" "$X"
+    } > "$POL"
+    # TAG, the tool, its arguments as sent, and what the policy says
+    cat > "$X/calls.json" <<'JSON'
+[["search_p1", "search-osdk-todo-task", "{\"project_id\":\"p1\"}"],
+ ["search_escaped", "search-osdk-todo-task", "{ \"project_id\" : \"\\u0070\\u0031\" }"],
+ ["search_p2", "search-osdk-todo-task", "{\"project_id\":\"p2\"}"],
+ ["search_absent", "search-osdk-todo-task", "{}"],
+ ["search_none", "search-osdk-todo-task", null],
+ ["search_array", "search-osdk-todo-task", "[\"p1\"]"],
+ ["search_dup", "search-osdk-todo-task", "{\"project_id\":\"p1\",\"project_id\":\"p2\"}"],
+ ["create_ok", "create-osdk-todo-task", "{\"project_id\":\"p2\",\"title\":\"ok-runbook\",\"priority\":3}"],
+ ["create_float", "create-osdk-todo-task", "{\"priority\":3.0,\"title\":\"ok-x\",\"project_id\":\"p1\"}"],
+ ["create_extra", "create-osdk-todo-task", "{\"project_id\":\"p2\",\"title\":\"ok-x\",\"priority\":3,\"owner\":\"eve\"}"],
+ ["create_range", "create-osdk-todo-task", "{\"project_id\":\"p2\",\"title\":\"ok-x\",\"priority\":9}"],
+ ["create_title", "create-osdk-todo-task", "{\"project_id\":\"p2\",\"title\":\"no-x\",\"priority\":1}"],
+ ["create_big", "create-osdk-todo-task", "{\"project_id\":\"p2\",\"title\":\"ok-x\",\"priority\":9007199254740993}"],
+ ["delete_t1", "delete-osdk-todo-task", "{\"task_id\":\"t1\"}"],
+ ["delete_t2", "delete-osdk-todo-task", "{\"task_id\":\"t2\"}"],
+ ["overdue", "get-overdue-osdk-todo-tasks", "{\"as_of\":\"2026-12-01\"}"]]
+JSON
+    chmod 644 "$X/calls.json"
+    env -i PATH=/usr/bin:/bin timeout 180 "$WARDEN" "$POL" --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- \
+        /usr/bin/python3 "$X/agent.py" "$X/calls.json" > "$T/a.out" 2> "$T/a.log"
+    cut -c1-150 "$T/a.out" | sed 's/^/     /'
+    said() { grep "^CALL $1 " "$T/a.out" | grep -q "$2"; }
+    rec() { python3 - "$T/a.log" "$1" <<'PY'
+import json, sys
+recs = [json.loads(l[l.index("{"):]) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+M = [r for r in recs if r.get("action") == "net.mcp"]
+def by(tool, n=0):
+    return [r for r in M if r.get("mcp_name") == tool][n]
+sys.exit(0 if eval(sys.argv[2], {"json": json, "R": recs, "M": M, "by": by}) else 1)
+PY
+    }
+    check() { if "${@:2}"; then pass "$1"; else flunk "$1"; fi; }
+    for t in search_p1 search_escaped create_ok create_float delete_t2 overdue; do
+        check "allowed ($t): the server answered it" said "$t" "HTTP/1.1 200 OK"
+    done
+    for t in search_p2 search_absent search_none search_array search_dup create_extra create_range create_title create_big delete_t1; do
+        check "refused ($t): 403" said "$t" "HTTP/1.1 403 Forbidden"
+    done
+    check "the server got exactly the allowed calls" python3 -c "
+import json, sys
+got = [json.loads(l) for l in open('$T/got.jsonl')]
+names = sorted(r.get('name') for r in got if r.get('method') == 'tools/call')
+sys.exit(0 if names == sorted(['search-osdk-todo-task'] * 2 + ['create-osdk-todo-task'] * 2 + ['delete-osdk-todo-task', 'get-overdue-osdk-todo-tasks']) else 1)"
+    check "an allowed call's object carries its arguments, canonical (\\\\u0070\\\\u0031 as \"p1\", the spaces gone)" rec \
+      "by('search-osdk-todo-task', 1)['resolved'].endswith('#tools/call#search-osdk-todo-task#/project_id=\"p1\"&+0') and by('search-osdk-todo-task', 1)['rule'] == 'mcp_allowed'"
+    check "... 3.0 decided as the integer 3, the pointers in order, +0 (only)" rec \
+      "by('create-osdk-todo-task', 1)['resolved'].endswith('#/priority=3&/project_id=\"p1\"&/title=\"ok-x\"&+0')"
+    check "a member beyond the rule's (only): +1, refused by no rule" rec \
+      "by('create-osdk-todo-task', 2)['resolved'].endswith('&+1') and by('create-osdk-todo-task', 2)['decision_final'] == 'DENY'"
+    check "the deny rule's prefix decided delete t1 (its policy line)" rec \
+      "by('delete-osdk-todo-task', 0)['rule'] == 'policy_match' and by('delete-osdk-todo-task', 0)['policy_line'] == 11"
+    check "absent and no arguments: refused, the pointer written absent (/project_id&)" rec \
+      "by('search-osdk-todo-task', 3)['resolved'].endswith('#/project_id&+0') and by('search-osdk-todo-task', 4)['resolved'].endswith('#/project_id&+0')"
+    check "arguments that are not an object, and a number of 2^53 or beyond: refused as mcp_arguments" rec \
+      "by('search-osdk-todo-task', 5)['rule'] == 'mcp_arguments' and by('create-osdk-todo-task', 5)['rule'] == 'mcp_arguments'"
+    check "a body with a member named twice: unreadable (the proxy's parser)" rec \
+      "any(r['rule'] == 'mcp_unreadable' for r in M)"
+    check "record-args=hash: the record holds the base and the arguments' SHA-256, not them" rec \
+      "by('get-overdue-osdk-todo-tasks')['args_hashed'] is True and len(by('get-overdue-osdk-todo-tasks')['args_sha256']) == 64 and by('get-overdue-osdk-todo-tasks')['resolved'].endswith('#get-overdue-osdk-todo-tasks') and '2026-12-01' not in json.dumps(by('get-overdue-osdk-todo-tasks'))"
+    check "the token is in no record" sh -c "! grep -q '$TOKV' '$T/a.log' '$T/a.out'"
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$POL" --checker "$CERT" "$T/a.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && grep -q "MCP arguments: 12 call(s)" <<<"$o" && grep -q "1 recorded as their digest" <<<"$o" &&
+      pass "the audit passes the run: $(grep -o 'MCP arguments: .*' <<<"$o")" ||
+      flunk "audit: $(grep -E 'PROBLEM|MCP arguments|FAIL' <<<"$o" | head -4)"
+    qforge() {   # qforge LABEL PYTHON WORDS: the audit fails the forged stream for its reason
+        (cd "$HERE/tests" && python3 v1270_forge.py "$T/a.log" "$T/f.log" "$2") > /dev/null 2>&1
+        if python3 "$HERE/tools/varek_audit.py" --policy "$POL" --checker "$CERT" "$T/f.log" > "$T/f.out" 2>&1; then
+            flunk "forged: $1 (the audit passed it)"
+        elif grep -qF -- "$3" "$T/f.out"; then pass "forged: $1"
+        else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$T/f.out" | head -2 | tr '\n' ' '))"; fi
+    }
+    D1="[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.mcp' and r.get('mcp_name') == 'delete-osdk-todo-task'][0]"
+    S1="[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.mcp' and r.get('mcp_name') == 'search-osdk-todo-task'][0]"
+    OV="[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.mcp' and r.get('mcp_name') == 'get-overdue-osdk-todo-tasks'][0]"
+    qforge "an object without the pointer a deny rule names (delete t1 claimed allowed)" \
+      "$D1['resolved'] = $D1['resolved'].split('#/')[0] + '#+1'; $D1['decision_final'] = 'ALLOW'; $D1['rule'] = 'mcp_allowed'" \
+      "not the ones the policy's rules for it name"
+    qforge "an allowed call's value changed (p2 for p1)" "$S1['resolved'] = $S1['resolved'].replace('\"p1\"', '\"p2\"')" \
+      "certificate"
+    qforge "a call's arguments hashed that no rule says to hash" \
+      "$S1['args_hashed'] = True; $S1['args_sha256'] = '0' * 64; $S1['resolved'] = $S1['resolved'].split('#/')[0]" \
+      "which no rule for it asks"
+    qforge "a hashed call recorded with its arguments" \
+      "$OV.pop('args_hashed'); $OV.pop('args_sha256'); $OV['resolved'] += '#+1'" "only the digest of"
 fi
 
 echo

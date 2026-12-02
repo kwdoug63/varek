@@ -139,6 +139,7 @@
 #include "warden_resolve.h"     /* v1.24 resolution table for host name rules */
 #include "shared_domains.h"     /* v1.25 wildcards over shared domains, refused at load */
 #include "warden_proxy.h"       /* v1.26 the egress proxy process */
+#include "mcp_args.h"           /* v1.48 step 3: what the proxy reports of a call's arguments (MA_*) */
 #include "warden_secrets.h"     /* v1.28 the credentials' helper, warden-secrets */
 #include "warden_notify.h"      /* v1.42 step 7: the webhook poster, warden-notify */
 #include "proxy_parse.h"        /* v1.26 what the proxy reads (pp_kind_name) */
@@ -516,6 +517,31 @@ static struct { uint64_t seq; int line; long long ts_ns; char *object; } g_lbl_a
  * declares labels (a process holds one run's policy), else none. */
 static uint64_t lbl_held_for(const struct policy *p) { return p && p->v.nlabels ? g_lbl_held : 0; }
 
+/* v1.48 step 3: do the two readings of rule i's arguments agree (each
+ * matcher's pointer, operator and values; only; record-args=hash)? */
+static bool args_read_alike(const vdp_rule_t *r, const vdpc_policy_t *c, size_t i) {
+    int n = 0;
+    bool only = false, hash = false;
+    int has = vdpc_rule_args(c, i, &n, &only, &hash);
+    if (has < 0 || (has == 1) != (r->args != NULL)) return false;
+    if (!r->args) return true;
+    if (n != r->args->n || only != r->args->only || hash != r->args->hash) return false;
+    for (int k = 0; k < n; k++) {
+        const vdp_arg_t *g = &r->args->a[k];
+        vdpc_arg_info_t a;
+        if (vdpc_rule_arg(c, i, k, &a) < 0 || a.op != (int)g->op || strcmp(a.ptr, g->ptr) || a.nval != g->nval ||
+            a.lo != g->lo || a.hi != g->hi)
+            return false;
+        for (int q = 0; q < a.nval; q++) if (strcmp(a.val[q], g->val[q])) return false;
+    }
+    return true;
+}
+
+/* v1.48 step 2: the argument pointers sent to the proxy, in that order (its
+ * reports' argp[k] are at g_argp_sent[k]) */
+static char g_argp_sent[WP_ARGP_MAX][VDP_ARG_PTR + 1];
+static size_t g_argp_nsent;
+
 static int policy_load(const char *path, struct policy *p) {
     memset(p, 0, sizeof(*p));
 #ifdef VDP_FAULT_INJECT
@@ -551,19 +577,30 @@ static int policy_load(const char *path, struct policy *p) {
         free(buf);
         return -1;
     }
-    /* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): an mcp rule's
-     * arguments (arg, only, record-args=) are in the grammar, but the proxy
-     * writes a call's arguments from step 2 and the Warden decides them from
-     * step 3. Until then a policy naming them is refused, so no rule's
-     * arguments are left undecided (a deny rule's would never hold). */
+    /* v1.48 step 3 (docs/security/v1.48-mcp-arguments.md): an mcp rule's
+     * arguments are decided (warden_pxdecide.inc.c). Its MODIFY (drop and
+     * set, D5) comes with step 4: until then a policy naming one is refused,
+     * so no call is allowed that the policy meant to narrow first. */
+    /* v1.48 step 3: a step_up or defer rule's approval is a grant, and a
+     * grant names no arguments until step 5 (D6): a grant made for a call
+     * held on its arguments would allow its tool with any. Refused until then. */
     for (size_t i = 0; i < p->v.n; i++)
-        if (p->v.rules[i].args) {
-            fprintf(stderr, "[warden] policy %s: line %d names an MCP call's arguments (arg, only, record-args=): "
-                    "this Warden reads them but does not decide them yet (v1.48 step 3); refusing to start\n",
+        if (p->v.rules[i].args && (p->v.rules[i].verb == VDP_STEP_UP || p->v.rules[i].verb == VDP_DEFER)) {
+            fprintf(stderr, "[warden] policy %s: line %d holds an MCP call on its arguments for a person, whose "
+                    "approval (a grant) cannot name them yet (v1.48 step 5); refusing to start\n",
                     path, p->v.rules[i].line);
             free(buf);
             return -1;
         }
+    for (size_t i = 0; i < p->v.n; i++)
+        for (int k = 0; p->v.rules[i].args && k < p->v.rules[i].args->n; k++)
+            if (p->v.rules[i].args->a[k].op == VDP_ARG_DROP || p->v.rules[i].args->a[k].op == VDP_ARG_SET) {
+                fprintf(stderr, "[warden] policy %s: line %d narrows an MCP call's arguments (drop, set): this "
+                        "Warden decides arguments but does not rewrite them yet (v1.48 step 4); refusing to start\n",
+                        path, p->v.rules[i].line);
+                free(buf);
+                return -1;
+            }
     if (vdpc_load(path, buf, len, &p->c, err, sizeof err) < 0) {
         fprintf(stderr, "[warden] policy %s (certificate checker)\n", err);
         free(buf);
@@ -614,7 +651,9 @@ static int policy_load(const char *path, struct policy *p) {
             /* v1.46 step 1: the labels it confers and those it takes part under */
             ci.lbl_gain != r->lbl_gain || ci.lbl_need != r->lbl_need ||
             /* v1.47 step 1: an identity provider's group among its approvers */
-            strcmp(ci.su_idp, r->su_idp)) {
+            strcmp(ci.su_idp, r->su_idp) ||
+            /* v1.48 step 3: an mcp rule's arguments, matcher by matcher */
+            !args_read_alike(r, &p->c, i)) {
             fprintf(stderr, "[warden] policy %s:%d: the decision procedure and the certificate "
                     "checker read this rule differently; refusing to start\n", path, r->line);
             return -1;
@@ -7169,15 +7208,15 @@ int main(int argc, char **argv) {
          * pointers into a tools/call's arguments the policy names, for the
          * proxy to read each call's arguments at (none until step 3 lets a
          * policy name them: then the message says so) */
-        static char argp[WP_ARGP_MAX][VDP_ARG_PTR + 1];
-        int nap = vdp_mcp_policy_pointers(&p.v, argp, WP_ARGP_MAX);
+        int nap = vdp_mcp_policy_pointers(&p.v, g_argp_sent, WP_ARGP_MAX);
         if (nap < 0) {
             fprintf(stderr, "[warden] the policy's mcp rules name more than %d argument pointers in all; refusing "
                     "to start\n", WP_ARGP_MAX);
             if (g_key) vfips_key_free(g_key);
             return 1;
         }
-        if (wp_argptrs(&g_proxy, argp, (size_t)nap) < 0) {
+        g_argp_nsent = (size_t)nap;
+        if (wp_argptrs(&g_proxy, g_argp_sent, (size_t)nap) < 0) {
             fprintf(stderr, "[warden] the egress proxy did not take the policy's argument pointers; refusing to start\n");
             if (g_key) vfips_key_free(g_key);
             return 1;

@@ -3424,6 +3424,10 @@ int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1],
     return (int)n;
 }
 
+bool vdp_rule_glob_holds(const vdp_policy_t *p, size_t i, const char *s) {
+    return i < p->n && str_holds(&p->rules[i].s, s, strlen(s));
+}
+
 int vdp_mcp_json_str(const char *s, size_t sl, char *out, size_t outn) {
     /* valid UTF-8 (json_str_decode's check of a raw sequence), then the
      * minimal escapes */

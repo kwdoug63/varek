@@ -202,9 +202,9 @@ int main(int argc, char **argv) {
                       strcmp(argv[2], "openas") &&
                       strcmp(argv[2], "credentials") && strcmp(argv[2], "identity") &&
                       strcmp(argv[2], "approvers") && strcmp(argv[2], "notify") && strcmp(argv[2], "labels") &&
-                      strcmp(argv[2], "args"))) {
+                      strcmp(argv[2], "args") && strcmp(argv[2], "pointers"))) {
         fprintf(stderr, "usage: %s <policy> digest|batch [GRANT...|@LIST]|grant GRANT|holds|openable|kinds|rules|matches|proxy|launches|"
-                "openas|credentials|identity|approvers|notify|labels|args\n", argv[0]);
+                "openas|credentials|identity|approvers|notify|labels|args|pointers\n", argv[0]);
         return 2;
     }
 args_ok:;
@@ -328,6 +328,65 @@ args_ok:;
     }
 
     /* v1.46 step 1: the labels and the rules that name them (vdp_check labels) */
+    /* v1.48 step 3: the arguments an object must carry, by this parser: each
+     * stdin line "HEX(base) [@SUBJ]"; the answer "-" when no mcp rule of the
+     * subject whose glob holds on the base names arguments, else "needed",
+     * "hash" or "-" (one of them says record-args=hash), and the pointers
+     * (theirs, and the first token of each), sorted, tab-separated. The audit
+     * compares an object's segments with them. */
+    if (!strcmp(argv[2], "pointers")) {
+        char *ln = NULL;
+        size_t lc = 0;
+        ssize_t ll;
+        static char base[VDPC_MAX_S + 64];
+        static char ptrs[512][260];
+        while ((ll = getline(&ln, &lc, stdin)) >= 0) {
+            while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = '\0';
+            char *save = NULL, *h = strtok_r(ln, " ", &save), *sj = strtok_r(NULL, " ", &save);
+            size_t hl = h ? strlen(h) : 0, bl = 0;
+            int bad = !h || hl % 2 || hl / 2 >= sizeof base;
+            for (size_t i = 0; !bad && i < hl; i += 2) {
+                int x = hexval(h[i]), y = hexval(h[i + 1]);
+                if (x < 0 || y < 0) bad = 1;
+                else base[bl++] = (char)(x * 16 + y);
+            }
+            if (bad) { printf("error\n"); continue; }
+            base[bl] = '\0';
+            int subj = sj && sj[0] == '@' ? atoi(sj + 1) : 0;
+            size_t np = 0;
+            bool needed = false, hash = false;
+            for (size_t i = 0; i < pol.n; i++) {
+                vdpc_rule_info_t ri;
+                int na = 0;
+                bool only, hs;
+                if (vdpc_rule_info(&pol, i, &ri) < 0 || ri.kind != VDPC_MCP || ri.subj != subj ||
+                    vdpc_rule_args(&pol, i, &na, &only, &hs) != 1 || vdpc_glob_holds(&pol, i, base, bl) != 1)
+                    continue;
+                needed = true;
+                hash = hash || hs;
+                for (int k = 0; k < na; k++) {
+                    vdpc_arg_info_t a;
+                    vdpc_rule_arg(&pol, i, k, &a);
+                    const char *sl = strchr(a.ptr + 1, '/');
+                    size_t lens[2] = { strlen(a.ptr), sl ? (size_t)(sl - a.ptr) : strlen(a.ptr) };
+                    for (int w = 0; w < 2; w++) {
+                        bool have = false;
+                        for (size_t q = 0; q < np && !have; q++)
+                            have = strlen(ptrs[q]) == lens[w] && !strncmp(ptrs[q], a.ptr, lens[w]);
+                        if (!have && np < 512) { memcpy(ptrs[np], a.ptr, lens[w]); ptrs[np][lens[w]] = '\0'; np++; }
+                    }
+                }
+            }
+            if (!needed) { printf("-\n"); continue; }
+            qsort(ptrs, np, sizeof ptrs[0], (int (*)(const void *, const void *))strcmp);
+            printf("needed\t%s", hash ? "hash" : "-");
+            for (size_t q = 0; q < np; q++) printf("\t%s", ptrs[q]);
+            printf("\n");
+        }
+        free(ln);
+        vdpc_free(&pol);
+        return 0;
+    }
     /* v1.48 step 1: each mcp rule's arguments, as `vdp_check POLICY args` prints them */
     if (!strcmp(argv[2], "args")) {
         static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set" };
