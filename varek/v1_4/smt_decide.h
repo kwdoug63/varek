@@ -1158,9 +1158,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * the grammar 1.42 with it; v1.43 and v1.44's work, released in v1.46.0
  * as previews: `mcp gateway` (the grammar 1.43) and the export to Google
  * Security Operations; v1.46.0: data flow across calls, the run's labels,
- * the grammar 1.46 with it; 1.43.0 to 1.45.0 were not released; v1.47.0:
+ * the grammar 1.46 with it; 1.43.0 to 1.45.0 were not released; v1.47:
  * approvers from an identity provider, the approval relay, revocation, and
- * approvals under the node agent, the grammar 1.47 with it; v1.48.0: an MCP
+ * approvals under the node agent, the grammar 1.47 with it (1.47.0 not
+ * released as a number: its work is in 1.48.0); v1.48.0: an MCP
  * call's arguments decided, narrowed (MODIFY) and approved, the grammar 1.48
  * with it) */
 #define VDP_WARDEN_REL_MINOR 48

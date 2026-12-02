@@ -285,7 +285,7 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   - **What the policy author is trusted with:** labelling the right sources,
     and naming each label's legitimate destinations. A sticky label left
     unnamed refuses every send, which lint reports.
-- **Trust boundary 25 (v1.47.0):** approvers from an identity provider, the
+- **Trust boundary 25 (v1.47, released in v1.48.0):** approvers from an identity provider, the
   approval relay, and on Kubernetes its bridge
   (`docs/security/v1.47-approver-identity.md`).
   - **The IdP is trusted for who a person is and which groups they are in**,
@@ -1027,7 +1027,7 @@ Model-B techniques below, with the residual limits stated honestly.
   - *The security tools see it* (v1.46 step 6): labels on every exported
     decision, `label` records as events, and a rule in each SIEM for a send
     refused while holding labelled data.
-- **Approvals from an identity provider (v1.47.0, trust boundary 25).** A
+- **Approvals from an identity provider (v1.47, released in v1.48.0; trust boundary 25).** A
   `step_up` rule's `approvers=idp:GROUP` is answered by a person the
   company's IdP signs in, from chat or on Kubernetes.
   - *The approval is the IdP's signature over this proposal.* The ID token's
