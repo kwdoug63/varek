@@ -126,6 +126,17 @@ if [ "$CMD" = inside ]; then
             'needs a host in FIPS mode'     # v1.41: these VMs are not; tests/fips_acceptance.sh runs on one
             'cannot keep a held call waiting while the run is frozen'   # v1.42 step 4: RHEL 9's 5.14 kernel (5.19 needed); Amazon Linux 2023's 6.1 freezes
         )
+        # v1.49 (A11): test_v1490's token and TPM parts skip only where the
+        # host's repositories lack a package they need (arm64_sweep.sh lists
+        # those it could not install); which, measured
+        U=" $(tr '\n' ' ' < "$OUT/sweep/unavailable.txt" 2>/dev/null)"
+        measure "v1.49.packages" "$([ -n "${U// }" ] && echo "not in the repositories:$U" || echo "softhsm, opensc, pkcs11-provider, swtpm, swtpm-tools, tpm2-tools, tpm2-openssl: all installed")"
+        for p in softhsm opensc pkcs11-provider; do
+            case "$U" in *" $p "*) EXPECTED_SKIPS+=('PKCS#11 (parts|key) \(needs? '); break ;; esac
+        done
+        for p in swtpm swtpm-tools tpm2-tools tpm2-openssl; do
+            case "$U" in *" $p "*) EXPECTED_SKIPS+=('TPM (parts|key) \(needs? '); break ;; esac
+        done
         allowed="$(IFS='|'; echo "${EXPECTED_SKIPS[*]}")"
         for f in "$OUT"/sweep/test-*.log "$OUT"/sweep/crosscheck.log; do
             [ -f "$f" ] || continue

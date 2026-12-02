@@ -1710,6 +1710,55 @@ def check_plan_gate(meta, records, problems, plan_file=None, complete=True):
     return gate
 
 
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _sign_key_problems(sk, rs):
+    """v1.49: run_start's sign_key, as the Warden writes it (warden_hwkey.inc.c)."""
+    out = []
+    if not isinstance(sk, dict):
+        return ["run_start's sign_key is not an object"]
+    store = sk.get("store")
+    if store not in ("file", "pkcs11", "tpm2"):
+        return [f"run_start's sign_key store {store!r} is not one the Warden writes"]
+    if "log_pubkey" not in rs:
+        out.append("run_start says where its signing key is held, but names no signing key (log_pubkey)")
+    allowed = {"store", "hardware_required"}
+    if store != "file":
+        allowed |= {"provider_module", "provider_module_sha256"}
+        for k in ("provider_module", "provider_module_sha256"):
+            if not isinstance(sk.get(k), str) or not sk.get(k):
+                out.append(f"run_start's sign_key ({store}) has no {k}")
+        if isinstance(sk.get("provider_module_sha256"), str) and not _HEX64.fullmatch(sk["provider_module_sha256"]):
+            out.append("run_start's sign_key provider_module_sha256 is not a SHA-256")
+        if rs.get("crypto_provider") == "fips":
+            out.append(f"run_start says the FIPS provider signed, but its key was held in a {store} device, "
+                       f"which the Warden refuses in FIPS mode")
+    if store == "pkcs11":
+        allowed |= {"token_module", "token_module_sha256", "token"}
+        for k in ("token_module", "token_module_sha256"):
+            if not isinstance(sk.get(k), str) or not sk.get(k):
+                out.append(f"run_start's sign_key (pkcs11) has no {k}")
+        if isinstance(sk.get("token_module_sha256"), str) and not _HEX64.fullmatch(sk["token_module_sha256"]):
+            out.append("run_start's sign_key token_module_sha256 is not a SHA-256")
+        tok = sk.get("token")
+        if tok is not None and (not isinstance(tok, dict) or set(tok) != {"label", "manufacturer", "model", "serial"}
+                                or not all(isinstance(v, str) for v in tok.values())):
+            out.append("run_start's sign_key token is not the token's label, manufacturer, model and serial")
+    if store == "tpm2":
+        allowed |= {"tcti"}
+        if not isinstance(sk.get("tcti"), str) or not sk.get("tcti"):
+            out.append("run_start's sign_key (tpm2) has no tcti")
+    if not isinstance(sk.get("hardware_required"), bool):
+        out.append("run_start's sign_key does not say whether a hardware key was required")
+    elif sk["hardware_required"] and store == "file":
+        out.append("run_start says a hardware key was required, but its key was a key file")
+    extra = set(sk) - allowed
+    if extra:
+        out.append(f"run_start's sign_key has fields the Warden does not write: {', '.join(sorted(extra))}")
+    return out
+
+
 class DryCheck:
     """v1.29 (section 5, D10): a dry run's stream.
 
@@ -1752,6 +1801,11 @@ class DryCheck:
         elif "crypto_provider" in rs and not _version_at_least(rs.get("warden"), (1, 41)):
             problems.append(f"run_start records a crypto provider, but names the Warden {rs.get('warden')!r}, "
                             f"which records none")
+        # v1.49: where the signing key is held (written with log_pubkey)
+        sk = rs.get("sign_key")
+        if sk is not None:
+            for pr in _sign_key_problems(sk, rs):
+                problems.append(pr)
         end = meta.get("run_end")
         if isinstance(end, dict) and end.get("mode") != rs.get("mode"):
             problems.append(f"run_end's mode {end.get('mode')!r} is not run_start's {rs.get('mode')!r}")
@@ -6018,6 +6072,9 @@ def main(argv=None):
     ap.add_argument("--require-fips", action="store_true",
                     help="v1.41: fail unless run_start, signed under the pinned key, says the stream's hashing "
                          "and signing were the host's FIPS provider's (a Defense build, or a host in FIPS mode)")
+    ap.add_argument("--require-hardware-key", action="store_true",
+                    help="v1.49: fail unless run_start, signed under the pinned key, says the signing key was held "
+                         "in a device (a PKCS#11 token or a TPM), not in a key file")
     ap.add_argument("--allow-test-build", action="store_true",
                     help="audit a stream from the test-only fault-injected Warden (testing)")
     ap.add_argument("--pubkey", help="the Warden's signing public key (194 hex characters, P-384; 64 for an "
@@ -6209,6 +6266,18 @@ def main(argv=None):
     meta["plan_events"] = plan_events
 
     integrity = integ.finish(meta, complete)
+    # v1.49: --require-hardware-key, believed as far as --require-fips is.
+    skey = meta.get("run_start", {}).get("sign_key")
+    if a.require_hardware_key:
+        store = skey.get("store") if isinstance(skey, dict) else None
+        if store not in ("pkcs11", "tpm2"):
+            sec["integ_head"].append(f"--require-hardware-key: run_start says the stream was signed with "
+                                     f"{'a key file' if store == 'file' else 'a key it does not say where it was held'}"
+                                     f", not a key held in a device")
+        if not integrity.startswith("signed") or "not pinned" in integrity:
+            sec["integ_head"].append("--require-hardware-key: where run_start says the key was held is vouched for "
+                                     "only by its signature under a pinned key (give --pubkey or --node-keys; the "
+                                     "stream must be signed)")
     # v1.41: --require-fips. The provider run_start names is believed as far as
     # run_start's signature, under a key the caller pinned, vouches for it.
     cprov = meta.get("run_start", {}).get("crypto_provider")
@@ -6505,6 +6574,14 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     for n_ in cnotes:
         print(f"varek_audit: note: {n_}")
     print(f"varek_audit: integrity: {integrity}")
+    skey = meta.get("run_start", {}).get("sign_key")
+    if isinstance(skey, dict) and isinstance(skey.get("store"), str):                   # v1.49
+        tok = skey.get("token") if isinstance(skey.get("token"), dict) else None
+        where = {"file": "a key file", "pkcs11": "a PKCS#11 token", "tpm2": "a TPM"}.get(skey["store"], skey["store"])
+        print(f"varek_audit: signing key: held in {where}"
+              f"{' (' + ', '.join(str(tok.get(k, '')) for k in ('label', 'manufacturer', 'model', 'serial')) + ')' if tok else ''}"
+              f"{', TCTI ' + str(skey.get('tcti')) if skey.get('tcti') else ''}"
+              f"{'; required' if skey.get('hardware_required') is True else ''}")
     cprov = meta.get("run_start", {}).get("crypto_provider")
     if isinstance(cprov, str):                                                           # v1.41
         print(f"varek_audit: crypto provider: {cprov}"

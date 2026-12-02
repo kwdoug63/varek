@@ -1558,18 +1558,25 @@ else
     for _ in $(seq 100); do [ -s "$B/as/port" ] && break; sleep 0.1; done
     AISS="https://localhost:$(cat "$B/as/port")/oidc"
     printf 'oidc_ca = %s/ca.pem\n' "$B/as" > "$B/as/conf"; chmod 600 "$B/as/conf"
-    HKP=$((30000 + RANDOM % 20000))
-    python3 - "$HKP" "$B/hook.log" > /dev/null 2>&1 <<'PY' &
-import http.server, sys
+    # the webhook's stand-in: the kernel picks its port (a random one could
+    # be held already), written to hook.port once it listens
+    python3 - "$B/hook.port" "$B/hook.log" > "$B/hook.err" 2>&1 <<'PY' &
+import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         b = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         open(sys.argv[2], "ab").write(b + b"\n")
         self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
     def log_message(self, *a): pass
-http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1] + ".tmp", "w").write("%d\n" % srv.server_address[1])
+os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+srv.serve_forever()
 PY
     SERVERS="$SERVERS $!"
+    for _ in $(seq 100); do [ -s "$B/hook.port" ] && break; sleep 0.1; done
+    HKP="$(cat "$B/hook.port" 2> /dev/null)"
+    [ -n "$HKP" ] || flunk "the webhook's stand-in did not start: $(tail -2 "$B/hook.err")"
     mkdir -p "$B/apv" && chmod 755 "$B/apv"
     NS="$B/apv/node.sock"
     AP='require warden 1.47\ntrust approver-issuer %s audience varek-approvals\nallow path /proc/self/status readonly\nstep_up path /data/allowed approvers=idp:leads%s timeout=60\n'

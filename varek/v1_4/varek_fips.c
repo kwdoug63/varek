@@ -26,9 +26,17 @@
 #include <openssl/core_names.h>
 #include <openssl/param_build.h>
 #include <openssl/params.h>
+#include <openssl/store.h>
+#include <openssl/ui.h>
+
+#include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 
 struct vfips_md  { EVP_MD_CTX *ctx; EVP_MD *md; };
-struct vfips_key { EVP_PKEY *pkey; };
+struct vfips_key { EVP_PKEY *pkey; int store; };
+
+static int nyb(int c);
 
 static void why_set(char *why, size_t wn, const char *msg) {
     if (why && wn) snprintf(why, wn, "%s", msg);
@@ -192,7 +200,7 @@ static bool is_p384(EVP_PKEY *pkey) {
 // point in the key's conversion form, which is not fixed: RHEL 9.8's OpenSSL
 // 3.5 with its FIPS provider gives the compressed form (49 bytes), so the
 // encoding VAREK records is built here, whatever the library's default.
-static int pub_octets(EVP_PKEY *pkey, unsigned char *buf, size_t cap, size_t *len) {
+static int pub_octets_of(EVP_PKEY *pkey, unsigned char *buf, size_t cap, size_t *len) {
     BIGNUM *x = NULL, *y = NULL;
     int rc = -1;
     if (cap >= 97 &&
@@ -205,6 +213,26 @@ static int pub_octets(EVP_PKEY *pkey, unsigned char *buf, size_t cap, size_t *le
     }
     BN_free(x);
     BN_free(y);
+    return rc;
+}
+
+static int pub_octets(EVP_PKEY *pkey, unsigned char *buf, size_t cap, size_t *len) {
+    if (pub_octets_of(pkey, buf, cap, len) == 0) return 0;
+    // v1.49: a PKCS#11 private-key handle may not answer for its public
+    // point; its provider encodes the public key (SubjectPublicKeyInfo),
+    // which is decoded here into an ordinary public key to read the point.
+    unsigned char *der = NULL;
+    int dl = i2d_PUBKEY(pkey, &der);
+    int rc = -1;
+    if (dl > 0) {
+        const unsigned char *q = der;
+        EVP_PKEY *pub = d2i_PUBKEY(NULL, &q, dl);
+        if (pub && EVP_PKEY_get_base_id(pub) == EVP_PKEY_EC && is_p384(pub))
+            rc = pub_octets_of(pub, buf, cap, len);
+        EVP_PKEY_free(pub);
+    }
+    OPENSSL_free(der);
+    ERR_clear_error();
     return rc;
 }
 
@@ -250,7 +278,363 @@ vfips_key *vfips_key_load_pem(const char *pem, size_t pem_len, char *why, size_t
     vfips_key *k = OPENSSL_zalloc(sizeof *k);
     if (!k) { EVP_PKEY_free(pkey); why_set(why, wn, "out of memory"); return NULL; }
     k->pkey = pkey;
+    k->store = VFIPS_STORE_FILE;
     return k;
+}
+
+// ---- v1.49: a signing key held in a device ---------------------------------
+//
+// Nothing here is cryptography: the providers below do the signing, and this
+// code loads them, finds the key, and reads what identifies the device.
+
+int vfips_key_store(const vfips_key *k) { return k ? k->store : -1; }
+
+bool vfips_is_tss2(const char *pem, size_t pem_len) {
+    static const char hdr[] = "-----BEGIN TSS2 PRIVATE KEY-----";
+    size_t i = 0;
+    while (i < pem_len && (pem[i] == ' ' || pem[i] == '\t' || pem[i] == '\r' || pem[i] == '\n')) i++;
+    return pem_len - i >= sizeof hdr - 1 && memcmp(pem + i, hdr, sizeof hdr - 1) == 0;
+}
+
+// A device key is never used with the FIPS provider (decision A7).
+static int device_keys_allowed(const char *kind, char *why, size_t wn) {
+#ifdef VAREK_REQUIRE_FIPS
+    snprintf(why, wn, "this Defense build signs only with a key its FIPS 140-3 validated module holds; "
+             "a %s key is signed by a provider that is not a FIPS provider (use a PEM key from "
+             "tools/varek_keygen)", kind);
+    return -1;
+#else
+    if (vfips_fips_active()) {
+        snprintf(why, wn, "the FIPS provider signs this run's stream, and a %s key would be signed by a "
+                 "provider that is not a FIPS provider; use a PEM key from tools/varek_keygen", kind);
+        return -1;
+    }
+    return 0;
+#endif
+}
+
+// The path of a shared object mapped into this process whose name is base
+// (from /proc/self/maps): the provider module OpenSSL actually loaded.
+static int mapped_path(const char *base, char *out, size_t outn) {
+    FILE *f = fopen("/proc/self/maps", "re");
+    if (!f) return -1;
+    char line[PATH_MAX + 256];
+    int rc = -1;
+    size_t bl = strlen(base);
+    while (rc < 0 && fgets(line, sizeof line, f)) {
+        char *path = strchr(line, '/');
+        if (!path) continue;
+        size_t n = strcspn(path, "\n");
+        path[n] = '\0';
+        const char *b = strrchr(path, '/') + 1;
+        if (strlen(b) == bl && memcmp(b, base, bl) == 0 && n < outn) {
+            memcpy(out, path, n + 1);
+            rc = 0;
+        }
+    }
+    fclose(f);
+    return rc;
+}
+
+// Load a provider by name, the default provider beside it (an explicit load
+// turns off OpenSSL's fallback to the default provider, which VAREK's
+// hashing uses), and record its shared object.
+static int load_device_provider(const char *name, const char *so, vfips_key_where *w,
+                                char *why, size_t wn) {
+    if (!OSSL_PROVIDER_available(NULL, "default") && !OSSL_PROVIDER_load(NULL, "default")) {
+        snprintf(why, wn, "OpenSSL's default provider cannot be loaded");
+        ERR_clear_error();
+        return -1;
+    }
+    if (!OSSL_PROVIDER_available(NULL, name) && !OSSL_PROVIDER_load(NULL, name)) {
+        snprintf(why, wn, "OpenSSL's %s provider (%s) cannot be loaded; install it (%s)", name, so,
+                 !strcmp(name, "pkcs11") ? "the pkcs11-provider package" : "the tpm2-openssl package");
+        ERR_clear_error();
+        return -1;
+    }
+    if (mapped_path(so, w->provider_module, sizeof w->provider_module) < 0) {
+        snprintf(why, wn, "the %s provider is loaded but its module (%s) is not found in this process", name, so);
+        return -1;
+    }
+    return 0;
+}
+
+// Sign a test message and verify it under the public key alone, so a key
+// that cannot sign (a wrong auth value, a device that refuses) is refused at
+// the start, not at the first checkpoint.
+static int key_self_test(vfips_key *k, char *why, size_t wn) {
+    static const char msg[] = "VAREK-KEY-CHECK-1";
+    char pub[VFIPS_PUB_HEX_MAX], sig[VFIPS_SIG_HEX_MAX];
+    if (vfips_pubkey_hex(k, pub, sizeof pub) < 0) {
+        snprintf(why, wn, "the key's public point cannot be read");
+        return -1;
+    }
+    if (vfips_sign(k, msg, sizeof msg - 1, sig, sizeof sig) < 0) {
+        snprintf(why, wn, "the device did not sign a test message (a wrong PIN or auth value, or the "
+                 "device refused)");
+        ERR_clear_error();
+        return -1;
+    }
+    if (vfips_verify(pub, msg, sizeof msg - 1, sig) != 1) {
+        snprintf(why, wn, "the device's test signature does not verify under the key's public point");
+        return -1;
+    }
+    return 0;
+}
+
+static vfips_key *wrap_device_key(EVP_PKEY *pkey, int store, char *why, size_t wn) {
+    if (EVP_PKEY_get_base_id(pkey) != EVP_PKEY_EC && !EVP_PKEY_is_a(pkey, "EC")) {
+        why_set(why, wn, "the device's key is not an EC key (a P-384 key is expected)");
+        EVP_PKEY_free(pkey);
+        return NULL;
+    }
+    if (!is_p384(pkey)) {
+        why_set(why, wn, "the device's key is not on curve P-384");
+        EVP_PKEY_free(pkey);
+        return NULL;
+    }
+    vfips_key *k = OPENSSL_zalloc(sizeof *k);
+    if (!k) { EVP_PKEY_free(pkey); why_set(why, wn, "out of memory"); return NULL; }
+    k->pkey = pkey;
+    k->store = store;
+    if (key_self_test(k, why, wn) < 0) {
+        vfips_key_free(k);
+        return NULL;
+    }
+    return k;
+}
+
+// The PIN or auth value, handed to the provider through OpenSSL's
+// passphrase callback, never through a URI, a file name or the environment.
+// No secret: the callback answers "none", so the provider never prompts.
+struct secret { const char *v; size_t n; };
+
+// For OSSL_STORE (PKCS#11): a UI method that answers a prompt with the
+// secret, or fails it, and never writes a prompt anywhere.
+static int ui_reader(UI *ui, UI_STRING *uis) {
+    enum UI_string_types t = UI_get_string_type(uis);
+    if (t != UIT_PROMPT && t != UIT_VERIFY) return 1;
+    const struct secret *s = UI_get0_user_data(ui);
+    if (!s || !s->v || s->n == 0 || s->n > INT32_MAX) return 0;
+    return UI_set_result_ex(ui, uis, s->v, (int)s->n) == 0 ? 1 : 0;
+}
+static int ui_writer(UI *ui, UI_STRING *uis) { (void)ui; (void)uis; return 1; }
+
+static UI_METHOD *secret_ui(void) {
+    UI_METHOD *m = UI_create_method("varek-secret");
+    if (m && (UI_method_set_reader(m, ui_reader) < 0 || UI_method_set_writer(m, ui_writer) < 0)) {
+        UI_destroy_method(m);
+        return NULL;
+    }
+    return m;
+}
+
+static int secret_cb(char *buf, int size, int rwflag, void *u) {
+    (void)rwflag;
+    const struct secret *s = u;
+    if (!s || !s->v || s->n == 0 || s->n > (size_t)size) return -1;
+    memcpy(buf, s->v, s->n);
+    return (int)s->n;
+}
+
+// ---- PKCS#11: what token holds the key ----
+//
+// The token's label, manufacturer, model and serial number, from the token's
+// module (C_GetTokenInfo), for run_start. Only the few PKCS#11 types this
+// needs are declared here (PKCS#11 v2.40 on Unix: CK_ULONG is unsigned long,
+// default alignment). The module is the one the provider already initialised,
+// so C_Initialize answers "already initialised" and is never finalised here.
+
+typedef unsigned long  p11_ulong;
+typedef unsigned char  p11_byte;
+typedef struct { p11_byte major, minor; } p11_version;
+typedef struct {
+    p11_byte label[32], manufacturerID[32], model[16], serialNumber[16];
+    p11_ulong flags, ulMaxSessionCount, ulSessionCount, ulMaxRwSessionCount, ulRwSessionCount,
+              ulMaxPinLen, ulMinPinLen, ulTotalPublicMemory, ulFreePublicMemory,
+              ulTotalPrivateMemory, ulFreePrivateMemory;
+    p11_version hardwareVersion, firmwareVersion;
+    p11_byte utcTime[16];
+} p11_token_info;
+typedef struct p11_functions {
+    p11_version version;
+    p11_ulong (*C_Initialize)(void *);
+    p11_ulong (*C_Finalize)(void *);
+    p11_ulong (*C_GetInfo)(void *);
+    p11_ulong (*C_GetFunctionList)(struct p11_functions **);
+    p11_ulong (*C_GetSlotList)(p11_byte, p11_ulong *, p11_ulong *);
+    p11_ulong (*C_GetSlotInfo)(p11_ulong, void *);
+    p11_ulong (*C_GetTokenInfo)(p11_ulong, p11_token_info *);
+} p11_functions;
+#define P11_OK                  0x000UL
+#define P11_ALREADY_INITIALIZED 0x191UL
+
+// A blank-padded PKCS#11 field, trimmed, into out (NUL-terminated).
+static void p11_field(char *out, size_t outn, const p11_byte *f, size_t fl) {
+    while (fl && (f[fl - 1] == ' ' || f[fl - 1] == '\0')) fl--;
+    if (fl >= outn) fl = outn - 1;
+    for (size_t i = 0; i < fl; i++) out[i] = (f[i] >= 0x20 && f[i] < 0x7f) ? (char)f[i] : '?';
+    out[fl] = '\0';
+}
+
+// Percent-decode the value of attribute name in the URI's path part (after
+// "pkcs11:", up to any '?'). 1 found, 0 absent, -1 malformed.
+static int uri_attr(const char *uri, const char *name, char *out, size_t outn) {
+    const char *p = uri + 7;                          // "pkcs11:"
+    size_t nl = strlen(name);
+    while (*p && *p != '?') {
+        size_t al = strcspn(p, ";?");
+        if (al > nl && p[nl] == '=' && strncmp(p, name, nl) == 0) {
+            size_t o = 0;
+            for (size_t i = nl + 1; i < al; i++) {
+                int c = (unsigned char)p[i];
+                if (c == '%') {
+                    if (i + 2 >= al) return -1;
+                    int hi = nyb((unsigned char)p[i + 1]), lo = nyb((unsigned char)p[i + 2]);
+                    if (hi < 0 || lo < 0) return -1;
+                    c = (hi << 4) | lo;
+                    i += 2;
+                }
+                if (o + 1 >= outn) return -1;
+                out[o++] = (char)c;
+            }
+            out[o] = '\0';
+            return 1;
+        }
+        p += al;
+        if (*p == ';') p++;
+    }
+    return 0;
+}
+
+static void p11_token(const char *uri, const char *module_path, vfips_key_where *w) {
+    void *h = dlopen(module_path, RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+    if (!h) return;                                    // not the module the provider loaded
+    p11_ulong (*gfl)(p11_functions **) = NULL;
+    void *sym = dlsym(h, "C_GetFunctionList");
+    memcpy(&gfl, &sym, sizeof gfl);                    // POSIX: a dlsym result is the function's address
+    p11_functions *fl = NULL;
+    if (!gfl || gfl(&fl) != P11_OK || !fl || (fl->version.major != 2 && fl->version.major != 3)) goto out;
+    p11_ulong r = fl->C_Initialize(NULL);
+    if (r != P11_OK && r != P11_ALREADY_INITIALIZED) goto out;
+    p11_ulong slots[64], n = 64;
+    if (fl->C_GetSlotList(1, slots, &n) != P11_OK) goto out;
+    static const char *const names[4] = { "token", "manufacturer", "model", "serial" };
+    char want[4][65];
+    int have[4];
+    for (int a = 0; a < 4; a++) {
+        have[a] = uri_attr(uri, names[a], want[a], sizeof want[a]);
+        if (have[a] < 0) goto out;
+    }
+    int matches = 0;
+    p11_token_info ti, hit;
+    for (p11_ulong i = 0; i < n; i++) {
+        memset(&ti, 0, sizeof ti);
+        if (fl->C_GetTokenInfo(slots[i], &ti) != P11_OK) continue;
+        char got[4][65];
+        p11_field(got[0], sizeof got[0], ti.label, sizeof ti.label);
+        p11_field(got[1], sizeof got[1], ti.manufacturerID, sizeof ti.manufacturerID);
+        p11_field(got[2], sizeof got[2], ti.model, sizeof ti.model);
+        p11_field(got[3], sizeof got[3], ti.serialNumber, sizeof ti.serialNumber);
+        bool ok = true;
+        for (int a = 0; a < 4; a++) if (have[a] == 1 && strcmp(want[a], got[a])) ok = false;
+        if (ok) { matches++; hit = ti; }
+    }
+    if (matches == 1) {
+        p11_field(w->token_label, sizeof w->token_label, hit.label, sizeof hit.label);
+        p11_field(w->token_manufacturer, sizeof w->token_manufacturer, hit.manufacturerID, sizeof hit.manufacturerID);
+        p11_field(w->token_model, sizeof w->token_model, hit.model, sizeof hit.model);
+        p11_field(w->token_serial, sizeof w->token_serial, hit.serialNumber, sizeof hit.serialNumber);
+        w->token_known = true;
+    }
+out:
+    dlclose(h);                                        // RTLD_NOLOAD: only drops the reference taken here
+}
+
+vfips_key *vfips_key_load_pkcs11(const char *uri, const char *module_path,
+                                 const char *pin, size_t pin_len,
+                                 vfips_key_where *w, char *why, size_t wn) {
+    memset(w, 0, sizeof *w);
+    w->store = VFIPS_STORE_PKCS11;
+    if (strncmp(uri, "pkcs11:", 7) != 0 || strchr(uri, '?')) {
+        why_set(why, wn, "not a pkcs11: URI without a query");
+        return NULL;
+    }
+    if (device_keys_allowed("PKCS#11", why, wn) < 0) return NULL;
+    // A token's private key is used after a login with its PIN. Without one
+    // the provider would ask on the terminal: refused instead.
+    if (!pin || pin_len == 0) {
+        why_set(why, wn, "a PKCS#11 key needs its token's PIN, from a file (pin-source=file:PATH)");
+        return NULL;
+    }
+    if (module_path[0] != '/' || !realpath(module_path, w->token_module)) {
+        snprintf(why, wn, "the token's module %.300s cannot be resolved", module_path);
+        return NULL;
+    }
+    // The provider reads its module's path from PKCS11_PROVIDER_MODULE when
+    // it is loaded (the Warden reads no OpenSSL configuration file).
+    if (setenv("PKCS11_PROVIDER_MODULE", w->token_module, 1) != 0) {
+        why_set(why, wn, "cannot name the token's module to the provider");
+        return NULL;
+    }
+    if (load_device_provider("pkcs11", "pkcs11.so", w, why, wn) < 0) return NULL;
+
+    struct secret sec = { pin, pin_len };
+    UI_METHOD *ui = secret_ui();
+    if (!ui) { why_set(why, wn, "out of memory"); return NULL; }
+    OSSL_STORE_CTX *st = OSSL_STORE_open_ex(uri, NULL, "provider=pkcs11", ui, &sec, NULL, NULL, NULL);
+    EVP_PKEY *pkey = NULL;
+    int keys = 0;
+    if (st) {
+        // Ask for private keys only; a token's public keys and certificates
+        // under the same URI are not candidates.
+        (void)OSSL_STORE_expect(st, OSSL_STORE_INFO_PKEY);
+        while (!OSSL_STORE_eof(st)) {
+            OSSL_STORE_INFO *i = OSSL_STORE_load(st);
+            if (!i) { if (OSSL_STORE_error(st)) break; continue; }
+            if (OSSL_STORE_INFO_get_type(i) == OSSL_STORE_INFO_PKEY) {
+                keys++;
+                if (!pkey) pkey = OSSL_STORE_INFO_get1_PKEY(i);
+            }
+            OSSL_STORE_INFO_free(i);
+        }
+        OSSL_STORE_close(st);
+    }
+    UI_destroy_method(ui);
+    ERR_clear_error();
+    if (keys != 1) {
+        EVP_PKEY_free(pkey);
+        if (keys == 0)
+            snprintf(why, wn, "no private key on a token matches the URI, or the PIN is wrong");
+        else
+            snprintf(why, wn, "%d private keys match the URI; name one (object= or id=)", keys);
+        return NULL;
+    }
+    p11_token(uri, w->token_module, w);
+    vfips_key *k = wrap_device_key(pkey, VFIPS_STORE_PKCS11, why, wn);
+    return k;
+}
+
+vfips_key *vfips_key_load_tss2(const char *pem, size_t pem_len,
+                               const char *auth, size_t auth_len,
+                               vfips_key_where *w, char *why, size_t wn) {
+    memset(w, 0, sizeof *w);
+    w->store = VFIPS_STORE_TPM2;
+    if (!vfips_is_tss2(pem, pem_len)) { why_set(why, wn, "not a TSS2 key file"); return NULL; }
+    if (device_keys_allowed("TPM", why, wn) < 0) return NULL;
+    if (load_device_provider("tpm2", "tpm2.so", w, why, wn) < 0) return NULL;
+    BIO *b = BIO_new_mem_buf(pem, (int)pem_len);
+    if (!b) { why_set(why, wn, "out of memory"); return NULL; }
+    struct secret sec = { auth, auth_len };
+    EVP_PKEY *pkey = PEM_read_bio_PrivateKey_ex(b, NULL, secret_cb, &sec, NULL, "provider=tpm2");
+    BIO_free(b);
+    if (!pkey) {
+        why_set(why, wn, "the TPM did not load the key (another TPM's key, a TPM that cannot be reached, "
+                "or one with no room for it)");
+        ERR_clear_error();
+        return NULL;
+    }
+    return wrap_device_key(pkey, VFIPS_STORE_TPM2, why, wn);
 }
 
 void vfips_key_free(vfips_key *k) {
