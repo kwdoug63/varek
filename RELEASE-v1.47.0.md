@@ -1,5 +1,7 @@
 # VAREK v1.47.0 — Approvers From Your Identity Provider
 
+> **Not released as a number.** v1.47.0 was not tagged: its 24-hour soak was not run, and its work ships in v1.48.0 (`RELEASE-v1.48.0.md`), whose soak covers it (the shared soak's run F). These notes record what v1.47 built. The upgrading steps below apply when upgrading to v1.48.0 from v1.46.0.
+
 Since v1.42, a `step_up` rule could put a call to a person, but the approver was a Unix user on the run's socket, or the holder of a pinned key. v1.47 lets the company's **identity provider** say who approved, from chat and on Kubernetes:
 - **An approval is an ID token bound to one proposal.** The approver presses Approve on a Slack or Teams card and signs in at the IdP. The token's `nonce` is the digest of the run, the proposal and the grant's exact text, so it approves only the grant they were shown, once, within 300 seconds.
 - **The Warden verifies it.** `warden-secrets` checks the token against the issuer's keys. The Warden checks the nonce, the rule's IdP group (`approvers=idp:GROUP`), the token's age and its `jti`. The grant's record names `idp:ISSUER#SUBJECT`, never the token.

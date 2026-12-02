@@ -7,6 +7,8 @@ Since v1.31, VAREK decided an MCP call over HTTP on its method and tool name, ne
 - **Approvals name the arguments.** A `step_up` rule's proposal names the call's values at the rule's pointers, so the approver approves "this tool on this record", not the tool.
 - **The record holds what the policy decided** (the arguments its rules name, in canonical form), or only their SHA-256 with `record-args=hash`. The exports carry the same.
 
+**v1.48.0 also releases v1.47's work,** approvers from your identity provider (`RELEASE-v1.47.0.md`): a `step_up` rule's approver may be a person the company's identity provider signs in, from a Slack or Teams card, through the approval relay, and on Kubernetes. v1.47.0 was not released as a number; its work was soaked as part of v1.48.0's.
+
 The policy grammar moves to 1.48: the new forms need `require warden 1.48`, and an older Warden refuses them (it fails closed). A rule without `arg` decides exactly as before.
 
 > Not reviewed by a human or a third party, or by a separate review pass: the changes were tested as below.
@@ -63,6 +65,7 @@ MIT · github.com/kwdoug63/varek
 | `vdp_check` / `vdp_cert_check` | … | `args`, `pointers`, `object`, `canon`, `policy-pointers`, `narrow`, `propose` |
 
 **Upgrading:**
+- **From v1.46.0:** first see `RELEASE-v1.47.0.md`'s upgrading steps (the IdP, the relay, the CRDs chart, Sentinel's `Approver` and `IdpIssuer` columns, Splunk).
 - **Nothing changes for a policy without the new forms.** A policy that uses them says `require warden 1.48`, and a Warden before 1.48 refuses it.
 - **Arguments a policy names are recorded and exported.** For sensitive ones, say `record-args=hash` on a rule for the call.
 - **Sentinel:** deploy `azuredeploy.json` again for the `McpArguments` and `McpNarrowed` columns.
@@ -89,7 +92,7 @@ MIT · github.com/kwdoug63/varek
 
   | The call | Decision time |
   |---|---|
-  | v1.47.0's Warden, no rule naming arguments | 12 us |
+  | v1.47's Warden (its release commit f784ab1), no rule naming arguments | 12 us |
   | v1.48.0's Warden, the same policy | 13 us |
   | three arguments decided | 23 us |
   | decided and narrowed | 51 us |
@@ -114,4 +117,4 @@ MIT · github.com/kwdoug63/varek
 - **A server that ignores its schema,** acting on a member under another name, acts on what the policy left undecided. Use `only` for writes.
 - **A proposal names values a policy's literal can be:** printable ASCII, at most 128 bytes. A call whose value is outside that is refused with no proposal.
 - **NFC uses Unicode 15.1's tables.** A character assigned later is left as it is.
-- **Unchanged from v1.47.0:** the limits in `RELEASE-v1.47.0.md`.
+- **Also:** v1.47's limits, in `RELEASE-v1.47.0.md`, and v1.46.0's, in `RELEASE-v1.46.0.md`.

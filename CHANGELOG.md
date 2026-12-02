@@ -22,7 +22,9 @@ checker. An allow rule's `drop` and `set` narrow the arguments the server
 gets: a MODIFY the checker confirms, the body sent recorded by its SHA-256.
 A `step_up` rule's proposal names the call's values at its pointers. The
 record holds the arguments the policy names, or only their digest
-(`record-args=hash`); the exports carry the same. The grammar is 1.48. See
+(`record-args=hash`); the exports carry the same. The grammar is 1.48. It
+also releases v1.47's work, approvers from an identity provider (`[1.47.0]`
+below), which was not released as a number of its own. See
 `RELEASE-v1.48.0.md`.
 
 ### Added
@@ -63,7 +65,9 @@ record holds the arguments the policy names, or only their digest
 
 ---
 
-## [1.47.0] - 2026-12-01 — Approvers from your identity provider
+## [1.47.0] - not released as a number — Approvers from your identity provider
+
+v1.47.0 was not released as a number: its 24-hour soak was not run, and its work ships in v1.48.0 (see `[1.48.0]`). Below is what it built.
 
 An approval from a person the company's identity provider signs in, from
 Slack or Teams, and on Kubernetes. The approval is an ID token whose nonce is
