@@ -2456,12 +2456,16 @@ static bool args_hold(const struct vdpc_args *A, const char *t, size_t tl) {
 /* D8: an mcp rule holds on the object's base as v1.31's did; one with
  * arguments, also on the arguments the object carries (none carried: only
  * a rule whose arguments constrain nothing holds) */
-static bool mcp_holds(const vdpc_rule_t *r, const char *s, size_t sl) {
-    size_t b = obj_base(s, sl);
-    if (!str_holds(r, s, b)) return false;
+/* D8: an mcp rule's arguments on an object (its base already matched) */
+static bool mcp_args_hold(const vdpc_rule_t *r, const char *s, size_t sl, size_t b) {
     if (!r->args) return true;
     if (b == sl) return !r->args->constrains;
     return args_hold(r->args, s + b + 1, sl - b - 1);
+}
+
+static bool mcp_holds(const vdpc_rule_t *r, const char *s, size_t sl) {
+    size_t b = obj_base(s, sl);
+    return str_holds(r, s, b) && mcp_args_hold(r, s, sl, b);
 }
 
 /* a rule's string atom on s: an mcp rule's on its object's parts */
@@ -2830,7 +2834,11 @@ static int check_rules(const vdpc_rule_t *rules, size_t n, int subj, uint64_t he
         /* v1.48 step 1 (D8): an mcp rule's witness is on the object's base,
          * and its arguments are read from the object itself */
         if (!witness_holds(r, s, r->kind == VDPC_MCP ? obj_base(s, sl) : sl, c, &w)) return reject(why, wn, w);
-        if (r->kind == VDPC_MCP && !mcp_holds(r, s, sl)) return reject(why, wn, "deciding rule's arguments do not hold");
+        /* v1.48 step 7: the witness proved the rule's glob on the base; its
+         * arguments are what remains (matching the glob again cost a full
+         * pass of glob_match, the most of an MCP call's check) */
+        if (r->kind == VDPC_MCP && !mcp_args_hold(r, s, sl, obj_base(s, sl)))
+            return reject(why, wn, "deciding rule's arguments do not hold");
         for (int j = 0; j < c->r; j++) {
             const vdpc_rule_t *e = &rules[j];
             if (e->kind == kind && e->subj == subj && part(e, held, sticky) && flag_holds(e, f) && rule_holds(e, s, sl))

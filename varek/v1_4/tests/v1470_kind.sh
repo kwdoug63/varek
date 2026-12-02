@@ -137,6 +137,10 @@ check "the chart installs with its relay, its pods ready (node agents and their 
     --set "relay.nodeSelector.kubernetes\.io/hostname=$CP" --set 'relay.tolerations[0].operator=Exists'
 RN="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=relay -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null)"
 check "the relay on the control plane ($CP)" test "$RN" = "$CP"
+# helm's --wait takes a DaemonSet as ready with up to maxUnavailable (1) of
+# its pods not ready, so on two nodes one node agent's pod may still be
+# starting: wait for each, all its containers (the bridge's) ready
+kubectl -n "$NS" wait --for=condition=Ready pod -l app.kubernetes.io/component=node --timeout=180s > /dev/null 2>&1 || true
 BR="$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=node \
     -o jsonpath='{range .items[*]}{.spec.nodeName} {.status.containerStatuses[?(@.name=="bridge")].ready};{end}' 2>/dev/null |
     tr ';' '\n' | sort | tr '\n' ';')"

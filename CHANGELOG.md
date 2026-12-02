@@ -11,6 +11,58 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.48.0] - 2026-12-02 — Deciding and narrowing an MCP call's arguments
+
+An mcp `tools/call` rule may decide on the call's arguments, by JSON
+pointer (`arg POINTER MATCHER`: `=`, `in`, `range`, `prefix`, `glob`,
+`absent`; `only`). warden-proxy reads them from the body the server will act
+on (the strict parser, RFC 6901 pointers, NFC), and the Warden decides one
+canonical object, certified by the procedure and checked by the independent
+checker. An allow rule's `drop` and `set` narrow the arguments the server
+gets: a MODIFY the checker confirms, the body sent recorded by its SHA-256.
+A `step_up` rule's proposal names the call's values at its pointers. The
+record holds the arguments the policy names, or only their digest
+(`record-args=hash`); the exports carry the same. The grammar is 1.48. See
+`RELEASE-v1.48.0.md`.
+
+### Added
+
+- v1.48.0, an MCP call's arguments (`docs/security/v1.48-mcp-arguments.md`):
+  `arg`, `only`, `drop`, `set` and `record-args=hash` in the decision
+  procedure, the certificate checker and the oracle, and the canonical
+  object (`vdp_mcp_args_object`); the proxy's reading (`mcp_args.c`,
+  `mcp_nfc.c`, `WP_MSG_ARGPTRS`, the `make fuzz-mcp-args` target); the
+  Warden's decision on them (`mcp_arguments` refusals, the record's object
+  or digest, the audit's pointer check); MODIFY (`vdp_mcp_narrow`,
+  `vdpc_check_narrow`, `ma_rewrite`, the `mcp_body` record, `mcp_modify`
+  refusals, the audit's narrowing check); approvals that carry them
+  (`vdp_mcp_grant_args`, a grant's `arg` matchers and `only`, `varek
+  pending` and `notify=` showing them, the audit re-deriving each proposal);
+  the arguments in the OCSF events (`api.request.data`), SecOps
+  (`varek_mcp_*`), Sentinel (`McpArguments`, `McpNarrowed`) and Splunk; the
+  threat model's trust boundary 26; AARM's R4 with all five decisions.
+- v1.48.0, the release: the shared soak's run G (`tests/soak_shared/agent_g.py`),
+  MCP calls through the gateway decided, refused, narrowed and approved on
+  their arguments for the whole soak; `make latency-v1480`
+  (`tests/latency_v1480.sh`, `tests/latency_v1.48.0.txt`).
+
+### Changed
+
+- The Warden's release is 1.48.0 (`run_start` says so); the grammar is 1.48.
+- A `step_up` or `defer` rule may name arguments (step 3 refused them until
+  grants could).
+
+### Fixed
+
+- The certificate checker matched an MCP deciding rule's glob a second time
+  after its witness proved it (from v1.48's step 1): an MCP call's check was
+  about 9 times slower (6.1 us against 0.67 us). It now checks the rule's
+  arguments there only (0.8 us).
+- The Ontology MCP stand-in (`tests/v1430_omcp_server.py`) disables Nagle's
+  algorithm: a kept-alive call waited 40 ms on a delayed ACK.
+
+---
+
 ## [1.47.0] - 2026-12-01 — Approvers from your identity provider
 
 An approval from a person the company's identity provider signs in, from

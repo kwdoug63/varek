@@ -1,6 +1,6 @@
 # VAREK — Threat Model
 
-Version: current as of v1.47.0 (released December 2026) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.48.0 (released December 2026) · MIT · github.com/kwdoug63/varek
 
 This document states what VAREK defends, against whom, and what it explicitly
 does not defend. It is deliberately conservative: where a guarantee is
