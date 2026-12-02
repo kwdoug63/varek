@@ -316,6 +316,39 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   - **A stolen IdP session** approves what that person may approve. Bounding
     it (MFA, short sessions, `prompt=login`, which the relay asks for) is the
     IdP's; the record names the subject.
+- **Trust boundary 26 (v1.48.0):** an MCP call's arguments, between the
+  agent's body, warden-proxy's reading of it, the Warden's object and the
+  MCP server (`docs/security/v1.48-mcp-arguments.md`).
+  - **The proxy's reading is trusted.** It is the strict JSON parser
+    (v1.31; it refuses duplicate names), the RFC 6901 pointer reader
+    (`mcp_args.c`) and NFC (`mcp_nfc.c`, tables from Unicode 15.1). They
+    turn the body the server will act on into the values the Warden
+    decides. Each has a fuzz target under ASan and UBSan, and is checked
+    against Python's `json` and `unicodedata`. The Warden never parses
+    JSON: it writes the canonical object from the proxy's report, with one
+    C function per canonical form, which the oracle checks.
+  - **The server is not trusted to read the body as the proxy does.** A
+    server that takes a duplicate name's other value, or a number another
+    way, is what the strict parser refuses. A server that ignores its own
+    schema (acting on a member under another name, or one no rule names
+    when the rule has no `only`) acts on what the policy left undecided.
+    Confinement (v1.31) still bounds it.
+  - **A narrowing (MODIFY) is trusted to the proxy's rewrite** (`ma_rewrite`):
+    the rule's drops and sets, applied to the body. The Warden narrows the
+    object, and the checker confirms the narrowing before the verdict leaves.
+    The proxy reads its rewritten body again with the strict parser, sends
+    exactly that, and reports its SHA-256 (`mcp_body`). One it cannot apply
+    it refuses, and nothing of the call is sent.
+  - **The record holds what the policy decided, and the exports carry it**
+    (D7). That is the arguments its rules name for the call, in canonical
+    form, and nothing else of the body. With `record-args=hash`, only their
+    SHA-256 (and no proposal, which would name them). Arguments a policy
+    names are in the stream and in every SIEM it is exported to; a policy
+    whose arguments are sensitive says `record-args=hash`.
+  - **An approval names the arguments** (D6): a step_up rule's proposal names
+    the call's values at the rule's pointers, and the audit re-derives it.
+    The approver may narrow the grant within the step_up rule; a grant
+    neither drops nor sets.
 
 ## 3. Adversary models
 
@@ -1015,6 +1048,29 @@ Model-B techniques below, with the residual limits stated honestly.
   - *The security tools see the person* (v1.47 step 6): an approval's,
     denial's or revocation's actor in every export is the IdP's subject (its
     issuer, name and email), and each revocation is an event of its own.
+- **MCP calls decided and narrowed on their arguments (v1.48.0, trust
+  boundary 26).** An mcp `tools/call` rule may decide on the arguments the
+  server will act on (`arg POINTER MATCHER`, `only`), and narrow them
+  (`drop`, `set`).
+  - *The call decided is the call sent.* The object is written from the body
+    the proxy forwards, read once with the strict parser. A narrowed body is
+    the one the checker confirmed, read again before it is sent, and its
+    SHA-256 recorded. A call whose arguments cannot be written (not an
+    object, a value past 4,095 bytes, a number of 2^53 or beyond) is refused
+    (`mcp_arguments`).
+  - *Each decision is certified and checked again.* Each decision is
+    certified and checked by the independent checker on the canonical
+    object, and each narrowing too. The audit decides each call again on its
+    recorded object, checks that it carries exactly the pointers the
+    policy's rules name, re-checks each narrowing, and requires each
+    narrowed body's report.
+  - *A person approves the arguments* (D6): the proposal names the values
+    the step_up rule held the call on, `varek pending` and `notify=` show
+    them, and the audit re-derives each proposal from the call.
+  - *The security tools see them* (v1.48 step 6): OCSF's `api.request.data`
+    (the arguments as decided, as narrowed, and the body sent), SecOps'
+    `varek_mcp_*` fields and Sentinel's `McpArguments`, or the digest alone
+    with `record-args=hash`.
 
 The per-class status of every known bypass class is maintained in
 `docs/security/bypass-classes.md`.

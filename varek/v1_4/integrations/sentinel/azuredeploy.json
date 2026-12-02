@@ -224,6 +224,16 @@
               "description": "v1.47: the identity provider that signed the approver in"
             },
             {
+              "name": "McpArguments",
+              "type": "dynamic",
+              "description": "v1.48: an MCP call's arguments as decided (or their digest), as narrowed, and the body sent"
+            },
+            {
+              "name": "McpNarrowed",
+              "type": "boolean",
+              "description": "v1.48: the allowing rule narrowed the call's arguments (drop, set)"
+            },
+            {
               "name": "OcsfEvent",
               "type": "dynamic",
               "description": "the whole OCSF 1.9.0 event"
@@ -377,6 +387,14 @@
               {
                 "name": "IdpIssuer",
                 "type": "string"
+              },
+              {
+                "name": "McpArguments",
+                "type": "dynamic"
+              },
+              {
+                "name": "McpNarrowed",
+                "type": "boolean"
               },
               {
                 "name": "OcsfEvent",

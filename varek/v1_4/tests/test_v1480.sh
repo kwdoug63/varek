@@ -73,6 +73,15 @@
 #      Python's dicts, each result read again as a call; the mutation fuzz
 #      narrows each body it reads.
 #
+# Step 6, the exports (section 4): section 3's runs exported as OCSF, every
+#      event valid OCSF 1.9.0; each call's arguments in api.request.data as
+#      decided (decoded, in the object's order, absent members, other_members),
+#      the digest alone for record-args=hash (the arguments in no event), a
+#      narrowed call's narrowed form and the body sent (the SHA-256 the server
+#      got), a body the proxy could not narrow (status Failure); SecOps'
+#      varek_mcp_* fields and Sentinel's McpArguments and McpNarrowed; an
+#      approved call's arguments and grant.
+#
 # Step 5, approvals carry arguments (D6), in section 1 (tests/v1480_grants.py)
 # and section 3:
 #      The proposal's arguments (vdp_mcp_grant_args): each pointer the
@@ -716,6 +725,53 @@ PY
     A2="[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.mcp' and r.get('cert_grant')][0]"
     bforge "a call allowed under the grant with another value (t6 for t7)" \
       "$A2['resolved'] = $A2['resolved'].replace('t7', 't6')" "certificate"
+fi
+
+echo "== 4. the exports carry the arguments (v1.48 step 6) =="
+if [ ! -s "${T:-/nonexistent}/a.log" ] || [ ! -s "$T/b.log" ]; then
+    skip "section 4 (needs section 3's runs)"
+else
+    for r in a b; do
+        pol="$POL"; [ "$r" = b ] && pol="$APOL"
+        python3 "$HERE/tools/varek_ocsf.py" --log "$T/$r.log" --policy "$pol" --checker "$CERT" --output "$T/$r.ocsf" > "$T/$r.ocsf.out" 2>&1 \
+          && python3 "$HERE/tests/ocsf_validate.py" "$T/$r.ocsf" > "$T/$r.ocsf.val" 2>&1 \
+          && pass "section 3's run $r exported as OCSF, every event valid OCSF 1.9.0" ||
+          flunk "ocsf $r: $(tail -2 "$T/$r.ocsf.out" "$T/$r.ocsf.val")"
+    done
+    # ocs RUN EXPR: EXPR over that run's OCSF events (E), with call(tool, n) its n-th tools/call event and
+    # data(tool, n) that call's api.request.data; the exporters imported
+    ocs() { python3 -I - "$T/$1.ocsf" "$HERE/tools" "$2" "$T/got.jsonl" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import varek_secops, varek_sentinel
+E = [json.loads(l) for l in open(sys.argv[1])]
+G = [json.loads(l) for l in open(sys.argv[4]) if l.strip()]
+def call(tool, n=0):
+    return [e for e in E if e.get("api", {}).get("operation") == "tools/call" and
+            (e.get("resources") or [{}])[0].get("name") == tool][n]
+def data(tool, n=0):
+    return call(tool, n)["api"].get("request", {}).get("data")
+sys.exit(0 if eval(sys.argv[3]) else 1)
+PY
+    }
+    check "an allowed call's arguments in api.request.data, as decided (\\u0070\\u0031 as \"p1\"), no member beyond them" ocs a \
+      "data('search-osdk-todo-task', 1) == {'arguments': [{'pointer': '/project_id', 'value': 'p1'}], 'other_members': 0}"
+    check "... each pointer in the object's order, 3.0 as the integer 3" ocs a \
+      "data('create-osdk-todo-task', 1)['arguments'] == [{'pointer': '/priority', 'value': 3}, {'pointer': '/project_id', 'value': 'p1'}, {'pointer': '/title', 'value': 'ok-x'}]"
+    check "a refused call's too: an absent member, and one beyond only (other_members 1)" ocs a \
+      "data('search-osdk-todo-task', 3)['arguments'] == [{'pointer': '/project_id', 'absent': True}] and data('create-osdk-todo-task', 2)['other_members'] == 1 and call('create-osdk-todo-task', 2)['action'] == 'Denied'"
+    check "record-args=hash: the digest alone, the arguments in no event" ocs a \
+      "set(data('get-overdue-osdk-todo-tasks')) == {'arguments_sha256'} and len(data('get-overdue-osdk-todo-tasks')['arguments_sha256']) == 64 and '2026-12-01' not in open(sys.argv[1]).read()"
+    check "a narrowed call: as decided and as narrowed, and the body sent (its SHA-256 the one the server got)" ocs a \
+      "(lambda d: d['arguments'][0] == {'pointer': '/note', 'value': 'reopen it'} and d['narrowed']['arguments'] == [{'pointer': '/note', 'absent': True}, {'pointer': '/status', 'value': 'closed'}, {'pointer': '/task_id', 'value': 't3'}] and d['sent']['sha256'] == [g['body_sha256'] for g in G if g.get('name') == 'modify-osdk-todo-task-status'][0])(data('modify-osdk-todo-task-status'))"
+    check "... one the proxy could not narrow: allowed, the refusal in sent, the status Failure" ocs a \
+      "(lambda c: c['action'] == 'Allowed' and c['status'] == 'Failure' and 'not an object' in c['api']['request']['data']['sent']['refused'])(call('archive-osdk-todo-task', 1))"
+    check "SecOps: varek_mcp_arguments (JSON), varek_mcp_arguments_sha256, varek_mcp_narrowed, varek_mcp_sent_sha256" ocs a \
+      "(lambda u, h, m: json.loads(u['additional']['varek_mcp_arguments']) == data('search-osdk-todo-task', 1) and len(h['additional']['varek_mcp_arguments_sha256']) == 64 and 'varek_mcp_arguments' not in h['additional'] and m['additional']['varek_mcp_narrowed'] == 'true' and m['additional']['varek_mcp_sent_sha256'] == data('modify-osdk-todo-task-status')['sent']['sha256'])(varek_secops.udm(call('search-osdk-todo-task', 1)), varek_secops.udm(call('get-overdue-osdk-todo-tasks')), varek_secops.udm(call('modify-osdk-todo-task-status')))"
+    check "Sentinel: McpArguments and McpNarrowed" ocs a \
+      "(lambda r, s: r['McpArguments'] == data('modify-osdk-todo-task-status') and r['McpNarrowed'] is True and s['McpArguments'] == data('search-osdk-todo-task', 1) and 'McpNarrowed' not in s)(varek_sentinel.row(call('modify-osdk-todo-task-status')), varek_sentinel.row(call('search-osdk-todo-task', 1)))"
+    check "an approved call (v1.48 step 5): its arguments decoded (t7 \"x\"), its grant named" ocs b \
+      "(lambda c: c['api']['request']['data']['arguments'][1] == {'pointer': '/task_id', 'value': 't7 \"x\"'} and c['action'] == 'Allowed' and c['unmapped']['varek'].get('grant'))(call('close-osdk-todo-task', 1))"
 fi
 
 echo

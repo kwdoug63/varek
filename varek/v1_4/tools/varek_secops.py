@@ -32,7 +32,10 @@ A UDM event carries (G4):
     varek_ending (v1.44 step 2: what the YARA-L rules read), varek_labels,
     varek_held and varek_egress (v1.46 step 6), varek_approver (who
     approved, denied or revoked: a user's name, root, or idp:ISSUER#SUBJECT)
-    and varek_idp_issuer (v1.47 step 6), and the whole
+    and varek_idp_issuer (v1.47 step 6), an MCP call's
+    varek_mcp_arguments (the arguments it was decided on, as JSON),
+    varek_mcp_arguments_sha256 (record-args=hash), varek_mcp_narrowed and
+    varek_mcp_sent_sha256 (v1.48 step 6), and the whole
     OCSF event as JSON in
     ocsf_event, so nothing the OCSF export says is lost on the way.
 
@@ -237,6 +240,8 @@ def udm(ev, line=None):
               "description": f"VAREK {v.get('event') or ev.get('class_name')}"}
     out["security_result"] = [sr]
 
+    md = _get(ev, "api", "request", "data")
+    md = md if isinstance(md, dict) else {}
     extra = {
         "varek_decision": decision, "varek_verdict": v.get("decision"), "varek_mode": v.get("mode"),
         "varek_rule": v.get("rule"),
@@ -259,6 +264,13 @@ def udm(ev, line=None):
         "varek_approver": next((x for x in (v.get("approver"), v.get("revoker")) if isinstance(x, str) and x), None),
         "varek_idp_issuer": (_get(ev, "actor", "user", "domain")
                              if str(_get(ev, "actor", "user", "uid_alt") or "").startswith("idp:") else None),
+        # v1.48 step 6: an MCP call's arguments as decided (or their digest), narrowed, and the body sent
+        "varek_mcp_arguments": (json.dumps({k: md[k] for k in ("arguments", "other_members") if k in md},
+                                           sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                                if "arguments" in md else None),
+        "varek_mcp_arguments_sha256": md.get("arguments_sha256") if isinstance(md.get("arguments_sha256"), str) else None,
+        "varek_mcp_narrowed": "true" if ("narrowed" in md or "narrowed_sha256" in md) else None,
+        "varek_mcp_sent_sha256": _get(md, "sent", "sha256") if isinstance(md.get("sent"), dict) else None,
         "ocsf_event": line if line is not None else json.dumps(ev, sort_keys=True, separators=(",", ":")),
     }
     out["additional"] = {k: x for k, x in extra.items() if x not in (None, "")}

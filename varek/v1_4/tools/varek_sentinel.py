@@ -130,6 +130,10 @@ def row(ev):
         "Approver": next((x for x in (v.get("approver"), v.get("revoker")) if isinstance(x, str) and x), None),
         "IdpIssuer": (_get(ev, "actor", "user", "domain")
                       if str(_get(ev, "actor", "user", "uid_alt") or "").startswith("idp:") else None),
+        # v1.48 step 6: an MCP call's arguments as decided (or their digest), as narrowed, and the body sent
+        "McpArguments": _get(ev, "api", "request", "data") if isinstance(_get(ev, "api", "request", "data"), dict) else None,
+        "McpNarrowed": True if isinstance(_get(ev, "api", "request", "data"), dict) and
+        ("narrowed" in ev["api"]["request"]["data"] or "narrowed_sha256" in ev["api"]["request"]["data"]) else None,
         "OcsfEvent": ev,
     }
     return {k: x for k, x in r.items() if x is not None and x != ""}
