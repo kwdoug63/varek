@@ -22,10 +22,9 @@
 #      1.48. lint names each rule whose arguments constrain as not analysed.
 #      Calls with arguments (D4's object) decided as the plan says by the
 #      procedure; the checker accepts each certificate and refuses claims the
-#      arguments or an earlier rule defeat; its matchers agree. A grant's
-#      rule with arguments is refused by both C parsers (they come with step
-#      5). The Warden refuses a policy naming arguments at load, and so does
-#      --oci-filter (they are decided from step 3). With z3: the cross-check's
+#      arguments or an earlier rule defeat; its matchers agree. (Step 5: a
+#      grant's arguments, below.) The Warden refuses a policy whose drops and
+#      sets overlap at load, and so does --oci-filter. With z3: the cross-check's
 #      v1.48 fuzz stream (--fuzz-v148), every reading, decision, certificate,
 #      pointer set and object against the oracle.
 #
@@ -58,8 +57,8 @@
 #      carrying exactly the pointers its rules name, and refuses each forgery
 #      for its reason (a deny rule's pointer left out, a value changed, a
 #      digest no rule asks for, a value a rule says to hash). The Warden
-#      loads a policy naming arguments (its two readings agreeing), and
-#      refuses one with arguments on a step_up rule (step 5).
+#      loads a policy naming arguments (its two readings agreeing), on a
+#      step_up rule too (step 5).
 #
 # Step 4, MODIFY (D5), in the same run and in section 2:
 #      drop and set narrow the body the server gets (a member dropped, one
@@ -74,8 +73,33 @@
 #      Python's dicts, each result read again as a call; the mutation fuzz
 #      narrows each body it reads.
 #
-# Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden warden-proxy tools/vdp_check tools/vdp_cert_check
-#                           tests/mcp_args_test`)
+# Step 5, approvals carry arguments (D6), in section 1 (tests/v1480_grants.py)
+# and section 3:
+#      The proposal's arguments (vdp_mcp_grant_args): each pointer the
+#      step_up rule names, as the call holds it (=LITERAL, a space as
+#      \u0020, '"' and '\' escaped) or absent, and only; none for a value no
+#      literal can be (a control byte, outside ASCII, over 128 bytes) or an
+#      object or array member. Each proposal read by both C parsers as a
+#      grant that allows the call it was made for and not another value, its
+#      certificate's second half accepted by the checker. An approver's
+#      narrowing (in, a first token, only) read by both; refused by both:
+#      drop, set, record-args=, a pointer the step_up rule does not name,
+#      arguments under `on unknown`. Live, in gateway mode: a step_up rule
+#      refuses a call and proposes a grant naming its value (with a space and
+#      quotes) and an absent member; `varek pending` shows them decoded;
+#      approvals naming another pointer, or setting one, are refused; root
+#      approves, and the same call is allowed once under it while another
+#      value is refused and proposed with its own; an approver narrows that
+#      one to a list and a value in it is allowed; a value no literal can be,
+#      and a call whose arguments are recorded by their digest, are refused
+#      with no proposal; notify='s post shows the arguments; the server gets
+#      exactly the approved calls. The audit passes the run (each proposal
+#      naming its call's arguments as D6 writes them, re-derived), and refuses
+#      a proposal wider than its call and a call under the grant with another
+#      value.
+#
+# Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden warden-proxy warden-secrets warden-notify
+#                           tools/vdp_check tools/vdp_cert_check tests/mcp_args_test`)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VDP="$HERE/tools/vdp_check"
@@ -259,17 +283,12 @@ printf '%s\n' "${q[0]}" "${q[5]}" "${q[10]}" "${q[13]}" | "$CERT" "$T/d.txt" hol
 [ "$(tr '\n' ' ' < "$T/h")" = "001000 000000 000010 000001 " ] && pass "the checker's matchers, rule by rule, on the objects" ||
   flunk "the checker's holds: $(tr '\n' ' ' < "$T/h")"
 
-# a grant's rule names no arguments yet (step 5)
-GP="${R}${P}step_up mcp https://t.example/mcp tools/call search approvers=ops\n"
-printf "$GP" > "$T/gp.txt"
-printf 'grant\nstep_up line 4\nallow mcp https://t.example/mcp tools/call search arg /q ="x"\ncount 1\n' > "$T/g"
-o="$("$VDP" "$T/gp.txt" grant "$T/g" 2>&1)"
-! "$VDP" "$T/gp.txt" grant "$T/g" > /dev/null 2>&1 && ! "$CERT" "$T/gp.txt" grant "$T/g" > /dev/null 2>&1 &&
-  grep -q "names no arguments" <<<"$o" && pass "refused by both C parsers: a grant's rule naming arguments (step 5)" ||
-  flunk "a grant with arguments: $o"
-printf 'grant\nstep_up line 4\nallow mcp https://t.example/mcp tools/call search\ncount 1\n' > "$T/g2"
-"$VDP" "$T/gp.txt" grant "$T/g2" > /dev/null 2>&1 && "$CERT" "$T/gp.txt" grant "$T/g2" > /dev/null 2>&1 &&
-  pass "... and read without them" || flunk "a grant without arguments"
+# step 5 (D6): a grant's arguments, in both C parsers: the proposal's, an
+# approver's narrowing, and the forms refused
+o="$(python3 "$HERE/tests/v1480_grants.py" "$VDP" "$CERT" "$T" 2>&1)"
+while read -r l; do
+    case "$l" in PASS\ *) pass "${l#PASS }";; FAIL\ *) flunk "${l#FAIL }";; *) flunk "v1480_grants.py: $l";; esac
+done <<<"$o"
 
 # the Warden: arguments are decided from step 3 (it loads a policy naming
 # them, its two readings of each rule's arguments agreeing); drop and set
@@ -289,8 +308,8 @@ if [ -x "$WARDEN" ]; then
       flunk "the Warden on overlapping drops: $o"
     printf "${R}${P}step_up mcp https://t.example/mcp tools/call rm arg /r =true mode=hold\n" > "$T/w3.txt"
     o="$("$WARDEN" "$T/w3.txt" --check-startup 2>&1)"
-    ! "$WARDEN" "$T/w3.txt" --check-startup > /dev/null 2>&1 && grep -q "cannot name them yet (v1.48 step 5); refusing to start" <<<"$o" &&
-      pass "... and one whose step_up or defer rule names arguments (its grant could not: until step 5)" || flunk "the Warden on step_up: $o"
+    grep -q "startup checks passed" <<<"$o" &&
+      pass "... and one whose step_up rule names arguments (its grant names them: step 5)" || flunk "the Warden on step_up: $o"
     o="$("$WARDEN" "$T/w2.txt" --oci-filter 2>&1)"
     ! grep -q '"defaultAction"' <<<"$o" && grep -q "refusing to start" <<<"$o" && pass "... and so does --oci-filter" ||
       flunk "--oci-filter: $o"
@@ -536,6 +555,167 @@ sys.exit(0 if len(B) == 2 and [b['body_sha256'] for b in B] == S else 1)"
       "recs[:] = [r for r in recs if not (isinstance(r, dict) and r.get('event') == 'mcp_body')]" "an mcp_body is missing"
     qforge "a hashed call recorded with its arguments" \
       "$OV.pop('args_hashed'); $OV.pop('args_sha256'); $OV['resolved'] += '#+1'" "only the digest of"
+
+    # step 5 (D6): approvals carry arguments. A step_up rule refuses a call at
+    # once and proposes a grant naming the values its pointers hold; root
+    # approves it, and the same call again is allowed under it, once; the
+    # same tool with another value is not.
+    NR="$T/hook.log"
+    python3 -I - "$T/hook.port" "$NR" > /dev/null 2>&1 <<'PY' &
+import http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        b = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        with open(sys.argv[2], "a") as f:
+            f.write(json.dumps({"path": self.path, "body": b.decode("utf-8", "replace")}) + "\n")
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *a):
+        pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1], "w").write(str(s.server_address[1]))
+s.serve_forever()
+PY
+    SRV="$SRV $!"
+    for _ in $(seq 40); do [ -s "$T/hook.port" ] && break; sleep 0.1; done
+    NP="$(cat "$T/hook.port" 2>/dev/null)"
+    APOL="$T/approve.policy"
+    {
+        printf 'require warden 1.48\nproxy on\nproxy ports 80 %s\ncredential tok from file:%s/tok\n' "$PS" "$X"
+        printf 'mcp gateway %s\nallow host omcp.example.com:%s\n' "$U" "$PS"
+        printf 'allow mcp %s initialize credential=tok\n' "$U"
+        printf 'allow mcp %s notifications/initialized credential=tok\n' "$U"
+        printf 'step_up mcp %s tools/call close-osdk-todo-task arg /task_id prefix "t" arg /reason absent credential=tok mode=grant timeout=120 notify=http://127.0.0.1:%s/services/T0/B0/x\n' "$U" "$NP"
+        printf 'step_up mcp %s tools/call purge-osdk-todo-tasks arg /before prefix "2" record-args=hash credential=tok mode=grant timeout=120\n' "$U"
+        printf 'allow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ld.so.cache readonly\n'
+        printf 'allow path exact %s/agent.py readonly\nallow path exact %s/calls2.json readonly\n' "$X" "$X"
+    } > "$APOL"
+    python3 - "$X/calls2.json" <<'PY'
+import json, sys
+A = json.dumps({"task_id": 't7 "x"', "note": "n"})
+calls = [["close_a", "close-osdk-todo-task", A], ["WAIT", "approved_a", None],
+         ["close_a2", "close-osdk-todo-task", A], ["close_a3", "close-osdk-todo-task", A],
+         ["close_b", "close-osdk-todo-task", json.dumps({"task_id": "t8"})],
+         ["close_c", "close-osdk-todo-task", json.dumps({"task_id": "té"})],
+         ["purge", "purge-osdk-todo-tasks", json.dumps({"before": "2026-01-01"})],
+         ["WAIT", "approved_b", None],
+         ["close_t9", "close-osdk-todo-task", json.dumps({"task_id": "t9"})],
+         ["close_t9b", "close-osdk-todo-task", json.dumps({"task_id": "t9"})]]
+json.dump(calls, open(sys.argv[1], "w"))
+PY
+    chmod 644 "$X/calls2.json"
+    cat > "$T/apv.py" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode())
+s.shutdown(socket.SHUT_WR)
+o = b""
+while True:
+    b = s.recv(65536)
+    if not b:
+        break
+    o += b
+sys.stdout.write(o.decode())
+PY
+    bsaid() { grep "^CALL $1 " "$T/b.out" | grep -q "$2"; }
+    apv() { python3 -I "$T/apv.py" "$SOCK" "$(printf '%b' "$1")"; }
+    apvr() { python3 -I "$T/apv.py" "$SOCK" "$1"; }      # as given: a grant's literals hold backslashes
+    props() { apv pending | python3 -c 'import json,sys; print(json.dumps([json.loads(l) for l in sys.stdin if l.startswith("{") and "\"id\"" in l]))'; }
+    mkfifo "$T/fifo"
+    env -i PATH=/usr/bin:/bin timeout 180 "$WARDEN" "$APOL" --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- \
+        /usr/bin/python3 "$X/agent.py" "$X/calls2.json" < "$T/fifo" > "$T/b.out" 2> "$T/b.log" &
+    WPID=$!
+    exec 7> "$T/fifo"
+    SOCK=""
+    for _ in $(seq 60); do
+        SOCK="$(grep -o '/run/varek-approve/[0-9a-f]*\.sock' "$T/b.log" 2>/dev/null | head -1)"
+        [ -n "$SOCK" ] && [ -S "$SOCK" ] && grep -q "^CALL close_a " "$T/b.out" && break
+        sleep 0.25
+    done
+    RUN="$(basename "$SOCK" .sock)"
+    P1="$(props)"
+    check "refused at once (mode=grant), with a proposal" bsaid close_a "HTTP/1.1 403 Forbidden"
+    check "the proposal names the call's arguments: the value with its space and quotes, and the absent one" python3 -c "
+import json, sys
+p = json.loads(sys.argv[1])
+want = 'allow mcp https://omcp.example.com:$PS/mcp/app1 tools/call close-osdk-todo-task arg /task_id =\"t7\\\\u0020\\\\\"x\\\\\"\" arg /reason absent'
+sys.exit(0 if len(p) == 1 and p[0]['proposal'].split('\n')[2] == want and p[0]['rule_line'] == 9 else 1)" "$P1"
+    ID1="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["id"])' "$P1" 2>/dev/null)"
+    o="$(python3 "$HERE/tools/varek" pending "$RUN" 2>&1)"
+    grep -qF 'approving allows this call on these arguments:' <<<"$o" && grep -qF '/task_id = "t7 \"x\""' <<<"$o" &&
+      grep -qF '/reason absent' <<<"$o" && pass "varek pending shows them, decoded: /task_id = \"t7 \\\"x\\\"\", /reason absent" ||
+      flunk "varek pending: $o"
+    PT="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[0]["proposal"])' "$P1")"
+    o="$(apvr "approve $ID1"$'\n'"$(sed '3s|$| arg /note ="n"|' <<<"$PT")")"
+    grep -q "refused: .*a grant's pointer is one its step_up rule names" <<<"$o" &&
+      pass "an approval naming a pointer the step_up rule does not is refused" || flunk "approve with /note: $o"
+    o="$(apvr "approve $ID1"$'\n'"$(sed '3s|arg /reason absent|arg /reason set "x"|' <<<"$PT")")"
+    grep -q "refused: .*drops and sets nothing" <<<"$o" && pass "... and one that sets a member" || flunk "approve with set: $o"
+    o="$(apv "approve $ID1\nreason test_v1480")"
+    grep -q "^approved [0-9a-f]\{64\}$" <<<"$o" && pass "root approves it as proposed" || flunk "approve: $o"
+    echo go >&7
+    for _ in $(seq 60); do grep -q "^CALL purge " "$T/b.out" && break; sleep 0.25; done
+    check "the same call again: allowed under the grant" bsaid close_a2 "HTTP/1.1 200 OK"
+    check "... once (count 1): the third is refused" bsaid close_a3 "HTTP/1.1 403 Forbidden"
+    check "another value (t8): refused, the grant names t7" bsaid close_b "HTTP/1.1 403 Forbidden"
+    P3="$(props)"
+    ID3="$(python3 -c '
+import json, sys
+p = [x for x in json.loads(sys.argv[1]) if "=\"t8\"" in x["proposal"]]
+print(p[0]["id"] if len(p) == 1 else "")' "$P3" 2>/dev/null)"
+    [ -n "$ID3" ] && pass "... and proposed with its own value (arg /task_id =\"t8\")" || flunk "no proposal for t8: $P3"
+    T3="$(python3 -c 'import json,sys; print([x for x in json.loads(sys.argv[1]) if x["id"] == sys.argv[2]][0]["proposal"])' "$P3" "$ID3" 2>/dev/null)"
+    o="$(apvr "approve $ID3"$'\n'"$(sed '3s|arg /task_id ="t8"|arg /task_id in ["t8","t9"]|' <<<"$T3")")"
+    grep -q "^approved [0-9a-f]\{64\}$" <<<"$o" && pass "an approver narrows it to a list of values (in [\"t8\",\"t9\"]): approved" ||
+      flunk "approve narrowed: $o"
+    echo go >&7
+    exec 7>&-
+    wait "$WPID"
+    check "a value under the narrowed grant (t9): allowed" bsaid close_t9 "HTTP/1.1 200 OK"
+    check "... once" bsaid close_t9b "HTTP/1.1 403 Forbidden"
+    brec() { python3 - "$T/b.log" "$1" <<'PY'
+import json, sys
+R = [json.loads(l[l.index("{"):]) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+M = [r for r in R if r.get("action") == "net.mcp" and r.get("mcp_method") == "tools/call"]
+sys.exit(0 if eval(sys.argv[2], {"json": json, "R": R, "M": M}) else 1)
+PY
+    }
+    check "a value no literal can be (t\\u00e9): refused, no proposal, the record says why" brec \
+      "[r for r in M if 't%C3%A9' in r['resolved']][0].get('step_up') == 'none' and 'printable ASCII' in [r for r in M if 't%C3%A9' in r['resolved']][0].get('step_up_why', '')"
+    check "arguments recorded by their digest (record-args=hash): refused, no proposal (it would name them)" brec \
+      "[r for r in M if r.get('mcp_name') == 'purge-osdk-todo-tasks'][0].get('step_up') == 'none' and 'digest' in [r for r in M if r.get('mcp_name') == 'purge-osdk-todo-tasks'][0].get('step_up_why', '') and '2026-01-01' not in json.dumps(R)"
+    check "the allowed calls name their grant (cert_grant), both halves checked" brec \
+      "[r.get('cert_grant') is not None and r.get('check') == 'ok' for r in M if r['decision_final'] == 'ALLOW'] == [True, True]"
+    check "the server got exactly the two approved calls, as sent" got \
+      "[r['arguments'] for r in C if r['name'] == 'close-osdk-todo-task'] == [{'task_id': 't7 \"x\"', 'note': 'n'}, {'task_id': 't9'}]"
+    check "notify=: the post's line shows the arguments (Slack's escaping), its grant the exact proposal" python3 - "$NR" "$T/b.log" "$ID1" <<'PY'
+import json, sys
+posts = [json.loads(l) for l in open(sys.argv[1])]
+R = [json.loads(l[l.index("{"):]) for l in open(sys.argv[2], errors="replace") if l.startswith("{")]
+prop = [r for r in R if r.get("event") == "step_up" and r.get("id") == sys.argv[3]][0]["proposal"]
+b = [json.loads(p["body"]) for p in posts if sys.argv[3] in p["body"]][0]
+sys.exit(0 if 'arg /task_id ="t7\\u0020\\"x\\"" arg /reason absent' in b["text"] and b["varek"]["grant"] == prop
+         and b["mrkdwn"] is False else 1)
+PY
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$APOL" --checker "$CERT" "$T/b.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run: each call within its grant, each grant within its step_up rule" ||
+      flunk "audit (approvals): $(grep -E 'PROBLEM|FAIL' <<<"$o" | head -4)"
+    bforge() {   # bforge LABEL PYTHON WORDS: the audit fails the forged approvals stream for its reason
+        (cd "$HERE/tests" && python3 v1270_forge.py "$T/b.log" "$T/fb.log" "$2") > /dev/null 2>&1
+        if python3 "$HERE/tools/varek_audit.py" --policy "$APOL" --checker "$CERT" "$T/fb.log" > "$T/fb.out" 2>&1; then
+            flunk "forged: $1 (the audit passed it)"
+        elif grep -qF -- "$3" "$T/fb.out"; then pass "forged: $1"
+        else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$T/fb.out" | head -2 | tr '\n' ' '))"; fi
+    }
+    SU1="[r for r in recs if isinstance(r, dict) and r.get('event') == 'step_up' and r.get('id') == '$ID1'][0]"
+    bforge "a proposal wider than its call (the value left out for the rule's own prefix)" \
+      "$SU1['proposal'] = $SU1['proposal'].replace('arg /task_id =\"t7\\\\u0020\\\\\"x\\\\\"\"', 'arg /task_id prefix \"t\"')" \
+      "does not name the call's arguments as D6 writes them"
+    A2="[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.mcp' and r.get('cert_grant')][0]"
+    bforge "a call allowed under the grant with another value (t6 for t7)" \
+      "$A2['resolved'] = $A2['resolved'].replace('t7', 't6')" "certificate"
 fi
 
 echo

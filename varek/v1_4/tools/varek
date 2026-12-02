@@ -2234,6 +2234,40 @@ def _shown(text):
                          else f"\\U{ord(c):08x}") for c in str(text))
 
 
+def _grant_args(text):
+    """v1.48 step 5 (D6): the arguments a proposed grant's mcp rule names, as
+    an approver reads them: `/p = VALUE` (the literal decoded, so \\u0020
+    reads as a space), `/p absent`, a matcher as written, and `only`; [] when
+    it names none"""
+    out = []
+    for line in str(text).splitlines():
+        t = line.split()
+        if t[:2] != ["allow", "mcp"]:
+            continue
+        i = 0
+        while i < len(t):
+            if t[i] == "arg" and i + 2 < len(t):
+                p, m = t[i + 1], t[i + 2]
+                i += 3
+                if m.startswith("="):
+                    try:
+                        v = json.dumps(json.loads(m[1:]), ensure_ascii=False)
+                    except ValueError:
+                        v = m[1:]
+                    out.append(f"{p} = {v}")
+                elif m in ("in", "range", "prefix", "glob") and i < len(t):
+                    out.append(f"{p} {m} {t[i]}")
+                    i += 1
+                else:
+                    out.append(f"{p} {m}")
+            elif t[i] == "only":
+                out.append("no other member (only)")
+                i += 1
+            else:
+                i += 1
+    return out
+
+
 def cmd_pending(args):
     run = apv_run(args.run)
     ans = apv_ask(run, "pending")
@@ -2274,6 +2308,11 @@ def cmd_pending(args):
              + (f", approvers {p['approvers']}" if p.get("approvers") else ""))
         for ln in p["proposal"].splitlines():
             info(f"    {_shown(ln)}")
+        ga = _grant_args(p["proposal"])                               # v1.48 step 5 (D6)
+        if ga:
+            info("    approving allows this call on these arguments:")
+            for a in ga:
+                info(f"        {_shown(a)}")
         # v1.46 step 4 (D6): the labels approving it releases this call under, and how each was acquired
         rel = p.get("releases") if isinstance(p.get("releases"), list) else []
         if rel:

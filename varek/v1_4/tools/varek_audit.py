@@ -435,6 +435,20 @@ def policy_rules(checker, policy):
                 narrows.add(int(f[1]))
     for r in out:
         r["narrows"] = r["kind"] == "m" and r["line"] in narrows
+    # v1.48 step 5 (D6): each mcp rule's pointers, in its order, and `only`
+    # (what a step_up rule's proposal must name)
+    ptrs, only = {}, set()
+    if aq.returncode == 0:
+        for ln in aq.stdout.decode(errors="replace").splitlines():
+            f = ln.split("\t")
+            if len(f) >= 4 and f[0] == "arg" and f[1].isdigit():
+                ptrs.setdefault(int(f[1]), []).append(f[2])
+            elif len(f) >= 3 and f[0] == "args" and f[1].isdigit() and f[2] == "only":
+                only.add(int(f[1]))
+    for r in out:
+        if r["kind"] == "m" and (r["line"] in ptrs or r["line"] in only):
+            r["arg_ptrs"] = ptrs.get(r["line"], [])
+            r["arg_only"] = r["line"] in only
     return out
 
 
@@ -835,6 +849,60 @@ class HoldCheck:
                             f"not the run's {hold.get('plan')!r}")
 
 
+def _seg_unescape(t):
+    """an object segment's part, its %XX decoded (uppercase hex only, as the Warden writes it)"""
+    out, i, b = bytearray(), 0, t.encode("latin-1")
+    while i < len(b):
+        if b[i] == 0x25:
+            h = b[i + 1:i + 3].decode("latin-1")
+            if len(h) != 2 or not re.fullmatch(r"[0-9A-F]{2}", h):
+                return None
+            out.append(int(h, 16))
+            i += 3
+        else:
+            out.append(b[i])
+            i += 1
+    return out.decode("utf-8", "surrogateescape")
+
+
+def proposal_args_line(obj, ptrs, only):
+    """v1.48 step 5 (D6): the `allow mcp` line a step_up rule with pointers
+    ptrs (and only) proposes for a call decided on object obj, by D6's
+    definition, written independently of the Warden: each pointer as the
+    object holds it, `arg P =LITERAL` (the canonical value, a space written
+    \\u0020) or `arg P absent`, then ` only`. None when there is no such
+    proposal: obj carries no arguments, or a pointer's member is an object
+    or an array, or its value is not one a literal can be (printable ASCII,
+    at most 128 bytes, no control escape)."""
+    parts = obj.split("#", 3)
+    if len(parts) != 4 or not parts[3]:
+        return None
+    url, method, name, rest = parts
+    segs = {}
+    for sg in rest.split("&")[:-1]:
+        if "=" in sg:
+            k, v = sg.split("=", 1)
+            segs[_seg_unescape(k)] = ("v", _seg_unescape(v))
+        elif sg.endswith("?"):
+            segs[_seg_unescape(sg[:-1])] = ("p", None)
+        else:
+            segs[_seg_unescape(sg)] = ("a", None)
+    words = []
+    for p_ in ptrs:
+        st, v = segs.get(p_, (None, None))
+        if st == "a":
+            words.append(f"arg {p_} absent")
+        elif st == "v" and v is not None and 0 < len(v.encode("utf-8", "surrogateescape")) <= 128 and \
+                all(0x20 <= ord(c) <= 0x7e for c in v) and \
+                not (v.startswith('"') and re.search(r'\\[^"\\]', v.replace("\\\\", ""))):
+            words.append(f"arg {p_} =" + v.replace(" ", "\\u0020"))
+        else:
+            return None
+    if only:
+        words.append("only")
+    return " ".join([f"allow mcp {url} {method} {name}"] + words)
+
+
 class GrantsCheck:
     """v1.42 step 2 (docs/security/v1.42-step-up-defer.md): runtime grants.
     A refusal by a step_up rule names its proposal ("step_up"), recorded by
@@ -888,7 +956,7 @@ class GrantsCheck:
     (sent: a 2xx status, in 1 or 2 attempts; failed: why; abandoned). The
     user's request (run_start's intent) is in no other record."""
 
-    def __init__(self, run, problems, rs=None, apv=None, nt=None):
+    def __init__(self, run, problems, rs=None, apv=None, nt=None, prules=None):
         self.run, self.problems = run, problems
         self.nt = nt or {}                   # v1.42 step 7: notify= URL by rule line
         self.notes = {}                      # ... proposal id -> its notify outcome
@@ -911,6 +979,11 @@ class GrantsCheck:
         self.ndefer = 0
         self.props = {}                      # id -> {"seq", "ended", "text"}
         self.named = {}                      # proposal id named by a decision -> its seq
+        self.named_obj = {}                  # ... -> the object it was decided on (v1.48 step 5)
+        # v1.48 step 5 (D6): step_up mcp rules with arguments, by line: (pointers, only)
+        self.su_args = {r["line"]: (r["arg_ptrs"], r["arg_only"]) for r in (prules or [])
+                        if r.get("step_up") and r["kind"] == "m" and "arg_ptrs" in r}
+        self.nargprop = 0
         self.grants = {}                     # id -> {"index", "count", "until", "run", "used", "text"}
         self.dir = None
         self.files = []
@@ -1161,6 +1234,7 @@ class GrantsCheck:
                     p.append(f"seq {r.get('seq')}: names held proposal {sid} without being its refusal")
                 elif sid not in self.props:
                     self.named.setdefault(sid, r.get("seq"))
+                    self.named_obj.setdefault(sid, r.get("resolved"))
         cg = r.get("cert_grant")
         if cg is None:
             return
@@ -1376,6 +1450,21 @@ class GrantsCheck:
                 p.append(f"step_up {sid}: a mode and state the Warden does not write")
             if not isinstance(e.get("proposal"), str):
                 p.append(f"step_up {sid}: no proposal")
+            # v1.48 step 5 (D6): under a step_up mcp rule with arguments, the
+            # proposal names exactly the call's values at that rule's pointers
+            obj = e.get("resolved") if held else self.named_obj.pop(sid, None)
+            spec = self.su_args.get(e.get("rule_line"))
+            if spec and isinstance(e.get("proposal"), str):
+                want = proposal_args_line(obj, spec[0], spec[1]) if isinstance(obj, str) else None
+                lines = e["proposal"].splitlines()
+                if want is None:
+                    p.append(f"step_up {sid}: a proposal for a call whose arguments no grant can name as its rule "
+                             f"decided them (or recorded by their digest)")
+                elif len(lines) < 3 or lines[2] != want:
+                    p.append(f"step_up {sid}: its grant does not name the call's arguments as D6 writes them "
+                             f"(want {want!r})")
+                else:
+                    self.nargprop += 1
             self.props[sid] = {"ended": False, "text": e.get("proposal"), "held": held, "refused": False,
                                "line": e.get("rule_line")}
             self.nprop += 1
@@ -6183,7 +6272,7 @@ def start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_
         sec["grants"].append(f"cannot read the policy's notify= URLs: {e}")
         nt = None
     check_intent(rs, a.log, sec["grants"])                                # v1.42 step 7
-    k["grants"] = GrantsCheck(run, sec["grants"], rs, apv, nt)            # v1.42
+    k["grants"] = GrantsCheck(run, sec["grants"], rs, apv, nt, prules)    # v1.42; v1.48 step 5: prules
     try:                                                                  # v1.27.1
         nx = check_noexec(meta, policy_rules(a.checker, a.policy), launches_policy, Section(), quiet=True)
     except (OSError, ValueError):

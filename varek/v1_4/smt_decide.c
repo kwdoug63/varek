@@ -3464,6 +3464,81 @@ out:
     return rc;
 }
 
+/* v1.48 step 5 (D6): a canonical value as a grant's literal, one token: a
+ * string's decoded bytes must be 0x20 to 0x7e (a policy's literals are), its
+ * spaces written  ; the canonical form is at most VDP_ARG_VAL bytes.
+ * The token's length, or -1. */
+static int grant_literal(const char *v, int vl, char *out, size_t outn) {
+    if (vl <= 0 || vl > VDP_ARG_VAL) return -1;
+    bool str = v[0] == '"';
+    size_t o = 0;
+    for (int i = 0; i < vl; i++) {
+        unsigned char c = (unsigned char)v[i];
+        if (c < 0x20 || c > 0x7e) return -1;
+        if (str && c == '\\') {
+            /* in a canonical string '\' escapes '"' and '\' only; any other
+             * escape (\b \f \n \r \t \u00xx) is a control byte */
+            if (i + 1 >= vl || (v[i + 1] != '"' && v[i + 1] != '\\') || o + 2 >= outn) return -1;
+            out[o++] = '\\';
+            out[o++] = v[++i];
+        } else if (c == ' ') {
+            if (o + 6 >= outn) return -1;
+            memcpy(out + o, "\\u0020", 6);
+            o += 6;
+        } else {
+            if (o + 1 >= outn) return -1;
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+int vdp_mcp_grant_args(const vdp_rule_t *su, const char *obj, char *out, size_t outn, const char **why) {
+    *why = NULL;
+    if (!outn) { *why = "no room"; return -1; }
+    out[0] = '\0';
+    if (!su || su->kind != VDP_KIND_MCP || !su->args) return 0;
+    const vdp_args_t *A = su->args;
+    size_t sl = strlen(obj), bl = mcp_base_len(obj, sl), o = 0;
+    if (bl == sl) {
+        if (!A->constrains) return 0;            /* v1.31's object: the rule holds on its base alone */
+        *why = "the call's object carries no arguments";
+        return -1;
+    }
+    struct aseg *g = malloc(sizeof *g);
+    if (!g) { *why = "out of memory"; return -1; }
+    int rc = 0;
+    for (int k = 0; rc == 0 && k < A->n; k++) {
+        const vdp_arg_t *m = &A->a[k];
+        size_t pos = 0;
+        unsigned long extra = 0;
+        int r, state = -1;
+        while ((r = seg_next(obj + bl + 1, sl - bl - 1, &pos, g, &extra)) == 1)
+            if (!strcmp(g->ptr, m->ptr)) { state = g->state; break; }
+        char lit[VDP_ARG_VAL * 6 + 1];
+        int n = 0;
+        if (r < 0 || state < 0) { *why = "the call's object does not carry a pointer its step_up rule names"; rc = -1; }
+        else if (state == 1) { *why = "an argument the step_up rule names is an object or an array, which a grant cannot name"; rc = -1; }
+        else if (state == 2 && grant_literal(g->val, g->vl, lit, sizeof lit) < 0) {
+            *why = "an argument the step_up rule names is not one a grant's literal can be (printable ASCII, at most 128 bytes)";
+            rc = -1;
+        } else {
+            n = snprintf(out + o, outn - o, state == 2 ? " arg %s =%s" : " arg %s absent", m->ptr, lit);
+            if (n < 0 || (size_t)n >= outn - o) { *why = "the grant's arguments do not fit"; rc = -1; }
+            else o += (size_t)n;
+        }
+    }
+    if (rc == 0 && A->only) {
+        int n = snprintf(out + o, outn - o, " only");
+        if (n < 0 || (size_t)n >= outn - o) { *why = "the grant's arguments do not fit"; rc = -1; }
+        else o += (size_t)n;
+    }
+    free(g);
+    if (rc < 0) { out[0] = '\0'; return -1; }
+    return (int)o;
+}
+
 int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1], size_t max) {
     size_t n = 0;
     for (size_t i = 0; i < p->n; i++) {
@@ -3744,8 +3819,44 @@ void vdp_grant_free(vdp_grant_t *g) {
     for (size_t i = 0; i < g->n; i++) {
         prog_free(g->rules[i].s.prog);
         g->rules[i].s.prog = NULL;
+        vdp_args_t *A = g->rules[i].args;      /* v1.48 step 5 */
+        if (A) {
+            for (int k = 0; k < A->n; k++) prog_free(A->a[k].prog);
+            free(A);
+            g->rules[i].args = NULL;
+        }
     }
     g->n = 0;
+}
+
+/* v1.48 step 5 (D6): a grant's rule may name arguments: matchers and `only`,
+ * which narrow it, and never drop, set or record-args= (a grant allows, as
+ * proposed or narrowed; it neither rewrites a call nor decides its record).
+ * Each pointer is one its step_up rule names, or the first token of one: a
+ * call that rule decides carries exactly those (vdp_mcp_pointers), so the
+ * grant's matchers read what was proposed. Under the `on unknown` line (no
+ * rule, so no pointers) a grant names none. NULL, or the reason (*ptr: the
+ * pointer it is about, or NULL). */
+static const char *grant_args_bad(const vdp_args_t *A, const vdp_rule_t *su, const char **ptr) {
+    *ptr = NULL;
+    if (A->hash) return "a grant's rule records nothing by digest (record-args=: the policy's rules decide the record)";
+    if (!su) return "a grant under the `on unknown` line names no arguments (no rule names the pointers its call carries)";
+    for (int k = 0; k < A->n; k++) {
+        const vdp_arg_t *g = &A->a[k];
+        if (g->op == VDP_ARG_DROP || g->op == VDP_ARG_SET)
+            return "a grant's rule drops and sets nothing (drop, set: a grant allows a call as it is)";
+        bool named = false;
+        for (int j = 0; su->args && !named && j < su->args->n; j++) {
+            const char *q = su->args->a[j].ptr;
+            size_t h = ptr_head(q);
+            named = !strcmp(q, g->ptr) || (strlen(g->ptr) == h && !memcmp(q, g->ptr, h));
+        }
+        if (!named) {
+            *ptr = g->ptr;
+            return "a grant's pointer is one its step_up rule names, or the first token of one";
+        }
+    }
+    return NULL;
 }
 
 /* v1.46 step 4: a grant's `holding` value: NAME[,NAME...], each a label the
@@ -3948,8 +4059,10 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
             rc = perr(err, errlen, "grant", gl, "a grant's rule takes no for=, credential=, header= or subagent=");
         else if (r->s.wild)
             rc = perr(err, errlen, "grant", gl, "a grant names no wildcard host");
-        else if (r->args)                          /* v1.48 step 1: a grant's arguments come with step 5 (D6) */
-            rc = perr(err, errlen, "grant", gl, "a grant's rule names no arguments (arg, only, record-args=) yet");
+        else if (r->args) {                        /* v1.48 step 5 (D6): a grant's arguments */
+            const char *q, *bad = grant_args_bad(r->args, su, &q);
+            if (bad) rc = perr(err, errlen, "grant", gl, "%s%s%s", q ? q : "", q ? ": " : "", bad);
+        }
     }
     if (rc == 0 && (tmp->n != (size_t)nallow || tmp->nsubjects || tmp->ncreds))
         rc = perr(err, errlen, "grant", 0, "a grant's lines made more than its rules");
@@ -3958,6 +4071,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
             g->rules[i] = tmp->rules[i];
             g->lines[i] = tmp->rules[i].line - hdr;
             tmp->rules[i].s.prog = NULL;            /* now the grant's */
+            tmp->rules[i].args = NULL;              /* v1.48 step 5: and its arguments */
         }
         g->n = tmp->n;
     }

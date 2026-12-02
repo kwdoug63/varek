@@ -200,7 +200,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow|propose\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -308,6 +308,30 @@ int main(int argc, char **argv) {
             int r = vdp_mcp_narrow(&g_pol, (size_t)strtoul(ri, NULL, 10), obj, out, sizeof out);
             if (r < 0) { printf("error\n"); continue; }
             if (r == 0) { printf("none\n"); continue; }
+            for (int k = 0; k < r; k++) printf("%02x", (unsigned char)out[k]);
+            printf("\n");
+        }
+        free(ln);
+        return 0;
+    }
+    /* v1.48 step 5: each stdin line "RULE HEX(object)": the arguments of the
+     * grant a step_up rule RULE (its index) proposes for a call of that
+     * object (vdp_mcp_grant_args), in hex ("=": none); "error WHY" when it
+     * cannot */
+    if (!strcmp(argv[2], "propose")) {
+        char *ln = NULL;
+        size_t lc = 0;
+        ssize_t ll;
+        static char obj[VDP_STR_MAX + 64], out[16384];
+        while ((ll = getline(&ln, &lc, stdin)) >= 0) {
+            while (ll > 0 && (ln[ll - 1] == '\n' || ln[ll - 1] == '\r')) ln[--ll] = '\0';
+            char *save = NULL, *ri = strtok_r(ln, " ", &save), *h = strtok_r(NULL, " ", &save);
+            size_t i = ri ? (size_t)strtoul(ri, NULL, 10) : 0;
+            if (!ri || !h || unhex(h, obj, sizeof obj) < 0 || i >= g_pol.n) { printf("error input\n"); continue; }
+            const char *why = NULL;
+            int r = vdp_mcp_grant_args(&g_pol.rules[i], obj, out, sizeof out, &why);
+            if (r < 0) { printf("error %s\n", why ? why : "?"); continue; }
+            if (r == 0) { printf("=\n"); continue; }
             for (int k = 0; k < r; k++) printf("%02x", (unsigned char)out[k]);
             printf("\n");
         }

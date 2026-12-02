@@ -1189,6 +1189,7 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     if (a->resolved[0] && !strcmp(m->method, "tools/call")) {
         args_obj = px_mcp_args_object(p, a->subject, m, a->resolved, aobj, sizeof aobj, &args_hash, awhy, sizeof awhy);
         if (args_obj == 1) snprintf(a->resolved, sizeof a->resolved, "%s", aobj);
+        a->args_hashed = args_obj == 1 && args_hash;        /* v1.48 step 5: no proposal names them */
     }
     decision_t d_raw, d_final;
     const char *rule;

@@ -197,6 +197,19 @@ def test_pending_shows_no_control_characters():
     assert mod._shown("\U000e0041") == "\\U000e0041"
 
 
+def test_pending_shows_a_grants_arguments_decoded():
+    """v1.48 step 5 (D6): `varek pending` lists the arguments a proposed
+    grant names, each literal decoded (\\u0020 a space), and escaped as the
+    rest is: a value cannot drive the terminal"""
+    mod = _varek_module()
+    text = ('grant\nstep_up line 9\nallow mcp https://o.example:443/m tools/call close arg /task_id ="t7\\u0020\\"x\\"" '
+            'arg /reason absent arg /n range 1..5 only\nfor run=r1\ncount 1\nuntil 2026-12-02T00:00:00Z\n')
+    assert mod._grant_args(text) == ['/task_id = "t7 \\"x\\""', "/reason absent", "/n range 1..5", "no other member (only)"]
+    assert mod._grant_args("grant\nstep_up line 3\nallow path exact /w/r.csv\ncount 1\n") == []
+    esc = mod._grant_args('allow mcp u tools/call c arg /q ="a\\u001b[2Kb"')
+    assert [mod._shown(a) for a in esc] == ['/q = "a\\u001b[2Kb"'] and "\x1b" not in "".join(esc)
+
+
 def test_a_long_stream_is_read_as_it_goes(tmp_path):
     """v1.31 (the shared soak): after 24 hours under the baseline a stream is
     about 250 MB, and `varek run`'s summary held it all and was killed on a
