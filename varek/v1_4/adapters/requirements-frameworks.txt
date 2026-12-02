@@ -16,7 +16,7 @@
 # (warden-build.yml). After changing a pin here, recompile it:
 #   pip-compile --generate-hashes --no-emit-index-url --strip-extras \
 #     --output-file=requirements-frameworks-ci.txt requirements-frameworks-ci.in
-langgraph==1.2.20
+langgraph==1.2.24
 langgraph-prebuilt==1.1.3
 langchain-core==1.8.3
 langchain-anthropic==1.7.10
