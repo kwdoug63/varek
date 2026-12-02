@@ -7165,6 +7165,23 @@ int main(int argc, char **argv) {
         }
         fprintf(stderr, "[warden] egress proxy (%s) on 127.0.0.1:%u as %u:%u\n",
                 p.v.proxy_inspect ? "inspecting mode" : "SNI mode", g_proxy.port, (unsigned)g_proxy.uid, (unsigned)g_proxy.gid);
+        /* v1.48 step 2 (docs/security/v1.48-mcp-arguments.md, D4): the
+         * pointers into a tools/call's arguments the policy names, for the
+         * proxy to read each call's arguments at (none until step 3 lets a
+         * policy name them: then the message says so) */
+        static char argp[WP_ARGP_MAX][VDP_ARG_PTR + 1];
+        int nap = vdp_mcp_policy_pointers(&p.v, argp, WP_ARGP_MAX);
+        if (nap < 0) {
+            fprintf(stderr, "[warden] the policy's mcp rules name more than %d argument pointers in all; refusing "
+                    "to start\n", WP_ARGP_MAX);
+            if (g_key) vfips_key_free(g_key);
+            return 1;
+        }
+        if (wp_argptrs(&g_proxy, argp, (size_t)nap) < 0) {
+            fprintf(stderr, "[warden] the egress proxy did not take the policy's argument pointers; refusing to start\n");
+            if (g_key) vfips_key_free(g_key);
+            return 1;
+        }
     }
     if (proxy_fd >= 0) close(proxy_fd);
     /* v1.28: the credentials (docs/security/v1.28-credential-release.md,

@@ -29,7 +29,24 @@
 #      v1.48 fuzz stream (--fuzz-v148), every reading, decision, certificate,
 #      pointer set and object against the oracle.
 #
-# Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden tools/vdp_check tools/vdp_cert_check`)
+# Step 2, warden-proxy's reading of a tools/call's arguments (no root):
+#   2. NFC (mcp_nfc.c) as Python's unicodedata has it, on every assigned code
+#      point and 100,000 combining sequences; the tables as
+#      tools/gen_nfc_tables.py writes them from this Python, when its Unicode
+#      is theirs, and otherwise holding every entry of the older version's
+#      tables unchanged (Unicode's stability policy; RHEL 9's and Amazon
+#      Linux 2023's Python have Unicode 13.0). The arguments read at pointers (mcp_args.c, after mj_call)
+#      as Python's json reads them, NFC'd: 3,000 calls spelled at random
+#      (escapes, whitespace, member order), with pointers into them and
+#      beside them; each value written in canonical JSON by the Warden's
+#      functions (vdp_mcp_json_str, vdp_mcp_json_canon) and read back the
+#      same, numbers of 2^53 or beyond refused. 100,000 mutated bodies under
+#      ASan and UBSan: no crash, and every body mj_call reads, ma_resolve
+#      reads too. The pointers the Warden sends the proxy (every mcp rule's,
+#      and their first tokens; over 64 refused).
+#
+# Usage: ./test_v1480.sh   (from varek/v1_4, after `make warden warden-proxy tools/vdp_check tools/vdp_cert_check
+#                           tests/mcp_args_test`)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VDP="$HERE/tools/vdp_check"
@@ -249,6 +266,55 @@ if python3 -c 'import z3' 2>/dev/null; then
       { flunk "the cross-check's v1.48 stream"; tail -20 <<<"$o" | sed 's/^/        /'; }
 else
     skip "the cross-check's v1.48 stream (no z3: pip install -r tools/requirements-crosscheck.txt)"
+fi
+
+echo "== 2. the proxy reads a call's arguments =="
+MA="$HERE/tests/mcp_args_test"
+if [ ! -x "$MA" ]; then
+    skip "section 2 (make tests/mcp_args_test)"
+else
+    o="$(python3 "$HERE/tests/v1480_args_ref.py" "$MA" nfc 2>&1)"
+    grep -q "^PASS" <<<"$o" && pass "NFC: $(sed 's/^PASS: //' <<<"$o")" || flunk "NFC: $o"
+    want_v="$(sed -n 's/^#define MN_UNICODE_VERSION "\(.*\)"/\1/p' "$HERE/mcp_nfc_tables.h")"
+    if [ "$(python3 -c 'import unicodedata; print(unicodedata.unidata_version)')" = "$want_v" ]; then
+        python3 "$HERE/tools/gen_nfc_tables.py" | cmp -s - "$HERE/mcp_nfc_tables.h" &&
+          pass "the NFC tables are as tools/gen_nfc_tables.py writes them (Unicode $want_v)" ||
+          flunk "mcp_nfc_tables.h differs from what tools/gen_nfc_tables.py writes"
+    else
+        # another Unicode here: Unicode's stability policy keeps every entry
+        # of the older version's tables, unchanged, in the newer one's
+        o="$(python3 "$HERE/tools/gen_nfc_tables.py" | python3 -c '
+import re, sys
+def entries(t):
+    out = {}
+    for name in ("mn_ccc", "mn_dec", "mn_comp"):
+        body = re.search(name + r"\[\d+\] = \{(.*?)\};", t, re.S).group(1)
+        out[name] = set(re.findall(r"\{([^{}]*)\}", body))
+    return out, re.search(r"MN_UNICODE_VERSION \"([0-9.]+)\"", t).group(1)
+here, hv = entries(sys.stdin.read())
+ours, ov = entries(open(sys.argv[1]).read())
+key = lambda v: tuple(map(int, v.split(".")))
+old, new = (here, ours) if key(hv) < key(ov) else (ours, here)
+missing = {n: len(old[n] - new[n]) for n in old}
+print(("same" if not any(missing.values()) else "DIFFERENT %s" % missing), hv, ov)' "$HERE/mcp_nfc_tables.h" 2>&1)"
+        grep -q "^same " <<<"$o" &&
+          pass "the NFC tables (Unicode $want_v) keep every entry of this Python's (Unicode $(cut -d' ' -f2 <<<"$o")), or this Python's keep theirs" ||
+          flunk "the NFC tables against this Python's: $o"
+    fi
+    o="$(python3 "$HERE/tests/v1480_args_ref.py" "$MA" 3000 1480 "$VDP" 2>&1)"
+    if ! grep -q "FAIL" <<<"$o" && [ "$(grep -c '^PASS' <<<"$o")" = 2 ]; then
+        while read -r l; do pass "${l#PASS: }"; done <<<"$o"
+    else flunk "the arguments read: $o"; fi
+    o="$("$MA" fuzz 100000 2>&1)"
+    grep -q ": PASS" <<<"$o" && pass "$(sed 's/^mcp_args_test: //; s/: PASS$//' <<<"$o")" || flunk "the mutated bodies: $(tail -3 <<<"$o")"
+    printf "${R}${P}${M} x arg /q =1 arg /opts/x/y =2\n${M} y arg /path prefix \"/a\" arg /opts/z absent only\nallow mcp https://t.example/mcp tools/list\n" > "$T/pp.txt"
+    o="$("$VDP" "$T/pp.txt" policy-pointers | tr '\n' ' ')"
+    [ "$o" = "/opts /opts/x/y /opts/z /path /q " ] &&
+      pass "the pointers the Warden sends the proxy: every mcp rule's, and their first tokens, sorted ($o)" ||
+      flunk "policy-pointers: $o"
+    { printf "${R}${P}"; for i in $(seq 0 8); do printf "${M} t$i"; for j in $(seq 0 7); do printf " arg /p$i/q$j =1"; done; printf "\n"; done; } > "$T/pp2.txt"
+    o="$("$VDP" "$T/pp2.txt" policy-pointers)"
+    [ "$o" = "over" ] && pass "... more than 64 in all: over (the Warden refuses to start)" || flunk "policy-pointers over 64: $o"
 fi
 
 echo

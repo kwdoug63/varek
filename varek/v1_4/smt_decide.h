@@ -807,6 +807,17 @@ int vdp_mcp_pointers(const vdp_policy_t *p, int subj, const char *base, const ch
  * to the same double. ascii_only: a string's decoded bytes must be 0x20 to
  * 0x7e (a policy's literal). Returns the length, or -1. */
 int vdp_mcp_json_canon(const char *j, size_t jl, bool ascii_only, char *out, size_t outn);
+/* v1.48 step 2: the canonical JSON of a string given as its decoded bytes
+ * s[0, sl) (UTF-8, already in NFC: the proxy's MA_STRING), as
+ * vdp_mcp_json_canon writes a string. The length, or -1 (not valid UTF-8, or
+ * over outn - 1). */
+int vdp_mcp_json_str(const char *s, size_t sl, char *out, size_t outn);
+/* v1.48 step 2: every pointer an mcp rule of the policy names (any subject,
+ * any base), and the first token ("/t") of each deeper one, sorted by bytes,
+ * each once: what the proxy reads a tools/call's arguments at (it does not
+ * know which rules a call's name and subject bring in). Returns how many, or
+ * -1 when over max (the Warden then refuses the policy). */
+int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1], size_t max);
 
 /* v1.31: the canonical form of an MCP server's URL: "https://" or "http://",
  * a host name (lowercase, as in host rules; no address, no wildcard), ':' and

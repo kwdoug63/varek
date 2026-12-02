@@ -63,7 +63,24 @@ enum { WP_MSG_READY = 1, WP_MSG_CONN = 2, WP_MSG_REQUEST = 3, WP_MSG_UNREADABLE 
         * has written it to). The proxy replaces that value only with a well
         * formed one, and answers WP_MSG_CREDONE_OK (struct wp_credone; ok
         * 1, or 0 and the old value kept) */
-       WP_MSG_CREDONE = 30, WP_MSG_CREDONE_OK = 31 };
+       WP_MSG_CREDONE = 30, WP_MSG_CREDONE_OK = 31,
+       /* v1.48 step 2 (docs/security/v1.48-mcp-arguments.md, D4): Warden ->
+        * proxy, once, before the agent runs: the pointers into a tools/call's
+        * arguments that the policy's rules name (struct wp_argptrs below) */
+       WP_MSG_ARGPTRS = 32 };
+
+/* v1.48 step 2: the policy's argument pointers (vdp_mcp_policy_pointers:
+ * every mcp rule's, each with its first token, sorted, each once; at most
+ * WP_ARGP_MAX). For a tools/call, the proxy reads the call's arguments at
+ * each (mcp_args.h) and reports what it found in WP_MSG_MCPREQ; the Warden
+ * writes the object a rule decides on from them (from step 3). n 0: none. */
+#define WP_ARGP_MAX 64
+#define WP_ARGV_MAX 16384
+struct wp_argptrs {
+    uint32_t type;               /* WP_MSG_ARGPTRS */
+    uint32_t n;
+    char     ptr[WP_ARGP_MAX][257];
+};
 
 /* v1.43 (docs/security/v1.43-palantir-ontology-mcp.md, D3): with `mcp
  * gateway` and without `proxy inspect`, before the agent starts, Warden ->
@@ -211,7 +228,22 @@ struct wp_mcpreq {
     uint32_t args_len, args_shown;
     char     args[WP_ARGS_MAX];
     char     aud[WP_AUD_MAX][512];
+    /* v1.48 step 2: a tools/call's arguments at the policy's pointers
+     * (WP_MSG_ARGPTRS), in that order, read from the body the server acts on
+     * (mcp_args.h). argk: MA_ARGS_NONE (no arguments: read as {}),
+     * MA_ARGS_OBJECT or MA_ARGS_OTHER; and WP_ARGK_UNREAD when they were not
+     * read (another method, no pointers, or the proxy could not: argwhy).
+     * argtop: the object's members. Each argp[k]: state MA_ABSENT,
+     * MA_PRESENT, MA_VALUE or MA_OVER; a value's kind MA_STRING (its decoded
+     * bytes, in NFC) or MA_LITERAL (a number, true, false or null as
+     * written), at argv[off, off + len). A value that does not fit in argv
+     * is MA_OVER (a call that needs it is UNKNOWN). */
+    uint32_t argk, argtop, argn, argv_len;
+    struct { uint32_t state, kind, off, len; } argp[WP_ARGP_MAX];
+    char     argwhy[72];
+    uint8_t  argv[WP_ARGV_MAX];
 };
+#define WP_ARGK_UNREAD 9
 /* v1.31: Warden -> proxy, the decision on an MCP call. Allowed: the head
  * (with the credential, as for WP_MSG_REQVERDICT) and the body are sent;
  * refused: the client gets a JSON-RPC error (code -32000, why) in an HTTP
@@ -420,6 +452,9 @@ int wp_verdict(const wp_t *w, uint64_t id, bool allow);
 /* v1.43: a gateway's setup without inspecting mode (struct wp_gateway):
  * 0 with *nroots, or -1 with why */
 int wp_gateway_setup(const wp_t *w, const char *bundle, int *nroots, char *why, size_t wn);
+/* v1.48 step 2: the policy's argument pointers (n <= WP_ARGP_MAX), sent
+ * once before the agent runs. 0, or -1 (the proxy did not take them). */
+int wp_argptrs(const wp_t *w, char (*const ptrs)[257], size_t n);
 int wp_inspect_setup(const wp_t *w, const char *run_id, const char *bundle, char *const *names,
                      size_t nnames, const char (*excl)[254], size_t nexcl, unsigned char **pem, size_t *pem_len, unsigned char **p12,
                      size_t *p12_len, int *secure_heap, int *nroots, char *why, size_t wn);

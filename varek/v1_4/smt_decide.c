@@ -3397,6 +3397,53 @@ static int cmp_strp(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+static int cmp_ptrbuf(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+int vdp_mcp_policy_pointers(const vdp_policy_t *p, char (*out)[VDP_ARG_PTR + 1], size_t max) {
+    size_t n = 0;
+    for (size_t i = 0; i < p->n; i++) {
+        const vdp_rule_t *r = &p->rules[i];
+        if (r->kind != VDP_KIND_MCP || !r->args) continue;
+        for (int k = 0; k < r->args->n; k++) {
+            const char *q = r->args->a[k].ptr;
+            size_t h = ptr_head(q), ql = strlen(q);
+            for (int pass = 0; pass < 2; pass++) {
+                size_t l = pass ? h : ql;
+                if (pass && h == ql) break;
+                bool have = false;
+                for (size_t j = 0; j < n && !have; j++) have = strlen(out[j]) == l && !memcmp(out[j], q, l);
+                if (have) continue;
+                if (n >= max) return -1;
+                memcpy(out[n], q, l);
+                out[n][l] = '\0';
+                n++;
+            }
+        }
+    }
+    qsort(out, n, sizeof *out, cmp_ptrbuf);
+    return (int)n;
+}
+
+int vdp_mcp_json_str(const char *s, size_t sl, char *out, size_t outn) {
+    /* valid UTF-8 (json_str_decode's check of a raw sequence), then the
+     * minimal escapes */
+    for (size_t i = 0; i < sl;) {
+        unsigned char c = (unsigned char)s[i];
+        size_t k = c < 0x80 ? 1 : c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
+        if (!k || i + k > sl) return -1;
+        unsigned long cp = k == 1 ? c : k == 2 ? (c & 0x1fu) : k == 3 ? (c & 0x0fu) : (c & 0x07u);
+        for (size_t j = 1; j < k; j++) {
+            unsigned char d = (unsigned char)s[i + j];
+            if ((d & 0xc0) != 0x80) return -1;
+            cp = (cp << 6) | (d & 0x3fu);
+        }
+        if ((k == 3 && cp < 0x800) || (k == 4 && (cp < 0x10000 || cp > 0x10ffff)) || (cp >= 0xd800 && cp <= 0xdfff))
+            return -1;
+        i += k;
+    }
+    return json_str_encode(s, sl, out, outn);
+}
+
 int vdp_mcp_pointers(const vdp_policy_t *p, int subj, const char *base, const char **out, size_t max,
                      char implied[][VDP_ARG_PTR + 1], size_t nimplied, bool *needed) {
     size_t n = 0, ni = 0, bl = strlen(base);

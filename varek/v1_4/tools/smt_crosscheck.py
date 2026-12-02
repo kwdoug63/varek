@@ -3496,6 +3496,14 @@ def check_args_extra(vdp, policy, rules, rx, rng, stats, fails):
     kinds = sorted({r["kind"] for r in rules if r["base"] == "mcp"})
     if not kinds:
         return
+    # v1.48 step 2: the pointers the Warden sends the proxy: every mcp rule's
+    # (any subject, any name), and the first token of each, sorted, each once
+    want_pp = sorted({q for r in rules if r["base"] == "mcp" and r.get("args") for a in r["args"]["a"]
+                      for q in (a["ptr"], "/" + a["ptr"][1:].split("/")[0])}, key=lambda x: x.encode("latin-1"))
+    got_pp = run_vdp(vdp, policy, "policy-pointers")[1].splitlines()
+    stats["v148_policy_pointers"] = stats.get("v148_policy_pointers", 0) + 1
+    if got_pp != (want_pp if len(want_pp) <= 64 else ["over"]):
+        fails.append(f"{policy}: policy-pointers: C {got_pp}, oracle {want_pp}")
     qs, want = [], []
     for _ in range(12):
         kind = rng.choice(kinds)

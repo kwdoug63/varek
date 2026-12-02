@@ -260,6 +260,17 @@ int wp_creds(const wp_t *w, size_t n, char (*const ph)[WP_PH_MAX], int fd, int t
     }
 }
 
+/* v1.48 step 2: the policy's argument pointers (see warden_proxy.h). */
+int wp_argptrs(const wp_t *w, char (*const ptrs)[257], size_t n) {
+    static struct wp_argptrs m;
+    if (w->ctl < 0 || n > WP_ARGP_MAX) return -1;
+    memset(&m, 0, sizeof m);
+    m.type = WP_MSG_ARGPTRS;
+    m.n = (uint32_t)n;
+    for (size_t k = 0; k < n; k++) snprintf(m.ptr[k], sizeof m.ptr[k], "%s", ptrs[k]);
+    return send(w->ctl, &m, sizeof m, MSG_NOSIGNAL) == (ssize_t)sizeof m ? 0 : -1;
+}
+
 /* v1.26.1: inspecting mode's setup (see warden_proxy.h). */
 int wp_inspect_setup(const wp_t *w, const char *run_id, const char *bundle, char *const *names,
                      size_t nnames, const char (*excl)[254], size_t nexcl, unsigned char **pem, size_t *pem_len, unsigned char **p12,

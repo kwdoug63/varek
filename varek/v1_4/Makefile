@@ -31,7 +31,7 @@ ifeq ($(DEFENSE),1)
 PROXY_SRC  := warden_proxy_helper.c proxy_parse.c mcp_json.c
 PROXY_LIBS :=
 else
-PROXY_SRC  := warden_proxy_helper.c proxy_parse.c proxy_ca.c mcp_json.c varek_fips.c
+PROXY_SRC  := warden_proxy_helper.c proxy_parse.c proxy_ca.c mcp_json.c mcp_args.c mcp_nfc.c varek_fips.c
 PROXY_LIBS := -lssl -lcrypto
 endif
 
@@ -59,7 +59,7 @@ FLOW_SRC  := $(V1_7_DIR)/plan_dataflow.c $(V1_7_DIR)/plan_dataflow_adapter.c \
 
 BINS := warden warden-proxy warden-secrets warden-notify target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 
-.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
+.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
 
 all: $(BINS)
 
@@ -122,7 +122,7 @@ warden: warden.c warden_node.inc.c node_json.c node_json.h warden_oci.c warden_o
 # the v1.41 backend for its digests). v1.41 Defense build: inspecting mode is
 # not compiled in and the proxy links no TLS or crypto library (PROXY_SRC,
 # PROXY_LIBS above).
-warden-proxy: warden_proxy_helper.c warden_proxy_mcp.inc.c warden_proxy.h proxy_parse.c proxy_parse.h proxy_ca.c proxy_ca.h mcp_json.c mcp_json.h $(CRYPTO)
+warden-proxy: warden_proxy_helper.c warden_proxy_mcp.inc.c warden_proxy.h proxy_parse.c proxy_parse.h proxy_ca.c proxy_ca.h mcp_json.c mcp_json.h mcp_args.c mcp_args.h mcp_nfc.c mcp_nfc.h mcp_nfc_tables.h $(CRYPTO)
 	@[ "$(DEFENSE)" = 1 ] || $(MAKE) -s --no-print-directory deps-check-ssl
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(PROXY_SRC) $(PROXY_LIBS)
 
@@ -354,7 +354,7 @@ test-v1470: warden warden-secrets warden-notify tools/vdp_check tools/vdp_cert_c
 # Step 1: arg, only and record-args=hash in the procedure, the checker and the
 # oracle; calls with arguments decided on D4's object, their certificates
 # checked; the Warden's refusal until step 3 (no root)
-test-v1480: warden tools/vdp_check tools/vdp_cert_check
+test-v1480: warden warden-proxy tools/vdp_check tools/vdp_cert_check tests/mcp_args_test
 	@./tests/test_v1480.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
@@ -642,6 +642,26 @@ tests/mcp_json_test: tests/mcp_json_test.c mcp_json.c mcp_json.h
 test-mcp-json: tests/mcp_json_test
 	@./tests/mcp_json_test $(MJ_N)
 
+# v1.48 step 2: warden-proxy's reading of a tools/call's arguments at the
+# policy's pointers (mcp_args.c) and its NFC (mcp_nfc.c, tables from
+# tools/gen_nfc_tables.py), under ASan and UBSan: tests/test_v1480.sh section 2
+# compares it with Python's json and unicodedata; fuzz-mcp-args mutates bodies
+tests/mcp_args_test: tests/mcp_args_test.c mcp_args.c mcp_args.h mcp_nfc.c mcp_nfc.h mcp_nfc_tables.h mcp_json.c mcp_json.h
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/mcp_args_test.c mcp_args.c mcp_nfc.c mcp_json.c
+
+MA_N ?= 300000
+fuzz-mcp-args: tests/mcp_args_test
+	./tests/mcp_args_test fuzz $(MA_N)
+
+# With a clang that has libFuzzer's runtime: coverage-guided, for FUZZ_S seconds
+fuzz-mcp-args-libfuzzer: tests/mcp_args_test.c mcp_args.c mcp_nfc.c mcp_json.c
+	clang -O1 -g -DMA_LIBFUZZER -fsanitize=fuzzer,address,undefined -o tests/mcp_args_fuzzer tests/mcp_args_test.c mcp_args.c mcp_nfc.c mcp_json.c
+	./tests/mcp_args_fuzzer -max_total_time=$(FUZZ_S) -max_len=4096
+
+# v1.48 step 2: the NFC tables, written again from this Python's unicodedata
+nfc-tables:
+	python3 tools/gen_nfc_tables.py > mcp_nfc_tables.h
+
 # The run CA's name constraints (proxy_ca.c), under ASan and UBSan: every
 # permitted and excluded name kept, up to PCA_MAX_NAMES of 253 characters
 tests/proxy_ca_test: tests/proxy_ca_test.c proxy_ca.c proxy_ca.h
@@ -708,7 +728,7 @@ run-conformance: warden target_conformance
 	@sudo ./warden conformance_policy.txt -- $(abspath target_conformance)
 
 clean:
-	rm -f $(BINS) target_conformance bench.log tests/lifecycle_target tests/test_v193_lifecycle tests/v112_probe tests/v1121_probe tests/v1122_probe tests/v1123_probe tests/v1130_probe tests/v1140_probe tests/v1150_probe tests/v1160_probe tests/v1170_probe tests/v1180_probe tests/v1210_probe tests/v1210_bench warden_faultinject tests/test_v14_filter tests/test_v1240_resolve tests/test_v1250_shared tests/proxy_parse_test tests/proxy_parse_fuzzer tests/v1281_sub tests/v1290_open tests/v1290_lat tests/v1310_peek tests/v1300_oflags tests/test_node_json tests/proxy_ca_test varek-init varek-nri varek-admission varek-svid
+	rm -f $(BINS) target_conformance bench.log tests/lifecycle_target tests/test_v193_lifecycle tests/v112_probe tests/v1121_probe tests/v1122_probe tests/v1123_probe tests/v1130_probe tests/v1140_probe tests/v1150_probe tests/v1160_probe tests/v1170_probe tests/v1180_probe tests/v1210_probe tests/v1210_bench warden_faultinject tests/test_v14_filter tests/test_v1240_resolve tests/test_v1250_shared tests/proxy_parse_test tests/proxy_parse_fuzzer tests/mcp_args_test tests/mcp_args_fuzzer tests/v1281_sub tests/v1290_open tests/v1290_lat tests/v1310_peek tests/v1300_oflags tests/test_node_json tests/proxy_ca_test varek-init varek-nri varek-admission varek-svid
 
 # v1.22: install the runtime and the `varek` command.
 #   sudo make install                  -> /opt/varek, plus /usr/local/bin/varek
