@@ -41,7 +41,15 @@ line (G3):
 - **A service account's key file**, the one `GOOGLE_APPLICATION_CREDENTIALS`
   names (`--secops-auth key-file`, or `auto`).
 - **A token from the environment**, `GOOGLE_OAUTH_ACCESS_TOKEN`
-  (`--secops-auth token`).
+  (`--secops-auth token`). In Cloud Shell, a person's own credentials
+  give one with `gcloud auth print-access-token`, or a service account's
+  through impersonation (`--impersonate-service-account=...`), with no key
+  file. The export can't renew it, so a run must finish within the
+  token's hour.
+
+Every request to a Google API names VAREK: the header `x-app-name: VAREK`
+and a `User-Agent` that starts with `VAREK`, as the SecOps partner
+agreement asks.
 
 The identity needs one permission on the instance: `chronicle.events.import`.
 The least is a custom role with only that permission, granted to the
