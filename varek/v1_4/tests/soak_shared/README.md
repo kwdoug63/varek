@@ -1,10 +1,10 @@
-# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0 and v1.47.0
+# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0 and v1.48.0
 
 One 24-hour soak, first for the three releases after v1.28.0 (run from the
 v1.31 branch, its Warden all three), since run for each release; v1.42.0
-adds run D, its approvals, v1.46.0 run E, data flow, and v1.47.0 run F,
-approvals from an identity provider through the relay. Six runs side by
-side, each a turn a minute,
+adds run D, its approvals, v1.46.0 run E, data flow, v1.47.0 run F,
+approvals from an identity provider through the relay, and v1.48.0 run G,
+an MCP call's arguments. Seven runs side by side, each a turn a minute,
 every tenth turn a probe; then `soak_check.py` judges them and writes
 `report.txt`. Everything they talk to runs on the same host, so what
 each run let through can be checked where it arrives.
@@ -17,6 +17,7 @@ each run let through can be checked where it arrives.
 | D | v1.42.0 | Approvals (`docs/security/v1.42-step-up-defer.md`). Each turn the agent (`agent_d.py`) reads a file a `step_up` rule holds (`mode=hold`) until `soak_approver.py`, as root, approves the runtime grant it proposes; and a file a standing grant allows, signed beforehand by the run's approver key (pinned in the policy, `--grants`). Every tenth turn it reads a file a `defer` rule holds until its marker, which is never written: its timeout refuses it. |
 | E | v1.46.0 | Data flow (`docs/security/v1.46-data-flow.md`). Each turn the agent (`agent_e.py`) reads a file a `label=phi` rule allows, so the run holds `phi` from its first turn, then connects to a host an `allow host` rule naming no label allows: refused while `phi` is held (D4). Every tenth turn it connects to a host a `step_up host ... holding=phi mode=hold` rule names: held until `soak_approver.py` approves the grant it proposes, whose `holding phi` line releases `phi` for that one send. Both hosts are listeners on the soak's own address, so a refused send is the Warden's. |
 | F | v1.47.0 | Approvers from an identity provider (`docs/security/v1.47-approver-identity.md`), every approval through the approval relay. Each turn the agent (`agent_f.py`) reads a file a `step_up` rule (`approvers=idp:leads`, `mode=hold`, `notify=` to the relay) holds. The relay (`tools/varek_approval_relay.py`, as its own user `varek-soak-relay`: the agents run as `nobody`, whom a Warden never takes as an approver) posts its card to a Slack stand-in; `soak_relay_approver.py` presses Approve, follows the sign-in link through the stand-in IdP (`tests/v1470_standins.py`), and the relay brings the ID token to the run's socket. Every tenth turn the agent reads a second held file, whose card gets Deny: refused. |
+| G | v1.48.0 | An MCP call's arguments (`docs/security/v1.48-mcp-arguments.md`), through the Warden's MCP gateway to the Ontology MCP stand-in (`tests/v1430_omcp_server.py`, over TLS as `omcp.example.com`, with run A's CA and DNS stand-in). Each turn the agent (`agent_g.py`) creates a task with arguments a rule allows (`in`, `prefix`, `only`), is refused one whose `project_id` the rule's `in` does not name, and changes the task's status, a call its rule narrows (`set "closed"`, the note `drop`ped). Every tenth turn it deletes the task, a call a `step_up ... arg /task_id prefix "t" only mode=hold` rule holds until `soak_approver.py` approves the grant it proposes, which names that task's id. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -81,6 +82,14 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
   `jti` never used twice, carried by the relay's user; each denial an
   ending naming the same subject; nothing timed out; the approver's answers
   agreeing with the records; the audit passing (each token checked again).
+- G: every turn's create allowed, its `p9` create refused on its arguments,
+  and its status change narrowed; every tenth turn's deletion approved. The
+  server got every allowed call and nothing refused, each status change as
+  narrowed (`status` "closed", no note) with the SHA-256 its `mcp_body`
+  record names, each with the credential the gateway put in; one proposal
+  a deletion, naming that task's id, approved, and the deletion allowed
+  under its grant; the audit passing (each object, narrowing and proposal
+  checked again).
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run
@@ -89,8 +98,9 @@ two MCP servers).
 
 | File | What it does |
 |---|---|
-| `soak.sh` | Runs the soak: the stand-ins, the policies, the six runs, the OCSF export, then `policy suggest` and the checker. |
+| `soak.sh` | Runs the soak: the stand-ins, the policies, the seven runs, the OCSF export, then `policy suggest` and the checker. |
 | `agent_a.py` | Run A's agent: its tasks and probes. |
+| `agent_g.py` | Run G's agent: MCP calls through the gateway, decided, refused, narrowed and approved on their arguments. |
 | `fs_server.py`, `gh_server.py` | Run A's stdio MCP servers (confined). |
 | `soak_remote.py` | Run A's remote MCP server: checks the token where it arrives, and logs no value. |
 | `build_agent.py` | Runs B's and C's agent: the work, and B's probes. |

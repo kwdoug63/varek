@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 #
 # soak.sh — the shared soak of v1.28.1, v1.29.0, v1.31.0 and, from v1.42.0,
-# its approvals, from v1.46.0, data flow and, from v1.47.0, approvals from an
-# identity provider through the relay: six runs of the Warden side by side
-# for 24 hours, then soak_check.py judges them.
+# its approvals, from v1.46.0, data flow, from v1.47.0, approvals from an
+# identity provider through the relay and, from v1.48.0, an MCP call's
+# arguments: seven runs of the Warden side by side for 24 hours, then
+# soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
 #      Warden verified, the egress proxy in inspecting mode: two confined MCP
@@ -40,6 +41,14 @@
 #      soak_relay_approver.py presses Approve and signs in at the IdP, and
 #      the relay brings the ID token to the run's socket. Every tenth turn a
 #      read of another held file, whose card gets Deny: refused.
+#   G  (v1.48.0) an MCP call's arguments, through the Warden's MCP gateway to
+#      the Ontology MCP stand-in (tests/v1430_omcp_server.py): each turn the
+#      agent (agent_g.py) creates a task with arguments a rule allows, is
+#      refused one a rule's `in` does not, and changes the task's status, a
+#      call its rule narrows (status set to "closed", the note dropped);
+#      every tenth turn it deletes the task, a call a step_up rule holds
+#      (mode=hold) until soak_approver.py approves the grant it proposes,
+#      which names that task's id.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -50,7 +59,7 @@
 # --check-only redoes the steps after the runs (C's draft, then soak_check.py)
 # on a finished soak's DIR.
 #
-# It writes DIR/{a,b,c,d,e,f}/ and, at the end, DIR/report.txt. It holds the
+# It writes DIR/{a,b,c,d,e,f,g}/ and, at the end, DIR/report.txt. It holds the
 # terminal for the whole run: start it with setsid nohup (see README.md).
 set -u
 
@@ -112,7 +121,8 @@ finish() {
 # --interval and --sign-key
 if [ "$CHECK_ONLY" = 1 ]; then
     [ -n "$OUT" ] && [ -s "$OUT/a/verdicts.log" ] && [ -s "$OUT/b/verdicts.log" ] && [ -s "$OUT/c/verdicts.log" ] &&
-        [ -s "$OUT/d/verdicts.log" ] && [ -s "$OUT/e/verdicts.log" ] && [ -s "$OUT/f/verdicts.log" ] ||
+        [ -s "$OUT/d/verdicts.log" ] && [ -s "$OUT/e/verdicts.log" ] && [ -s "$OUT/f/verdicts.log" ] &&
+        [ -s "$OUT/g/verdicts.log" ] ||
         { echo "soak.sh: --check-only needs --out DIR of a soak whose runs finished"; exit 2; }
     echo "soak.sh: the steps after the runs again, on $OUT (--check-only)"
     rm -f "$OUT/c/draft.txt" "$OUT/c/draft.log" "$OUT/c/draft.jsonl" "$OUT/c/draft.err"
@@ -124,14 +134,14 @@ fi
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
     echo "soak.sh: $OUT is not empty: give the soak a directory of its own (--out)"; exit 2
 fi
-mkdir -p "$OUT/a" "$OUT/b/work" "$OUT/b/outside" "$OUT/c/work" "$OUT/d/grants" "$OUT/e" "$OUT/f/relay" "$OUT/f/si" "$OUT/as"
-chmod 755 "$OUT" "$OUT/a" "$OUT/b" "$OUT/c" "$OUT/d" "$OUT/d/grants" "$OUT/e" "$OUT/f" "$OUT/f/relay" "$OUT/as"
+mkdir -p "$OUT/a" "$OUT/b/work" "$OUT/b/outside" "$OUT/c/work" "$OUT/d/grants" "$OUT/e" "$OUT/f/relay" "$OUT/f/si" "$OUT/g" "$OUT/as"
+chmod 755 "$OUT" "$OUT/a" "$OUT/b" "$OUT/c" "$OUT/d" "$OUT/d/grants" "$OUT/e" "$OUT/f" "$OUT/f/relay" "$OUT/g" "$OUT/as"
 chmod 700 "$OUT/f/si"                        # the stand-ins' keys and logs: root's
 chmod 1777 "$OUT/b/outside"                  # its owner's rights would let the agent write: only the policy refuses
 chown nobody "$OUT/b/work" "$OUT/c/work"
 mkdir -p "$AG/bin" "$AG/srv" "$AG/proj" "$S"; chmod 755 "$AG" "$AG/bin" "$AG/srv" "$AG/proj"; chmod 700 "$S"
-cp "$HERE/agent_a.py" "$HERE/build_agent.py" "$HERE/agent_d.py" "$HERE/agent_e.py" "$HERE/agent_f.py" "$AG/"
-chmod 644 "$AG/agent_a.py" "$AG/build_agent.py" "$AG/agent_d.py" "$AG/agent_e.py" "$AG/agent_f.py"
+cp "$HERE/agent_a.py" "$HERE/build_agent.py" "$HERE/agent_d.py" "$HERE/agent_e.py" "$HERE/agent_f.py" "$HERE/agent_g.py" "$AG/"
+chmod 644 "$AG/agent_a.py" "$AG/build_agent.py" "$AG/agent_d.py" "$AG/agent_e.py" "$AG/agent_f.py" "$AG/agent_g.py"
 cp "$HERE/fs_server.py" "$HERE/gh_server.py" "$AG/srv/"; chmod 755 "$AG/srv/fs_server.py" "$AG/srv/gh_server.py"
 for n in coder tester; do cp "$V14/tests/v1281_sub" "$AG/bin/$n"; chmod 755 "$AG/bin/$n"; done
 echo "project file a" > "$AG/proj/a"; echo "project file b" > "$AG/proj/b"
@@ -182,7 +192,9 @@ python3 "$HERE/soak_remote.py" "$HOSTIP" "$PS" "$OUT/a/mcp.pem" "$OUT/a/mcp.key"
     > "$OUT/a/remote.out" 2>&1 &
 PIDS="$PIDS $!"
 DP=$((20000 + RANDOM % 20000))
-printf '{"mcp.example.com": {"ttl": 300, "a": ["%s"]}}\n' "$HOSTIP" > "$OUT/a/zone.json"
+# (and run G's Ontology MCP stand-in's name, omcp.example.com)
+printf '{"mcp.example.com": {"ttl": 300, "a": ["%s"]}, "omcp.example.com": {"ttl": 300, "a": ["%s"]}}\n' "$HOSTIP" "$HOSTIP" \
+    > "$OUT/a/zone.json"
 python3 "$V14/tests/dns_test_server.py" --port "$DP" --zone "$OUT/a/zone.json" --log "$OUT/a/dns.log" --ready "$OUT/a/dns.ready" \
     > /dev/null 2>&1 &
 PIDS="$PIDS $!"
@@ -394,8 +406,51 @@ FOPTS=(--secrets-conf "$S/f-secrets.conf")
 "$V14/warden" "$POLF" "${FOPTS[@]}" --check-startup > "$OUT/f/check.out" 2>&1 ||
     { cat "$OUT/f/check.out"; echo "soak.sh: run F's Warden would not start"; exit 1; }
 
-# --- the six runs --------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- run G (v1.48.0): an MCP call's arguments, decided, narrowed and approved ----
+# the Ontology MCP stand-in (tests/v1430_omcp_server.py) over TLS on this host's
+# address as omcp.example.com (run A's CA and DNS stand-in), its token root's;
+# the agent reaches it through the Warden's MCP gateway (v1.43), which puts the
+# token in; each call is decided on its arguments (v1.48)
+PG=$((PS + 1))
+( cd "$OUT/g" &&
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout omcp.key -out omcp.csr -subj "/CN=omcp.example.com" &&
+  printf 'subjectAltName=DNS:omcp.example.com\nextendedKeyUsage=serverAuth\n' > omcp.ext &&
+  openssl x509 -req -in omcp.csr -CA "$OUT/a/mcpca.pem" -CAkey "$OUT/a/mcpca.key" -CAcreateserial -out omcp.pem -days "$DAYS" \
+      -extfile omcp.ext ) > "$OUT/g/certs.log" 2>&1 || { echo "soak.sh: openssl failed (g/certs.log)"; exit 1; }
+chmod 600 "$OUT/g/omcp.key"
+GTOK="$(python3 -c 'import secrets; print("omcp-soak-" + secrets.token_hex(16))')"
+printf '%s\n' "$GTOK" > "$S/g-tok"; chmod 600 "$S/g-tok"
+python3 "$V14/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PG" --token "$GTOK" --log "$OUT/g/server.jsonl" \
+    --tls "$OUT/g/omcp.pem" "$OUT/g/omcp.key" > "$OUT/g/server.out" 2>&1 &
+PIDS="$PIDS $!"
+for _ in $(seq 100); do python3 -c "import socket; socket.create_connection(('$HOSTIP', $PG), 0.2)" 2>/dev/null && break; sleep 0.1; done
+UG="https://omcp.example.com:$PG/mcp/app1"
+POLG="$OUT/g/policy.txt"
+{
+    echo "# the shared soak, run G (soak.sh): v1.48.0's MCP arguments, decided, narrowed and approved"
+    echo "require warden 1.48"
+    echo "proxy on"
+    echo "proxy ports 80 $PG"
+    echo "credential tok from file:$S/g-tok"
+    echo "mcp gateway $UG"
+    echo "allow host omcp.example.com:$PG"
+    echo "allow mcp $UG initialize credential=tok"
+    echo "allow mcp $UG notifications/initialized credential=tok"
+    echo "allow mcp $UG tools/call create-osdk-todo-task arg /project_id in [\"p1\",\"p2\"] arg /title prefix \"ok-\" only credential=tok"
+    echo "allow mcp $UG tools/call modify-osdk-todo-task-status arg /task_id prefix \"t\" arg /status set \"closed\" arg /note drop credential=tok"
+    echo "step_up mcp $UG tools/call delete-osdk-todo-task arg /task_id prefix \"t\" only credential=tok mode=hold timeout=$HT"
+    for d in $SL; do echo "allow path $d readonly"; done
+    echo "allow path exact /etc/ld.so.cache readonly"
+    echo "allow path exact $AG/agent_g.py readonly"
+} > "$POLG"
+chmod 644 "$POLG"
+GOPTS=(--dns-server "127.0.0.1:$DP" --trust-bundle "$OUT/a/bundle.pem")
+[ -n "$KEY" ] && GOPTS+=(--sign-key "$KEY")
+"$V14/warden" "$POLG" "${GOPTS[@]}" --check-startup > "$OUT/g/check.out" 2>&1 ||
+    { cat "$OUT/g/check.out"; echo "soak.sh: run G's Warden would not start"; exit 1; }
+
+# --- the seven runs ------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
@@ -433,23 +488,32 @@ python3 "$HERE/soak_relay_approver.py" --si "$OUT/f/si" --relay "$FRB" --secret-
     > "$OUT/f/approver.out" 2>&1 &
 WFP=$!
 PIDS="$PIDS $WFP"
+( cd "$AG" && exec env -i PATH=/usr/bin:/bin "$V14/warden" "$POLG" "${GOPTS[@]}" -- \
+    /usr/bin/python3 "$AG/agent_g.py" --interval "$INTERVAL" --seconds "$SECS" --hold "$HT" ) \
+    > "$OUT/g/agent.jsonl" 2> "$OUT/g/verdicts.log" &
+WG=$!
+python3 "$HERE/soak_approver.py" --log "$OUT/g/verdicts.log" --pid "$WG" --out "$OUT/g/approvals.jsonl" \
+    > "$OUT/g/approver.out" 2>&1 &
+WGP=$!
+PIDS="$PIDS $WGP"
 # the OCSF export follows A's stream until its run_end
 python3 "$V14/tools/varek_ocsf.py" --follow "$OUT/a/verdicts.log" --policy "$POLA" --checker "$V14/tools/vdp_cert_check" \
     -o "$OUT/a/events.jsonl" > "$OUT/a/ocsf.out" 2>&1 &
 WO=$!
 # each process's memory, every ten turns (and once at the start)
 SAMPLE=$(python3 -c "print(max(int(10 * float('$INTERVAL')), 30))")
-( printf 't\twarden_a\tproxy_a\tsecrets_a\tfs\tgh\twarden_b\twarden_c\twarden_d\twarden_e\twarden_f\trelay_f\n'
+( printf 't\twarden_a\tproxy_a\tsecrets_a\tfs\tgh\twarden_b\twarden_c\twarden_d\twarden_e\twarden_f\trelay_f\twarden_g\n'
   sleep 5
   rss() { [ -n "$1" ] && ps -o rss= -p "$1" 2>/dev/null | tr -d ' '; }
   while kill -0 "$WA" 2>/dev/null || kill -0 "$WB" 2>/dev/null || kill -0 "$WC" 2>/dev/null || kill -0 "$WD" 2>/dev/null ||
-        kill -0 "$WE" 2>/dev/null || kill -0 "$WF" 2>/dev/null; do
+        kill -0 "$WE" 2>/dev/null || kill -0 "$WF" 2>/dev/null || kill -0 "$WG" 2>/dev/null; do
       px=$(pgrep -fx 'warden-proxy [0-9]+:[0-9]+' | head -1); sx=$(pgrep -fx 'warden-secrets [0-9]+:[0-9]+' | head -1)
       fs=$(pgrep -f "^/usr/bin/python3 $AG/srv/fs_server.py\$" | head -1); gh=$(pgrep -f "^/usr/bin/python3 $AG/srv/gh_server.py " | head -1)
       wb=$(pgrep -f "^$V14/warden $OUT/b/lib/" | head -1); wc=$(pgrep -f "^$V14/warden $OUT/c/narrow.txt" | head -1)
       rl=$(pgrep -f "^python3 -I $AG/varek_approval_relay.py --config $OUT/f/" | head -1)   # the relay, not runuser
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WA")" "$(rss "$px")" "$(rss "$sx")" \
-          "$(rss "$fs")" "$(rss "$gh")" "$(rss "$wb")" "$(rss "$wc")" "$(rss "$WD")" "$(rss "$WE")" "$(rss "$WF")" "$(rss "$rl")"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WA")" "$(rss "$px")" "$(rss "$sx")" \
+          "$(rss "$fs")" "$(rss "$gh")" "$(rss "$wb")" "$(rss "$wc")" "$(rss "$WD")" "$(rss "$WE")" "$(rss "$WF")" "$(rss "$rl")" \
+          "$(rss "$WG")"
       sleep "$SAMPLE"
   done ) > "$OUT/rss.tsv" &
 PIDS="$PIDS $!"
@@ -459,8 +523,9 @@ wait "$WC"; RC=$?
 wait "$WD"; RD=$?
 wait "$WE"; RE=$?
 wait "$WF"; RF=$?
-wait "$WAP" "$WEP" "$WFP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF)"
+wait "$WG"; RG=$?
+wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG)"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 

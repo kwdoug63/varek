@@ -1160,8 +1160,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * Security Operations; v1.46.0: data flow across calls, the run's labels,
  * the grammar 1.46 with it; 1.43.0 to 1.45.0 were not released; v1.47.0:
  * approvers from an identity provider, the approval relay, revocation, and
- * approvals under the node agent, the grammar 1.47 with it) */
-#define VDP_WARDEN_REL_MINOR 47
+ * approvals under the node agent, the grammar 1.47 with it; v1.48.0: an MCP
+ * call's arguments decided, narrowed (MODIFY) and approved, the grammar 1.48
+ * with it) */
+#define VDP_WARDEN_REL_MINOR 48
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test

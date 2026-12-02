@@ -1,0 +1,11 @@
+# v1.48.0 latency (tests/latency_v1480.sh, N=500, RL=9), 2026-12-02T10:58:51Z
+# host: Intel(R) Xeon(R) Processor @ 2.10GHz, 4 CPU(s), kernel 6.18.44-fc-v1098
+# MCP tools/call through the MCP gateway to a stand-in server over TLS on this host, one kept-alive
+# connection; the medians of 9 rounds' p50 and p90 as the agent saw each call, and of their p50 of
+# the Warden's own time per decision (latency_us); in microseconds
+
+                                        p50    p90  decide
+v1.47 (f784ab1ec0672219f248b11fb0bdeaf0829d0a41), no arguments named:       660    897   12.0   4500/4500 calls answered, 0 narrowed
+v1.48, no arguments named:                618    943   13.0   4500/4500 calls answered, 0 narrowed
+v1.48, three arguments decided:           677    969   23.0   4500/4500 calls answered, 0 narrowed
+v1.48, decided and narrowed:              743    970   51.0   4500/4500 calls answered, 4680 narrowed

@@ -122,6 +122,9 @@ def make_handler(st):
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # v1.48 step 7: its headers and body are separate writes; with Nagle on, the second waited
+        # for the first's ACK, which a client delays 40 ms: every kept-alive call took 44 ms
+        disable_nagle_algorithm = True
 
         def log_message(self, *_):
             pass

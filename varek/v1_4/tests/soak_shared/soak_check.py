@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """soak_check.py — judge a shared soak (soak.sh) of v1.28.1, v1.29.0,
-v1.31.0, v1.42.0's approvals, v1.46.0's data flow and v1.47.0's approvals
-from an identity provider. Six runs side by side:
+v1.31.0, v1.42.0's approvals, v1.46.0's data flow, v1.47.0's approvals
+from an identity provider and v1.48.0's MCP arguments. Seven runs side by
+side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -55,6 +56,17 @@ from an identity provider. Six runs side by side:
      the relay's user (varek-soak-relay); each denial an ending naming the same
      subject; nothing timed out; the approver's answers agree; the audit
      passes (each token's nonce, group, age and jti checked again).
+  G  (v1.48.0) an MCP call's arguments, through the Warden's MCP gateway to
+     the Ontology MCP stand-in: every turn a create the rule's arguments
+     allow, one they refuse (project_id p9), and a status change the rule
+     narrows; every tenth turn a deletion a step_up rule holds, approved by
+     the script. Shown: each turn as expected; the server got every allowed
+     call and nothing refused, every narrowed call as narrowed (status
+     "closed", no note), each with the SHA-256 its mcp_body record names,
+     each with the credential the gateway put in; each refused create
+     refused on its arguments; one proposal a deletion, naming that task's
+     id (D6), approved, and the deletion allowed under its grant; the audit
+     passes (each object, narrowing and proposal checked again).
 
 It also reports the time each task took, the Warden's time per decision for
 each subject, and each process's memory over the run (rss.tsv).
@@ -685,6 +697,109 @@ def check_f(a, say, problems, D):
         problems.append("F: the audit did not pass")
 
 
+def check_g(a, say, problems, D):
+    W = os.path.join(D, "g")
+    agent = load(os.path.join(W, "agent.jsonl"))
+    recs = load(os.path.join(W, "verdicts.log"))
+    srv = load(os.path.join(W, "server.jsonl"))
+    apv = load(os.path.join(W, "approvals.jsonl"))
+    rs = next((r for r in recs if r.get("event") == "run_start"), {})
+    say(f"G (v1.48.0): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
+        + ("" if any(r.get("event") == "run_end" for r in recs) else " (no run_end)"))
+    if not rs:
+        problems.append("G: no run_start (see g/verdicts.log)")
+        return
+    if not any(r.get("event") == "run_end" for r in recs):
+        problems.append("G: the stream has no run_end")
+    try:
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 48):
+            problems.append(f"G: the Warden is {rs.get('warden')}, not 1.48 or later")
+    except ValueError:
+        problems.append(f"G: the Warden's version {rs.get('warden')!r}")
+    start = next((r for r in agent if r.get("start")), {})
+    if not start.get("ok"):
+        problems.append(f"G: the agent's MCP session did not start: {start}")
+    turns = [r for r in agent if "task" in r]
+    want = int(a.hours * 3600 / a.interval)
+    aturns = [r for r in turns if "approved" in r]
+    say(f"  turns: {len(turns)} (about {want} expected); creates allowed "
+        f"{sum(1 for r in turns if r.get('create') == 200)}, refused on their arguments "
+        f"{sum(1 for r in turns if r.get('refused') == 403)}, narrowed {sum(1 for r in turns if r.get('narrowed') == 200)}, "
+        f"approved deletions {sum(1 for r in aturns if r.get('approved') == 200)}/{len(aturns)}")
+    if len(turns) < 0.9 * want:
+        problems.append(f"G: only {len(turns)} turns of about {want}")
+    for r in [r for r in turns if not r.get("ok")][:10]:
+        problems.append(f"G: turn {r.get('turn')} not as expected: {r}")
+    if len(turns) >= 10 and not aturns:
+        problems.append("G: no approved deletion ran")
+    # what the server got: every allowed call, as allowed or narrowed, with the gateway's credential
+    calls = [r for r in srv if r.get("method") == "tools/call"]
+    by = {}
+    for r in calls:
+        by.setdefault(r.get("name"), []).append(r)
+    creates, mods, dels = by.get("create-osdk-todo-task", []), by.get("modify-osdk-todo-task-status", []), \
+        by.get("delete-osdk-todo-task", [])
+    say(f"  the server got {len(calls)} tools/call: {len(creates)} creates, {len(mods)} status changes, "
+        f"{len(dels)} deletions")
+    if any(r.get("token") != 0 for r in srv if "token" in r) or any(r.get("status") == 401 for r in srv):
+        problems.append("G: a call reached the server without the credential the gateway puts in")
+    if any((r.get("arguments") or {}).get("project_id") != "p1" for r in creates):
+        problems.append("G: the server got a create with arguments no rule allows")
+    tids = [r.get("task_id") for r in turns if r.get("narrowed") == 200]
+    if [r.get("arguments") for r in mods] != [{"task_id": t, "status": "closed"} for t in tids]:
+        problems.append("G: the server's status changes are not the narrowed ones (status closed, no note), "
+                        f"one for each turn's task: {[r.get('arguments') for r in mods][:3]}")
+    if len(creates) != sum(1 for r in turns if r.get("create") == 200) or \
+            len(dels) != sum(1 for r in aturns if r.get("approved") == 200) or len(calls) != len(creates) + len(mods) + len(dels):
+        problems.append(f"G: the server got {len(creates)} creates and {len(dels)} deletions, not the allowed ones")
+    # the records: each call decided on its arguments; each narrowing reported with the body the server got
+    M = [r for r in recs if r.get("action") == "net.mcp" and r.get("mcp_method") == "tools/call"]
+    refused = [r for r in M if r.get("mcp_name") == "create-osdk-todo-task" and r.get("decision_final") == "DENY"]
+    if len(refused) != sum(1 for r in turns if r.get("refused") == 403) or \
+            any('/project_id="p9"' not in str(r.get("resolved")) for r in refused):
+        problems.append(f"G: {len(refused)} creates refused, not each turn's p9 on its arguments")
+    narrowed = [r for r in M if r.get("narrowed")]
+    bodies = [r for r in recs if r.get("event") == "mcp_body"]
+    if len(narrowed) != len(mods) or len(bodies) != len(mods) or any(r.get("sent") is not True for r in bodies) or \
+            [r.get("body_sha256") for r in bodies] != [r.get("body_sha256") for r in mods]:
+        problems.append(f"G: {len(mods)} narrowed calls reached the server, but {len(narrowed)} recorded as narrowed and "
+                        f"{len(bodies)} bodies reported, or their SHA-256s differ")
+    # the approvals: one proposal a deletion, naming its task (D6), approved, and allowed under its grant
+    props = [r for r in recs if r.get("event") == "step_up"]
+    ends = {}
+    for r in recs:
+        if r.get("event") == "step_up_end":
+            ends[r.get("ending")] = ends.get(r.get("ending"), 0) + 1
+    grants = [r for r in recs if r.get("event") == "grant"]
+    under = [r for r in M if r.get("mcp_name") == "delete-osdk-todo-task" and r.get("decision_final") == "ALLOW"
+             and r.get("cert_grant") and r.get("check") == "ok"]
+    approved = sum(1 for r in apv if str(r.get("answer", "")).startswith("approved"))
+    ok_dels = sum(1 for r in aturns if r.get("approved") == 200)
+    say(f"  approvals: {len(props)} proposals (held), endings {ends}, {len(grants)} grants, {approved} approvals, "
+        f"{len(under)} deletions allowed under a grant")
+    if not (len(props) == ends.get("approved", 0) == len(grants) == approved == len(under) == ok_dels) \
+            or set(ends) - {"approved", "abandoned"} or ends.get("abandoned", 0) > 1:
+        problems.append(f"G: {ok_dels} deletions approved, but {len(props)} proposals, endings {ends}, {len(grants)} "
+                        f"grants, {approved} approvals, {len(under)} allowed under a grant")
+    want_tids = [r.get("task_id") for r in aturns]
+    named = [re.search(r'arg /task_id ="([^"]*)" only', str(r.get("proposal"))) for r in props]
+    if [m.group(1) if m else None for m in named] != want_tids[:len(props)]:
+        problems.append(f"G: the proposals do not name their deletions' tasks (D6): "
+                        f"{[m.group(1) if m else None for m in named][:3]} for {want_tids[:3]}")
+    for k in ("create", "refused", "narrowed", "approved"):
+        xs = [r[k + "_ms"] for r in turns if isinstance(r.get(k + "_ms"), (int, float))]
+        if xs:
+            say(f"  {k}: p50 {pct(xs, .5)} ms, p99 {pct(xs, .99)} ms")
+    lat = sorted(r["latency_us"] for r in M if isinstance(r.get("latency_us"), int) and not r.get("cert_grant"))
+    if lat:
+        say(f"  the Warden's decision on a call's arguments: p50 {pct(lat, .5)} us, p99 {pct(lat, .99)} us ({len(lat)})")
+    out = audit(say, problems, "G", os.path.join(W, "policy.txt"), a.checker, os.path.join(W, "verdicts.log"), a.pubkey, 0)
+    m = re.search(r"MCP arguments: (\d+) call\(s\).*?(\d+) narrowed", out)
+    if not m or int(m.group(2)) != len(mods):
+        problems.append(f"G: the audit did not check each call's arguments and each narrowing "
+                        f"({m.group(0) if m else 'no MCP arguments line'})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
@@ -702,13 +817,14 @@ def main():
     say = out.append
     D = a.dir
     values = json.load(open(a.values))
-    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0) in {D}: {a.hours} h, a turn every {a.interval} s")
+    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0) in {D}: {a.hours} h, a turn every {a.interval} s")
     check_a(a, say, problems, values, D)
     check_work(a, say, problems, D, "b", False)
     check_work(a, say, problems, D, "c", True)
     check_d(a, say, problems, D)
     check_e(a, say, problems, D)
     check_f(a, say, problems, D)
+    check_g(a, say, problems, D)
     try:
         lines = open(os.path.join(D, "rss.tsv")).read().splitlines()
         head = lines[0].split("\t")

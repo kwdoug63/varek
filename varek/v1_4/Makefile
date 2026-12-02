@@ -531,6 +531,11 @@ latency-v1420: warden tests/v1290_lat
 latency-v1460: warden tests/v1290_lat
 	@./tests/latency_v1460.sh
 
+# v1.48 step 7: MCP calls decided on their arguments, and narrowed, against the
+# v1.47.0 Warden (its tag, or its release commit): tests/latency_v1.48.0.txt (root)
+latency-v1480: warden warden-proxy warden-secrets
+	@./tests/latency_v1480.sh
+
 # v1.28.1 step 3: the sub-agent test program
 tests/v1281_sub: tests/v1281_sub.c
 	$(CC) -O2 -Wall -Wextra -pthread -o $@ $<
