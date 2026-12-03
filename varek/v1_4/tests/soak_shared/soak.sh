@@ -166,7 +166,32 @@ AP="$(cat "$OUT/as/port")"; AB="https://localhost:$AP"
 chmod 644 "$OUT/as/ca.pem"                   # read by warden-secrets as its own user
 printf 'oidc_ca = %s/ca.pem\n' "$OUT/as" > "$S/secrets.conf"; chmod 600 "$S/secrets.conf"
 HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
-PS=$((43000 + RANDOM % 5000))
+# Each stand-in's port is one the kernel gives as free for TCP and UDP on every
+# address (it was a random number in the ephemeral range, which a busy host
+# can already be using: run F's relay found its port taken on a CI runner).
+free_port() {   # [PORT ...]: a free port, none of those given
+    python3 - "$@" <<'EOF'
+import socket, sys
+taken = {int(a) for a in sys.argv[1:]}
+for _ in range(100):
+    t = socket.socket()
+    t.bind(("0.0.0.0", 0))
+    p = t.getsockname()[1]
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        u.bind(("0.0.0.0", p))
+        ok = p not in taken
+    except OSError:
+        ok = False
+    t.close()
+    u.close()
+    if ok:
+        print(p)
+        sys.exit(0)
+sys.exit(1)
+EOF
+}
+PS="$(free_port)" || { echo "soak.sh: no free port for the remote MCP server"; exit 1; }
 U="https://mcp.example.com:$PS/mcp"
 DAYS=$(python3 -c "import math; print(math.ceil(float('$HOURS') / 24) + 1)")
 ( cd "$OUT/a" &&
@@ -191,7 +216,7 @@ chmod 600 "$S/values.json"
 python3 "$HERE/soak_remote.py" "$HOSTIP" "$PS" "$OUT/a/mcp.pem" "$OUT/a/mcp.key" "$S/values.json" "$OUT/a/remote.jsonl" \
     > "$OUT/a/remote.out" 2>&1 &
 PIDS="$PIDS $!"
-DP=$((20000 + RANDOM % 20000))
+DP="$(free_port "$PS")" || { echo "soak.sh: no free port for the DNS stand-in"; exit 1; }
 # (and run G's Ontology MCP stand-in's name, omcp.example.com)
 printf '{"mcp.example.com": {"ttl": 300, "a": ["%s"]}, "omcp.example.com": {"ttl": 300, "a": ["%s"]}}\n' "$HOSTIP" "$HOSTIP" \
     > "$OUT/a/zone.json"
@@ -320,7 +345,8 @@ DOPTS=(--grants "$OUT/d/grants")
 # host rule naming no label allows; EG, the send a step_up rule under phi holds
 mkdir -p "$AG/e"; chmod 755 "$AG/e"
 echo "run E's labelled file" > "$AG/e/phi"; chmod 644 "$AG/e/phi"
-ES=$((48000 + RANDOM % 5000)); EG=$((ES + 1))
+ES="$(free_port "$PS" "$DP")" && EG="$(free_port "$PS" "$DP" "$ES")" ||
+    { echo "soak.sh: no free ports for run E's listeners"; exit 1; }
 python3 -c "
 import socket, sys, threading, time
 for p in (int(sys.argv[2]), int(sys.argv[3])):
@@ -360,7 +386,8 @@ PIDS="$PIDS $!"
 for _ in $(seq 100); do [ -s "$OUT/f/si/port" ] && break; sleep 0.1; done
 [ -s "$OUT/f/si/port" ] || { echo "soak.sh: run F's stand-ins did not start (f/serve.out)"; exit 1; }
 FSP="$(cat "$OUT/f/si/port")"; FISS="https://localhost:$FSP/idp"
-FRP=$((44000 + RANDOM % 4000)); FRB="http://127.0.0.1:$FRP"
+FRP="$(free_port "$PS" "$DP" "$ES" "$EG" "$FSP")" || { echo "soak.sh: no free port for run F's relay"; exit 1; }
+FRB="http://127.0.0.1:$FRP"
 id varek-soak-relay > /dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin varek-soak-relay ||
     { echo "soak.sh: could not make the user varek-soak-relay (run F's relay)"; exit 1; }
 NG="$(id -gn varek-soak-relay)"
