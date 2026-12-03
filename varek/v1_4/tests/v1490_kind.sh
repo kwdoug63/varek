@@ -101,7 +101,7 @@ printf '%s' "$PIN" > "$OUT/pin"; printf '%s' "$SOPIN" > "$OUT/so-pin"; chmod 600
 docker run --rm --network none -v "$T:$TK" -v "$OUT/pin:/in/pin:ro" -v "$OUT/so-pin:/in/so-pin:ro" \
     -e SOFTHSM2_CONF="$TK/etc/softhsm2.conf" --entrypoint /bin/sh "$IMAGE" -c \
     "install -m 0600 /in/pin /run/pin && install -m 0600 /in/so-pin /run/so-pin &&
-     $TK/bin/softhsm2-util --init-token --free --label varek-node --pin \"\$(cat /run/pin)\" --so-pin \"\$(cat /run/so-pin)\" > /dev/null &&
+     $TK/bin/softhsm2-util --module $TK/lib/libsofthsm2.so --init-token --free --label varek-node --pin \"\$(cat /run/pin)\" --so-pin \"\$(cat /run/so-pin)\" > /dev/null &&
      /opt/varek/tools/varek_keygen --pkcs11 '$KURI' $TK/node-key.pub" \
     > "$OUT/keygen.log" 2>&1
 KPUB="$(cat "$T/node-key.pub" 2>/dev/null)"
