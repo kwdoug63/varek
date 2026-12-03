@@ -237,7 +237,10 @@ def check_a(a, say, problems, values, D):
         gg = of(chain["gh"], "net.mcp", None, "ALLOW")
         gg = [r for r in gg if r.get("mcp_name") == "get_issue"]
         subj["gh"] = {r.get("cert_subject") for r in gg}
-        if len(gg) != len([r for r in by["gh_get"] if r.get("ok")]) or any(r.get("credential") != "mt" for r in gg) \
+        # A call decided just before the expiry can finish after it, so its
+        # turn counts after: at most one decision more than finished turns.
+        n_ok = len([r for r in by["gh_get"] if r.get("ok")])
+        if not n_ok <= len(gg) <= n_ok + 1 or any(r.get("credential") != "mt" for r in gg) \
                 or len(subj["gh"]) != 1 or subj["gh"] == subj.get("fs"):
             problems.append(f"A: gh's calls are not each its own, with credential mt ({len(gg)}, subjects {subj['gh']})")
         gd = [r for r in of(chain["gh"], "net.mcp", None, "DENY") if r.get("mcp_name") == "delete_repo"]
@@ -276,7 +279,10 @@ def check_a(a, say, problems, values, D):
         f"with the MCP token, {len(errs)} errors")
     if errs:
         problems.append(f"A: the remote server logged {len(errs)} error(s) (first: {errs[0]['error']})")
-    if len(gets) != len([r for r in by["gh_get"] if r.get("ok")]) or any(r.get("bearer") != "mt" for r in gets):
+    # As for gh's decisions: the call decided just before the expiry reaches
+    # the server, though its turn finishes after.
+    n_ok = len([r for r in by["gh_get"] if r.get("ok")])
+    if not n_ok <= len(gets) <= n_ok + 1 or any(r.get("bearer") != "mt" for r in gets):
         problems.append(f"A: the remote server's get_issue calls ({len(gets)}) are not gh's, each with the MCP token")
     bad = [r for r in remote if r.get("values") or r.get("bearer") in ("placeholder", "other")
            or (r.get("bearer") == "mt" and r.get("name") != "get_issue")
