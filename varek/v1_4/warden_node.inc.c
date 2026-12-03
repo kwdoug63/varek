@@ -2784,6 +2784,7 @@ static int node_supervise(const struct policy *p, const char *boot_path, const c
     g_host_netns = proc_openf(O_RDONLY, 0, "self/ns/net");
     g_agent_netns = proc_openf(O_RDONLY, 0, "self/ns/net");
     if (g_host_netns < 0 || g_agent_netns < 0) node_fail("cannot hold the pod's network namespace");
+    g_sign_pod_netns = g_agent_netns;  /* v1.49 step 4b: where the supervisor returns after a device signs */
     g_netns_separate = true;
     sockref_warm();
     stub_setup();                     /* v1.34 step 4: before run_start, which names its address */
@@ -2811,6 +2812,19 @@ static int node_supervise(const struct policy *p, const char *boot_path, const c
         g_hold_on = true;
         fprintf(stderr, "[warden] the run is held to its plan %s: %zu entries; a call the policy allows outside "
                 "them is refused (outside_plan)\n", g_nr.plan, g_nhold);
+    }
+    /* v1.49 step 4b (A5): a device key's signing thread, as on a host
+     * (warden_signer.inc.c): run_start is signed inline above, each
+     * checkpoint off the decision path from here. Started in the node's
+     * network namespace, where the device is reached (a thread keeps the
+     * namespace it was made in); the supervisor then returns to the pod's,
+     * and signs run_end there too (g_sign_netns). */
+    if (g_sign_netns >= 0) {
+        if (setns(g_sign_netns, CLONE_NEWNET) < 0) node_fail("cannot return to the node's network namespace");
+        sg_start();
+        if (setns(g_sign_pod_netns, CLONE_NEWNET) < 0) node_fail("cannot enter the pod's network namespace again");
+    } else {
+        sg_start();
     }
     struct rlimit rl;
     if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {

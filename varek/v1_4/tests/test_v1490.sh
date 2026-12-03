@@ -981,6 +981,10 @@ else
             --node-name node-1 --node-key "$spec" "${kpub[@]}" "${popt[@]}" --checkpoint-every 4 > "$T/n5-$nm-agent.log" 2>&1 &
         ap=$!
         for _ in $(seq 50); do [ -S "$sock" ] && break; sleep 0.1; done
+        # swtpm has no resource manager: the key the node agent's child loaded
+        # at the start stays in the TPM's few slots (a node's /dev/tpmrm0
+        # flushes it when the child ends)
+        [ "$store" = tpm2 ] && flush
         mkdir -p "$C5/bundles/$id" && (cd "$C5/bundles/$id" && "$RUNC" spec > /dev/null)
         python3 - "$C5/bundles/$id/config.json" "$C5/f/oci.json" "$sock" "$ARCH" "$C5/rootfs" "$id" <<'PY'
 import json, sys
@@ -1004,12 +1008,16 @@ PY
         S="$(ls "$T/n5/s-$nm"/"$id".*.jsonl 2>/dev/null | head -1)"
         o="$([ -n "$S" ] && python3 "$HERE/tools/varek_audit.py" --policy "${S%.jsonl}.policy" \
                 --checker "$HERE/tools/vdp_cert_check" --pubkey "$pub" --require-hardware-key "$S" 2>&1)"
+        # A5: each checkpoint signed off the decision path (no inline sig),
+        # its signature in a checkpoint_sig record of its own
+        nck="$(grep -c '"event":"checkpoint",' "$S" 2>/dev/null)"; nsg="$(grep -c '"event":"checkpoint_sig",' "$S" 2>/dev/null)"
+        ninl="$(grep '"event":"checkpoint",' "$S" 2>/dev/null | grep -c '"sig":')"
         if [ $rc = 0 ] && grep -qx "reads: 12" "$T/n5-$nm.out" && grep -q "varek_audit: PASS" <<<"$o" &&
            start_json "$S" | grep -q "\"store\":\"$store\"" && start_json "$S" | grep -q "\"node_name\":\"node-1\"" &&
-           grep -q '"event":"checkpoint_sig"' "$S"; then
-            pass "a container's stream signed by the node key in the $([ "$store" = pkcs11 ] && echo token || echo TPM) (its supervisor's own session): run_start's sign_key store $store; audit --require-hardware-key PASS"
+           [ "${nck:-0}" -ge 3 ] && [ "$nsg" = "$nck" ] && [ "$ninl" = 0 ]; then
+            pass "a container's stream signed by the node key in the $([ "$store" = pkcs11 ] && echo token || echo TPM), loaded by its supervisor: run_start's sign_key store $store; its $nck checkpoints signed off the decision path (checkpoint_sig); audit --require-hardware-key PASS"
         else
-            flunk "a container under the node agent, $nm key (rc $rc): $(tail -2 "$T/n5-$nm.out" | tr '\n' '|') agent: $(grep -v '^{' "$T/n5-$nm-agent.log" | tail -3 | tr '\n' '|') audit: $(grep -m2 -E 'FAIL|PROBLEM|rror' <<<"$o")"
+            flunk "a container under the node agent, $nm key (rc $rc; checkpoints $nck, checkpoint_sig $nsg, signed inline $ninl): $(tail -2 "$T/n5-$nm.out" | tr '\n' '|') supervisor: $(grep -v '^{' "$S" 2>/dev/null | tail -2 | tr '\n' '|') agent: $(grep -v '^{' "$T/n5-$nm-agent.log" | tail -2 | tr '\n' '|') audit: $(tail -2 <<<"$o" | tr '\n' '|')"
         fi
     done
     find "$CG5" -depth -type d -exec rmdir {} \; 2>/dev/null

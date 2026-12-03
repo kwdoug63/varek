@@ -1034,6 +1034,12 @@ struct node_run {
     struct seccomp_notif held_req;
 };
 static struct node_run g_nr = { .notify_fd = -1, .pidfd = -1, .set_view = -1, .node_netns = -1 };
+/* v1.49 step 4b: under the node agent, with a key held in a device, the
+ * node's network namespace, where the device is reached: a TPM's TCTI (swtpm's
+ * opens a connection for each command) or a network HSM. The supervisor's
+ * main thread signs run_start and run_end there, then returns to the pod's
+ * (g_sign_pod_netns); the signing thread was made there. -1: sign where we are. */
+static int g_sign_netns = -1, g_sign_pod_netns = -1;
 
 /* v1.36 step 7 (docs/security/v1.36-kubernetes-parity.md, D6a): a dry run
  * lets a connect the policy refuses through (dry_let) on a host, where the
@@ -2711,8 +2717,16 @@ static void rec_end(const char *ckpt_event) {
         unsigned char msg[sizeof LOG_SIG_DOMAIN - 1 + VFIPS_CHAIN_LEN];
         memcpy(msg, LOG_SIG_DOMAIN, sizeof LOG_SIG_DOMAIN - 1);
         memcpy(msg + sizeof LOG_SIG_DOMAIN - 1, g_chain, VFIPS_CHAIN_LEN);
-        if (vfips_sign(g_key, msg, sizeof msg, sig_hex, sizeof sig_hex) < 0)
+        bool other_ns = g_sign_netns >= 0 && g_sign_pod_netns >= 0;                          /* v1.49 step 4b */
+        if (other_ns && setns(g_sign_netns, CLONE_NEWNET) < 0)
+            snprintf(sign_err, sizeof sign_err, "cannot enter the node's network namespace to reach the device (%s)",
+                     strerror(errno));
+        else if (vfips_sign(g_key, msg, sizeof msg, sig_hex, sizeof sig_hex) < 0)
             vfips_err_text(sign_err, sizeof sign_err);   /* A6: the record goes out unsigned, then sign_error */
+        if (other_ns && setns(g_sign_pod_netns, CLONE_NEWNET) < 0) {
+            fprintf(stderr, "[warden] cannot return to the pod's network namespace after signing; stopping\n");
+            abort();
+        }
     }
     if (later || sign_err[0]) sign = false;
     if (sign_err[0] && strcmp(ckpt_event, "run_end") == 0) {
@@ -7195,7 +7209,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[warden] --sign-key-pin needs --sign-key. Refusing to start.\n");
         return 1;
     }
-    if (key_path && load_sign_key(key_path, &p, key_pin_path) < 0) return 1;
+    /* v1.49 step 4b: under the node agent the supervisor is in the pod's
+     * network namespace by now; a key held in a device is reached from the
+     * node's (a TPM through a TCTI socket, a network HSM), as the DaemonSet
+     * reaches it. A connection the provider opens keeps that namespace. */
+    bool key_node_net = key_path && g_nr.on && g_nr.node_netns >= 0;
+    if (key_node_net && setns(g_nr.node_netns, CLONE_NEWNET) < 0) node_fail("cannot return to the node's network namespace");
+    int key_rc = key_path ? load_sign_key(key_path, &p, key_pin_path) : 0;
+    if (key_node_net && node_enter(CLONE_NEWNET) < 0) node_fail("cannot enter the container's network namespace again");
+    if (key_rc < 0) return 1;
     if (handover_path && !key_path) {
         fprintf(stderr, "[warden] --key-handover needs --sign-key. Refusing to start.\n");
         return 1;
@@ -7701,8 +7723,15 @@ int main(int argc, char **argv) {
     }
     /* v1.36 step 4: the node's network namespace, held for the helpers that
      * reach out from the node (warden-secrets; v1.47 step 5: warden-notify),
-     * is let go once they have started */
-    if (g_nr.on && g_nr.node_netns >= 0) { close(g_nr.node_netns); g_nr.node_netns = -1; }
+     * is let go once they have started (v1.49 step 4b: with a device key it
+     * is kept for the run, g_sign_netns, where the device signs) */
+    if (g_nr.on && g_nr.node_netns >= 0 && g_key && g_key_where.store != VFIPS_STORE_FILE) {
+        g_sign_netns = g_nr.node_netns;     /* v1.49 step 4b: kept, where the device signs */
+        g_nr.node_netns = -1;
+    } else if (g_nr.on && g_nr.node_netns >= 0) {
+        close(g_nr.node_netns);
+        g_nr.node_netns = -1;
+    }
     /* v1.27: with `require warden 1.27`, the files the agent may launch and
      * the Landlock ruleset that holds it to them (warden_exec.inc.c). v1.34
      * step 3: under the node agent, in the container's view (node_supervise) */
@@ -7938,7 +7967,8 @@ int main(int argc, char **argv) {
      * the kernel refuses new threads). It waits for work until supervise()
      * writes the first checkpoint, so the agent's fork below is made while it
      * holds no lock and is in no library call; that fork, by this thread,
-     * stays the supervisor's (the agent's PDEATHSIG follows it). */
+     * stays the supervisor's (the agent's PDEATHSIG follows it). (Under the
+     * node agent, node_supervise() starts it: v1.49 step 4b.) */
     sg_start();
     if (pidns) {
         int rc = wd_supervisor_isolate_pids();
