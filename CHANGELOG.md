@@ -9,7 +9,55 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+---
+
+## [1.49.0] - 2026-12-03 — Signing keys held in a device, and confidential VMs
+
+The key that signs the verdict stream may be held in a PKCS#11 token (an
+HSM, a smart card) or a TPM, through OpenSSL's `OSSL_STORE` and the host's
+providers (`pkcs11-provider`, `tpm2-openssl`): root on the host can use it
+while it's attached, not copy it. `run_start` records where the key is held,
+and `--require-hardware-key` refuses a key file. A device key's checkpoints
+are signed by a signing thread, in `checkpoint_sig` records, off the
+decision path. Keys are made in the device and handed over by a record both
+keys sign, which the audit follows. Approvers', grants', plans', the
+evidence's and the node agent's keys may be held in a device too. A
+confidential-VM profile runs the Warden unmodified on AMD SEV-SNP and Intel
+TDX. VAREK still implements no cryptography of its own; the grammar stays
+1.48. It also releases `varek demo`, proposed as v1.46.1. See
+`RELEASE-v1.49.0.md`.
+
 ### Added
+
+- v1.49.0, signing keys held in a device (`docs/security/v1.49-hardware-roots.md`):
+  `vfips_key_load` through `OSSL_STORE`; `--sign-key` taking a `pkcs11:`
+  URI (`module-path=`, `pin-source=file:`) or a TSS2 key file, and
+  `--sign-key-pin`; `run_start`'s `sign_key` (the store, each module's
+  SHA-256, the token); `--require-hardware-key` in the Warden, the audit,
+  `varek init` and the chart; the Defense build's refusal of a device key in
+  FIPS mode; the signing thread (`warden_signer.inc.c`), the
+  `checkpoint_sig` and `sign_error` records, and the readers pairing each
+  checkpoint with its signature; `varek_keygen --pkcs11`, `--tpm2`,
+  `--public`, `--rotate` and `--sign-json`; the hand-over record
+  (`VAREK-KEY-HANDOVER-1`, `varek_keyspec.c`), the Warden's
+  `--key-handover`, and the key chain (`tools/varek_keychain.py`,
+  `--key-chain` in the audit, `varek_cyclonedx.py` and `varek_ocsf.py`);
+  `varek init --sign-key ... [--make-key]` and `varek key rotate`; device
+  keys for approvers, standing grants, approved plans and the evidence; the
+  node agent's `--node-key` in a device and `--node-key-pin`; the chart's
+  `signing.nodeKey.device` and `signing.requireHardwareKey`, and the node
+  image's providers (`packaging/container/providers.sh`); the key's store
+  in OCSF, SecOps (`varek_sign_key_store`), Sentinel (`SignKeyStore`) and
+  Splunk; the threat model's trust boundary 27; AARM's R5 and R8 receipts;
+  `make test-v1490` (SoftHSM2 and swtpm), `tests/v1490_kind.sh`.
+- v1.49.0, the confidential-VM profile: `docs/install/confidential-vm.md`
+  (Google Cloud AMD SEV-SNP and Intel TDX, Amazon EC2 AMD SEV-SNP),
+  `tools/varek_cvm_check.py` (the platform the guest's kernel reports, and an
+  attestation report through configfs-tsm, bound to a nonce, kept for the
+  vendor's tools); the shared soak's `--sign-key-pub` and
+  `--require-hardware-key`.
+- v1.49.0, the release: `make latency-v1490` (`tests/latency_v1490.sh`,
+  `tests/latency_v1.49.0.txt`).
 - (v1.49.0; was proposed as v1.46.1, never released) **`varek demo secops|healthcare|defense|all`** (`tools/varek_demo.py`).
   Illustrative scenarios for Security Operations, Healthcare and Defense. In
   each, a scripted agent (no AI model, no API keys, no outside network)
@@ -43,6 +91,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   soak (alongside the shared soak).
 
 ### Changed
+- The Warden's release is 1.49.0 (`run_start` says so); the grammar stays 1.48.
+- A key file still signs its checkpoints inline, as in v1.48.0: its streams
+  are unchanged.
 - `docs/aws-deployment-guide.md`: `sudo varek demo all` is the first thing
   to run after connecting (section 7.4; the sections after it move up one).
 - `examples/README.md`: the demo heads "Start here".
