@@ -90,8 +90,10 @@ jobs:
           python3 -c 'import json,sys; r = json.loads(sys.argv[1].splitlines()[-1]); ok = r["read_own_file"] == "ok" and r["import_requests"] == "ok" and r["read_shadow"] != "ok" and r["write_etc"] != "ok" and r["user"] != 0; sys.exit(0 if ok else 1)' "$out"
       - name: Build the node image (v1.34, the Helm chart's)
         run: docker build -f packaging/container/Containerfile --target node -t varek-node .
-      - name: The node image - each command the chart names runs, the launcher static
-        run: packaging/container/node_check.sh varek-node
+      - name: The node image - each command the chart names runs, the launcher static, the device providers there (a TPM's, swtpm, used)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends swtpm > /dev/null
+          TPM=1 packaging/container/node_check.sh varek-node
       - name: Install preflight (pinned, Red Hat's 1.22.0 release binary, checked by its SHA-256)
         # Red Hat accepts results only from recent preflight (1.19.0 to 1.22.0
         # on November 1, 2026; 1.14.1 is refused), so CI runs the version the

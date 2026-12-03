@@ -862,6 +862,85 @@ def test_node_keys():
     assert "node-key" not in volumes(spec) and arg(agent, "--node-name") == "$(NODE_NAME)"
 
 
+
+# v1.49 step 4c (docs/security/v1.49-hardware-roots.md): the node's key held
+# in a device on the node
+P11 = "pkcs11:token=node;object=nodekey;type=private?module-path=/opt/token/libsofthsm2.so"
+DEVICE = [f"signing.nodeKey.device.pkcs11={P11}", "signing.nodeKey.device.pinSecret=node-key-pin",
+          "signing.nodeKey.device.hostPaths[0].path=/opt/token",
+          "signing.nodeKey.device.hostPaths[1].path=/var/lib/token",
+          "signing.nodeKey.device.hostPaths[1].readOnly=false",
+          "signing.nodeKey.device.env[0].name=SOFTHSM2_CONF",
+          "signing.nodeKey.device.env[0].value=/var/lib/token/softhsm2.conf"]
+
+
+def test_the_node_key_in_a_token():
+    """a token's key: the URI to --node-key, the public key where the plugin
+    and the exporter read it, the PIN a Secret's file (0400, by subPath: the
+    Warden opens it O_NOFOLLOW), the token's module and store at the node's
+    own paths, its settings in the node agent's environment, and
+    --require-hardware-key, so that no key file is made in its place"""
+    spec = pod(render(*DEVICE, "signing.requireHardwareKey=true"), "DaemonSet")
+    agent, plugin, exporter = (ctr(spec, n) for n in ("node-agent", "plugin", "exporter"))
+    assert arg(agent, "--node-key") == P11 and "--require-hardware-key" in agent["command"]
+    pub = arg(agent, "--node-key-pub")
+    assert pub == "/var/lib/varek/key-pub/node.key.pub" and host_path(spec, agent, pub) == pub
+    assert arg(plugin, "-node-key-pub") == pub and arg(exporter, "--pubkey") == pub
+    pin = arg(agent, "--node-key-pin")
+    m = mounts(agent)[pin]
+    assert pin == "/etc/varek/node-key-pin" and m["subPath"] == "pin" and m["readOnly"] is True
+    assert volumes(spec)[m["name"]]["secret"] == {"secretName": "node-key-pin", "defaultMode": 0o400,
+                                                   "items": [{"key": "pin", "path": "pin"}]}
+    for path, ro in (("/opt/token", True), ("/var/lib/token", False)):
+        assert mounts(agent)[path]["readOnly"] is ro and host_path(spec, agent, path) == path
+        assert volumes(spec)[mounts(agent)[path]["name"]]["hostPath"]["type"] == "Directory"
+    assert {"name": "SOFTHSM2_CONF", "value": "/var/lib/token/softhsm2.conf"} in agent["env"]
+    for c in (plugin, exporter):
+        assert pin not in mounts(c) and "/opt/token" not in mounts(c), f"{c['name']} is given no part of the device"
+        assert not any(e["name"] == "SOFTHSM2_CONF" for e in c.get("env", []))
+
+
+def test_the_node_key_in_a_tpm():
+    """a TPM's key: the TSS2 key file in the node agent's key directory,
+    made there before it starts (a missing one is refused, under
+    --require-hardware-key); its auth value, if it has one, a Secret's file"""
+    spec = pod(render("signing.nodeKey.device.tpm2=true"), "DaemonSet")
+    agent = ctr(spec, "node-agent")
+    key = arg(agent, "--node-key")
+    assert key == "/var/lib/varek/key/node.key" and host_path(spec, agent, key) == key
+    assert "--require-hardware-key" in agent["command"] and "--node-key-pin" not in agent["command"]
+    assert "node-key-pin" not in volumes(spec)
+    spec = pod(render("signing.nodeKey.device.tpm2=true", "signing.nodeKey.device.pinSecret=tpm-auth"), "DaemonSet")
+    agent = ctr(spec, "node-agent")
+    assert arg(agent, "--node-key-pin") == "/etc/varek/node-key-pin"
+    assert volumes(spec)["node-key-pin"]["secret"]["secretName"] == "tpm-auth"
+    # a key file, as before: no device's flag, mount or setting
+    agent = ctr(pod(render(), "DaemonSet"), "node-agent")
+    assert "--require-hardware-key" not in agent["command"] and "--node-key-pin" not in agent["command"]
+    assert [e["name"] for e in agent["env"]] == ["NODE_NAME"]
+
+
+@pytest.mark.parametrize("sets,why", [
+    (["signing.requireHardwareKey=true"], "signing.requireHardwareKey: the node's key held in a device"),
+    (["signing.requireHardwareKey=true", "signing.secretName=k"], "signing.requireHardwareKey"),
+    ([*DEVICE, "signing.secretName=k"], "not both"),
+    ([*DEVICE, "signing.nodeKey.enabled=false"], "give signing.nodeKey.enabled=true"),
+    ([*DEVICE, "signing.nodeKey.device.tpm2=true"], "pkcs11 or tpm2, not both"),
+    (["signing.nodeKey.device.pkcs11=token=node", "signing.nodeKey.device.pinSecret=p"], "a pkcs11: URI"),
+    (["signing.nodeKey.device.pkcs11=pkcs11:token=node", "signing.nodeKey.device.pinSecret=p"], "module-path="),
+    ([f"signing.nodeKey.device.pkcs11={P11}&pin-source=file:/p", "signing.nodeKey.device.pinSecret=p"],
+     "no pin-source= or pin-value="),
+    ([f"signing.nodeKey.device.pkcs11={P11}"], "needs its PIN"),
+    (["signing.nodeKey.device.pinSecret=p"], "for a key in a device"),
+    ([*DEVICE, "signing.nodeKey.device.hostPaths[0].path=opt/token"], "hostPaths[0].path: an absolute path"),
+    ([*DEVICE, "signing.nodeKey.device.hostPaths[1].path=/var/lib/../etc"], "hostPaths[1].path: an absolute path"),
+    ([*DEVICE, "signing.nodeKey.device.hostPaths[0].path=/"], "not /"),
+])
+def test_the_node_key_in_a_device_refused(sets, why):
+    p = render(*sets, ok=False)
+    assert p.returncode != 0 and why in p.stderr, p.stderr
+
+
 def test_the_vareknodekey_crd():
     crd = one(render_crds(), "CustomResourceDefinition", "vareknodekeys.varek.dev")
     assert crd["spec"]["scope"] == "Cluster" and crd["spec"]["names"]["kind"] == "VarekNodeKey"
