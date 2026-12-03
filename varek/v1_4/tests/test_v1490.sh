@@ -552,7 +552,7 @@ if [ $HAVE_P11 = 1 ]; then
     grep -q "varek_audit: PASS" <<<"$o" && pass "the Warden signs with the key varek_keygen made on the token; audit PASS under its public key" \
       || flunk "run with the made token key: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o") $(grep -m1 Refusing "$T/s-made")"
 else
-    skip "varek_keygen --pkcs11 (needs softhsm2, opensc and pkcs11-provider)"
+    skip "varek_keygen --pkcs11, a PKCS#11 key (needs softhsm2, opensc and pkcs11-provider)"
 fi
 
 if [ $HAVE_TPM = 1 ]; then
@@ -578,7 +578,7 @@ if [ $HAVE_TPM = 1 ]; then
     grep -q "varek_audit: PASS" <<<"$o" && pass "the Warden signs with the key varek_keygen made in the TPM; audit PASS under its public key" \
       || flunk "run with the made TPM key: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o") $(grep -m1 Refusing "$T/s-tmade")"
 else
-    skip "varek_keygen --tpm2 (needs swtpm, tpm2-tools and tpm2-openssl)"
+    skip "varek_keygen --tpm2, a TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
 fi
 
 # A9: hand-overs. With both devices: the key file hands over to the token's
