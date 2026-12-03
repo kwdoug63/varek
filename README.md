@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Language](https://img.shields.io/badge/language-v1.0%20stable-blue.svg)](https://github.com/kwdoug63/varek/releases)
-[![Runtime](https://img.shields.io/badge/runtime-v1.48.0-green.svg)](https://github.com/kwdoug63/varek/releases)
+[![Runtime](https://img.shields.io/badge/runtime-v1.49.0-green.svg)](https://github.com/kwdoug63/varek/releases)
 [![Verdict](https://img.shields.io/badge/verdict-SATISFIED%20%7C%20UNSATISFIED%20%7C%20UNKNOWN-7a5cff.svg)](#the-verdict-model)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16965/badge)](https://www.bestpractices.dev/projects/16965)
@@ -71,7 +71,7 @@ VAREK has two layers, developed in sequence:
 
 1. **The Warden runtime** — the verification and enforcement layer. It is where
    active development lives and where the verification thesis above is realized.
-   **Current release: v1.48.0.**
+   **Current release: v1.49.0.**
 2. **VAREK the language** — a statically-typed, LLVM-compiled language for AI/ML
    pipelines, where unsafe operations are not expressible in the first place.
    **Stable at v1.0.**
@@ -138,6 +138,7 @@ The runtime line has progressed well beyond simple syscall containment:
   "Never requires a human" becomes certified rather than hoped. Since v1.18.0 the
   Warden runs it on the `--flow-policy` at startup and refuses to start if it
   fails.
+- **v1.49.0 — Signing keys held in a device, and confidential VMs.** The key that signs the verdict stream can be held in a PKCS#11 token (an HSM, a smart card) or a TPM, where root on the host can use it but not copy it: `--sign-key` takes a `pkcs11:` URI or a TSS2 key file, loaded through OpenSSL's providers, and VAREK still implements no cryptography of its own. `run_start` records where the key is held, with each module's SHA-256, and `--require-hardware-key` refuses a key file. A device key's checkpoints are signed by a signing thread, off the decision path, so a call's p99 falls below a key file's. `varek init --make-key` makes the key in the device, and `varek key rotate` hands over to a new one with a record both keys sign, which the audit follows. Approvers', grants', plans', the evidence's and the node agent's keys can be held in a device too, and the chart takes a token's key. A confidential-VM profile runs the Warden unmodified on Google Cloud (AMD SEV-SNP, Intel TDX) and Amazon EC2 (AMD SEV-SNP). v1.49.0 also releases `varek demo`. See [`RELEASE-v1.49.0.md`](./RELEASE-v1.49.0.md).
 - **v1.48.0 — Deciding and narrowing an MCP call's arguments.** An mcp `tools/call` rule can match the call's arguments by JSON pointer (`arg /project_id in ["p1","p2"]`, `range`, `prefix`, `glob`, `=`, `absent`, and `only` for no others). warden-proxy reads them from the body the server will act on, and the Warden decides one canonical object, certified and checked as every decision is. An allow rule's `drop` and `set` narrow the arguments the server gets (a MODIFY the checker confirms, its body's SHA-256 recorded), and a `step_up` rule's proposal names the call's values, so the approver approves this call on this record. The record holds the arguments the policy names, or only their digest (`record-args=hash`); the exports carry the same. v1.48.0 also releases v1.47's work, approvers from your identity provider (below).
 - **v1.47 — Approvers from your identity provider** (released in v1.48.0; v1.47.0 was not released as a number). A `step_up` rule can name an IdP group (`approvers=idp:GROUP`), and a person the company's IdP signs in approves from a Slack or Teams card. The approval is an ID token whose nonce binds it to the run, the proposal and the grant's exact text, verified against the issuer's keys and checked by the Warden (the group, the age, a `jti` used once); the grant names `idp:ISSUER#SUBJECT`. The approval relay posts the cards and runs the sign-in, deciding nothing. A grant can be revoked. On Kubernetes the node agent takes these approvals, with `notify=`, `mode=hold`, standing grants and approved plans, and the chart runs the relay. Every export names the person. See [`RELEASE-v1.47.0.md`](./RELEASE-v1.47.0.md).
 - **v1.46.0 — Data flow across calls.** A run carries labels, the classes of data it has read, and every later decision is made with them. A rule with `label=phi` confers `phi` when it allows a call that reads (an open, a proxied request, an MCP call), and the run holds it to its end, shared by its sub-agents and confined servers. While a sticky label is held, a send (a connect, a request, an MCP call) is decided only by rules whose `holding=` names it, so the send allowed before a read of sensitive data is refused after it, unless the policy names that destination or a person approves that one send (a grant's `holding phi` line); `deny path / write holding=phi` keeps writes in too. The decision procedure decides with the set, the certificate carries it, the independent checker checks it, and the audit replays it from the signed stream; each export carries the labels, with a rule for a send refused while holding labelled data. AARM's tests for R2 and R3 run in `mode=hold` and pass. v1.43 and v1.44's work, the Palantir Ontology MCP gateway and the export to Google Security Operations, ships here as previews, built against stand-ins. The 24-hour soak passed, with the packs on the core build and on the Defense build in FIPS mode ([release notes](./RELEASE-v1.46.0.md)).
@@ -202,7 +203,7 @@ The runtime line has progressed well beyond simple syscall containment:
   (connects: shipped in v1.21.0; launches, opt-in, in v1.27.0). See
   [`RELEASE-v1.9.1.md`](./RELEASE-v1.9.1.md).
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full v1.0–v1.48.0 history.
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full v1.0–v1.49.0 history.
 
 ### Network
 
@@ -309,6 +310,27 @@ the steps from a release's tag to a first run, EPEL included (run end to
 end on RHEL 9.8): [`docs/install/rhel9.md`](./docs/install/rhel9.md). In a
 confidential VM (Google Cloud with AMD SEV-SNP or Intel TDX, Amazon EC2 with AMD
 SEV-SNP; v1.49.0): [`docs/install/confidential-vm.md`](./docs/install/confidential-vm.md).
+
+**A signing key held in a device (v1.49.0).** The Warden signs the verdict
+stream with a key file by default. To hold the key in a PKCS#11 token (an HSM,
+a smart card, SoftHSM2) or a TPM instead, install OpenSSL's provider for it:
+`pkcs11-provider` or `tpm2-openssl` on Ubuntu 24.04; `pkcs11-provider` on RHEL
+9, which packages no `tpm2-openssl`. Then make the key in the device:
+
+```bash
+# a token: the URI names the token's module and a PIN file (root's, mode 0600)
+sudo varek init --sign-key 'pkcs11:token=TOKEN;object=varek-log?module-path=/path/to/module.so&pin-source=file:/etc/varek/token.pin' \
+  --make-key --require-hardware-key
+# a key made in the TPM (its auth value, if any, in a file named by --sign-key-pin)
+sudo varek init --sign-key tpm2 --require-hardware-key
+```
+
+The private key never leaves the device. `run_start` records where it is held,
+and with `--require-hardware-key` the Warden refuses to start with a key file.
+On a host already running, `sudo varek key rotate --to KEY --make-key` hands
+over to the new key instead, so `varek audit` still verifies the runs signed
+before it. The plan, with what a device key does and doesn't stop:
+[`docs/security/v1.49-hardware-roots.md`](./docs/security/v1.49-hardware-roots.md).
 
 The runtime **fails closed** if these are unmet. The package installs and imports
 cleanly everywhere, but `SeccompBpfBackend.is_available()` returns an explanatory
@@ -615,7 +637,7 @@ different risks at different points in the stack.
 - [x] **v1.46.0** — Data flow across calls: a read, request or MCP call a rule labels (`label=phi`) gives the run that label, and rules that apply while it's held (`holding=phi`) refuse, step up or allow a later send; labels are sticky for egress by default, part of every decision and its certificate, and replayed by the audit; released only by an approver's grant. AARM's R2 and R3 at runtime, their tests run in `mode=hold` ([release notes](./RELEASE-v1.46.0.md), [design](./docs/security/v1.46-data-flow.md), [AARM mapping](./docs/security/aarm-mapping.md))
 - [x] **v1.47.0** (not released as a number: its work ships in v1.48.0) — Approvers from an identity provider, from Slack and Teams, and on Kubernetes: an approval is an OIDC ID token bound to its proposal by the nonce, verified as v1.28.1 verifies a user's token ([plan](./docs/security/v1.47-approver-identity.md))
 - [x] **v1.48.0** — An MCP call's arguments decided and narrowed: `tools/call` arguments matched by JSON pointer, approvals that carry them, and a MODIFY limited to drops and constants the checker verifies; builds on v1.43.0's gateway mode ([plan](./docs/security/v1.48-mcp-arguments.md))
-- [ ] **v1.49.0** (planned December 2, 2026) — Hardware-backed signing keys: the run's signing key in an HSM or smart card (PKCS#11) or a TPM 2.0, through OpenSSL's providers, never on disk; key rotation the audit follows; and a confidential-VM deployment profile ([plan](./docs/security/v1.49-hardware-roots.md)). It also ships `varek demo secops|healthcare|defense|all` (proposed as v1.46.1, folded in): illustrative scenarios for three industries, each a scripted agent under its Core pack with SATISFIED, UNSATISFIED and UNKNOWN actions (and, in Security Operations, a call held for a person's approval), then the run audited from its saved evidence and three kinds of tampering caught
+- [x] **v1.49.0** — Hardware-backed signing keys: the run's signing key in an HSM or smart card (PKCS#11) or a TPM 2.0, through OpenSSL's providers, never on disk; key rotation the audit follows; and a confidential-VM deployment profile ([release notes](./RELEASE-v1.49.0.md), [plan](./docs/security/v1.49-hardware-roots.md)). It also ships `varek demo secops|healthcare|defense|all` (proposed as v1.46.1, folded in): illustrative scenarios for three industries, each a scripted agent under its Core pack with SATISFIED, UNSATISFIED and UNKNOWN actions (and, in Security Operations, a call held for a person's approval), then the run audited from its saved evidence and three kinds of tampering caught
 - [~] **v1.10 program** — The UNKNOWN-shrinking program (below); shipped as v1.13.0, v1.14.0 and v1.15.0. Remaining: customer-derived corpus and measured baseline, a formally verified checker
 - [ ] **v1.11 (candidate)** — Bounded sequence fragment for cross-action data-flow; revisited after v1.35, once generated plans show how many steps it would clear ([plan](./docs/roadmap/v1.36-v1.37.md))
 

@@ -1163,8 +1163,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * approvals under the node agent, the grammar 1.47 with it (1.47.0 not
  * released as a number: its work is in 1.48.0); v1.48.0: an MCP
  * call's arguments decided, narrowed (MODIFY) and approved, the grammar 1.48
- * with it) */
-#define VDP_WARDEN_REL_MINOR 48
+ * with it; v1.49.0: signing keys held in a token or a TPM, signed off the
+ * decision path, made there and handed over, and a confidential-VM profile;
+ * the grammar stays 1.48) */
+#define VDP_WARDEN_REL_MINOR 49
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
