@@ -76,6 +76,17 @@ def test_a_refused_open_as_a_udm_event():
         so.udm({"time": 1})
 
 
+def test_where_the_signing_key_is_held():
+    """v1.49 step 5: run_start's sign_key.store as varek_sign_key_store; the rest in ocsf_event"""
+    sk = {"store": "tpm2", "provider_module": "/usr/lib64/ossl-modules/tpm2.so", "provider_module_sha256": "cd" * 32,
+          "tcti": "device:/dev/tpmrm0", "hardware_required": True}
+    started = ocsf(6002, 3, unmapped={"varek": {"event": "run_start", "sign_key": sk}})
+    a = so.udm(started)["additional"]
+    assert a["varek_sign_key_store"] == "tpm2" and a["varek_event"] == "run_start"
+    assert json.loads(a["ocsf_event"])["unmapped"]["varek"]["sign_key"] == sk
+    assert "varek_sign_key_store" not in so.udm(DENIED)["additional"]
+
+
 def test_each_ocsf_class_its_event_type():
     cases = [
         (ocsf(1001, 14, file={"path": "/f"}), "FILE_OPEN", {"file": {"full_path": "/f"}}),

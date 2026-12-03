@@ -31,7 +31,9 @@
 #        separate; each checkpoint is followed, in order, by one
 #        checkpoint_sig naming it; the audit verifies each under the
 #        device's public key; the anchor holds each checkpoint once signed;
-#        the OCSF and CycloneDX exporters read the pairs.
+#        the OCSF and CycloneDX exporters read the pairs. (Step 5:) the OCSF
+#        run_start event names the token, and SecOps' varek_sign_key_store,
+#        Sentinel's SignKeyStore and Splunk's event carry it.
 #      - Forgeries, each re-chained: a checkpoint_sig removed (the last, the
 #        first), its signature taken from another, two swapped, one moved
 #        after run_end, run_start no longer saying separate, the stream
@@ -459,6 +461,23 @@ ck = [e for e in ev if e.get("event") == "checkpoint"]
 sys.exit(0 if cs and len(cs) == len(ck) and all(e["checkpoint"]["signed"] == "in its checkpoint_sig record" for e in ck) else 1)' "$T/s-p11.ocsf" \
           && pass "OCSF: the stream verified under --pubkey; each checkpoint_sig an event, each checkpoint saying its signature follows" \
           || flunk "OCSF checkpoint_sig events"
+        # step 5: run_start's event says where the key is held, and each export carries it
+        python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import varek_secops, varek_sentinel, varek_splunk
+evs = [json.loads(l) for l in open(sys.argv[1])]
+rs = [e for e in evs if e["unmapped"]["varek"].get("event") == "run_start"][0]
+sk = rs["unmapped"]["varek"]["sign_key"]
+ok = (sk["store"] == "pkcs11" and sk["token"]["label"] == "varek-v1490" and len(sk["token_module_sha256"]) == 64
+      and len(sk["provider_module_sha256"]) == 64 and sk["provider_module"].endswith("/pkcs11.so")
+      and varek_secops.udm(rs)["additional"]["varek_sign_key_store"] == "pkcs11"
+      and varek_sentinel.row(rs)["SignKeyStore"] == "pkcs11"
+      and varek_splunk.hec_event(rs)["event"]["unmapped"]["varek"]["sign_key"] == sk
+      and all("sign_key" not in e["unmapped"]["varek"] for e in evs if e is not rs))
+sys.exit(0 if ok else 1)' "$T/s-p11.ocsf" "$HERE/tools" \
+          && pass "OCSF: run_start's event names the token (store pkcs11, its label, each module's SHA-256); SecOps varek_sign_key_store, Sentinel SignKeyStore, Splunk's event carry it" \
+          || flunk "OCSF run_start sign_key: $(grep -m1 '"run_start"' "$T/s-p11.ocsf" | head -c 600)"
     else
         flunk "OCSF export of a stream signed separately: $(tail -2 "$T/s-p11.ocsf.err")"
     fi

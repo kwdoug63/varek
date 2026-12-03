@@ -234,6 +234,11 @@
               "description": "v1.48: the allowing rule narrowed the call's arguments (drop, set)"
             },
             {
+              "name": "SignKeyStore",
+              "type": "string",
+              "description": "v1.49: where run_start's signing key is held: file, pkcs11 or tpm2"
+            },
+            {
               "name": "OcsfEvent",
               "type": "dynamic",
               "description": "the whole OCSF 1.9.0 event"
@@ -395,6 +400,10 @@
               {
                 "name": "McpNarrowed",
                 "type": "boolean"
+              },
+              {
+                "name": "SignKeyStore",
+                "type": "string"
               },
               {
                 "name": "OcsfEvent",

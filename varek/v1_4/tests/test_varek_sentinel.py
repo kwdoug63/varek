@@ -85,7 +85,16 @@ def test_the_template_table_rule_and_rows_agree():
            "unmapped": {"varek": {"decision_final": "ALLOW"}}}           # v1.48 step 6: an MCP call's arguments
     mr = sen.row(mcp)
     assert mr["McpArguments"] == data and mr["McpNarrowed"] is True and "McpArguments" not in sen.row(DENIED)
-    for ev in (DENIED, labelled, approved, mcp, {"class_uid": 6002, "time": 1, "metadata": {},
+    sk = {"store": "pkcs11", "provider_module": "/usr/lib64/ossl-modules/pkcs11.so", "provider_module_sha256": "cd" * 32,
+          "token_module": "/usr/lib64/softhsm/libsofthsm.so", "token_module_sha256": "ef" * 32,
+          "token": {"label": "varek-node", "manufacturer": "SoftHSM project", "model": "SoftHSM v2", "serial": "1a2b"},
+          "hardware_required": True}
+    started = {"class_uid": 6002, "time": 1, "metadata": {},               # v1.49 step 5: where the key is held
+               "unmapped": {"varek": {"event": "run_start", "sign_key": sk}}}
+    rs = sen.row(started)
+    assert rs["SignKeyStore"] == "pkcs11" and rs["OcsfEvent"]["unmapped"]["varek"]["sign_key"]["token"]["label"] == "varek-node"
+    assert "SignKeyStore" not in sen.row(DENIED)
+    for ev in (DENIED, labelled, approved, mcp, started, {"class_uid": 6002, "time": 1, "metadata": {},
                                             "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
         for k, v in sen.row(ev).items():
             assert k in tcols, k
