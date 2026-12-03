@@ -72,7 +72,7 @@ exported as CycloneDX 1.6 authorization evidence.
 | An IAM role and instance profile | You ([section 7.1](#71-create-the-instance-role)) | Lets the instance check your subscription with AWS License Manager |
 | A security group | You, at launch | No inbound rules with Session Manager, or SSH 22 from an admin CIDR |
 | Network path for outbound HTTPS | Your VPC (existing NAT gateway, or VPC interface endpoints) | License check, Session Manager, OS patches |
-| Off-host anchor host (optional) | You ([section 7.6](#76-optional-add-an-off-host-anchor)) | Keeps signed checkpoints where the instance's root cannot rewrite them |
+| Off-host anchor host (optional) | You ([section 7.7](#77-optional-add-an-off-host-anchor)) | Keeps signed checkpoints where the instance's root cannot rewrite them |
 
 VAREK creates no other AWS resources. It does not create S3 buckets, KMS
 keys, databases, load balancers or public endpoints.
@@ -264,7 +264,7 @@ workload is sent. VAREK makes no other AWS API call.
 |---|---|---|---|
 | Verdict-stream signing key | `/etc/varek/log.key` (Ed25519 private key, mode 600, root) | `sudo varek init` on your instance | Signs each run's start, its checkpoints and its end |
 | Its public key | `/etc/varek/log.key.pub` | Same | Verifies verdict streams and exported evidence; can be shared with auditors |
-| Anchor SSH key (optional) | `/etc/varek/anchor_ssh_key` | You ([section 7.6](#76-optional-add-an-off-host-anchor)) | Lets the forwarder append to the off-host anchor; that account can only append |
+| Anchor SSH key (optional) | `/etc/varek/anchor_ssh_key` | You ([section 7.7](#77-optional-add-an-off-host-anchor)) | Lets the forwarder append to the off-host anchor; that account can only append |
 | EC2 key pair (optional) | Your account | You, at launch | SSH login as `ec2-user`, if you do not use Session Manager |
 | EBS encryption key (optional) | AWS KMS | AWS (`aws/ebs`) or you (customer managed key) | Encrypts the root volume at rest |
 
@@ -457,7 +457,36 @@ wizard:
 - SSH: `ssh -i <your-key.pem> ec2-user@<instance address>` from your admin
   network. Password login is disabled.
 
-### 7.4 Set up VAREK
+### 7.4 First: see VAREK work (about a minute)
+
+On the instance, as soon as you are connected:
+
+```bash
+sudo varek demo all          # or: secops, healthcare, defense
+```
+
+Each demo runs a scripted agent (no AI model, no API keys, no outside
+network) under the Warden with a Core policy pack, on synthetic data:
+Security Operations, Healthcare and Defense, six actions each. Every action
+gets one of VAREK's three verdicts: SATISFIED runs; UNSATISFIED (a rule
+forbids it) and UNKNOWN (no rule allows it) are refused. In Security
+Operations, isolating a production server is held at the kernel until a
+person approves it. Each demo then audits its run from four saved files
+alone and shows that a loosened policy, a deleted refusal and a refusal
+rewritten as allowed are each caught.
+
+- `--technical` shows each decision's full record, the commands run and the
+  audit's output.
+- `--you-approve` (secops) lets you answer the held call yourself, with
+  `sudo varek approve` in a second session.
+- The evidence is kept in `/var/tmp/varek-demo` (`--out` to change it).
+
+The demo needs no settings and changes nothing on the instance: it runs in
+private mount and network namespaces, its sample data exists only there, and
+it uses only the public Core packs, so it works without an Enterprise
+license. The scenarios are illustrative, not a customer's deployment.
+
+### 7.5 Set up VAREK
 
 On the instance:
 
@@ -473,7 +502,7 @@ sudo varek preflight --run         # a real trial run under the policy, then its
 `varek init` writes `/etc/varek/varek.conf`, copies the pack to
 `/etc/varek/policy.txt`, creates the signing key and `/var/log/varek`.
 
-### 7.5 Adapt the policy and run your agent
+### 7.6 Adapt the policy and run your agent
 
 The packs contain example paths and addresses. Before production, on the
 instance:
@@ -518,7 +547,7 @@ WantedBy=multi-user.target
 
 Then `sudo systemctl daemon-reload && sudo systemctl enable --now my-agent`.
 
-### 7.6 Optional: add an off-host anchor
+### 7.7 Optional: add an off-host anchor
 
 The verdict stream is signed, but the instance's root holds the signing key.
 To protect history against that host's root, send the signed checkpoints to a
@@ -669,7 +698,7 @@ VAREK has no database; these files are the complete state.
    (mode 750).
 3. Restore `/var/lib/varek` if you use plan verification or an anchor.
 4. `sudo varek doctor`, `varek license`, then `sudo varek preflight --run`.
-5. If you use an anchor, reinstall the forwarder service ([7.6](#76-optional-add-an-off-host-anchor)
+5. If you use an anchor, reinstall the forwarder service ([7.7](#77-optional-add-an-off-host-anchor)
    step 3); the anchor host's account and key need no change if you restored
    `anchor_ssh_key`.
 
