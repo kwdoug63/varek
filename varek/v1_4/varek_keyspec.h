@@ -24,7 +24,9 @@ int vks_uri_split(const char *uri, char *base, size_t bn, char *module, size_t m
 // Open a PIN or auth value's file with a credential file's checks: an
 // absolute path; the directory and each one above it root's and writable by
 // no other user (unless sticky); a regular file, not a link, root's, readable
-// by no group or other user. An open fd, or -1 with why.
+// by no group or other user. A caller who is not root (an approver signing
+// with varek_keygen, v1.49 step 4) may also use its own file, in directories
+// of its own. An open fd, or -1 with why.
 int vks_secret_open(const char *path, char *why, size_t wn);
 
 // Read a secret from an fd vks_secret_open returned (closed here): at most
