@@ -147,7 +147,7 @@ host() { printf '%s, %s CPU(s), kernel %s' "$(grep -m1 'model name' /proc/cpuinf
     echo "# v1.49.0 latency (tests/latency_v1490.sh, N=$N, RL=$RL), $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo
     echo "host: $(host)"
-    echo "Warden $(sed -n 's/.*"warden":"\([0-9.]*\)".*/\1/p' "$T/rec" | head -1) at $(git -C "$TOP" rev-parse --short HEAD 2>/dev/null || echo '?')$(git -C "$TOP" diff --quiet HEAD -- varek/v1_4 2>/dev/null || echo ' (with changes not committed)')$( [ -n "$W148" ] && echo ", against the v1.48.0 Warden built here from ${REFUSED:-$REF}" )"
+    echo "Warden $(sed -n 's/.*"warden":"\([0-9.]*\)".*/\1/p' "$T/rec" | head -1) at $(git -C "$TOP" rev-parse --short HEAD 2>/dev/null || echo '?')$(git -C "$TOP" diff --quiet HEAD -- varek/v1_4 ":(exclude)$(realpath --relative-to="$TOP" "$OUT" 2>/dev/null || echo "$OUT")" 2>/dev/null || echo ' (with changes not committed)')$( [ -n "$W148" ] && echo ", against the v1.48.0 Warden built here from ${REFUSED:-$REF}" )"
     echo "$(openssl version); the token: SoftHSM2 $( [ ${#P11KEY[@]} -gt 0 ] && echo "($SO)" || echo "(not here)"); the TPM: $( [ ${#TPMKEY[@]} -gt 0 ] && swtpm --version 2>/dev/null | head -1 || echo "swtpm (not here)")"
     echo "${LAT_HOST_NOTE:-the host: where the script ran; the figures, of this host, compared with each other: not a benchmark of the Warden}"
     echo
