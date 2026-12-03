@@ -117,10 +117,16 @@ def run(cmd):
     return p.returncode, p.stdout, p.stderr
 
 
-def audit(say, problems, label, policy, checker, log, pubkey, want):
+REQUIRE_HW = False                                  # --require-hardware-key (v1.49)
+
+def audit(say, problems, label, policy, checker, log, pubkey, want, hw=True):
+    # hw: the run is signed by the soak's --sign-key (A, D to G), not by its own
+    # varek init key file (B, C), so --require-hardware-key applies to it
     cmd = [sys.executable, os.path.join(TOOLS, "varek_audit.py"), "--policy", policy, "--checker", checker, log]
     if pubkey:
         cmd[2:2] = ["--pubkey", pubkey]
+    if REQUIRE_HW and hw:                           # v1.49: the run's key must be held in a device
+        cmd[2:2] = ["--require-hardware-key"]
     rc, out, err = run(cmd)
     for ln in out.splitlines():
         if ln.startswith(("varek_audit: chain:", "varek_audit: credentials:", "varek_audit: integrity:")):
@@ -398,7 +404,7 @@ def check_work(a, say, problems, D, name, dry):
         say(f"  git commits in the project: {commits}")
         if commits < 0.8 * len(work) / 5:
             problems.append(f"{label}: only {commits} git commits for {len(work)} turns of work")
-        audit(say, problems, label, policy, a.checker, os.path.join(W, "verdicts.log"), pub, 0)
+        audit(say, problems, label, policy, a.checker, os.path.join(W, "verdicts.log"), pub, 0, hw=False)
     else:
         let = [r for r in dec if r.get("enforced") is False]
         kinds = {}
@@ -409,7 +415,7 @@ def check_work(a, say, problems, D, name, dry):
         say(f"  let through (enforced: false): {len(let)} (" + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items())[:8]) + ")")
         if not any(k == "src" for k in kinds) or not any(k == "scratch" for k in kinds):
             problems.append(f"{label}: the narrower policy's refusals of src/ and scratch/ were not recorded")
-        out = audit(say, problems, label, policy, a.checker, os.path.join(W, "verdicts.log"), pub, 3)
+        out = audit(say, problems, label, policy, a.checker, os.path.join(W, "verdicts.log"), pub, 3, hw=False)
         if "VERIFIED: DRY RUN, NOT ENFORCED" not in out:
             problems.append(f"{label}: the audit does not say DRY RUN, NOT ENFORCED")
         # the draft
@@ -817,7 +823,10 @@ def main():
     ap.add_argument("--interval", type=float, default=60)
     ap.add_argument("--lead", type=float, default=300)
     ap.add_argument("--pubkey")
+    ap.add_argument("--require-hardware-key", action="store_true")
     a = ap.parse_args()
+    global REQUIRE_HW
+    REQUIRE_HW = a.require_hardware_key
     a.store = "/etc/varek-soak-shared/mt"
     out, problems = [], []
     say = out.append
