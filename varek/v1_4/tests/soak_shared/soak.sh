@@ -54,7 +54,15 @@
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
 # python3-cryptography, openssl and git installed:
 #
-#   sudo varek/v1_4/tests/soak_shared/soak.sh [--hours 24] [--interval 60] [--out DIR] [--sign-key KEY] [--check-only]
+#   sudo varek/v1_4/tests/soak_shared/soak.sh [--hours 24] [--interval 60] [--out DIR] [--sign-key KEY]
+#       [--sign-key-pub FILE] [--require-hardware-key] [--check-only]
+#
+# --sign-key KEY signs runs A, D, E, F and G (B and C sign with their own
+# `varek init` key): a key file, or (v1.49) a key held in a device, a pkcs11:
+# URI whose pin-source names its PIN file, or a TSS2 key file. The audit
+# verifies under KEY.pub, or --sign-key-pub FILE where there is no KEY.pub
+# (a URI). --require-hardware-key (v1.49) also fails the audit of a run
+# KEY signs (A, D to G) whose signed run_start names a key file.
 #
 # --check-only redoes the steps after the runs (C's draft, then soak_check.py)
 # on a finished soak's DIR.
@@ -65,13 +73,15 @@ set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 V14="$(cd "$HERE/../.." && pwd)"
-HOURS=24 INTERVAL=60 OUT="" KEY="" CHECK_ONLY=0
+HOURS=24 INTERVAL=60 OUT="" KEY="" KEYPUB="" RHK=0 CHECK_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --hours) HOURS="$2"; shift 2 ;;
         --interval) INTERVAL="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --sign-key) KEY="$2"; shift 2 ;;
+        --sign-key-pub) KEYPUB="$2"; shift 2 ;;
+        --require-hardware-key) RHK=1; shift ;;
         --check-only) CHECK_ONLY=1; shift ;;
         *) echo "unknown option $1"; exit 2 ;;
     esac
@@ -112,7 +122,9 @@ finish() {
     fi
 
     PK=()
-    [ -n "$KEY" ] && [ -e "$KEY.pub" ] && PK=(--pubkey "$KEY.pub")
+    if [ -n "$KEYPUB" ]; then PK=(--pubkey "$KEYPUB")
+    elif [ -n "$KEY" ] && [ -e "$KEY.pub" ]; then PK=(--pubkey "$KEY.pub"); fi
+    [ "$RHK" = 1 ] && PK+=(--require-hardware-key)
     python3 "$HERE/soak_check.py" --dir "$OUT" --checker "$V14/tools/vdp_cert_check" --vdp "$V14/tools/vdp_check" \
         --values "$S/values.json" --hours "$HOURS" --interval "$INTERVAL" --lead "$LEAD" --dir-ag "$AG" "${PK[@]}"
 }

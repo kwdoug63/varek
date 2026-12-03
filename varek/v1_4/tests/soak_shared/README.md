@@ -166,6 +166,27 @@ options:
 cd ~/varek131 && varek/v1_4/tests/soak_shared/soak.sh --hours 24 --sign-key KEY --out /var/tmp/varek-soak-shared-24h --check-only
 ```
 
+**A key held in a device** (v1.49). `--sign-key` takes a `pkcs11:` URI
+whose `pin-source=file:` names the token's PIN file, or a TSS2 key file, as
+the Warden's does. A URI has no `KEY.pub` beside it: give the public key
+with `--sign-key-pub FILE` (`varek_keygen --pkcs11 URI FILE` writes it when
+it makes the key). `--require-hardware-key` also fails the audit of a run
+the key signs (A, D to G) whose signed `run_start` names a key file; B and C
+sign with their own `varek init` key file, as before. With SoftHSM2:
+
+```
+umask 077; head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /root/soak.pin
+softhsm2-util --init-token --free --label varek-soak --pin "$(cat /root/soak.pin)" --so-pin "$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+M=/usr/lib/softhsm/libsofthsm2.so
+varek/v1_4/tools/varek_keygen --pkcs11 "pkcs11:token=varek-soak;object=soak-key?module-path=$M&pin-source=file:/root/soak.pin" /root/soak-key.pub
+varek/v1_4/tests/soak_shared/soak.sh --hours 24 --out /var/tmp/varek-soak-hw \
+  --sign-key "pkcs11:token=varek-soak;object=soak-key;type=private?module-path=$M&pin-source=file:/root/soak.pin" \
+  --sign-key-pub /root/soak-key.pub --require-hardware-key
+```
+
+Each of A, D, E, F and G then signs its checkpoints off the decision path,
+each signature in a `checkpoint_sig` record of its own.
+
 ## In a container (v1.32)
 
 `container.sh` runs the same soak inside VAREK's test image, under the

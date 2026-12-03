@@ -92,7 +92,9 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   only until it hands them to the proxy, and the Vault token only while the
   run holds a lease. The Warden learns each value's version and length,
   never the value. `warden-proxy` then holds the values in locked memory
-  for the run.
+  for the run. In a confidential VM (v1.49.0, `docs/install/confidential-vm.md`)
+  that memory is encrypted from the host, its hypervisor and the cloud
+  operator; root inside the VM can still read it, as on any host.
 - **Trust boundary 11 (v1.28):** a server the policy lets a credential
   reach. The proxy writes the value only into a request to it; what that
   server does with the value, including sending it back in a response the
@@ -1143,6 +1145,11 @@ are claimed as solved.
    hardware/microarchitectural side channel, or a fault-injection attack is below
    VAREK's enforcement layer and out of scope. Defense in depth (Landlock,
    capability drops, namespaces, seccomp) reduces but does not eliminate exposure.
+   From v1.49.0 the Warden runs unmodified in a confidential VM (AMD SEV-SNP or
+   Intel TDX; `docs/install/confidential-vm.md`), whose memory is encrypted from
+   the host, the hypervisor and the cloud operator; they stay trusted for the
+   VM's availability, devices, network and disks, and side channels, firmware
+   bugs and the hardware vendor's own trust are outside what it changes.
 4. **Covert/side channels.** VAREK bounds explicit data flow across mediated
    actions; it does not claim to close timing or other covert channels. From
    v1.46.0 it bounds explicit flow across runtime calls too (labels), within
