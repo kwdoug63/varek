@@ -1751,7 +1751,16 @@ else
     SERVERS="$SERVERS $!"
     for _ in $(seq 100); do [ -s "$S/port" ] && break; sleep 0.1; done
     SP="$(cat "$S/port")"; RISS="https://localhost:$SP/idp"
-    RP=$((30000 + RANDOM % 6000)); BP=$((RP + 6000)); AP=$((RP + 12000)); RB="http://127.0.0.1:$RP"
+    # the relay's, the bridge's and its answers' ports: three the kernel gives
+    # as free (random numbers in the ephemeral range could be taken already,
+    # as the shared soak's relay found on a CI runner)
+    read -r RP BP AP < <(python3 -c '
+import socket
+ss = [socket.socket() for _ in range(3)]
+for s in ss:
+    s.bind(("127.0.0.1", 0))
+print(*[s.getsockname()[1] for s in ss])')
+    RB="http://127.0.0.1:$RP"
     rnd() { printf '%s%s\n' "$1" "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
     NTOK="$(rnd nt)"; SSEC="$(rnd ss)"; CSEC="$(rnd cs)"; BOT="$(rnd xoxb-)"; BKEY="$(rnd bk)"
     printf '%s\n' "$BOT" > "$S/slack_bot_token"
@@ -1784,8 +1793,13 @@ else
         > "$Q/bridge.log" 2>&1 &
     SERVERS="$SERVERS $!"
     for _ in $(seq 100); do curl -s "$RB/health" > /dev/null 2>&1 && curl -s "http://127.0.0.1:$AP/health" > /dev/null 2>&1 && break; sleep 0.1; done
-    check "the relay and the bridge start, each as its own user" sh -c \
-      "curl -sf '$RB/health' && curl -sf 'http://127.0.0.1:$BP/health' && curl -sf 'http://127.0.0.1:$AP/health'"
+    if curl -sf "$RB/health" > /dev/null 2>&1 && curl -sf "http://127.0.0.1:$BP/health" > /dev/null 2>&1 \
+            && curl -sf "http://127.0.0.1:$AP/health" > /dev/null 2>&1; then
+        pass "the relay and the bridge start, each as its own user"
+    else
+        flunk "the relay and the bridge start, each as its own user (ports $RP, $BP, $AP)"
+        for l in relay bridge; do echo "    $l.log:"; tail -5 "$Q/$l.log" 2>/dev/null | sed 's/^/      /'; done
+    fi
     printf 'oidc_ca = %s/ca.pem\n' "$S" > "$S/conf"; chmod 600 "$S/conf"
     printf 'require warden 1.47\ntrust approver-issuer %s audience varek-relay\nallow path /proc/self/status readonly\nstep_up path /data/allowed approvers=idp:leads notify=http://127.0.0.1:%s/notify/%s timeout=90\n' \
         "$RISS" "$BP" "$NTOK" > "$P/rly.policy"
