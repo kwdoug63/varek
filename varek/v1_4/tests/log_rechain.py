@@ -14,6 +14,11 @@ signing key (the Warden's own, or one of their choosing, whose public key it
 writes into run_start) and signs every signed record again. That needs the
 Python "cryptography" package; the tests skip those cases without it.
 
+v1.49 step 2: a checkpoint signed later, in its checkpoint_sig record (a
+device key's stream), keeps its pairing: each checkpoint_sig's of_chain is
+rewritten to its checkpoint's new chain value, and its signature is made
+again only with --resign.
+
 v1.41: the stream's own format decides how it is re-chained and re-signed
 (tests/varek_logfmt.py): chain-2 (SHA-384, ECDSA P-384; KEYFILE a PEM key
 from tools/varek_keygen) or chain-1 (SHA-256, Ed25519; KEYFILE a v1.40 seed).
@@ -60,6 +65,7 @@ def main():
     fmt = varek_logfmt.of_lines(lines)
     sign, pub = _signer(keyfile, fmt) if keyfile else (None, None)
     head, run = fmt["iv"], None
+    waiting = []                         # v1.49 step 2: checkpoints whose signature follows
     out = sys.stdout.buffer
     for line in lines:
         m = TAIL.search(line) if line.startswith(b"{") else None
@@ -75,10 +81,18 @@ def main():
         if rec.get("event") == "run_start":
             run = rec.get("run")
         body = line[:m.start()]
+        if rec.get("event") == "checkpoint_sig" and waiting:
+            ch = waiting.pop(0)
+            body = re.sub(rb'"of_chain":"[0-9a-f]*"', b'"of_chain":"' + ch.hex().encode() + b'"', body)
+            if sign is not None:
+                body = re.sub(rb'"signature":"[0-9a-f]*"',
+                              b'"signature":"' + sign(fmt["domain"] + ch).hex().encode() + b'"', body)
         if sign is not None and rec.get("event") == "run_start":
             body = PUBKEY.sub(b'"log_pubkey":"' + pub + b'"', body)
         head = fmt["hash"](head + body).digest()
         sig = m.group(1)
+        if rec.get("event") == "checkpoint" and not sig:
+            waiting.append(head)
         if sign is not None and sig:
             sig = b',"sig":"' + sign(fmt["domain"] + head).hex().encode() + b'"'
         out.write(body + b',"chain":"' + head.hex().encode() + b'"' + sig + b"}\n")

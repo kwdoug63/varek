@@ -23,6 +23,26 @@
 #        with a key file or none, a token module others can write.
 #      - Forgeries: run_start's sign_key changed after signing (a key file
 #        made to say pkcs11; a TPM's TCTI changed) fails the audit.
+#   2. Signing off the decision path (step 2, A5 and A6): with a device key
+#      the Warden's signing thread signs each checkpoint, and the signature
+#      follows in a checkpoint_sig record of its own.
+#      - A key file's checkpoints are signed inline, as in v1.48.0.
+#      - A token's key and a TPM key: run_start says checkpoint_sig
+#        separate; each checkpoint is followed, in order, by one
+#        checkpoint_sig naming it; the audit verifies each under the
+#        device's public key; the anchor holds each checkpoint once signed;
+#        the OCSF and CycloneDX exporters read the pairs.
+#      - Forgeries, each re-chained: a checkpoint_sig removed (the last, the
+#        first), its signature taken from another, two swapped, one moved
+#        after run_end, run_start no longer saying separate, the stream
+#        re-signed with another key.
+#      - A6: the TPM stopped mid-run: the Warden stops, its last record an
+#        unsigned sign_error with the provider's reason; the agent does not
+#        run on; the audit fails the run, naming the device's failure; the
+#        TPM software stack's own lines stay out of the stream.
+#      - A6 at run_end: the TPM stopped after the run's last checkpoint
+#        was signed: run_end is left out, and the stream ends with its
+#        sign_error, which the audit fails.
 #
 # Needs: softhsm2, opensc (pkcs11-tool), pkcs11-provider, swtpm, tpm2-tools,
 # tpm2-openssl. A part whose tools are missing is skipped, and says so.
@@ -286,6 +306,202 @@ EOF
     fi
 else
     skip "the TPM parts (need swtpm, tpm2-tools and tpm2-openssl)"
+fi
+
+echo "== 2. signing off the decision path =="
+# pairs STREAM: "ok" if run_start says checkpoint_sig separate and every
+# checkpoint is unsigned and followed, in order, by one checkpoint_sig naming
+# it; else what is wrong. Also prints the number of checkpoints.
+pairs() { python3 - "$1" <<'EOF'
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+rs = recs[0]
+if rs.get("checkpoint_sig") != "separate":
+    print("run_start does not say checkpoint_sig separate"); sys.exit()
+waiting, n, bad = [], 0, []
+for r in recs:
+    if r.get("event") == "checkpoint":
+        n += 1
+        if "sig" in r: bad.append("a checkpoint signed inline")
+        waiting.append((r["records"], r["chain"]))
+    elif r.get("event") == "checkpoint_sig":
+        if not waiting or (r["of_records"], r["of_chain"]) != waiting[0]: bad.append("a checkpoint_sig out of order")
+        else: waiting.pop(0)
+    elif r.get("event") == "run_end" and waiting:
+        bad.append("run_end before every checkpoint_sig")
+print(("ok" if not bad and not waiting and n >= 2 else "; ".join(bad) or "unpaired"), n)
+EOF
+}
+# the anchor's lines of a run: "N S", how many, and how many carry a signature
+anchored() { python3 -c '
+import json, sys
+ls = [json.loads(l) for l in open(sys.argv[1])]
+ls = [l for l in ls if l.get("event") == "checkpoint"]
+print(len(ls), sum(1 for l in ls if l.get("sig")))' "$1"; }
+grep -q '"event":"checkpoint_sig"' "$T/v-file" || ! grep -q '"checkpoint_sig":"separate"' "$T/v-file" \
+  && [ "$(grep -c '"event":"checkpoint",.*"sig":"' "$T/v-file")" -ge 2 ] \
+  && pass "a key file: each checkpoint signed inline, as in v1.48.0 (no checkpoint_sig)" || flunk "key file checkpoints: $(grep -c checkpoint "$T/v-file")"
+
+if [ $HAVE_P11 = 1 ]; then
+    : > "$T/anchor-p11"
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$URI$Q" --checkpoint-every 2 --anchor "$T/anchor-p11" \
+        -- /bin/cat "$T/d/f1" "$T/d/f2" "$T/d/f3" "$T/d/f4" "$T/d/f5" > /dev/null 2> "$T/s-p11"
+    read -r pr pn <<<"$(pairs "$T/s-p11")"
+    [ "$pr" = ok ] && pass "a token's key: run_start says checkpoint_sig separate; each of $pn checkpoints written unsigned, its signature in the checkpoint_sig after it, in order" \
+      || flunk "pkcs11 pairing: $pr $pn"
+    ! grep -q 'cannot start the signing thread' "$T/s-p11" && pass "... signed by the Warden's signing thread (it started)" \
+      || flunk "the signing thread did not start: $(grep -m1 'signing thread' "$T/s-p11")"
+    o="$(audit "$T/s-p11" "$P11PUB" --anchor "$T/anchor-p11")"
+    grep -q "varek_audit: PASS" <<<"$o" && grep -q "integrity: signed, anchored" <<<"$o" \
+      && pass "... audit PASS: every checkpoint_sig verifies under the token's public key, and the anchor holds each" \
+      || { flunk "audit pkcs11 separate"; grep -E 'PROBLEM|FAIL|integrity' <<<"$o" | head -3; }
+    read -r an as <<<"$(anchored "$T/anchor-p11")"
+    [ "$an" = "$pn" ] && [ "$as" = "$pn" ] && pass "... the anchor's $an checkpoint lines each carry the signature (anchored once signed)" \
+      || flunk "anchor lines: $an, signed $as, checkpoints $pn"
+
+    # Forgeries, each re-chained as the log's holder can: only the signatures stand in the way.
+    forge() {    # NAME EXPECTED-TEXT PYTHON-EDIT (on the list of lines L)
+        local name="$1" want="$2" edit="$3"
+        python3 - "$T/s-p11" "$T/f-$$" "$edit" <<'EOF'
+import sys
+src, dst, edit = sys.argv[1:]
+L = open(src).read().split("\n")
+idx = lambda ev: [i for i, l in enumerate(L) if '"event":"%s"' % ev in l]
+exec(edit)
+open(dst, "w").write("\n".join(L))
+EOF
+        python3 "$HERE/tests/log_rechain.py" "$T/f-$$" > "$T/f-$$-rc" 2>/dev/null
+        local o; o="$(audit "$T/f-$$-rc" "$P11PUB")"
+        grep -q "varek_audit: FAIL" <<<"$o" && grep -qF -- "$want" <<<"$o" && ! grep -qi "hash chain broken" <<<"$o" \
+          && pass "forgery: $name, re-chained, fails ($want)" || flunk "forgery ($name): $(grep -m2 -E 'FAIL|PROBLEM|refus' <<<"$o")"
+    }
+    forge "the last checkpoint_sig removed" "record is not signed (no checkpoint_sig follows it)" 'del L[idx("checkpoint_sig")[-1]]'
+    forge "the first checkpoint_sig removed" "checkpoint_sig names no checkpoint waiting for its signature" 'del L[idx("checkpoint_sig")[0]]'
+    forge "a checkpoint_sig's signature taken from another" "signature does not verify" '
+import re
+a, b = idx("checkpoint_sig")[:2]
+sb = re.search(r"\"signature\":\"[0-9a-f]+\"", L[b]).group(0)
+L[a] = re.sub(r"\"signature\":\"[0-9a-f]+\"", sb, L[a])'
+    forge "two checkpoint_sigs swapped" "checkpoint_sig names no checkpoint waiting for its signature" '
+a, b = idx("checkpoint_sig")[:2]
+L[a], L[b] = L[b], L[a]'
+    forge "run_start no longer saying checkpoint_sig separate" "checkpoint_sig in a stream whose run_start does not say" '
+i = idx("run_start")[0]
+L[i] = L[i].replace("\"checkpoint_sig\":\"separate\",", "")'
+    forge "the last checkpoint_sig moved after run_end" "record after run_end" '
+moved = L.pop(idx("checkpoint_sig")[-1])
+L.insert(idx("run_end")[0] + 1, moved)'
+    if python3 -c "import cryptography" 2> /dev/null; then
+        python3 "$HERE/tests/log_rechain.py" --resign "$T/keys/file.key" "$T/s-p11" > "$T/s-p11-resigned" 2>/dev/null
+        o="$(audit "$T/s-p11-resigned" "$P11PUB")"
+        grep -q "varek_audit: FAIL" <<<"$o" && grep -q "not by the pinned key" <<<"$o" \
+          && pass "forgery: the stream re-signed with another key, each checkpoint_sig with it, fails under the token's pinned key" \
+          || flunk "forgery (re-signed separate): $(grep -m2 -iE 'FAIL|PROBLEM' <<<"$o")"
+        o="$(audit "$T/s-p11-resigned" "$(cat "$T/keys/file.key.pub")")"
+        grep -q "varek_audit: PASS" <<<"$o" && pass "... (and passes under the forger's own key: the re-signing itself is sound)" \
+          || flunk "re-signed separate stream under the forger's key: $(grep -m2 -iE 'FAIL|PROBLEM' <<<"$o")"
+    else
+        skip "forgery by re-signing (needs the Python cryptography package)"
+    fi
+    # The exporters read the pairs as the audit does.
+    if python3 "$HERE/tools/varek_ocsf.py" --log "$T/s-p11" --policy "$T/p.txt" --checker "$HERE/tools/vdp_cert_check" \
+           --pubkey "$P11PUB" --anchor "$T/anchor-p11" > "$T/s-p11.ocsf" 2> "$T/s-p11.ocsf.err"; then
+        python3 -c '
+import json, sys
+ev = [json.loads(l)["unmapped"]["varek"] for l in open(sys.argv[1])]
+cs = [e for e in ev if e.get("event") == "checkpoint_sig"]
+ck = [e for e in ev if e.get("event") == "checkpoint"]
+sys.exit(0 if cs and len(cs) == len(ck) and all(e["checkpoint"]["signed"] == "in its checkpoint_sig record" for e in ck) else 1)' "$T/s-p11.ocsf" \
+          && pass "OCSF: the stream verified under --pubkey; each checkpoint_sig an event, each checkpoint saying its signature follows" \
+          || flunk "OCSF checkpoint_sig events"
+    else
+        flunk "OCSF export of a stream signed separately: $(tail -2 "$T/s-p11.ocsf.err")"
+    fi
+    python3 "$HERE/tools/varek_cyclonedx.py" --log "$T/s-p11" --pubkey "$P11PUB" > /dev/null 2> "$T/s-p11.cdx.err" \
+      && pass "CycloneDX: the BOM's stream check passes on it under --pubkey" || flunk "CycloneDX: $(tail -1 "$T/s-p11.cdx.err")"
+else
+    skip "section 2 with a PKCS#11 key (needs softhsm2, opensc and pkcs11-provider)"
+fi
+
+if [ $HAVE_TPM = 1 ]; then
+    : > "$T/anchor-tpm"
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 2 --anchor "$T/anchor-tpm" \
+        -- /bin/cat "$T/d/f1" "$T/d/f2" "$T/d/f3" "$T/d/f4" "$T/d/f5" > /dev/null 2> "$T/s-tpm"; flush
+    read -r pr pn <<<"$(pairs "$T/s-tpm")"
+    o="$(audit "$T/s-tpm" "$TPMPUB" --anchor "$T/anchor-tpm")"
+    [ "$pr" = ok ] && grep -q "varek_audit: PASS" <<<"$o" && grep -q "integrity: signed, anchored" <<<"$o" \
+      && pass "a TPM key: $pn checkpoints signed by the thread, each in its checkpoint_sig; audit PASS, signed and anchored" \
+      || { flunk "tpm2 separate: $pr $pn"; grep -E 'PROBLEM|FAIL|integrity' <<<"$o" | head -3; }
+
+    # A6: the TPM lost mid-run. The agent reads a file again and again until
+    # the Warden stops; the emulator is stopped once the stream holds a
+    # signed checkpoint.
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 2 \
+        -- /bin/bash -c "while :; do read -r x < $T/d/f1; done" > /dev/null 2> "$T/s-lost" &
+    WP=$!
+    for i in $(seq 100); do grep -q '"event":"checkpoint_sig"' "$T/s-lost" 2>/dev/null && break; sleep 0.1; done
+    kill "$SWTPM_PID" 2>/dev/null; SWTPM_PID=""
+    wait "$WP"; rc=$?
+    last="$(grep '^{' "$T/s-lost" | tail -1)"
+    if [ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q '"event":"sign_error"' <<<"$last" && grep -q '"signing":"checkpoint"' <<<"$last" \
+       && grep -q '"store":"tpm2"' <<<"$last" && grep -q '"error":"[^"]' <<<"$last" && ! grep -q '"event":"run_end"' "$T/s-lost"; then
+        pass "A6: the TPM stopped mid-run; the Warden stopped (exit $rc), its last record an unsigned sign_error saying why: $(grep -o '"error":"[^"]*"' <<<"$last")"
+    else
+        flunk "A6 (rc $rc): $(cut -c1-200 <<<"$last")"
+    fi
+    grep -q 'could not sign the checkpoint after' "$T/s-lost" && pass "... and says so on its status line" || flunk "A6 status line"
+    ! grep -q 'ERROR:esys\|WARNING:tcti' "$T/s-lost" \
+      && pass "... the TPM software stack's own error lines kept out of the verdict stream (TSS2_LOG)" || flunk "TSS lines in the stream"
+    ! pgrep -f "read -r x < $T/d/f1" > /dev/null && pass "... the agent did not run on" || { flunk "A6: the agent still runs"; pkill -f "read -r x < $T/d/f1"; }
+    o="$(audit "$T/s-lost" "$TPMPUB" --allow-incomplete)"
+    grep -q "varek_audit: FAIL" <<<"$o" && grep -q "the Warden stopped: the signing key (tpm2) could not sign the checkpoint after" <<<"$o" \
+      && pass "... the audit FAILs it, naming the device's failure" || flunk "A6 audit: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o")"
+
+    # A6 at run_end: the TPM stops once every checkpoint of the run is
+    # signed, and the agent then exits, so the next signature is run_end's.
+    # As nothing may follow run_end, it is left out: the stream ends with the
+    # sign_error. (The agent waits on its stdin, which makes no decision.)
+    swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
+        --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
+        --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 && SWTPM_PID="$(cat "$T/swtpm.pid")"
+    # Each stop without a TPM2_Shutdown, and each wrong auth value above,
+    # counts as a dictionary-attack failure; the emulator's small allowance
+    # is spent by now, so its lockout is reset (the lockout auth is empty).
+    tpm2_dictionarylockout --clear-lockout > /dev/null 2>&1
+    flush
+    mkfifo "$T/in"; exec 7<>"$T/in"
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 2 \
+        -- /bin/bash -c "read -r x < $T/d/f1; read -r x < $T/d/f2; read -r y" < "$T/in" > /dev/null 2> "$T/s-end" &
+    WP=$!
+    ready() { python3 - "$T/s-end" <<'EOF'
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
+f2 = any(str(r.get("target", "")).endswith("/d/f2") for r in recs)
+ck = sum(r.get("event") == "checkpoint" for r in recs)
+cs = sum(r.get("event") == "checkpoint_sig" for r in recs)
+sys.exit(0 if f2 and ck and cs == ck else 1)
+EOF
+    }
+    for i in $(seq 150); do ready && break; sleep 0.1; done
+    if ready; then
+        kill "$SWTPM_PID" 2>/dev/null; SWTPM_PID=""
+        echo go >&7
+        wait "$WP"; rc=$?
+        last="$(grep '^{' "$T/s-end" | tail -1)"
+        [ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q '"event":"sign_error"' <<<"$last" && grep -q '"signing":"run_end"' <<<"$last" \
+           && ! grep -q '"event":"run_end"' "$T/s-end" \
+          && pass "A6 at run_end: the TPM stopped before run_end was signed; run_end is left out, the stream ends with its sign_error (exit $rc)" \
+          || flunk "A6 at run_end (rc $rc): $(cut -c1-200 <<<"$last")"
+        o="$(audit "$T/s-end" "$TPMPUB" --allow-incomplete)"
+        grep -q "varek_audit: FAIL" <<<"$o" && grep -q "could not sign the run_end after" <<<"$o" \
+          && pass "... the audit FAILs it, naming the device's failure" || flunk "A6 at run_end, audit: $(grep -m2 -E 'FAIL|PROBLEM|refus' <<<"$o")"
+    else
+        flunk "A6 at run_end: the run's checkpoints were not all signed in time: $(grep -c '^{' "$T/s-end") records"
+        echo go >&7; wait "$WP"
+    fi
+    exec 7>&-
+else
+    skip "section 2 with a TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
 fi
 
 echo

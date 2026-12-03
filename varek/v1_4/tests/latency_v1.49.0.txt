@@ -1,0 +1,22 @@
+# v1.49.0 latency (tests/latency_v1490.sh, N=2000, RL=5), 2026-12-02T21:42:28Z
+
+host: Intel(R) Xeon(R) Processor @ 2.10GHz, 4 CPU(s), kernel 6.18.44-fc-v1098
+Warden 1.48.0 at cb99de8, against the v1.48.0 Warden built here from ceb218f180a446581483d88fa903560ff450e952
+OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024); the token: SoftHSM2 (/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so); the TPM: TPM emulator version 0.7.3, Copyright (c) 2014-2021 IBM Corp.
+the host: where the script ran; the figures, of this host, compared with each other: not a benchmark of the Warden
+
+## opens of an allowed file, a checkpoint after every 64 decision records
+as the agent sees each call: p50, p90, p99 and the longest; then the Warden's own time per decision (p50 of
+latency_us); microseconds, medians of 5 rounds of 2000 calls
+
+                        p50          p90          p99      longest       decide
+v1.48, file            63.6         86.7        833.6       1796.8         54.0
+v1.49, file            65.9         90.3        841.6       1484.6         56.0
+v1.49, token           67.3         88.8        244.9        888.8         57.0
+v1.49, TPM             67.3         89.5        245.0       1430.1         57.0
+
+calls that succeeded each run: 2000 (of 2000), and in every column
+how the checkpoints were signed: v1.48, file: 32 checkpoints a run; 32 signed inline, 0 in a checkpoint_sig (the last run)
+  v1.49, file: 32 checkpoints a run; 32 signed inline, 0 in a checkpoint_sig (the last run)
+  v1.49, token: 32 checkpoints a run; 0 signed inline, 32 in a checkpoint_sig (the last run)
+  v1.49, TPM: 32 checkpoints a run; 0 signed inline, 32 in a checkpoint_sig (the last run)

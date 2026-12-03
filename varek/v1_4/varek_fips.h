@@ -157,6 +157,11 @@ int  vfips_pubkey_hex(const vfips_key *k, char *out, size_t outn);
 int  vfips_sign(const vfips_key *k, const void *msg, size_t n,
                 char *sig_hex, size_t sn);
 
+// v1.49 step 2 (A6): why the last call on this thread failed, as the
+// provider says it (OpenSSL's error queue, which is per thread), into buf;
+// the queue is then cleared.
+void vfips_err_text(char *buf, size_t n);
+
 // Verify sig_hex over msg under the uncompressed-point public key pub_hex.
 // 1 valid, 0 invalid, -1 malformed key or signature. Never aborts.
 int  vfips_verify(const char *pub_hex, const void *msg, size_t n,

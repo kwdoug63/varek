@@ -670,6 +670,14 @@ int vfips_sign(const vfips_key *k, const void *msg, size_t n,
     return rc;
 }
 
+void vfips_err_text(char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    unsigned long e = ERR_peek_last_error();
+    if (e) ERR_error_string_n(e, buf, n);
+    else snprintf(buf, n, "the provider gave no reason");
+    ERR_clear_error();
+}
+
 int vfips_verify(const char *pub_hex, const void *msg, size_t n, const char *sig_hex) {
     size_t hl = strlen(pub_hex), sl = strlen(sig_hex);
     unsigned char pub[160], der[160];

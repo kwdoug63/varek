@@ -10,7 +10,9 @@
 //                            file a label= rule allows, so every timed call
 //                            is decided with its labels held)
 //
-// Prints "KIND p50 p90 ok" (microseconds, and how many calls succeeded).
+// Prints "KIND p50 p90 ok p99 max" (microseconds, and how many calls
+// succeeded; v1.49 step 2: p99 and the longest call after them, where a
+// checkpoint signed inline shows).
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
@@ -57,6 +59,6 @@ int main(int argc, char **argv) {
         t[i] = (double)(b.tv_sec - a.tv_sec) * 1e6 + (double)(b.tv_nsec - a.tv_nsec) / 1e3;
     }
     qsort(t, (size_t)n, sizeof *t, cmp);
-    printf("%s %.1f %.1f %d\n", argv[1], t[n / 2], t[(n * 9) / 10], ok);
+    printf("%s %.1f %.1f %d %.1f %.1f\n", argv[1], t[n / 2], t[(n * 9) / 10], ok, t[(n * 99) / 100], t[n - 1]);
     return 0;
 }

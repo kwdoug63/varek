@@ -33,8 +33,8 @@ int wd_supervisor_isolate_pids(void) {
 
 int wd_target_couple_to_supervisor(int liveness_fd) {
     // SIGKILL the target the moment the supervisor dies. PDEATHSIG tracks the
-    // thread that forked us; the v1.4 Warden is single-threaded, so that is
-    // the supervisor's lifetime. The agent cannot clear it afterwards: prctl
+    // thread that forked us: the Warden's main thread (v1.49: a device key's
+    // signing thread never forks), so that is the supervisor's lifetime. The agent cannot clear it afterwards: prctl
     // is not in the baseline allowlist.
     if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0)
         return -errno;
