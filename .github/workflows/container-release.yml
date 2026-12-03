@@ -108,7 +108,8 @@ jobs:
             -t "$NODE:$VERSION-arm64" .
       - name: Check it before publishing - each command the chart names runs, the launcher static, the Warden the tag's version
         run: |
-          packaging/container/node_check.sh "$NODE:$VERSION-arm64"
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends swtpm > /dev/null
+          TPM=1 packaging/container/node_check.sh "$NODE:$VERSION-arm64"
           docker run --rm "$NODE:$VERSION-arm64" varek version > node-version.txt
           cat node-version.txt
           grep -qE "^VAREK Warden  ${RELEASE//./\\.}  " node-version.txt
@@ -256,7 +257,8 @@ jobs:
             -t "$NODE:$VERSION-amd64" .
       - name: Check it before publishing - each command the chart names runs, the launcher static, the Warden the tag's version
         run: |
-          packaging/container/node_check.sh "$NODE:$VERSION-amd64"
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends swtpm > /dev/null
+          TPM=1 packaging/container/node_check.sh "$NODE:$VERSION-amd64"
           docker run --rm "$NODE:$VERSION-amd64" varek version > node-version.txt
           grep -qE "^VAREK Warden  ${RELEASE//./\\.}  " node-version.txt
           [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$NODE:$VERSION-amd64")" = linux/amd64 ]

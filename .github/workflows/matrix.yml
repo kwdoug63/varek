@@ -67,8 +67,10 @@ jobs:
           [ "$(docker image inspect --format '{{.Architecture}}' varek-node:ci)" = "${{ matrix.arch }}" ]
           docker save -o "$RUNNER_TEMP/varek-node.tar" varek-node:ci
           ls -l "$RUNNER_TEMP/varek-node.tar"
-      - name: The node image - each command the chart names runs, the launcher static
-        run: packaging/container/node_check.sh varek-node:ci
+      - name: The node image - each command the chart names runs, the launcher static, the device providers there (a TPM's, swtpm, used)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends swtpm > /dev/null
+          TPM=1 packaging/container/node_check.sh varek-node:ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ${{ matrix.arch == 'arm64' && 'node-image-arm64' || 'node-image' }}

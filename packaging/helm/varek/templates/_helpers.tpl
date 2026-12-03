@@ -121,6 +121,44 @@ oidc_ca = /etc/varek/issuer-ca/ca.crt
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* v1.49 step 4c: the node's key in a device, as the node agent takes it */ -}}
+{{- $sg := .Values.signing -}}
+{{- $dev := $sg.nodeKey.device -}}
+{{- $hw := or $dev.pkcs11 $dev.tpm2 -}}
+{{- if and $dev.pkcs11 $dev.tpm2 -}}
+{{- fail "signing.nodeKey.device: pkcs11 or tpm2, not both" -}}
+{{- end -}}
+{{- if and $hw $sg.secretName -}}
+{{- fail "signing.nodeKey.device and signing.secretName: the node's key in a device, or one key file for every node, not both" -}}
+{{- end -}}
+{{- if and $hw (not $sg.nodeKey.enabled) -}}
+{{- fail "signing.nodeKey.device: give signing.nodeKey.enabled=true (the device holds the node's key)" -}}
+{{- end -}}
+{{- if and $sg.requireHardwareKey (not $hw) -}}
+{{- fail "signing.requireHardwareKey: the node's key held in a device; give signing.nodeKey.device.pkcs11 (a token's key) or signing.nodeKey.device.tpm2 (a TPM's)" -}}
+{{- end -}}
+{{- if $dev.pkcs11 -}}
+{{- if not (hasPrefix "pkcs11:" $dev.pkcs11) -}}
+{{- fail (printf "signing.nodeKey.device.pkcs11: a pkcs11: URI (it is %s)" $dev.pkcs11) -}}
+{{- end -}}
+{{- if not (regexMatch "[?&;]module-path=/" $dev.pkcs11) -}}
+{{- fail "signing.nodeKey.device.pkcs11: name the token's module on the node, module-path=/... in the URI's query" -}}
+{{- end -}}
+{{- if regexMatch "[?&;:]pin-(source|value)=" $dev.pkcs11 -}}
+{{- fail "signing.nodeKey.device.pkcs11: the PIN is signing.nodeKey.device.pinSecret's, not the URI's (no pin-source= or pin-value=)" -}}
+{{- end -}}
+{{- if not $dev.pinSecret -}}
+{{- fail "signing.nodeKey.device.pinSecret: a token's key needs its PIN, a Secret of this namespace with the key pin" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $dev.pinSecret (not $hw) -}}
+{{- fail "signing.nodeKey.device.pinSecret: for a key in a device; give signing.nodeKey.device.pkcs11 or .tpm2" -}}
+{{- end -}}
+{{- range $i, $h := $dev.hostPaths -}}
+{{- if not (and (kindIs "string" $h.path) (hasPrefix "/" $h.path) (not (contains "/../" (printf "%s/" $h.path))) (ne (trimSuffix "/" $h.path) "")) -}}
+{{- fail (printf "signing.nodeKey.device.hostPaths[%d].path: an absolute path, with no .., not / (it is %v)" $i $h.path) -}}
+{{- end -}}
+{{- end -}}
 {{- $r := .Values.streams.rotateBytes -}}
 {{- if not (and (kindIs "float64" $r | or (kindIs "int" $r) (kindIs "int64" $r)) (eq (float64 $r) (float64 (int64 $r))) (or (eq (int64 $r) 0) (ge (int64 $r) 65536))) -}}
 {{- fail (printf "streams.rotateBytes: 0 (no rotation) or a whole number of bytes, 65536 or more (it is %v)" $r) -}}

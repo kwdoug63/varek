@@ -86,6 +86,35 @@ signing:
     dir: /var/lib/varek/key
     # its public key, which the plugin and the exporter read
     pubDir: /var/lib/varek/key-pub
+    # v1.49 step 4c (docs/security/v1.49-hardware-roots.md): the node's key
+    # held in a device on the node, which signs and never gives the key out,
+    # not a key file the node agent makes. One of:
+    #   pkcs11  a pkcs11: URI of a P-384 key in a token, with module-path=,
+    #           the token's module on the node, and no pin-source= (the PIN
+    #           is pinSecret's); e.g. made with tools/varek_keygen --pkcs11
+    #   tpm2    true: the key is a TSS2 key file, DIR/node.key, made in the
+    #           node's TPM before the node agent starts (varek_keygen --tpm2;
+    #           the TPM is the kernel's resource manager, /dev/tpmrm0, unless
+    #           env names another TCTI in TPM2OPENSSL_TCTI)
+    # With either, the node agent is given --require-hardware-key: a key file
+    # is refused, and none is made in the device's place.
+    device:
+      pkcs11: ""
+      tpm2: false
+      # a Secret of this namespace whose key "pin" is the token's PIN
+      # (pkcs11: required) or the TPM key's auth value (tpm2: if it has one),
+      # mounted as a file, root's, 0400; it is never logged or recorded
+      pinSecret: ""
+      # the node's directories the token's module and its store are in, each
+      # mounted at its own path, read-only unless readOnly is false (a token
+      # that writes its store, as SoftHSM2's does):
+      # [{path: /usr/lib64/pkcs11}, {path: /var/lib/softhsm/tokens, readOnly: false}]
+      hostPaths: []
+      # the token's module's settings: [{name: SOFTHSM2_CONF, value: /etc/softhsm2.conf}]
+      env: []
+  # v1.49 step 4c: an install that refuses to sign with anything but a key in
+  # a device: nodeKey.device is required (and secretName refused)
+  requireHardwareKey: false
   # a checkpoint every this many records (the Warden's --checkpoint-every)
   checkpointEvery: 256
 

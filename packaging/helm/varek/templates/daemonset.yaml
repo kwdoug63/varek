@@ -10,6 +10,9 @@
 {{- /* v1.36 step 9 (D10): each node's own key, unless one Secret signs for every node */ -}}
 {{- $nk := and (not .Values.signing.secretName) .Values.signing.nodeKey.enabled -}}
 {{- $nkd := .Values.signing.nodeKey -}}
+{{- /* v1.49 step 4c: the node's key held in a device (a token's, a TPM's) */ -}}
+{{- $dev := $nkd.device -}}
+{{- $hw := and $nk (or $dev.pkcs11 $dev.tpm2) -}}
 {{- /* v1.47 step 5c (D6): the approval relay's bridge, a container of this pod */ -}}
 {{- $r := .Values.relay -}}
 {{- include "varek.validate" . -}}
@@ -155,12 +158,21 @@ spec:
             - --checkpoint-every
             - {{ .Values.signing.checkpointEvery | quote }}
             {{- else if $nk }}
-            # the node's own key, made at the first start; its public key
-            # published by the plugin as the node's VarekNodeKey
+            # the node's own key, made at the first start (v1.49: or held in
+            # a device on the node); its public key published by the plugin
+            # as the node's VarekNodeKey
             - --node-key
-            - {{ $nkd.dir }}/node.key
+            - {{ if $dev.pkcs11 }}{{ $dev.pkcs11 | quote }}{{ else }}{{ $nkd.dir }}/node.key{{ end }}
             - --node-key-pub
             - {{ $nkd.pubDir }}/node.key.pub
+            {{- if $hw }}
+            # v1.49 step 4c: a key file refused, and none made in the device's place
+            - --require-hardware-key
+            {{- if $dev.pinSecret }}
+            - --node-key-pin
+            - /etc/varek/node-key-pin
+            {{- end }}
+            {{- end }}
             - --checkpoint-every
             - {{ .Values.signing.checkpointEvery | quote }}
             {{- end }}
@@ -216,6 +228,11 @@ spec:
           env:
             - name: NODE_NAME
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            {{- if $hw }}
+            {{- range $dev.env }}
+            - { name: {{ .name | quote }}, value: {{ .value | quote }} }
+            {{- end }}
+            {{- end }}
           securityContext:
             privileged: true
             runAsUser: 0
@@ -235,6 +252,16 @@ spec:
             {{- else if $nk }}
             - { name: node-key, mountPath: {{ $nkd.dir }} }
             - { name: node-key-pub, mountPath: {{ $nkd.pubDir }} }
+            {{- if $hw }}
+            {{- if $dev.pinSecret }}
+            # v1.49 step 4c: the PIN, a file (the Warden opens it O_NOFOLLOW), root's, 0400
+            - { name: node-key-pin, mountPath: /etc/varek/node-key-pin, subPath: pin, readOnly: true }
+            {{- end }}
+            # the token's module and its store, each at the node's own path
+            {{- range $i, $h := $dev.hostPaths }}
+            - { name: device-{{ $i }}, mountPath: {{ $h.path }}, readOnly: {{ ne $h.readOnly false }} }
+            {{- end }}
+            {{- end }}
             {{- end }}
             # v1.36 step 4 (D1): the credentials' Secrets, warden-secrets'
             # configuration, and the tokens the DaemonSet signs in with (each
@@ -486,6 +513,15 @@ spec:
         {{- if $nk }}
         - { name: node-key, hostPath: { path: {{ $nkd.dir }}, type: DirectoryOrCreate } }
         - { name: node-key-pub, hostPath: { path: {{ $nkd.pubDir }}, type: DirectoryOrCreate } }
+        {{- end }}
+        {{- if $hw }}
+        {{- if $dev.pinSecret }}
+        - name: node-key-pin
+          secret: { secretName: {{ $dev.pinSecret }}, defaultMode: 0400, items: [{ key: pin, path: pin }] }
+        {{- end }}
+        {{- range $i, $h := $dev.hostPaths }}
+        - { name: device-{{ $i }}, hostPath: { path: {{ $h.path }}, type: Directory } }
+        {{- end }}
         {{- end }}
         {{- if .Values.signing.secretName }}
         - name: key

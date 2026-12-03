@@ -7,9 +7,12 @@
 # the chart names is there and runs, the launcher is static (the runtime binds
 # it into images that have no libc of its), and the Warden writes a policy's
 # filter as the webhook's user (65532, no capability) as well as root.
+# v1.49 step 4c: OpenSSL's two providers for a key in a device are there,
+# their libraries the image's, and, with TPM=1 (CI, container.yml: swtpm on the runner), the tpm2
+# provider makes a key in a TPM and reads its public key.
 # CI (container.yml) and the release (container-release.yml) run it.
 #
-#   packaging/container/node_check.sh IMAGE
+#   [TPM=1] packaging/container/node_check.sh IMAGE
 set -euo pipefail
 IMAGE="${1:?usage: node_check.sh IMAGE}"
 RT="${RT:-docker}"
@@ -67,6 +70,37 @@ for user in 0 65532; do
 done
 # the exporter's interpreter
 if run "$IMAGE" python3 /opt/varek/tools/varek_node_export.py --help > /dev/null 2>&1; then ok "the exporter runs"; else no "the exporter does not run"; fi
+
+# v1.49 step 4c: the providers for a key in a device, in OpenSSL's modules
+# directory, where the Warden loads each by name, their libraries the image's
+# (each module loaded with every symbol bound). Each provider's start needs
+# its device (a token's module, a TPM): the kind test (tests/v1490_kind.sh)
+# starts pkcs11, and TPM=1 below starts tpm2.
+PROV='import ctypes, sys
+c = ctypes.CDLL("libcrypto.so.3")
+c.OPENSSL_info.restype = ctypes.c_char_p
+c.OPENSSL_info.argtypes = [ctypes.c_int]
+mods = c.OPENSSL_info(1003).decode()  # OPENSSL_INFO_MODULES_DIR
+for m in ("pkcs11", "tpm2"):
+    ctypes.CDLL(f"{mods}/{m}.so", mode=ctypes.RTLD_LOCAL)
+print(mods)'
+out="$(run "$IMAGE" python3 -c "$PROV" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" = 0 ]; then ok "pkcs11.so and tpm2.so are in OpenSSL's modules directory ($out), their libraries the image's"; else no "the device providers: exit $rc: $out"; fi
+if [ "${TPM:-0}" = 1 ]; then
+    command -v swtpm > /dev/null || { no "TPM=1: swtpm is not on this host"; }
+    d="$(mktemp -d)" port=2421
+    swtpm socket --tpmstate dir="$d" --tpm2 --server type=tcp,port=$port,bindaddr=127.0.0.1 \
+        --ctrl type=tcp,port=$((port + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
+        --daemon --pid file="$d/swtpm.pid" > /dev/null 2>&1 || no "swtpm did not start"
+    out="$("$RT" run --rm --network host -e TPM2OPENSSL_TCTI="swtpm:host=127.0.0.1,port=$port" --entrypoint /bin/sh "$IMAGE" -c \
+        'mkdir -m 0700 /tmp/k && /opt/varek/tools/varek_keygen --tpm2 /tmp/k/t.key && head -1 /tmp/k/t.key && cat /tmp/k/t.key.pub' 2>&1)" && rc=0 || rc=$?
+    kill "$(cat "$d/swtpm.pid" 2> /dev/null)" 2> /dev/null || true; rm -rf "$d"
+    if [ "$rc" = 0 ] && grep -q "BEGIN TSS2 PRIVATE KEY" <<<"$out" && grep -qE '^[0-9a-f]{194}$' <<<"$out"; then
+        ok "the image's tpm2 provider makes a P-384 key in a TPM (swtpm) and reads its public key (varek_keygen --tpm2)"
+    else
+        no "varek_keygen --tpm2 in the image: exit $rc: $out"
+    fi
+fi
 
 [ "$fail" = 0 ] && echo "node_check: PASS" || echo "node_check: FAIL"
 exit "$fail"
