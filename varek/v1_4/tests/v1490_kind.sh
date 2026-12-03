@@ -70,7 +70,7 @@ cleanup() {
     agent_log
     kubectl -n "$NS" logs ds/varek-node -c plugin > "$OUT/plugin.log" 2>&1
     if [ "$fail" != 0 ]; then
-        for l in "$OUT/node-agent.log" "$OUT/plugin.log" "$OUT/agent.log"; do
+        for l in "$OUT/softhsm-install.log" "$OUT/keygen.log" "$OUT/node-agent.log" "$OUT/plugin.log" "$OUT/agent.log"; do
             [ -s "$l" ] && { echo "== ${l##*/}, its end"; tail -30 "$l"; }
         done
         kubectl get pods -A -o wide 2>&1 | tail -20
@@ -108,6 +108,11 @@ KPUB="$(cat "$T/node-key.pub" 2>/dev/null)"
 say "     token's key: $KPUB"
 check "a P-384 key made in the token by the node image's varek_keygen --pkcs11 (its public key written; nothing else)" \
     python3 -c 'import re, sys; sys.exit(0 if re.fullmatch("04[0-9a-f]{192}", sys.argv[1]) else 1)' "$KPUB"
+if [ -z "$KPUB" ]; then
+    say "     keygen: $(tail -5 "$OUT/keygen.log" | tr '\n' ' ' | cut -c1-600)"
+    docker run --rm --network none -v "$T:$TK" --entrypoint /bin/sh "$IMAGE" -c \
+        "ldd $TK/lib/libsofthsm2.so $TK/bin/softhsm2-util | grep -E 'not found|:\$'; ls -lR $TK/tokens | head -20" 2>&1 | sed 's/^/     /' | tee -a "$SUM"
+fi
 rm -f "$T/node-key.pub"
 rm -rf "$T/bin"    # the node holds the token's module, configuration and store, nothing else of it
 
