@@ -12,7 +12,7 @@ LDLIBS  ?= -lseccomp
 # Warden, the checker and the tools use goes through varek_fips.c to the host's
 # OpenSSL 3 provider; VAREK carries no cryptography of its own and no longer
 # links libsodium (through v1.40 it did, for the audit chain and Ed25519).
-CRYPTO  := varek_fips.c varek_fips.h
+CRYPTO  := varek_fips.c varek_fips.h varek_keyspec.c varek_keyspec.h
 
 # v1.41: the Defense build, `make DEFENSE=1`. It differs from the open-source
 # core in two ways, both fixed at build time:
@@ -114,7 +114,7 @@ warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_js
 	    { echo "warden: prctl(PR_SET_MM) must stay refused (v1.32, the layout settling)"; exit 1; }
 	@[ "$$(grep -c 'SCMP_ACT_ALLOW, SCMP_SYS(prctl)' warden_baseline_filter.c)" = 2 ] || \
 	    { echo "warden: a prctl rule changed: check it admits no PR_SET_MM (v1.32), then this count"; exit 1; }
-	$(CC) $(CFLAGS) -pthread $(LDFLAGS) -o $@ warden.c node_json.c warden_oci.c warden_baseline_filter.c smt_decide.c checker/vdp_checker.c varek_fips.c warden_resolve.c shared_domains.c warden_proxy.c warden_secrets.c $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC) $(LDLIBS) -lcrypto -lresolv
+	$(CC) $(CFLAGS) -pthread $(LDFLAGS) -o $@ warden.c node_json.c warden_oci.c warden_baseline_filter.c smt_decide.c checker/vdp_checker.c varek_fips.c varek_keyspec.c warden_resolve.c shared_domains.c warden_proxy.c warden_secrets.c $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC) $(LDLIBS) -lcrypto -lresolv
 
 # v1.26.1: the egress proxy, its own program (the Warden starts it from a
 # sealed copy whose SHA-256 it records). It links no libseccomp and never
@@ -145,7 +145,7 @@ warden-notify: warden_notify_helper.c warden_notify.h $(CRYPTO)
 # the certificate checker refuses the wrong verdict. Never deploy it.
 warden_faultinject: warden.c warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_exec.inc.c warden_noexec.inc.c warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
 	@$(MAKE) -s --no-print-directory deps-check
-	$(CC) $(CFLAGS) -DVDP_FAULT_INJECT -pthread $(LDFLAGS) -o $@ warden.c node_json.c warden_oci.c warden_baseline_filter.c smt_decide.c checker/vdp_checker.c varek_fips.c warden_resolve.c shared_domains.c warden_proxy.c warden_secrets.c $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC) $(LDLIBS) -lcrypto -lresolv
+	$(CC) $(CFLAGS) -DVDP_FAULT_INJECT -pthread $(LDFLAGS) -o $@ warden.c node_json.c warden_oci.c warden_baseline_filter.c smt_decide.c checker/vdp_checker.c varek_fips.c varek_keyspec.c warden_resolve.c shared_domains.c warden_proxy.c warden_secrets.c $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC) $(LDLIBS) -lcrypto -lresolv
 
 # v1.15: command-line front end to the certificate checker (policy digest,
 # batch certificate checks). Links the checker only, never smt_decide.c.
@@ -156,7 +156,7 @@ tools/vdp_cert_check: tools/vdp_cert_check.c $(CHECKER) $(CRYPTO)
 # P-384 (PKCS#8 PEM), made by the host provider through the backend.
 tools/varek_keygen: tools/varek_keygen.c varek_approval.h $(CRYPTO)
 	@$(MAKE) -s --no-print-directory deps-check-ssl
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/varek_keygen.c varek_fips.c -lcrypto
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/varek_keygen.c varek_fips.c varek_keyspec.c -lcrypto
 
 # v1.13: command-line front end to the SMT decision procedure (lint, analyze,
 # batch queries); the same smt_decide.c the Warden runs.
@@ -364,7 +364,7 @@ test-v1480: warden warden-proxy warden-secrets warden-notify tools/vdp_check too
 # the run's key in a PKCS#11 token (SoftHSM2) and a TPM 2.0 (swtpm), through
 # OpenSSL's pkcs11 and tpm2 providers. Needs softhsm2, opensc, pkcs11-provider,
 # swtpm, swtpm-tools, tpm2-tools and tpm2-openssl; a part without them is skipped.
-test-v1490: warden tools/vdp_cert_check tools/varek_keygen
+test-v1490: warden tools/vdp_cert_check tools/varek_keygen tools/vdp_check
 	@sudo ./tests/test_v1490.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as

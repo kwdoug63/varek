@@ -144,6 +144,22 @@ vfips_key *vfips_key_load_tss2(const char *pem, size_t pem_len,
                                const char *auth, size_t auth_len,
                                vfips_key_where *w, char *why, size_t wn);
 
+// v1.49 step 3 (A8): a key made in the device, its private half never
+// outside it. vfips_keygen_pkcs11: on the token uri names (a pkcs11: URI
+// without a query, naming the new key with object=; no private key may
+// match it yet), after a login with pin. vfips_keygen_tss2: in the TPM the
+// tpm2 provider reaches, with auth as its auth value (NULL: none); pem gets
+// the TSS2 key file. Each loads the new key back as the Warden would (a
+// test signature, verified) and writes its public point as hex. 0, or -1
+// with a reason in why[].
+int vfips_keygen_pkcs11(const char *uri, const char *module_path,
+                        const char *pin, size_t pin_len,
+                        char *pub_hex, size_t pubn, vfips_key_where *w,
+                        char *why, size_t wn);
+int vfips_keygen_tss2(const char *auth, size_t auth_len,
+                      char *pem, size_t pemn, char *pub_hex, size_t pubn,
+                      vfips_key_where *w, char *why, size_t wn);
+
 // True if pem's first line says it is a TSS2 key file.
 bool vfips_is_tss2(const char *pem, size_t pem_len);
 

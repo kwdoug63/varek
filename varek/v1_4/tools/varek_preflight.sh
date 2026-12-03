@@ -3,7 +3,7 @@
 #
 # varek_preflight.sh — check a Warden deployment before you run it (v1.16.1).
 #
-#   tools/varek_preflight.sh <policy> [--log PATH] [--sign-key KEY] [--anchor PATH]
+#   tools/varek_preflight.sh <policy> [--log PATH] [--sign-key KEY [--sign-key-pin FILE] [--pubkey FILE]] [--anchor PATH]
 #                            [--spool DIR] [--flow-policy CFG [--breaker-state FILE]
 #                            [--gate-status FILE] [--session ID]] [--secrets-conf FILE]
 #                            [--run] [--install-deps]
@@ -26,7 +26,14 @@
 #                       without group/other bits, a PKCS#8 PEM private key
 #                       (v1.41: ECDSA P-384, from tools/varek_keygen; with the
 #                       openssl command, the curve and K.pub are checked too),
-#                       that the agent cannot open;
+#                       that the agent cannot open; v1.49: or a key in a
+#                       device: a pkcs11: URI (its module path absolute, its
+#                       PIN in pin-source=file:) or a TSS2 key file (the
+#                       Warden loads and test-signs it at start: --run)
+#        --sign-key-pin F  v1.49: the device key's PIN or auth value file:
+#                       mode without group/other bits, the agent cannot open it
+#        --pubkey F     v1.49: the key's public key, for the trial run's audit
+#                       (default KEY.pub)
 #        --anchor PATH  not a symlink; a regular file (one name), FIFO or
 #                       character device, or a new file in an existing
 #                       directory; the agent cannot open it;
@@ -70,7 +77,7 @@
 set -u
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"          # varek/v1_4
-POLICY="" LOG="" KEY="" ANCHOR="" SPOOL="" RUN=0 INSTALL=0
+POLICY="" LOG="" KEY="" KPIN="" KPUB="" ANCHOR="" SPOOL="" RUN=0 INSTALL=0
 FLOW="" STATE="" GSTATUS="" SESSION="" SCONF=""
 usage() { sed -n '6,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || { echo "varek_preflight: $1 needs a value" >&2; usage; }; }
@@ -78,6 +85,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --log)          need "$@"; LOG="$2"; shift 2 ;;
         --sign-key)     need "$@"; KEY="$2"; shift 2 ;;
+        --sign-key-pin) need "$@"; KPIN="$2"; shift 2 ;;    # v1.49
+        --pubkey)       need "$@"; KPUB="$2"; shift 2 ;;    # v1.49
         --anchor)       need "$@"; ANCHOR="$2"; shift 2 ;;
         --spool)        need "$@"; SPOOL="$2"; shift 2 ;;
         --flow-policy)  need "$@"; FLOW="$2"; shift 2 ;;
@@ -234,8 +243,52 @@ if [ -n "$LOG" ]; then
 else
     warn "no --log given: the verdict stream location is not checked (the Warden refuses a stream file the agent could open)"
 fi
-if [ -n "$KEY" ]; then
+# v1.49 step 3: a PIN or auth value file is checked as the Warden opens it
+secret_file() {   # WHAT PATH
+    local P="$(abs "$2")"
+    if [ -L "$P" ]; then fail "$1 $P is a symlink (refused)"
+    elif [ ! -e "$P" ]; then fail "$1 $P not found, or not reachable as this user"
+    elif [ ! -f "$P" ]; then fail "$1 $P is not a regular file"
+    else
+        local m; m="$(stat -c %a "$P")"
+        [ $((8#$m & 8#077)) -eq 0 ] && pass "$1 mode $m" || fail "$1 mode $m: a group or other user can read or write it (chmod 600 $P)"
+        case "$(openable "$P")" in
+            closed*) pass "$1: the agent cannot open it" ;;
+            *)       fail "$1: the policy lets the agent open it (refused)" ;;
+        esac
+    fi
+}
+DEVKEY=0
+if [ -n "$KEY" ] && [ "${KEY#pkcs11:}" != "$KEY" ]; then
+    # A key in a PKCS#11 token (v1.49): the URI names the module and the PIN file
+    DEVKEY=1
+    q="${KEY#*\?}"; [ "$q" = "$KEY" ] && q=""
+    mod="$(tr '&' '\n' <<<"$q" | sed -n 's/^module-path=//p' | head -1)"
+    pinf="$(tr '&' '\n' <<<"$q" | sed -n 's/^pin-source=file://p' | head -1)"
+    pass "signing key is in a PKCS#11 token (the Warden loads it and signs a test message at start)"
+    if [ -z "$mod" ]; then fail "the pkcs11: URI names no module-path= (the Warden needs the token's module, by absolute path)"
+    elif [ "${mod#/}" = "$mod" ] || [ ! -f "$mod" ]; then fail "the token's module $mod is not an absolute path to a file"
+    else pass "the token's module $mod"; fi
+    grep -q 'pin-value=' <<<"$q" && fail "the URI carries the PIN (pin-value=): the Warden refuses it; use pin-source=file:"
+    [ -n "$pinf" ] && secret_file "the token's PIN file" "$pinf"
+    [ -n "$KPIN" ] && secret_file "the token's PIN file" "$KPIN"
+    [ -n "$pinf$KPIN" ] || warn "no PIN file named: the token must need no login"
+elif [ -n "$KEY" ] && [ -f "$(abs "$KEY")" ] && [ -r "$(abs "$KEY")" ] && [ "$(head -n 1 "$(abs "$KEY")")" = "-----BEGIN TSS2 PRIVATE KEY-----" ]; then
+    # A key in a TPM (v1.49): the file holds it as that TPM wrapped it
+    DEVKEY=1
     K="$(abs "$KEY")"
+    m="$(stat -c %a "$K")"
+    [ $((8#$m & 8#077)) -eq 0 ] && pass "TPM key file mode $m" || fail "TPM key file mode $m: readable or writable by group or others (chmod 600 $K)"
+    pass "signing key is in a TPM (a TSS2 key file; the Warden loads it and signs a test message at start)"
+    case "$(openable "$K")" in
+        closed*) pass "TPM key file: the agent cannot open it" ;;
+        *)       fail "TPM key file: the policy lets the agent open ${K} (refused)" ;;
+    esac
+    [ -n "$KPIN" ] && secret_file "the TPM key's auth value file" "$KPIN"
+fi
+if [ -n "$KEY" ] && [ "$DEVKEY" = 0 ]; then
+    K="$(abs "$KEY")"
+    [ -n "$KPIN" ] && fail "--sign-key-pin is for a key in a device; $K is a key file, which takes none"
     if [ -L "$K" ]; then fail "signing key $K is a symlink (the Warden opens it with O_NOFOLLOW and refuses)"
     elif [ ! -e "$K" ]; then fail "signing key $K not found, or not reachable as this user (make one with tools/varek_keygen $K)"
     elif [ ! -f "$K" ]; then fail "signing key $K is not a regular file"
@@ -279,7 +332,7 @@ if [ -n "$KEY" ]; then
             closed*) pass "signing key: the agent cannot open it" ;;
             *)       fail "signing key: the policy lets the agent open ${r#* } (refused)" ;;
         esac
-        [ -f "$K.pub" ] || warn "no $K.pub next to the key: give auditors the public key (tools/varek_audit.py --pubkey)"
+        [ -f "$K.pub" ] || [ -n "$KPUB" ] || warn "no $K.pub next to the key: give auditors the public key (tools/varek_audit.py --pubkey)"
     fi
 fi
 if [ -n "$ANCHOR" ]; then
@@ -401,14 +454,15 @@ if [ "$RUN" = 1 ]; then
         if [ -z "$T" ]; then
             fail "could not create a temporary file in $dir"
         else
-            args=("$POLICY"); [ -n "$KEY" ] && args+=(--sign-key "$KEY"); [ -n "$ANCHOR" ] && args+=(--anchor "$ANCHOR")
+            args=("$POLICY"); [ -n "$KEY" ] && args+=(--sign-key "$KEY"); [ -n "$KPIN" ] && args+=(--sign-key-pin "$KPIN"); [ -n "$ANCHOR" ] && args+=(--anchor "$ANCHOR")
             # The stream path is passed as an argument, never spliced into the
             # command text; mktemp created the file (O_EXCL, mode 600).
             err="$($SUDO sh -c 'out=$1; shift; exec "$@" 2>>"$out"' sh "$T" "$WARDEN" "${args[@]}" -- /bin/true 2>&1 >/dev/null)"; rc=$?
             if $SUDO grep -q '"event":"run_end"' "$T" 2>/dev/null; then
                 pass "the Warden started, supervised /bin/true and closed its stream (rc $rc)"
                 aa=(--policy "$POLICY" --checker "$CERT")
-                [ -n "$KEY" ] && [ -f "$(abs "$KEY").pub" ] && aa+=(--pubkey "$(abs "$KEY").pub")
+                if [ -n "$KPUB" ]; then aa+=(--pubkey "$(abs "$KPUB")")
+                elif [ -n "$KEY" ] && [ "$DEVKEY$([ "${KEY#pkcs11:}" != "$KEY" ] && echo u)" != 1u ] && [ -f "$(abs "$KEY").pub" ]; then aa+=(--pubkey "$(abs "$KEY").pub"); fi
                 [ -n "$ANCHOR" ] && [ -f "$(abs "$ANCHOR")" ] && aa+=(--anchor "$(abs "$ANCHOR")")
                 # A FIFO anchor: the forwarder's spool holds what it received,
                 # and its sent.offset shows whether it reached the anchor host.

@@ -28,6 +28,7 @@
 #include <openssl/params.h>
 #include <openssl/store.h>
 #include <openssl/ui.h>
+#include <openssl/encoder.h>
 
 #include <dlfcn.h>
 #include <limits.h>
@@ -635,6 +636,162 @@ vfips_key *vfips_key_load_tss2(const char *pem, size_t pem_len,
         return NULL;
     }
     return wrap_device_key(pkey, VFIPS_STORE_TPM2, why, wn);
+}
+
+// ---- v1.49 step 3 (A8): a key made in the device ----
+//
+// The provider asks the device to make the key, so its private half never
+// exists outside the device. Each new key is then loaded back as the Warden
+// loads it (the loaders above: the test signature, verified under the public
+// key alone), and its public point returned.
+
+// How many private keys on the token match uri (a pkcs11: URI without a
+// query), after a login with the PIN; -1 if the token cannot be opened. The
+// login stays for the process (PKCS#11 logs in an application, not a session).
+static int p11_count_keys(const char *uri, const char *pin, size_t pin_len) {
+    struct secret sec = { pin, pin_len };
+    UI_METHOD *ui = secret_ui();
+    if (!ui) return -1;
+    OSSL_STORE_CTX *st = OSSL_STORE_open_ex(uri, NULL, "provider=pkcs11", ui, &sec, NULL, NULL, NULL);
+    int keys = st ? 0 : -1;
+    if (st) {
+        (void)OSSL_STORE_expect(st, OSSL_STORE_INFO_PKEY);
+        while (!OSSL_STORE_eof(st)) {
+            OSSL_STORE_INFO *i = OSSL_STORE_load(st);
+            if (!i) { if (OSSL_STORE_error(st)) break; continue; }
+            if (OSSL_STORE_INFO_get_type(i) == OSSL_STORE_INFO_PKEY) keys++;
+            OSSL_STORE_INFO_free(i);
+        }
+        OSSL_STORE_close(st);
+    }
+    UI_destroy_method(ui);
+    ERR_clear_error();
+    return keys;
+}
+
+int vfips_keygen_pkcs11(const char *uri, const char *module_path,
+                        const char *pin, size_t pin_len,
+                        char *pub_hex, size_t pubn, vfips_key_where *w,
+                        char *why, size_t wn) {
+    memset(w, 0, sizeof *w);
+    w->store = VFIPS_STORE_PKCS11;
+    char label[129];
+    if (strncmp(uri, "pkcs11:", 7) != 0 || strchr(uri, '?')) {
+        why_set(why, wn, "not a pkcs11: URI without a query");
+        return -1;
+    }
+    if (uri_attr(uri, "object", label, sizeof label) != 1 || !label[0]) {
+        why_set(why, wn, "the URI must name the new key (object=NAME), so the Warden can find it");
+        return -1;
+    }
+    if (device_keys_allowed("PKCS#11", why, wn) < 0) return -1;
+    if (!pin || pin_len == 0) {
+        why_set(why, wn, "making a key on a token needs its PIN, from a file (pin-source=file:PATH)");
+        return -1;
+    }
+    if (module_path[0] != '/' || !realpath(module_path, w->token_module)) {
+        snprintf(why, wn, "the token's module %.300s cannot be resolved", module_path);
+        return -1;
+    }
+    if (setenv("PKCS11_PROVIDER_MODULE", w->token_module, 1) != 0) {
+        why_set(why, wn, "cannot name the token's module to the provider");
+        return -1;
+    }
+    if (load_device_provider("pkcs11", "pkcs11.so", w, why, wn) < 0) return -1;
+    // Log in, and refuse a name a private key already has: the Warden takes
+    // a URI only if exactly one key matches it.
+    int have = p11_count_keys(uri, pin, pin_len);
+    if (have < 0) {
+        why_set(why, wn, "the token cannot be opened, or the PIN is wrong");
+        return -1;
+    }
+    if (have > 0) {
+        snprintf(why, wn, "a private key on the token already matches the URI (%d); name the new key "
+                 "differently (object=)", have);
+        return -1;
+    }
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(NULL, "EC", "provider=pkcs11");
+    EVP_PKEY *pkey = NULL;
+    // pkcs11-provider reads pkcs11_uri by its length: give it
+    OSSL_PARAM ps[] = { OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, (char *)"P-384", 5),
+                        OSSL_PARAM_utf8_string("pkcs11_uri", (char *)uri, strlen(uri)),
+                        OSSL_PARAM_END };
+    int ok = c && EVP_PKEY_keygen_init(c) == 1 && EVP_PKEY_CTX_set_params(c, ps) == 1 &&
+             EVP_PKEY_generate(c, &pkey) == 1;
+    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_free(pkey);                // the token keeps the key; it is loaded back below
+    if (!ok) {
+        char e[200];
+        vfips_err_text(e, sizeof e);
+        snprintf(why, wn, "the token did not make the key (%.180s)", e);
+        return -1;
+    }
+    vfips_key_where w2;
+    vfips_key *k = vfips_key_load_pkcs11(uri, w->token_module, pin, pin_len, &w2, why, wn);
+    if (!k) return -1;
+    *w = w2;
+    int rc = vfips_pubkey_hex(k, pub_hex, pubn) < 0 ? -1 : 0;
+    if (rc < 0) why_set(why, wn, "the new key's public point cannot be read");
+    vfips_key_free(k);
+    return rc;
+}
+
+int vfips_keygen_tss2(const char *auth, size_t auth_len,
+                      char *pem, size_t pemn, char *pub_hex, size_t pubn,
+                      vfips_key_where *w, char *why, size_t wn) {
+    memset(w, 0, sizeof *w);
+    w->store = VFIPS_STORE_TPM2;
+    if (device_keys_allowed("TPM", why, wn) < 0) return -1;
+    if (auth && auth_len && memchr(auth, '\0', auth_len)) {
+        why_set(why, wn, "an auth value may not hold a NUL byte");
+        return -1;
+    }
+    if (load_device_provider("tpm2", "tpm2.so", w, why, wn) < 0) return -1;
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(NULL, "EC", "provider=tpm2");
+    EVP_PKEY *pkey = NULL;
+    OSSL_PARAM ps[3], *pp = ps;
+    *pp++ = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, (char *)"P-384", 5);
+    // tpm2-openssl takes the auth value as a UTF-8 string
+    if (auth && auth_len) *pp++ = OSSL_PARAM_construct_utf8_string("user-auth", (char *)auth, auth_len);
+    *pp = OSSL_PARAM_construct_end();
+    int ok = c && EVP_PKEY_keygen_init(c) == 1 && EVP_PKEY_CTX_set_params(c, ps) == 1 &&
+             EVP_PKEY_generate(c, &pkey) == 1;
+    EVP_PKEY_CTX_free(c);
+    if (!ok) {
+        char e[200];
+        vfips_err_text(e, sizeof e);
+        snprintf(why, wn, "the TPM did not make the key (%.180s)", e);
+        EVP_PKEY_free(pkey);
+        return -1;
+    }
+    // The key file: the key as the TPM wrapped it, which only that TPM can load
+    BIO *b = BIO_new(BIO_s_mem());
+    OSSL_ENCODER_CTX *ec = OSSL_ENCODER_CTX_new_for_pkey(pkey, OSSL_KEYMGMT_SELECT_ALL, "PEM", NULL,
+                                                         "provider=tpm2");
+    char *data = NULL;
+    long dl = 0;
+    ok = b && ec && OSSL_ENCODER_CTX_get_num_encoders(ec) > 0 && OSSL_ENCODER_to_bio(ec, b) == 1 &&
+         (dl = BIO_get_mem_data(b, &data)) > 0 && (size_t)dl < pemn;
+    if (ok) {
+        memcpy(pem, data, (size_t)dl);
+        pem[dl] = '\0';
+    }
+    OSSL_ENCODER_CTX_free(ec);
+    BIO_free(b);
+    EVP_PKEY_free(pkey);
+    if (!ok || !vfips_is_tss2(pem, (size_t)dl)) {
+        why_set(why, wn, "the TPM's new key could not be written as a TSS2 key file");
+        ERR_clear_error();
+        return -1;
+    }
+    vfips_key_where w2;
+    vfips_key *k = vfips_key_load_tss2(pem, (size_t)dl, auth, auth_len, &w2, why, wn);
+    if (!k) return -1;
+    *w = w2;
+    int rc = vfips_pubkey_hex(k, pub_hex, pubn) < 0 ? -1 : 0;
+    if (rc < 0) why_set(why, wn, "the new key's public point cannot be read");
+    vfips_key_free(k);
+    return rc;
 }
 
 void vfips_key_free(vfips_key *k) {

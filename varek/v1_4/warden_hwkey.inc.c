@@ -31,6 +31,10 @@ static vfips_key_where g_key_where = { .store = VFIPS_STORE_FILE };
 static char g_key_provider_sha[65], g_key_token_module_sha[65];
 static char g_key_tcti[256];
 static bool g_require_hw;                   /* --require-hardware-key */
+/* v1.49 step 3 (A9): --key-handover FILE, the hand-over to this run's key */
+static vks_handover g_handover;
+static char g_handover_sha[65];
+static bool g_handover_on;
 
 /* A module loaded into the Warden is code it runs as root: root's, in
  * directories root's, and writable by no one else. 0, or -1 with why. */
@@ -96,84 +100,6 @@ static int hwkey_read_secret(const char *path, const struct policy *p, char *buf
     return 0;
 }
 
-/* Percent-decode s[0..n) into out. 0, or -1 if malformed or too long. */
-static int hwkey_pct_decode(const char *s, size_t n, char *out, size_t outn) {
-    size_t o = 0;
-    for (size_t i = 0; i < n; i++) {
-        int c = (unsigned char)s[i];
-        if (c == '%') {
-            if (i + 2 >= n) return -1;
-            int hi = isxdigit((unsigned char)s[i + 1]) ? s[i + 1] : -1;
-            int lo = isxdigit((unsigned char)s[i + 2]) ? s[i + 2] : -1;
-            if (hi < 0 || lo < 0) return -1;
-            char hx[3] = { (char)hi, (char)lo, 0 };
-            c = (int)strtol(hx, NULL, 16);
-            i += 2;
-        }
-        if (c == 0 || o + 1 >= outn) return -1;
-        out[o++] = (char)c;
-    }
-    out[o] = '\0';
-    return 0;
-}
-
-/* Split a pkcs11: URI into its path part (what the provider is given) and
- * the two query attributes VAREK takes (RFC 7512): module-path and
- * pin-source. Refused: pin-value (anywhere), module-name, any other query
- * attribute, a URI that is not printable ASCII. 0, or -1 with why. */
-static int hwkey_uri_split(const char *uri, char *base, size_t bn, char *module, size_t mn,
-                           char *pin_src, size_t pn, char *why, size_t wn) {
-    size_t ul = strlen(uri);
-    module[0] = pin_src[0] = '\0';
-    if (ul >= bn || ul > 2048) { snprintf(why, wn, "the URI is too long"); return -1; }
-    for (size_t i = 0; i < ul; i++)
-        if (uri[i] <= ' ' || uri[i] > '~') { snprintf(why, wn, "the URI has a space or a character that is not printable ASCII (percent-encode it)"); return -1; }
-    if (strstr(uri, "pin-value")) {
-        snprintf(why, wn, "a PIN in the URI (pin-value=) would be on the command line; put it in a root-only file and "
-                 "name it with pin-source=file:PATH");
-        return -1;
-    }
-    const char *q = strchr(uri, '?');
-    size_t pl = q ? (size_t)(q - uri) : ul;
-    memcpy(base, uri, pl);
-    base[pl] = '\0';
-    if (strstr(base, "pin-source") || strstr(base, "module-path") || strstr(base, "module-name")) {
-        snprintf(why, wn, "module-path and pin-source belong in the URI's query (after '?')");
-        return -1;
-    }
-    for (const char *a = q ? q + 1 : NULL; a && *a; ) {
-        size_t al = strcspn(a, "&");
-        const char *eq = memchr(a, '=', al);
-        if (!eq) { snprintf(why, wn, "a query attribute without a value"); return -1; }
-        size_t nl = (size_t)(eq - a);
-        const char *v = eq + 1;
-        size_t vl = al - nl - 1;
-        if (nl == 11 && !strncmp(a, "module-path", nl)) {
-            if (module[0] || hwkey_pct_decode(v, vl, module, mn) < 0) { snprintf(why, wn, "module-path is given twice or malformed"); return -1; }
-        } else if (nl == 10 && !strncmp(a, "pin-source", nl)) {
-            char src[PATH_MAX + 8];
-            if (pin_src[0] || hwkey_pct_decode(v, vl, src, sizeof src) < 0) { snprintf(why, wn, "pin-source is given twice or malformed"); return -1; }
-            const char *path = !strncmp(src, "file:", 5) ? src + 5 : src;
-            if (path[0] != '/' || strlen(path) >= pn) { snprintf(why, wn, "pin-source must name a file by its absolute path (pin-source=file:/PATH)"); return -1; }
-            snprintf(pin_src, pn, "%s", path);
-        } else if (nl == 11 && !strncmp(a, "module-name", nl)) {
-            snprintf(why, wn, "name the token's module by its path (module-path=), not by name");
-            return -1;
-        } else {
-            snprintf(why, wn, "the URI's query may hold only module-path and pin-source");
-            return -1;
-        }
-        a += al;
-        if (*a == '&') a++;
-    }
-    if (!module[0]) {
-        snprintf(why, wn, "the URI must name the token's module (module-path=/path/to/the-module.so)");
-        return -1;
-    }
-    if (module[0] != '/') { snprintf(why, wn, "module-path must be an absolute path"); return -1; }
-    return 0;
-}
-
 /* After a device key is loaded: check and hash the code that holds it. */
 static int hwkey_hash_modules(void) {
     char why[400] = {0};
@@ -192,7 +118,7 @@ static int hwkey_hash_modules(void) {
 
 static int hwkey_load_pkcs11(const char *uri, const struct policy *p, const char *pin_path) {
     char base[2100], module[PATH_MAX], src[PATH_MAX], why[512] = {0};
-    if (hwkey_uri_split(uri, base, sizeof base, module, sizeof module, src, sizeof src, why, sizeof why) < 0) {
+    if (vks_uri_split(uri, base, sizeof base, module, sizeof module, src, sizeof src, why, sizeof why) < 0) {
         fprintf(stderr, "[warden] signing key %.200s...: %s. Refusing to start.\n", "pkcs11:", why);
         return -1;
     }
@@ -239,6 +165,55 @@ static int hwkey_load_tss2(const char *path, const char *pem, size_t pem_len, co
     return hwkey_hash_modules();
 }
 
+/* v1.49 step 3 (A9): --key-handover FILE. The hand-over that gave this run
+ * its key (varek_keygen --rotate): both its signatures verify, it hands over
+ * to the key that signs this run, and it was made before now. run_start
+ * names it (key_handover), so the audit can follow the chain of hand-overs
+ * from the key it trusts (varek_audit.py --key-chain). It is public: no
+ * secret is in it, and a changed one no longer verifies. */
+static int hwkey_load_handover(const char *path) {
+    char buf[VKS_HANDOVER_MAX + 1], why[300] = {0};
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+    struct stat st;
+    ssize_t n = -1;
+    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        size_t got = 0;
+        ssize_t r;
+        while (got < sizeof buf && (r = read(fd, buf + got, sizeof buf - got)) > 0) got += (size_t)r;
+        n = (ssize_t)got;
+    }
+    if (fd >= 0) close(fd);
+    if (n < 0) {
+        fprintf(stderr, "[warden] --key-handover %s: %s. Refusing to start.\n", path,
+                fd < 0 ? strerror(errno) : "not a regular file");
+        return -1;
+    }
+    if (vks_handover_check(buf, (size_t)n, &g_handover, why, sizeof why) < 0) {
+        fprintf(stderr, "[warden] --key-handover %s: %s. Refusing to start.\n", path, why);
+        return -1;
+    }
+    if (strcmp(g_handover.new_key, g_pub_hex) != 0) {
+        fprintf(stderr, "[warden] --key-handover %s hands over to another key, not the one that signs this run "
+                "(--sign-key). Refusing to start.\n", path);
+        return -1;
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if (g_handover.time_ns > (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec) {
+        fprintf(stderr, "[warden] --key-handover %s is dated after now (this host's clock, or the hand-over's, is "
+                "wrong). Refusing to start.\n", path);
+        return -1;
+    }
+    unsigned char d[VFIPS_SHA256_LEN];
+    if (vfips_sha256(buf, (size_t)n, d) != 0) {
+        fprintf(stderr, "[warden] --key-handover %s cannot be hashed. Refusing to start.\n", path);
+        return -1;
+    }
+    vfips_bin2hex(g_handover_sha, sizeof g_handover_sha, d, sizeof d);
+    g_handover_on = true;
+    return 0;
+}
+
 /* run_start's "sign_key" (A3), just before "log_pubkey". */
 static void hwkey_run_start(FILE *f) {
     static const char *const stores[] = { "file", "pkcs11", "tpm2" };
@@ -271,6 +246,10 @@ static void hwkey_run_start(FILE *f) {
         fputc('"', f);
     }
     fprintf(f, ",\"hardware_required\":%s},", g_require_hw ? "true" : "false");
+    /* v1.49 step 3 (A9): the hand-over that gave this run its key */
+    if (g_handover_on)
+        fprintf(f, "\"key_handover\":{\"sha256\":\"%s\",\"old_key\":\"%s\",\"time_ns\":%lld},",
+                g_handover_sha, g_handover.old_key, g_handover.time_ns);
     /* v1.49 step 2 (A5): a device key's checkpoints may be signed in a
      * checkpoint_sig record of their own (warden_signer.inc.c) */
     if (s != VFIPS_STORE_FILE) fputs("\"checkpoint_sig\":\"separate\",", f);

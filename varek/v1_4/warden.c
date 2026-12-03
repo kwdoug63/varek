@@ -112,6 +112,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <limits.h>
+#include "varek_keyspec.h"       /* v1.49 step 3: how a signing key is named (shared with the tools) */
 #include "varek_fips.h"          /* v1.41: all hashing/signing via the host OpenSSL provider
                                   * (SHA-384 chain, ECDSA P-384 signatures); was libsodium */
 
@@ -6508,6 +6509,7 @@ static void usage(const char *argv0) {
         "usage: %s <policy.txt> [--plan <plan.txt> [--hold-to-plan] [--flow-policy <cfg>\n"
         "              [--session <id>] [--breaker-state <file>] [--gate-status <file>]]]\n"
         "              [--sign-key <key>] [--sign-key-pin <file>] [--require-hardware-key]\n"
+        "              [--key-handover <file>]\n"
         "              [--grants <dir>] [--require-approved-plan] [--intent <file>]\n"
         "              [--notify-as <user>] [--notify-bin <warden-notify>]\n"
         "              [--anchor <path>] [--checkpoint-every <n>] [--run-as <user>]\n"
@@ -6588,7 +6590,9 @@ static void usage(const char *argv0) {
         "  v1.49: <key> may be a TPM key file (TSS2) or a pkcs11: URI with\n"
         "  ?module-path=<token module>&pin-source=file:<PIN file>; --sign-key-pin\n"
         "  <file> gives a TPM key's auth value. --require-hardware-key refuses a\n"
-        "  key file. A device key is refused in FIPS mode.\n"
+        "  key file. A device key is refused in FIPS mode. --key-handover <file>\n"
+        "  (tools/varek_keygen --rotate) names in run_start the hand-over that\n"
+        "  gave <key> its place; the audit follows them (--key-chain).\n"
         "\n"
         "  v1.21 decided connections: each connect is decided on the destination\n"
         "  the Warden will dial (host rules; the checker confirms any ALLOW),\n"
@@ -6714,6 +6718,7 @@ int main(int argc, char **argv) {
     bool require_apv_plan   = false;    /* v1.42 step 6: --require-approved-plan */
     const char *key_path    = NULL;     /* v1.16 */
     const char *key_pin_path = NULL;    /* v1.49 (A2): --sign-key-pin */
+    const char *handover_path = NULL;   /* v1.49 step 3 (A9): --key-handover */
     const char *anchor_path = NULL;     /* v1.16 */
     const char *run_as_arg  = NULL;     /* v1.17.0 */
     const char *proxy_as_arg = NULL;    /* v1.26: the egress proxy's user */
@@ -6764,6 +6769,8 @@ int main(int argc, char **argv) {
             key_path = argv[++i];
         } else if (strcmp(argv[i], "--sign-key-pin") == 0 && !key_pin_path) {      /* v1.49 (A2) */
             key_pin_path = argv[++i];
+        } else if (strcmp(argv[i], "--key-handover") == 0 && !handover_path) {     /* v1.49 step 3 (A9) */
+            handover_path = argv[++i];
         } else if (strcmp(argv[i], "--anchor") == 0 && !anchor_path) {
             anchor_path = argv[++i];
         } else if (strcmp(argv[i], "--hold-to-plan") == 0) {             /* v1.35 step 4 */
@@ -7184,6 +7191,11 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (key_path && load_sign_key(key_path, &p, key_pin_path, !node_key_arg) < 0) return 1;
+    if (handover_path && !key_path) {
+        fprintf(stderr, "[warden] --key-handover needs --sign-key. Refusing to start.\n");
+        return 1;
+    }
+    if (handover_path && hwkey_load_handover(handover_path) < 0) return 1;                 /* v1.49 step 3 */
     if (g_require_hw && (!g_key || vfips_key_store(g_key) == VFIPS_STORE_FILE)) {      /* v1.49 (A4) */
         fprintf(stderr, "[warden] --require-hardware-key: %s. Refusing to start.\n",
                 !g_key ? "no signing key is given (--sign-key)"

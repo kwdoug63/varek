@@ -144,6 +144,10 @@ def load_config(required=True):
         "policy": c.get("policy", os.path.join(etc, "policy.txt")),
         "log_dir": c.get("log_dir", DEFAULT_LOG_DIR),
         "sign_key": c.get("sign_key", "").strip(),
+        "sign_key_pin": c.get("sign_key_pin", "").strip(),              # v1.49 step 3
+        "sign_key_pub": c.get("sign_key_pub", "").strip(),
+        "require_hardware_key": c.get("require_hardware_key", "").strip().lower() in ("yes", "true", "1"),
+        "key_handover": c.get("key_handover", "").strip(),
         "anchor": c.get("anchor", "").strip(),
         "spool": c.get("spool", "").strip(),
         "run_as": c.get("run_as", "nobody").strip() or "nobody",
@@ -160,7 +164,8 @@ def default_config():
     key = os.path.join(etc, "log.key")
     return {"path": None, "etc": etc, "policy": "",
             "log_dir": os.environ.get("VAREK_LOG_DIR", DEFAULT_LOG_DIR),
-            "sign_key": key if os.path.exists(key) else "", "anchor": "", "spool": "",
+            "sign_key": key if os.path.exists(key) else "", "sign_key_pin": "", "sign_key_pub": "",
+            "require_hardware_key": False, "key_handover": "", "anchor": "", "spool": "",
             "run_as": "", "packs_dir": os.path.join(etc, "packs"), "implicit": True}
 
 
@@ -173,13 +178,24 @@ def write_config(path, cfg):
     cp = configparser.ConfigParser()
     cp["varek"] = {k: cfg[k] for k in
                    ("policy", "log_dir", "sign_key", "anchor", "spool", "run_as", "packs_dir")}
+    # v1.49 step 3: a key in a device, written only when set
+    for k in ("sign_key_pin", "sign_key_pub", "key_handover"):
+        if cfg.get(k):
+            cp["varek"][k] = cfg[k]
+    if cfg.get("require_hardware_key"):
+        cp["varek"]["require_hardware_key"] = "yes"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w") as fh:
         fh.write("# VAREK settings, written by `varek init`. Edit by hand or re-run init.\n")
         fh.write("#   policy     the policy the Warden enforces\n")
         fh.write("#   log_dir    where each run's verdict stream is written\n")
-        fh.write("#   sign_key   ECDSA P-384 key that signs the stream (v1.41; empty: unsigned)\n")
+        fh.write("#   sign_key   ECDSA P-384 key that signs the stream (v1.41; empty: unsigned):\n")
+        fh.write("#              a key file, or (v1.49) a pkcs11: URI or a TPM's TSS2 key file\n")
+        fh.write("#   sign_key_pin  v1.49: the device key's PIN or auth value file, if it needs one\n")
+        fh.write("#   sign_key_pub  v1.49: the key's public key (default: sign_key + .pub)\n")
+        fh.write("#   require_hardware_key  v1.49: yes, the Warden refuses a key file\n")
+        fh.write("#   key_handover  v1.49: the hand-over to this key (varek key rotate)\n")
         fh.write("#   anchor     optional --anchor path (FIFO for an off-host anchor)\n")
         fh.write("#   spool      the anchor forwarder's spool directory, if any\n")
         fh.write("#   run_as     the unprivileged user the agent runs as\n")
@@ -595,9 +611,126 @@ def _pubkey(cfg, fmt=None):
     v1.40 or earlier, the retired v1.40 key's, when it was kept (v1.41)."""
     if cfg["sign_key"] and fmt == "chain-1" and os.path.exists(cfg["sign_key"] + V140_PUB):
         return cfg["sign_key"] + V140_PUB
+    if cfg.get("sign_key_pub") and os.path.exists(cfg["sign_key_pub"]):        # v1.49 step 3
+        return cfg["sign_key_pub"]
     if cfg["sign_key"] and os.path.exists(cfg["sign_key"] + ".pub"):
         return cfg["sign_key"] + ".pub"
     return None
+
+
+# ------------------------------------------------- v1.49 step 3: device keys --
+
+def _key_store(k):
+    """The kind of key the Warden's --sign-key value names: pkcs11, tpm2 or file"""
+    if k.startswith("pkcs11:"):
+        return "pkcs11"
+    try:
+        with open(k, "rb") as fh:
+            head = fh.read(40)
+    except OSError:
+        return "file"
+    return "tpm2" if head.startswith(b"-----BEGIN TSS2 PRIVATE KEY-----") else "file"
+
+
+def _sign_argv(cfg, preflight=False):
+    """The Warden's key options from the settings (a key file, or a key in a
+    device with its PIN file); for the preflight, the key and PIN only."""
+    if not cfg["sign_key"]:
+        return []
+    a = ["--sign-key", cfg["sign_key"]]
+    if cfg.get("sign_key_pin"):
+        a += ["--sign-key-pin", cfg["sign_key_pin"]]
+    if preflight:
+        return a + (["--pubkey", cfg["sign_key_pub"]] if cfg.get("sign_key_pub") else [])
+    if cfg.get("require_hardware_key"):
+        a.append("--require-hardware-key")
+    if cfg.get("key_handover"):
+        a += ["--key-handover", cfg["key_handover"]]
+    return a
+
+
+def _keys_dir(cfg):
+    return os.path.join(cfg["log_dir"], "keys")
+
+
+def _audit_key_args(cfg, log, given=None):
+    """varek_audit's key options: with key hand-overs (`varek key rotate`), the
+    first key pinned and the chain followed from it (A9); else the key's own."""
+    keys = _keys_dir(cfg)
+    first = os.path.join(keys, "first.pub")
+    fmt = _log_format(log)
+    chain = os.path.isfile(first) and fmt != "chain-1"
+    pub = given or (first if chain else _pubkey(cfg, fmt))
+    if not pub:
+        return []
+    return ["--pubkey", pub] + (["--key-chain", keys] if chain else [])
+
+
+def _bench_key(cfg, args):
+    """The bench signs its streams with a key file only: a key in a device is
+    for the agent's runs (and the bench needs no PIN)."""
+    if not cfg or not cfg["sign_key"] or args.no_sign:
+        return None
+    if _key_store(cfg["sign_key"]) != "file":
+        print(_paint("2", "[varek] the bench's streams are not signed: the signing key is in a device "
+                          "(the bench signs with a key file only)"), file=sys.stderr)
+        return None
+    return cfg["sign_key"]
+
+
+def _keygen(argv, what):
+    r = run_cmd([tool("varek_keygen")] + argv, capture=True, check=False)
+    if r.returncode != 0:
+        raise CliError(f"{what}: {(r.stderr or r.stdout).strip().replace('varek_keygen: ', '')}")
+    return r.stdout.strip()
+
+
+def _new_name(path):
+    """path, or path with .2, .3, ... before its extension: a name not yet used"""
+    if not os.path.exists(path):
+        return path
+    root, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{root}.{n}{ext}"):
+        n += 1
+    return f"{root}.{n}{ext}"
+
+
+def _device_key(etc, spec, pin, make, new_tpm=False):
+    """A signing key for `varek init --sign-key` and `varek key rotate --to`:
+    (the Warden's --sign-key value, its public key file). spec is a pkcs11:
+    URI (made on the token with make, else the key already there), `tpm2` (a
+    key made in the TPM, its TSS2 file in etc; init keeps one already made,
+    unless new_tpm), or the path of a TSS2 key file or a key file (made if it
+    does not exist and make)."""
+    if pin and not os.path.isfile(pin):
+        raise CliError(f"the PIN file {pin} does not exist")
+    if spec.startswith("pkcs11:"):
+        tmp = _new_name(os.path.join(etc, ".log.pkcs11.pub.new"))
+        if make:
+            hexkey = _keygen(["--pkcs11", spec, tmp], "making the key on the token")
+        else:
+            hexkey = _keygen(["--public", spec, tmp] + (["--pin", pin] if pin else []),
+                             "reading the token's key (to make one there, add --make-key)")
+        pub = os.path.join(etc, f"log.pkcs11.{hexkey[2:18]}.pub")
+        os.replace(tmp, pub)
+        return spec, pub
+    if spec == "tpm2":
+        key = os.path.join(etc, "log.tpm2.key")
+        if new_tpm or not os.path.exists(key):
+            key = _new_name(key)
+            _keygen(["--tpm2", key] + (["--auth", pin] if pin else []), "making the key in the TPM")
+        return key, key + ".pub"
+    key = os.path.abspath(spec)
+    if not os.path.exists(key):
+        if not make:
+            raise CliError(f"{key} does not exist", fix="add --make-key to make a key file there")
+        _keygen([key], "making the key file")
+    if not os.path.exists(key + ".pub"):
+        pub = _new_name(key + ".pub")
+        _keygen(["--public", key, pub] + (["--pin", pin] if pin else []), "reading the key's public key")
+        return key, pub
+    return key, key + ".pub"
 
 
 def _policy_for_log(cfg, s):
@@ -888,7 +1021,41 @@ def cmd_doctor(args):
             hint("`sudo varek policy use <pack>`")
             bad += 1
 
-        if cfg["sign_key"]:
+        store = _key_store(cfg["sign_key"]) if cfg["sign_key"] else ""
+        if store in ("pkcs11", "tpm2"):                                 # v1.49 step 3
+            ok(f"signing key {'in a PKCS#11 token' if store == 'pkcs11' else 'in the TPM'}: {cfg['sign_key']}")
+            if store == "tpm2" and os.stat(cfg["sign_key"]).st_mode & 0o077:
+                fail(f"the TPM key file {cfg['sign_key']} is readable by group or others")
+                hint(f"sudo chmod 600 {cfg['sign_key']}")
+                bad += 1
+            pub = _pubkey(cfg)
+            if pub:
+                ok(f"its public key {pub}")
+            else:
+                fail("the signing key's public key is not on this host: auditors need it")
+                hint("set sign_key_pub in the settings (`varek_keygen --public KEY PUBFILE` reads it)")
+                bad += 1
+            if cfg["sign_key_pin"]:
+                try:
+                    if os.stat(cfg["sign_key_pin"]).st_mode & 0o077:
+                        fail(f"the PIN file {cfg['sign_key_pin']} is readable by group or others")
+                        hint(f"sudo chmod 600 {cfg['sign_key_pin']}")
+                        bad += 1
+                    else:
+                        ok(f"the PIN file {cfg['sign_key_pin']} (mode 600)")
+                except PermissionError:
+                    ok(f"the PIN file {cfg['sign_key_pin']} exists (unreadable to you, as it should be)")
+                except FileNotFoundError:
+                    fail(f"the PIN file {cfg['sign_key_pin']} is missing")
+                    bad += 1
+            if cfg["key_handover"]:
+                if os.path.isfile(cfg["key_handover"]):
+                    ok(f"the hand-over to this key: {cfg['key_handover']}")
+                else:
+                    fail(f"the hand-over {cfg['key_handover']} is missing: the Warden refuses to start without it")
+                    bad += 1
+            hint("`sudo varek preflight --run` loads the key and signs a test message, as each run does")
+        elif cfg["sign_key"]:
             try:
                 st = os.stat(cfg["sign_key"])
                 if st.st_mode & 0o077:
@@ -1004,7 +1171,23 @@ def cmd_init(args):
     ok(f"policy {os.path.basename(src)} -> {policy}")
 
     key = ""
-    if not args.no_sign:
+    dev = {"sign_key_pin": "", "sign_key_pub": "", "require_hardware_key": bool(args.require_hardware_key),
+           "key_handover": ""}
+    if args.sign_key and args.no_sign:
+        raise CliError("--sign-key and --no-sign together", fix="choose one")
+    if args.sign_key:                                                   # v1.49 step 3
+        key, pub = _device_key(etc, args.sign_key, args.sign_key_pin, args.make_key)
+        if args.require_hardware_key and _key_store(key) == "file":
+            raise CliError(f"--require-hardware-key, and {key} is a key file",
+                           fix="--sign-key pkcs11:... (a token's key) or --sign-key tpm2 (a key made in the TPM)")
+        dev.update(sign_key_pin=os.path.abspath(args.sign_key_pin) if args.sign_key_pin else "", sign_key_pub=pub)
+        ok(f"signing key {key} ({ {'pkcs11': 'in a PKCS#11 token', 'tpm2': 'in the TPM'}.get(_key_store(key), 'a key file') }); "
+           f"its public key {pub}")
+        hint("`sudo varek preflight --run` loads it and signs a test message, as each run does")
+    elif args.require_hardware_key:
+        raise CliError("--require-hardware-key needs a key in a device",
+                       fix="--sign-key pkcs11:... (a token's key) or --sign-key tpm2 (a key made in the TPM)")
+    elif not args.no_sign:
         key = os.path.join(etc, "log.key")
         if os.path.exists(key) and _key_is_v140(key):
             # v1.41: v1.40's Ed25519 key is retired, whether or not --force-key
@@ -1030,7 +1213,7 @@ def cmd_init(args):
 
     cfg = {"policy": policy, "log_dir": log_dir, "sign_key": key,
            "anchor": args.anchor or "", "spool": args.spool or "",
-           "run_as": args.run_as or "nobody", "packs_dir": pdir}
+           "run_as": args.run_as or "nobody", "packs_dir": pdir, **dev}
     write_config(path, cfg)
     ok(f"settings written to {path}")
 
@@ -1038,6 +1221,51 @@ def cmd_init(args):
     info("Done. Next steps:")
     info("  sudo varek preflight --run      # a real trial run, then its audit")
     info("  sudo varek run -- <agent command>")
+    return 0
+
+
+def cmd_key_rotate(args):
+    """v1.49 step 3 (A9): hand the signing key over to a new key. The hand-over
+    is signed by both keys and kept in the log directory's keys/, with the
+    first key's public key (keys/first.pub); the settings then name the new
+    key, and its runs name the hand-over (run_start's key_handover).
+    `varek audit` pins first.pub and follows the chain."""
+    need_root("key rotate")
+    cfg = load_config()
+    if not cfg["sign_key"]:
+        raise CliError("there is no signing key to hand over from", fix="`sudo varek init` makes one")
+    old_pub = _pubkey(cfg)
+    if not old_pub:
+        raise CliError("the current key's public key is not on this host, so the chain could not start from it",
+                       fix="set sign_key_pub in the settings")
+    key, pub = _device_key(cfg["etc"], args.to, args.to_pin, args.make_key, new_tpm=True)
+    if os.path.abspath(key) == os.path.abspath(cfg["sign_key"]) or key == cfg["sign_key"]:
+        raise CliError("--to names the key in use now", fix="name a new key")
+    if cfg["require_hardware_key"] and _key_store(key) == "file":
+        raise CliError(f"the settings require a key in a device, and {key} is a key file")
+    keys = _keys_dir(cfg)
+    os.makedirs(keys, exist_ok=True)
+    os.chmod(keys, 0o755)
+    first = os.path.join(keys, "first.pub")
+    if not os.path.exists(first):
+        shutil.copyfile(old_pub, first)
+        os.chmod(first, 0o644)
+        ok(f"the first key's public key kept as {first}: `varek audit` pins it and follows the hand-overs")
+    out = _new_name(os.path.join(keys, time.strftime("handover-%Y%m%dT%H%M%SZ.txt", time.gmtime())))
+    argv = ["--rotate", "--from", cfg["sign_key"], "--to", key, "--out", out]
+    if args.reason:
+        argv += ["--reason", args.reason]
+    if cfg["sign_key_pin"]:
+        argv += ["--from-pin", cfg["sign_key_pin"]]
+    if args.to_pin:
+        argv += ["--to-pin", args.to_pin]
+    _keygen(argv, "the hand-over")
+    ok(f"hand-over {out}: signed by the old key and the new one")
+    cfg.update(sign_key=key, sign_key_pin=os.path.abspath(args.to_pin) if args.to_pin else "",
+               sign_key_pub=pub, key_handover=out)
+    write_config(cfg["path"], cfg)
+    ok(f"settings {cfg['path']}: runs now sign with {key}, and name the hand-over")
+    hint("give auditors first.pub and the keys/ directory: `varek_audit.py --pubkey first.pub --key-chain keys/`")
     return 0
 
 
@@ -1800,8 +2028,7 @@ def cmd_preflight(args):
     cfg = load_config()
     argv = [tool("varek_preflight.sh"), cfg["policy"],
             "--log", os.path.join(cfg["log_dir"], "verdicts.log")]
-    if cfg["sign_key"]:
-        argv += ["--sign-key", cfg["sign_key"]]
+    argv += _sign_argv(cfg, preflight=True)
     if cfg["anchor"]:
         argv += ["--anchor", cfg["anchor"]]
     if cfg["spool"]:
@@ -1968,7 +2195,7 @@ def cmd_run(args):
                            f"no longer uses (it signs with ECDSA P-384)",
                            fix=f"`sudo varek init` replaces it, keeping its public half as "
                                f"{cfg['sign_key']}{V140_PUB} to verify the runs it signed")
-        argv += ["--sign-key", cfg["sign_key"]]
+        argv += _sign_argv(cfg)
     if cfg["anchor"]:
         argv += ["--anchor", cfg["anchor"]]
     if args.writable_exec:
@@ -2911,9 +3138,7 @@ def cmd_audit(args):
                        fix="restore it, then audit with tools/varek_audit.py --policy <file>")
     argv = [sys.executable, tool("varek_audit.py"),
             "--policy", policy, "--checker", tool("vdp_cert_check")]
-    pub = _pubkey(cfg, _log_format(log))
-    if pub:
-        argv += ["--pubkey", pub]
+    argv += _audit_key_args(cfg, log)                                  # v1.49 step 3: the key chain
     if cfg["anchor"] and os.path.isfile(cfg["anchor"]):
         argv += ["--anchor", cfg["anchor"]]
     if args.allow_incomplete:
@@ -3168,6 +3393,9 @@ def cmd_export(args):
                        fix="restore it; the evidence must name the policy the run used")
     argv = [sys.executable, tool("varek_cyclonedx.py"), "--log", log,
             "--policy", policy, "--agent", args.agent, "--output", out]
+    if not args.no_sign and cfg["sign_key"] and _key_store(cfg["sign_key"]) != "file":     # v1.49 step 3
+        raise CliError("the evidence is signed with a key file, and this host's signing key is in a device",
+                       fix="`varek export --no-sign`: the evidence then carries the run's own signed records")
     if not args.no_sign and cfg["sign_key"]:
         if not os.access(cfg["sign_key"], os.R_OK):
             raise CliError("signing the evidence needs the signing key, which only root can read",
@@ -3200,7 +3428,7 @@ def cmd_bench_launch(args, cfg):
     if args.n < 10 or args.rounds < 1 or args.warmup < 0:
         raise CliError("use -n of at least 10, --rounds of at least 1 and --warmup of 0 or more")
     run_as = args.run_as or (cfg["run_as"] if cfg else "nobody")
-    sign_key = cfg["sign_key"] if cfg and cfg["sign_key"] and not args.no_sign else None
+    sign_key = _bench_key(cfg, args)
     if args.output and not os.access(os.path.dirname(os.path.abspath(args.output)), os.W_OK):
         raise CliError(f"cannot write {args.output}", fix="give -o a path in a writable directory")
     progress = (lambda m: None) if args.json else (
@@ -3237,7 +3465,7 @@ def cmd_bench_proxy(args, cfg):
     if args.n < 10 or args.rounds < 1 or args.warmup < 0:
         raise CliError("use -n of at least 10, --rounds of at least 1 and --warmup of 0 or more")
     run_as = args.run_as or (cfg["run_as"] if cfg else "nobody")
-    sign_key = cfg["sign_key"] if cfg and cfg["sign_key"] and not args.no_sign else None
+    sign_key = _bench_key(cfg, args)
     if args.output and not os.access(os.path.dirname(os.path.abspath(args.output)), os.W_OK):
         raise CliError(f"cannot write {args.output}", fix="give -o a path in a writable directory")
     if SHOW_COMMANDS:
@@ -3291,7 +3519,7 @@ def cmd_bench_mcp(args, cfg):
     if args.n < 10 or args.rounds < 1 or args.warmup < 0:
         raise CliError("use -n of at least 10, --rounds of at least 1 and --warmup of 0 or more")
     run_as = args.run_as or (cfg["run_as"] if cfg else "nobody")
-    sign_key = cfg["sign_key"] if cfg and cfg["sign_key"] and not args.no_sign else None
+    sign_key = _bench_key(cfg, args)
     if args.output and not os.access(os.path.dirname(os.path.abspath(args.output)), os.W_OK):
         raise CliError(f"cannot write {args.output}", fix="give -o a path in a writable directory")
     if SHOW_COMMANDS:
@@ -3352,7 +3580,7 @@ def cmd_bench_subagents(args, cfg):
     if n < 100 or rounds < 1 or warmup < 0:
         raise CliError("use -n of at least 100, --rounds of at least 1 and --warmup of 0 or more")
     run_as = args.run_as or (cfg["run_as"] if cfg else "nobody")
-    sign_key = cfg["sign_key"] if cfg and cfg["sign_key"] and not args.no_sign else None
+    sign_key = _bench_key(cfg, args)
     if args.output and not os.access(os.path.dirname(os.path.abspath(args.output)), os.W_OK):
         raise CliError(f"cannot write {args.output}", fix="give -o a path in a writable directory")
     progress = (lambda m: None) if args.json else (
@@ -3442,7 +3670,7 @@ def _bench_bases(args, cfg, bases, what, subjects=None):
     if n < 100 or rounds < 1 or warmup < 0:
         raise CliError("use -n of at least 100, --rounds of at least 1 and --warmup of 0 or more")
     run_as = args.run_as or (cfg["run_as"] if cfg else "nobody")
-    sign_key = cfg["sign_key"] if cfg and cfg["sign_key"] and not args.no_sign else None
+    sign_key = _bench_key(cfg, args)
     if args.output and not os.access(os.path.dirname(os.path.abspath(args.output)), os.W_OK):
         raise CliError(f"cannot write {args.output}", fix="give -o a path in a writable directory")
     progress = (lambda m: None) if args.json else (
@@ -3677,9 +3905,7 @@ def cmd_bench(args):
         if label.endswith(".policy.txt"):
             label = label[:-len(".policy.txt")]
     run_as = args.run_as or (cfg["run_as"] if cfg else "nobody")
-    sign_key = None
-    if cfg and cfg["sign_key"] and not args.no_sign:
-        sign_key = cfg["sign_key"]
+    sign_key = _bench_key(cfg, args)
     if args.output and not os.access(os.path.dirname(os.path.abspath(args.output)), os.W_OK):
         raise CliError(f"cannot write {args.output}", fix="give -o a path in a writable directory")
     if args.n < 100 or args.rounds < 1 or args.warmup < 0:
@@ -3873,9 +4099,7 @@ def mcp_fetch_through_run(url, token_file=None, cred_store=None, trust_bundle=No
             why = got.get("error") or f"the run ended with status {r.returncode}"
             raise CliError(f"the fetch through VAREK failed: {why}", fix=f"see the run's records in {log}")
         aud = [sys.executable, tool("varek_audit.py"), "--policy", pol, "--checker", tool("vdp_cert_check")]
-        pub = _pubkey(cfg, _log_format(log))
-        if pub:
-            aud += ["--pubkey", pub]
+        aud += _audit_key_args(cfg, log)
         a = subprocess.run(aud + [log], capture_output=True, text=True)
         if a.returncode != 0:
             raise CliError("the audit of the fetch's run failed; nothing written",
@@ -4028,6 +4252,32 @@ def build_parser():
     sp.add_argument("--no-sign", action="store_true", help="do not create a signing key")
     sp.add_argument("--force", action="store_true", help="overwrite existing settings")
     sp.add_argument("--force-key", action="store_true", help="replace an existing signing key")
+    # v1.49 step 3: a key in a device
+    sp.add_argument("--sign-key", metavar="KEY",
+                    help="v1.49: a key in a device: a pkcs11: URI (pkcs11:token=...;object=NAME?module-path="
+                         "/abs/module.so&pin-source=file:/abs/pin), `tpm2` (a key made in the TPM), or a TSS2 "
+                         "key file")
+    sp.add_argument("--sign-key-pin", metavar="FILE", help="v1.49: the device key's PIN or auth value file (0600)")
+    sp.add_argument("--make-key", action="store_true",
+                    help="v1.49: make the key on the token the pkcs11: URI names (else the key already there)")
+    sp.add_argument("--require-hardware-key", action="store_true",
+                    help="v1.49: the Warden refuses to start with a key file")
+
+    sp = sub.add_parser("key", help="the signing key: hand it over to a new one (v1.49)",
+                        description="The signing key. `varek key rotate` hands it over to a new key: a "
+                                    "hand-over record, signed by both keys, kept in the log directory's keys/, "
+                                    "which the audit follows from the first key.")
+    ksub = sp.add_subparsers(dest="kcmd", metavar="<action>")
+    sp.set_defaults(fn=lambda a, p=sp: (p.print_help(), 0)[1])
+    x = ksub.add_parser("rotate", help="hand the signing key over to a new key (root)")
+    x.add_argument("--to", required=True, metavar="KEY",
+                   help="the new key: a pkcs11: URI, `tpm2` (a new key made in the TPM), a TSS2 key file, "
+                        "or a key file")
+    x.add_argument("--to-pin", metavar="FILE", help="the new key's PIN or auth value file")
+    x.add_argument("--make-key", action="store_true",
+                   help="make the new key (on the token the URI names, or a key file at the path)")
+    x.add_argument("--reason", help="why (printable ASCII, up to 200 characters; kept in the hand-over)")
+    x.set_defaults(fn=cmd_key_rotate)
 
     pol = sub.add_parser("policy", help="list, inspect, check and switch policies",
                          description="List, inspect, check and switch policies.")
