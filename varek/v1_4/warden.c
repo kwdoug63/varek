@@ -1034,6 +1034,12 @@ struct node_run {
     struct seccomp_notif held_req;
 };
 static struct node_run g_nr = { .notify_fd = -1, .pidfd = -1, .set_view = -1, .node_netns = -1 };
+/* v1.49 step 4b: under the node agent, with a key held in a device, the
+ * node's network namespace, where the device is reached: a TPM's TCTI (swtpm's
+ * opens a connection for each command) or a network HSM. The supervisor's
+ * main thread signs run_start and run_end there, then returns to the pod's
+ * (g_sign_pod_netns); the signing thread was made there. -1: sign where we are. */
+static int g_sign_netns = -1, g_sign_pod_netns = -1;
 
 /* v1.36 step 7 (docs/security/v1.36-kubernetes-parity.md, D6a): a dry run
  * lets a connect the policy refuses through (dry_let) on a host, where the
@@ -2711,8 +2717,16 @@ static void rec_end(const char *ckpt_event) {
         unsigned char msg[sizeof LOG_SIG_DOMAIN - 1 + VFIPS_CHAIN_LEN];
         memcpy(msg, LOG_SIG_DOMAIN, sizeof LOG_SIG_DOMAIN - 1);
         memcpy(msg + sizeof LOG_SIG_DOMAIN - 1, g_chain, VFIPS_CHAIN_LEN);
-        if (vfips_sign(g_key, msg, sizeof msg, sig_hex, sizeof sig_hex) < 0)
+        bool other_ns = g_sign_netns >= 0 && g_sign_pod_netns >= 0;                          /* v1.49 step 4b */
+        if (other_ns && setns(g_sign_netns, CLONE_NEWNET) < 0)
+            snprintf(sign_err, sizeof sign_err, "cannot enter the node's network namespace to reach the device (%s)",
+                     strerror(errno));
+        else if (vfips_sign(g_key, msg, sizeof msg, sig_hex, sizeof sig_hex) < 0)
             vfips_err_text(sign_err, sizeof sign_err);   /* A6: the record goes out unsigned, then sign_error */
+        if (other_ns && setns(g_sign_pod_netns, CLONE_NEWNET) < 0) {
+            fprintf(stderr, "[warden] cannot return to the pod's network namespace after signing; stopping\n");
+            abort();
+        }
     }
     if (later || sign_err[0]) sign = false;
     if (sign_err[0] && strcmp(ckpt_event, "run_end") == 0) {
@@ -5591,15 +5605,11 @@ static int refuse_raw_devices(const struct policy *p) {
 /* --sign-key KEY: a PEM P-384 key (tools/varek_keygen makes one) or, from
  * v1.49, a TSS2 key file (a TPM key), in a regular file with one name that
  * no one but its owner can read or write; or a pkcs11: URI (an HSM or smart
- * card; warden_hwkey.inc.c). pin_path: --sign-key-pin. hw_ok: false under
- * the node agent, whose node key is a PEM key in v1.49 step 1. */
-static int load_sign_key(const char *path, const struct policy *p, const char *pin_path, bool hw_ok) {
+ * card; warden_hwkey.inc.c). pin_path: --sign-key-pin (under the node
+ * agent, --node-key-pin: from v1.49 step 4b its node key may be held in a
+ * device too, and each container's supervisor loads it here). */
+static int load_sign_key(const char *path, const struct policy *p, const char *pin_path) {
     if (!strncmp(path, "pkcs11:", 7)) {
-        if (!hw_ok) {
-            fprintf(stderr, "[warden] the node agent's key is a PEM key file; a pkcs11: key is not taken here. "
-                    "Refusing to start.\n");
-            return -1;
-        }
         if (hwkey_load_pkcs11(path, p, pin_path) < 0) return -1;
         goto have_key;
     }
@@ -5643,10 +5653,7 @@ static int load_sign_key(const char *path, const struct policy *p, const char *p
     }
     buf[total] = '\0';
     if (vfips_is_tss2(buf, total)) {                                   /* v1.49: a TPM key */
-        int rc = hw_ok ? hwkey_load_tss2(path, buf, total, p, pin_path) : -1;
-        if (!hw_ok)
-            fprintf(stderr, "[warden] the node agent's key is a PEM key file; a TPM key is not taken here. "
-                    "Refusing to start.\n");
+        int rc = hwkey_load_tss2(path, buf, total, p, pin_path);
         vfips_memzero(buf, sizeof buf);
         if (rc < 0) return -1;
         goto have_key;
@@ -6532,9 +6539,10 @@ static void usage(const char *argv0) {
         "               the flow policies' breaker table)\n"
         "              [--node-stream-rotate <bytes>]   (v1.36: each stream goes on in a new segment,\n"
         "               <container>.<supervisor>.jsonl.2, .3, ..., past this size; the audit takes them in order)\n"
-        "              [--node-name <node> [--node-key <file> [--node-key-pub <file>]]]   (v1.36: the node's name in\n"
-        "               each run_start; the node's own signing key, made at the first start, and where its public key\n"
-        "               is written, <file>.pub by default)\n"
+        "              [--node-name <node> [--node-key <key> [--node-key-pub <file>] [--node-key-pin <file>]]]\n"
+        "               (v1.36: the node's name in each run_start; the node's own signing key, made at the first start,\n"
+        "               and where its public key is written, <key>.pub by default; v1.49: or a key held in a device,\n"
+        "               a TPM key file or a pkcs11: URI (with --node-key-pub), its PIN or auth value from --node-key-pin)\n"
         "       %s <policy.txt> --oci-filter [--plan PLAN | --no-plan]   (v1.34: the policy's filter in OCI's form, for the\n"
         "              NRI plugin; v1.35: with the pod's plan, or for a pod that names none)\n"
         "              [--credential-list FILE --pod-namespace NS]   (v1.36: the cluster's VarekCredential resources)\n"
@@ -6739,6 +6747,7 @@ int main(int argc, char **argv) {
     const char *node_sock = NULL, *node_streams = NULL;                     /* v1.34 step 2 */
     const char *rotate_arg = NULL;                                          /* v1.36 (D9) */
     const char *node_key_arg = NULL, *node_key_pub_arg = NULL;              /* v1.36 step 9 (D10) */
+    const char *node_key_pin_arg = NULL;                                     /* v1.49 step 4b (A10) */
     const char *node_launcher = NULL;                                       /* v1.34 step 3 */
     /* v1.36 step 4 (D1, D2): the directory a file: store must be under (the
      * chart's Secrets); --oci-filter's cluster list of VarekCredential
@@ -6815,6 +6824,8 @@ int main(int argc, char **argv) {
             g_node_name = argv[++i];
         } else if (strcmp(argv[i], "--node-key-pub") == 0 && !node_key_pub_arg) {
             node_key_pub_arg = argv[++i];
+        } else if (strcmp(argv[i], "--node-key-pin") == 0 && !node_key_pin_arg) {   /* v1.49 step 4b (A10) */
+            node_key_pin_arg = argv[++i];
         } else if (strcmp(argv[i], "--credential-list") == 0 && !cred_list_arg) {
             cred_list_arg = argv[++i];
         } else if (strcmp(argv[i], "--pod-namespace") == 0 && !pod_ns_arg) {
@@ -6998,6 +7009,7 @@ int main(int argc, char **argv) {
         (rotate_arg && !node_sock) ||                               /* step 8 (D9) */
         ((node_key_arg || g_node_name) && !node_sock) || (node_key_arg && (key_path || !g_node_name)) ||  /* step 9 */
         (node_key_pub_arg && !node_key_arg) ||
+        (node_key_pin_arg && !node_key_arg) || (node_key_arg && key_pin_path) ||   /* v1.49 step 4b */
         (node_sock && (g_dry || g_trust_bundle_arg || session_arg || state_arg || gstatus_arg))) {   /* flow */
         fprintf(stderr, "[warden] --node-agent takes --node-streams DIR, and no agent (\"--\"), check, plan (each "
                 "pod names its own, v1.35) or --writable-exec (a pod's mounts are checked, D4); --node-launcher "
@@ -7009,7 +7021,8 @@ int main(int argc, char **argv) {
                 "--node-flow-state with --node-agent, and not --dry-run, --trust-bundle, --session, "
                 "--breaker-state or --gate-status (each pod's VarekPolicy says them); --node-stream-rotate "
                 "with --node-agent; --node-key and --node-name with --node-agent, --node-key with --node-name and "
-                "not --sign-key (it is the node's signing key), --node-key-pub with --node-key\n");
+                "not --sign-key (it is the node's signing key), --node-key-pub with --node-key; v1.49: --node-key-pin "
+                "with --node-key, and not --sign-key-pin (the node key's PIN is --node-key-pin)\n");
         return 2;
     }
     if (rotate_arg) {                       /* v1.36 (D9): a segment's size, 64 KiB or more */
@@ -7032,9 +7045,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[warden] --node-key-pub names the key's own file: give the public key a file of its own\n");
         return 2;
     }
+    if (node_key_arg && !strncmp(node_key_arg, "pkcs11:", 7) && !node_key_pub_arg) {    /* v1.49 step 4b */
+        fprintf(stderr, "[warden] --node-key pkcs11:...: a token's key has no file to put its public key beside; "
+                "give --node-key-pub PATH\n");
+        return 2;
+    }
     if (node_key_arg) {                     /* made, or read, once; each supervisor signs with it */
-        if (node_key_prepare(node_key_arg, node_key_pub_arg, anchor_path) < 0) return 1;
+        if (node_key_prepare(node_key_arg, node_key_pub_arg, node_key_pin_arg, anchor_path) < 0) return 1;
         key_path = node_key_arg;
+        key_pin_path = node_key_pin_arg;    /* v1.49 step 4b: a device key's PIN or auth value */
     }
     if (node_sock && node_listen(node_sock, node_streams, node_launcher, &policy_path, &plan_path, &flow_path) < 0)
         return 1;
@@ -7190,7 +7209,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[warden] --sign-key-pin needs --sign-key. Refusing to start.\n");
         return 1;
     }
-    if (key_path && load_sign_key(key_path, &p, key_pin_path, !node_key_arg) < 0) return 1;
+    /* v1.49 step 4b: under the node agent the supervisor is in the pod's
+     * network namespace by now; a key held in a device is reached from the
+     * node's (a TPM through a TCTI socket, a network HSM), as the DaemonSet
+     * reaches it. A connection the provider opens keeps that namespace. */
+    bool key_node_net = key_path && g_nr.on && g_nr.node_netns >= 0;
+    if (key_node_net && setns(g_nr.node_netns, CLONE_NEWNET) < 0) node_fail("cannot return to the node's network namespace");
+    int key_rc = key_path ? load_sign_key(key_path, &p, key_pin_path) : 0;
+    if (key_node_net && node_enter(CLONE_NEWNET) < 0) node_fail("cannot enter the container's network namespace again");
+    if (key_rc < 0) return 1;
     if (handover_path && !key_path) {
         fprintf(stderr, "[warden] --key-handover needs --sign-key. Refusing to start.\n");
         return 1;
@@ -7696,8 +7723,15 @@ int main(int argc, char **argv) {
     }
     /* v1.36 step 4: the node's network namespace, held for the helpers that
      * reach out from the node (warden-secrets; v1.47 step 5: warden-notify),
-     * is let go once they have started */
-    if (g_nr.on && g_nr.node_netns >= 0) { close(g_nr.node_netns); g_nr.node_netns = -1; }
+     * is let go once they have started (v1.49 step 4b: with a device key it
+     * is kept for the run, g_sign_netns, where the device signs) */
+    if (g_nr.on && g_nr.node_netns >= 0 && g_key && g_key_where.store != VFIPS_STORE_FILE) {
+        g_sign_netns = g_nr.node_netns;     /* v1.49 step 4b: kept, where the device signs */
+        g_nr.node_netns = -1;
+    } else if (g_nr.on && g_nr.node_netns >= 0) {
+        close(g_nr.node_netns);
+        g_nr.node_netns = -1;
+    }
     /* v1.27: with `require warden 1.27`, the files the agent may launch and
      * the Landlock ruleset that holds it to them (warden_exec.inc.c). v1.34
      * step 3: under the node agent, in the container's view (node_supervise) */
@@ -7933,7 +7967,8 @@ int main(int argc, char **argv) {
      * the kernel refuses new threads). It waits for work until supervise()
      * writes the first checkpoint, so the agent's fork below is made while it
      * holds no lock and is in no library call; that fork, by this thread,
-     * stays the supervisor's (the agent's PDEATHSIG follows it). */
+     * stays the supervisor's (the agent's PDEATHSIG follows it). (Under the
+     * node agent, node_supervise() starts it: v1.49 step 4b.) */
     sg_start();
     if (pidns) {
         int rc = wd_supervisor_isolate_pids();

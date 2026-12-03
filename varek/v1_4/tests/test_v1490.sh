@@ -79,6 +79,15 @@
 #        hand-overs; without the chain, or with its last hand-over missing,
 #        refused. `varek export` signs with the key in use after the
 #        hand-over, for that run and the one before it.
+#   5. The node agent's key in a device (step 4b, A10).
+#      - --node-key pkcs11:URI with --node-key-pub, and --node-key TPM-KEY
+#        with --node-key-pin: the device's public key written and announced
+#        to the anchor; the wrong PIN or auth value, and no PIN, refused at
+#        the start. A key file is refused under --require-hardware-key and
+#        with --node-key-pin, and none is made under --require-hardware-key.
+#      - A container under the node agent (runc, as test_v1340's): its
+#        stream signed by the token's key, and by the TPM's, each loaded by
+#        its own supervisor; audit --require-hardware-key PASS.
 #
 # Needs: softhsm2, opensc (pkcs11-tool), pkcs11-provider, swtpm, tpm2-tools,
 # tpm2-openssl. A part whose tools are missing is skipped, and says so.
@@ -874,6 +883,145 @@ o="$(V export "$L1" 2>&1)"; rc=$?; [ -n "${SWTPM_PID:-}" ] && flush
 o="$(V export --format ocsf "$L1" 2>&1)"; rc=$?
 [ $rc = 0 ] && [ -s "${L1%.log}.ocsf.jsonl" ] && pass "varek export --format ocsf of the run before the hand-over: audited through the chain" \
   || flunk "varek export ocsf of the first run (rc $rc): $o"
+
+echo "== 5. the node agent's key in a device (step 4b, A10) =="
+# --node-key takes a pkcs11: URI (with --node-key-pub) or a TPM key file,
+# its PIN or auth value from --node-key-pin; each container's supervisor
+# signs with it. Containers run with runc, as test_v1340's do.
+W5="$HERE/warden"
+nstart() {       # LOG, then the node agent's options: start it, let it set up its key, stop it
+    local log="$1"; shift
+    mkdir -p "$T/n5" && chmod 700 "$T/n5"
+    rm -f "$T/n5/x.sock"
+    timeout 10 "$W5" "$T/p.txt" --node-agent "$T/n5/x.sock" --node-streams "$T/n5" --node-name node-1 "$@" > "$log" 2>&1 &
+    local p=$! i
+    for i in $(seq 50); do [ -S "$T/n5/x.sock" ] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+    [ -n "${SWTPM_PID:-}" ] && flush
+    true
+}
+mkdir -p "$T/nkey" "$T/nkpub"; chmod 700 "$T/nkey"; chmod 755 "$T/nkpub"
+o="$("$W5" /dev/null --node-agent "$T/x.sock" --node-streams /tmp --node-name n1 --node-key-pin "$T/keys/pin" 2>&1)"; rc1=$?
+o2="$("$W5" /dev/null --node-agent "$T/x.sock" --node-streams /tmp --node-name n1 --node-key "$T/nkey/k" --sign-key-pin "$T/keys/pin" 2>&1)"; rc2=$?
+o3="$("$W5" /dev/null --node-agent "$T/x.sock" --node-streams /tmp --node-name n1 \
+      --node-key "pkcs11:token=t;object=o?module-path=/x.so&pin-source=file:/x" 2>&1)"; rc3=$?
+[ $rc1 = 2 ] && [ $rc2 = 2 ] && [ $rc3 = 2 ] && grep -q "give --node-key-pub PATH" <<<"$o3" \
+  && pass "refused: --node-key-pin without --node-key; --sign-key-pin with --node-key; a pkcs11: node key without --node-key-pub" \
+  || flunk "node key options (rc $rc1 $rc2 $rc3): $o / $o2 / $o3"
+nstart "$T/n5-req.log" --node-key "$T/nkey/none.key" --require-hardware-key
+grep -q "no key there; --require-hardware-key is given" "$T/n5-req.log" && [ ! -e "$T/nkey/none.key" ] \
+  && pass "--require-hardware-key: no key file made at the first start" || flunk "require-hw, no key: $(cat "$T/n5-req.log")"
+nstart "$T/n5-pem.log" --node-key "$T/nkey/node.key"
+nstart "$T/n5-pem2.log" --node-key "$T/nkey/node.key" --require-hardware-key
+nstart "$T/n5-pem3.log" --node-key "$T/nkey/node.key" --node-key-pin "$T/keys/pin"
+grep -q "made the node.s key $T/nkey/node.key (node node-1, public key 04[0-9a-f]*, held in a key file)" "$T/n5-pem.log" \
+  && grep -q "is a key file: --require-hardware-key takes a key held in a device" "$T/n5-pem2.log" \
+  && grep -q "is a key file: --node-key-pin is for a key held in a device" "$T/n5-pem3.log" \
+  && pass "a key file the node agent made: refused under --require-hardware-key, and with --node-key-pin" \
+  || flunk "PEM node key: $(tail -1 "$T/n5-pem.log") / $(tail -1 "$T/n5-pem2.log") / $(tail -1 "$T/n5-pem3.log")"
+
+NK5=()     # NAME|SPEC|PIN-OPTION-FILE|PUBHEX|STORE: the keys the containers below are signed with
+if [ $HAVE_P11 = 1 ] && [ -n "${MADEPUB:-}" ]; then
+    : > "$T/n5-anchor"; chmod 600 "$T/n5-anchor"
+    nstart "$T/n5-p11.log" --node-key "$PURI" --node-key-pub "$T/nkpub/p11.pub" --anchor "$T/n5-anchor"
+    [ "$(cat "$T/nkpub/p11.pub" 2>/dev/null)" = "$MADEPUB" ] && [ "$(stat -c '%u %a' "$T/nkpub/p11.pub")" = "0 444" ] \
+      && grep -q "signing with the node.s key pkcs11:\.\.\. (node node-1, public key $MADEPUB, held in a PKCS#11 token)" "$T/n5-p11.log" \
+      && grep -qx "{\"event\":\"node_key\",\"node\":\"node-1\",\"key\":\"$MADEPUB\",\"sigalg\":\"ecdsa-p384-sha384\",\"timestamp_ns\":[0-9]*}" "$T/n5-anchor" \
+      && ! grep -q "123456" "$T/n5-p11.log" \
+      && pass "--node-key pkcs11:...: the token's public key written to --node-key-pub (0444) and announced to the anchor" \
+      || flunk "PKCS#11 node key: $(tail -2 "$T/n5-p11.log")"
+    printf '654321\n' > "$T/keys/badpin"; chmod 600 "$T/keys/badpin"
+    nstart "$T/n5-p11b.log" --node-key "${PURI%%&pin-source=*}" --node-key-pin "$T/keys/badpin" --node-key-pub "$T/nkpub/p11b.pub"
+    nstart "$T/n5-p11c.log" --node-key "${PURI%%&pin-source=*}" --node-key-pub "$T/nkpub/p11c.pub"
+    [ ! -e "$T/nkpub/p11b.pub" ] && grep -q "\-\-node-key pkcs11:\.\.\.: " "$T/n5-p11b.log" \
+      && grep -q "needs its PIN from a file" "$T/n5-p11c.log" \
+      && pass "... the wrong PIN (--node-key-pin), and no PIN: refused at the start, no public key written" \
+      || flunk "PKCS#11 node key, bad PIN: $(tail -1 "$T/n5-p11b.log") / $(tail -1 "$T/n5-p11c.log")"
+    NK5+=("p11|$PURI||$MADEPUB|pkcs11")
+else
+    skip "the node agent's PKCS#11 key (needs softhsm2, opensc and pkcs11-provider)"
+fi
+if [ $HAVE_TPM = 1 ] && [ -n "${TMADEAPUB:-}" ]; then
+    cp "$T/keys/tmade-a.key" "$T/nkey/tpm.key"; chmod 400 "$T/nkey/tpm.key"
+    nstart "$T/n5-tpm.log" --node-key "$T/nkey/tpm.key" --node-key-pin "$T/keys/auth"
+    [ "$(cat "$T/nkey/tpm.key.pub" 2>/dev/null)" = "$TMADEAPUB" ] \
+      && grep -q "signing with the node.s key $T/nkey/tpm.key (node node-1, public key $TMADEAPUB, held in the node.s TPM)" "$T/n5-tpm.log" \
+      && pass "--node-key TPM-KEY-FILE --node-key-pin AUTH: the TPM's public key written beside it" \
+      || flunk "TPM node key: $(tail -2 "$T/n5-tpm.log")"
+    nstart "$T/n5-tpmb.log" --node-key "$T/nkey/tpm.key" --node-key-pin "$T/keys/badpin"
+    grep -q "(a TPM key): " "$T/n5-tpmb.log" && pass "... the wrong auth value: refused at the start" \
+      || flunk "TPM node key, bad auth: $(tail -1 "$T/n5-tpmb.log")"
+    NK5+=("tpm|$T/nkey/tpm.key|$T/keys/auth|$TMADEAPUB|tpm2")
+else
+    skip "the node agent's TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
+fi
+
+# Containers under the node agent, each stream signed by the device.
+RUNC="${RUNC:-$(command -v runc || true)}"
+case "$(uname -m)" in x86_64) ARCH=SCMP_ARCH_X86_64 ;; aarch64) ARCH=SCMP_ARCH_AARCH64 ;; *) ARCH="" ;; esac
+C5="$T/c5" CG5=/sys/fs/cgroup/varek-v1490
+if [ ${#NK5[@]} = 0 ]; then
+    :   # no device here: the skips above say so
+elif [ -z "$RUNC" ] || [ -z "$ARCH" ] || [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" != cgroup2fs ] ||
+     ! mkdir -p "$C5/rootfs/data" "$C5/rootfs/proc" "$C5/rootfs/dev" "$C5/rootfs/tmp" "$C5/f" "$C5/bundles" "$C5/state" ||
+     ! gcc -static -O2 -o "$C5/rootfs/probe" "$HERE/tests/v1340_probe.c" -lpthread 2>/dev/null ||
+     ! gcc -O2 -I"$HERE" -o "$C5/ocif" "$HERE/tests/v1340_oci_filter.c" -lseccomp 2>/dev/null ||
+     ! "$C5/ocif" 1 "$C5/f" > /dev/null; then
+    skip "containers under the node agent with a device key (need runc, cgroup v2, a static gcc and libseccomp, as test_v1340)"
+else
+    mkdir -p "$CG5"; chmod 755 "$C5" "$C5/rootfs" "$C5/rootfs/probe"
+    echo "allowed content" > "$C5/rootfs/data/allowed"; chmod 644 "$C5/rootfs/data/allowed"
+    printf 'allow path /data/allowed readonly\n' > "$C5/p.txt"
+    for e in "${NK5[@]}"; do
+        IFS='|' read -r nm spec pin pub store <<<"$e"
+        id="v1490-$nm"; sock="$T/n5/$nm.sock"; mkdir -p "$T/n5/s-$nm"; rm -f "$sock"
+        popt=(); [ -n "$pin" ] && popt=(--node-key-pin "$pin")
+        kpub=(); [ "$store" = pkcs11 ] && kpub=(--node-key-pub "$T/nkpub/$nm.pub")
+        "$W5" "$C5/p.txt" --node-agent "$sock" --node-streams "$T/n5/s-$nm" --node-bundle-root "$C5/bundles" \
+            --node-name node-1 --node-key "$spec" "${kpub[@]}" "${popt[@]}" --checkpoint-every 4 > "$T/n5-$nm-agent.log" 2>&1 &
+        ap=$!
+        for _ in $(seq 50); do [ -S "$sock" ] && break; sleep 0.1; done
+        # swtpm has no resource manager: the key the node agent's child loaded
+        # at the start stays in the TPM's few slots (a node's /dev/tpmrm0
+        # flushes it when the child ends)
+        [ "$store" = tpm2 ] && flush
+        mkdir -p "$C5/bundles/$id" && (cd "$C5/bundles/$id" && "$RUNC" spec > /dev/null)
+        python3 - "$C5/bundles/$id/config.json" "$C5/f/oci.json" "$sock" "$ARCH" "$C5/rootfs" "$id" <<'PY'
+import json, sys
+cfg, flt, sock, arch, root, cid = sys.argv[1:]
+c = json.load(open(cfg)); f = json.load(open(flt))
+f.pop("warden_badarch", None); f["architectures"] = [arch]
+for s in f["syscalls"]: s.pop("nr", None)
+f["listenerPath"] = sock; f["listenerMetadata"] = "varek-test/b-" + cid
+c["linux"]["cgroupsPath"] = "/varek-v1490/" + cid
+c["process"].update(terminal=False, args=["/probe", "reads", "12", "/data/allowed"], env=["PATH=/"],
+                    user={"uid": 65534, "gid": 65534}, noNewPrivileges=True, cwd="/")
+c["process"]["capabilities"] = {k: [] for k in ("bounding", "effective", "permitted", "inheritable", "ambient")}
+c["root"] = {"path": root, "readonly": True}
+c["linux"]["seccomp"] = f
+json.dump(c, open(cfg, "w"))
+PY
+        (cd "$C5/bundles/$id" && timeout -k 10 60 "$RUNC" --root "$C5/state" run "$id" > "$T/n5-$nm.out" 2>&1); rc=$?
+        "$RUNC" --root "$C5/state" delete -f "$id" > /dev/null 2>&1
+        sleep 0.5; kill "$ap" 2>/dev/null; wait "$ap" 2>/dev/null
+        [ -n "${SWTPM_PID:-}" ] && flush
+        S="$(ls "$T/n5/s-$nm"/"$id".*.jsonl 2>/dev/null | head -1)"
+        o="$([ -n "$S" ] && python3 "$HERE/tools/varek_audit.py" --policy "${S%.jsonl}.policy" \
+                --checker "$HERE/tools/vdp_cert_check" --pubkey "$pub" --require-hardware-key "$S" 2>&1)"
+        # A5: each checkpoint signed off the decision path (no inline sig),
+        # its signature in a checkpoint_sig record of its own
+        nck="$(grep -c '"event":"checkpoint",' "$S" 2>/dev/null)"; nsg="$(grep -c '"event":"checkpoint_sig",' "$S" 2>/dev/null)"
+        ninl="$(grep '"event":"checkpoint",' "$S" 2>/dev/null | grep -c '"sig":')"
+        if [ $rc = 0 ] && grep -qx "reads: 12" "$T/n5-$nm.out" && grep -q "varek_audit: PASS" <<<"$o" &&
+           start_json "$S" | grep -q "\"store\":\"$store\"" && start_json "$S" | grep -q "\"node_name\":\"node-1\"" &&
+           [ "${nck:-0}" -ge 3 ] && [ "$nsg" = "$nck" ] && [ "$ninl" = 0 ]; then
+            pass "a container's stream signed by the node key in the $([ "$store" = pkcs11 ] && echo token || echo TPM), loaded by its supervisor: run_start's sign_key store $store; its $nck checkpoints signed off the decision path (checkpoint_sig); audit --require-hardware-key PASS"
+        else
+            flunk "a container under the node agent, $nm key (rc $rc; checkpoints $nck, checkpoint_sig $nsg, signed inline $ninl): $(tail -2 "$T/n5-$nm.out" | tr '\n' '|') supervisor: $(grep -v '^{' "$S" 2>/dev/null | tail -2 | tr '\n' '|') agent: $(grep -v '^{' "$T/n5-$nm-agent.log" | tail -2 | tr '\n' '|') audit: $(tail -2 <<<"$o" | tr '\n' '|')"
+        fi
+    done
+    find "$CG5" -depth -type d -exec rmdir {} \; 2>/dev/null
+fi
 
 echo
 if [ "$fail" -eq 0 ]; then echo "test_v1490: PASS"; else echo "test_v1490: FAIL"; fi

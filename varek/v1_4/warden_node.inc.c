@@ -162,7 +162,89 @@ static int node_key_put(const char *path, const char *text, mode_t mode, bool re
     return err;
 }
 
-static int node_key_prepare(const char *path, const char *pub_path, const char *anchor) {
+/* v1.49 step 4b (A10): a node key held in a device. Its public key is read
+ * in a child process, which loads the token's or the TPM's provider, so the
+ * node agent itself never initialises a device it then forks from (a
+ * PKCS#11 module is not to be used across a fork without C_Initialize
+ * again); each container's supervisor loads the key on its own, with the
+ * checks --sign-key's device keys get (warden_hwkey.inc.c). 0, or -1 with why. */
+static int node_key_device_pub(const char *spec, const char *pin_path, char *pk_hex, size_t pn,
+                               char *why, size_t wn) {
+    if (!strncmp(spec, "pkcs11:", 7)) {      /* the token's module is code the child would run as root */
+        char base[2100], module[PATH_MAX], src[PATH_MAX];
+        if (vks_uri_split(spec, base, sizeof base, module, sizeof module, src, sizeof src, why, wn) < 0) return -1;
+        if (src[0] && pin_path) {
+            snprintf(why, wn, "the PIN is named twice (pin-source= and --node-key-pin); name it once");
+            return -1;
+        }
+        if (!src[0] && !pin_path) {
+            snprintf(why, wn, "a token's key needs its PIN from a file (pin-source=file:PATH, or --node-key-pin FILE)");
+            return -1;
+        }
+        if (hwkey_code_file_ok(module, why, wn) < 0) return -1;
+    }
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC) < 0) { snprintf(why, wn, "pipe: %s", strerror(errno)); return -1; }
+    pid_t pid = fork();
+    if (pid < 0) {
+        snprintf(why, wn, "fork: %s", strerror(errno));
+        close(pfd[0]); close(pfd[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        if (!getenv("TSS2_LOG")) setenv("TSS2_LOG", "all+NONE", 1);
+        char out[VFIPS_PUB_HEX_MAX + 600], cw[512] = {0};
+        vfips_key_where w;
+        vfips_key *k = vks_load(spec, pin_path, &w, cw, sizeof cw);
+        int ol;
+        if (!k) ol = snprintf(out, sizeof out, "E%s", cw[0] ? cw : "cannot load the key");
+        else if (w.store == VFIPS_STORE_FILE) ol = snprintf(out, sizeof out, "Ea key file, not a key held in a device");
+        else {
+            char hex[VFIPS_PUB_HEX_MAX + 1];
+            ol = vfips_pubkey_hex(k, hex, sizeof hex) < 0 ? snprintf(out, sizeof out, "Ecannot derive its public key")
+                                                          : snprintf(out, sizeof out, "K%s", hex);
+        }
+        vfips_key_free(k);
+        if (ol > 0) (void)!write(pfd[1], out, (size_t)ol < sizeof out ? (size_t)ol : sizeof out - 1);
+        _exit(0);
+    }
+    close(pfd[1]);
+    char in[VFIPS_PUB_HEX_MAX + 600];
+    size_t n = 0;
+    ssize_t r;
+    while (n < sizeof in - 1 && ((r = read(pfd[0], in + n, sizeof in - 1 - n)) > 0 || (r < 0 && errno == EINTR)))
+        if (r > 0) n += (size_t)r;
+    close(pfd[0]);
+    in[n] = '\0';
+    int st;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    if (n > 1 && in[0] == 'K' && n - 1 < pn) { memcpy(pk_hex, in + 1, n); return 0; }
+    snprintf(why, wn, "%.500s", n > 1 && in[0] == 'E' ? in + 1 : "the key could not be read (its loader ended early)");
+    return -1;
+}
+
+/* --node-key SPEC: a PEM key file the node agent makes at its first start,
+ * as from v1.36; or, from v1.49 (step 4b, A10), a key held in a device: a
+ * pkcs11: URI (an HSM, the PIN from pin-source=file: or --node-key-pin
+ * FILE; --node-key-pub is then required), or a TSS2 key file made in the
+ * node's TPM (varek_keygen --tpm2; its auth value, if any, from
+ * --node-key-pin). The node agent never makes a device key; under
+ * --require-hardware-key it makes no key file either. */
+static int node_key_prepare(const char *path, const char *pub_path, const char *pin_path, const char *anchor) {
+    char pem[4096];
+    char pk_hex[VFIPS_PUB_HEX_MAX + 1];      /* + the newline written after it */
+    bool made = false;
+    const char *held = "a key file";
+    if (!strncmp(path, "pkcs11:", 7)) {
+        char why[600] = {0};
+        if (node_key_device_pub(path, pin_path, pk_hex, sizeof pk_hex - 1, why, sizeof why) < 0) {
+            fprintf(stderr, "[warden] --node-key pkcs11:...: %s\n", why);
+            return -1;
+        }
+        held = "a PKCS#11 token";
+        goto have_pub;
+    }
     /* v1.41: the crypto backend is initialised in main() before this runs.
      * The node's key is an ECDSA P-384 key (PKCS#8 PEM) made by the host
      * provider; through v1.40 it was an Ed25519 seed (64 hex characters). */
@@ -179,10 +261,13 @@ static int node_key_prepare(const char *path, const char *pub_path, const char *
         fprintf(stderr, "[warden] --node-key %s: its directory %s must be root's, written by no one else\n", path, dir);
         return -1;
     }
-    char pem[4096];
-    char pk_hex[VFIPS_PUB_HEX_MAX + 1];      /* + the newline written after it */
-    bool made = false;
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT && (g_require_hw || pin_path)) {     /* v1.49 step 4b */
+        fprintf(stderr, "[warden] --node-key %s: no key there; %s, so the node agent makes no key file: make the "
+                "key in the node's TPM (varek_keygen --tpm2) or name a token's key (a pkcs11: URI)\n", path,
+                g_require_hw ? "--require-hardware-key is given" : "--node-key-pin is for a key held in a device");
+        return -1;
+    }
     if (fd < 0 && errno == ENOENT) {        /* the first start: make it */
         if (vfips_keygen_pem(pem, sizeof pem, pk_hex, sizeof pk_hex) != 0) {
             vfips_memzero(pem, sizeof pem);
@@ -217,6 +302,23 @@ static int node_key_prepare(const char *path, const char *pub_path, const char *
     int rerr = n < 0 ? errno : 0;
     close(fd);
     pem[total] = '\0';
+    if (n >= 0 && vfips_is_tss2(pem, total)) {                           /* v1.49 step 4b: a TPM key */
+        vfips_memzero(pem, sizeof pem);
+        char why[600] = {0};
+        if (node_key_device_pub(path, pin_path, pk_hex, sizeof pk_hex - 1, why, sizeof why) < 0) {
+            fprintf(stderr, "[warden] --node-key %s (a TPM key): %s\n", path, why);
+            return -1;
+        }
+        held = "the node's TPM";
+        goto have_pub;
+    }
+    if (n >= 0 && (pin_path || g_require_hw)) {
+        vfips_memzero(pem, sizeof pem);
+        fprintf(stderr, "[warden] --node-key %s is a key file: %s\n", path, pin_path
+                ? "--node-key-pin is for a key held in a device (a TPM key file or a pkcs11: URI)"
+                : "--require-hardware-key takes a key held in a device (a TPM key file or a pkcs11: URI)");
+        return -1;
+    }
     char kwhy[160] = {0};
     vfips_key *k = n < 0 ? NULL : vfips_key_load_pem(pem, total, kwhy, sizeof kwhy);
     vfips_memzero(pem, sizeof pem);
@@ -229,6 +331,7 @@ static int node_key_prepare(const char *path, const char *pub_path, const char *
                 path, n < 0 ? strerror(rerr) : (k ? "cannot derive its public key" : kwhy));
         return -1;
     }
+have_pub:;
     char pub[PATH_MAX];
     if ((size_t)snprintf(pub, sizeof pub, pub_path ? "%s" : "%s.pub", pub_path ? pub_path : path) >= sizeof pub) {
         fprintf(stderr, "[warden] --node-key %s: the path is too long\n", path);
@@ -257,8 +360,8 @@ static int node_key_prepare(const char *path, const char *pub_path, const char *
         fprintf(stderr, "[warden] --node-key %s: cannot write its public key %s: %s\n", path, pub, strerror(err));
         return -1;
     }
-    fprintf(stderr, "[warden] node agent: %s the node's key %s (node %s, public key %s)\n", made ? "made" : "signing with",
-            path, g_node_name, pk_hex);
+    fprintf(stderr, "[warden] node agent: %s the node's key %s (node %s, public key %s, held in %s)\n",
+            made ? "made" : "signing with", strncmp(path, "pkcs11:", 7) ? path : "pkcs11:...", g_node_name, pk_hex, held);
     if (anchor) {                           /* the key, announced where the stream heads go */
         int af = open(anchor, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW, 0600);
         struct stat as;
@@ -2681,6 +2784,7 @@ static int node_supervise(const struct policy *p, const char *boot_path, const c
     g_host_netns = proc_openf(O_RDONLY, 0, "self/ns/net");
     g_agent_netns = proc_openf(O_RDONLY, 0, "self/ns/net");
     if (g_host_netns < 0 || g_agent_netns < 0) node_fail("cannot hold the pod's network namespace");
+    g_sign_pod_netns = g_agent_netns;  /* v1.49 step 4b: where the supervisor returns after a device signs */
     g_netns_separate = true;
     sockref_warm();
     stub_setup();                     /* v1.34 step 4: before run_start, which names its address */
@@ -2708,6 +2812,19 @@ static int node_supervise(const struct policy *p, const char *boot_path, const c
         g_hold_on = true;
         fprintf(stderr, "[warden] the run is held to its plan %s: %zu entries; a call the policy allows outside "
                 "them is refused (outside_plan)\n", g_nr.plan, g_nhold);
+    }
+    /* v1.49 step 4b (A5): a device key's signing thread, as on a host
+     * (warden_signer.inc.c): run_start is signed inline above, each
+     * checkpoint off the decision path from here. Started in the node's
+     * network namespace, where the device is reached (a thread keeps the
+     * namespace it was made in); the supervisor then returns to the pod's,
+     * and signs run_end there too (g_sign_netns). */
+    if (g_sign_netns >= 0) {
+        if (setns(g_sign_netns, CLONE_NEWNET) < 0) node_fail("cannot return to the node's network namespace");
+        sg_start();
+        if (setns(g_sign_pod_netns, CLONE_NEWNET) < 0) node_fail("cannot enter the pod's network namespace again");
+    } else {
+        sg_start();
     }
     struct rlimit rl;
     if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {
