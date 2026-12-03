@@ -59,7 +59,8 @@
 #        after the run; a stream signed by a key no chain reaches.
 #      - The varek command: `varek init --sign-key` (a token's key, made with
 #        --make-key, and --require-hardware-key, refused without a key in a
-#        device), `varek run`, `varek key rotate --to tpm2` and `varek audit`,
+#        device), `varek run`, `varek key rotate --to tpm2` (without a TPM,
+#        a second key on the token; with neither, a key file) and `varek audit`,
 #        which pins the first key and follows the hand-over; the run before
 #        the hand-over still audits.
 #
@@ -694,16 +695,23 @@ o2="$(V audit 2>&1)"
   && { [ $HAVE_P11 = 0 ] || { start_json "$L1" | grep -q '"store":"pkcs11"' && start_json "$L1" | grep -q '"hardware_required":true'; }; } \
   && pass "varek run signs with $OLDDESC$([ $HAVE_P11 = 1 ] && echo ', the hardware key required'); varek audit PASS" \
   || flunk "varek run/audit with the first key (rc $rc): $o / $(grep -m3 -E 'FAIL|PROBLEM' <<<"$o2")"
+# The new key: in the TPM; else (the hardware key required) a second key made
+# on the token; else a key file.
 if [ $HAVE_TPM = 1 ]; then
-    o="$(V key rotate --to tpm2 --to-pin "$T/keys/auth" --reason "to the TPM" 2>&1)"; rc=$?; flush; NEWDESC="a key made in the TPM"
+    o="$(V key rotate --to tpm2 --to-pin "$T/keys/auth" --reason "to the TPM" 2>&1)"; rc=$?; flush
+    NEWKIND=tpm2 NEWDESC="a key made in the TPM" want="signing key is in a TPM" WANTDESC="a TPM key, with its auth value file"
+elif [ $HAVE_P11 = 1 ]; then
+    o="$(V key rotate --to "${CURI/object=varek-cli/object=varek-cli2}" --make-key --reason "to a second token key" 2>&1)"; rc=$?
+    NEWKIND=pkcs11 NEWDESC="a second key made on the token" want="signing key is in a PKCS#11 token" WANTDESC="the token's key"
 else
-    o="$(V key rotate --to "$T/cli/etc/log2.key" --make-key --reason "to a new key file" 2>&1)"; rc=$?; NEWDESC="a new key file"
+    o="$(V key rotate --to "$T/cli/etc/log2.key" --make-key --reason "to a new key file" 2>&1)"; rc=$?
+    NEWKIND=FILE NEWDESC="a new key file" want="signing key is a PKCS#8 PEM private key" WANTDESC="a key file"
 fi
 CONF="$(cat "$T/cli/etc/varek.conf")"
 HO="$(sed -n 's/^key_handover = //p' <<<"$CONF")"
 [ $rc = 0 ] && [ -s "$T/cli/log/keys/first.pub" ] && [ -s "$HO" ] && head -1 "$HO" | grep -qx VAREK-KEY-HANDOVER-1 \
   && grep -q "reason to " "$HO" \
-  && pass "varek key rotate --to $([ $HAVE_TPM = 1 ] && echo tpm2 || echo FILE): the hand-over in keys/, the first key kept as keys/first.pub, the settings name the new key and the hand-over" \
+  && pass "varek key rotate --to $NEWKIND: the hand-over in keys/, the first key kept as keys/first.pub, the settings name the new key and the hand-over" \
   || flunk "varek key rotate (rc $rc): $o"
 o="$(V run -- /bin/true 2>&1)"; rc=$?; flush
 L2="$(ls -t "$T"/cli/log/*.log 2>/dev/null | head -1)"
@@ -716,9 +724,8 @@ o2="$(V audit "$L1" 2>&1)"
 grep -q "PASS" <<<"$o2" && pass "... and the run before it, signed by $OLDDESC, still audits: PASS" \
   || flunk "audit of the first run after the hand-over: $(grep -m3 -E 'FAIL|PROBLEM' <<<"$o2")"
 o="$(V preflight --run 2>&1)"; rc=$?; flush
-if [ $HAVE_TPM = 1 ]; then want="signing key is in a TPM"; else want="signing key is a PKCS#8 PEM private key"; fi
 grep -q "$want" <<<"$o" && grep -q "the Warden started, supervised /bin/true" <<<"$o" && ! grep -q "FAIL.*signing key\|FAIL.*PIN\|FAIL.*auth value" <<<"$o" \
-  && pass "varek preflight --run: the new key checked as $([ $HAVE_TPM = 1 ] && echo "a TPM key, with its auth value file" || echo "a key file"), and a trial run signed with it" \
+  && pass "varek preflight --run: the new key checked as $WANTDESC, and a trial run signed with it" \
   || flunk "preflight with the new key (rc $rc): $(grep -E 'FAIL|signing key|Warden started' <<<"$o" | head -5)"
 o="$(V key rotate --to "$(sed -n 's/^sign_key = //p' <<<"$CONF")" 2>&1)"
 grep -q "names the key in use now" <<<"$o" && pass "varek key rotate to the key in use refused" || flunk "rotate to same key: $o"
