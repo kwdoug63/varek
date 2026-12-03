@@ -76,6 +76,9 @@ cleanup() {
         kubectl get pods -A -o wide 2>&1 | tail -20
     fi
     [ "$KEEP" = 1 ] || kind delete cluster --name "$CL" > /dev/null 2>&1
+    # the token's copy (root's) and the test's PINs: not left in the logs' directory
+    docker run --rm --network none -v "$OUT:/o" --entrypoint /bin/rm "$IMAGE" -rf /o/token > /dev/null 2>&1
+    rm -f "$OUT/pin" "$OUT/so-pin"
 }
 trap cleanup EXIT
 
@@ -121,10 +124,15 @@ kind delete cluster --name "$CL" > /dev/null 2>&1
 kind create cluster --name "$CL" --image "$NODE_IMG" --wait 300s > "$OUT/kind.log" 2>&1 ||
     { tail -20 "$OUT/kind.log"; echo "v1490_kind.sh: the cluster did not start" >&2; exit 1; }
 kind load docker-image "$IMAGE" --name "$CL" > "$OUT/load.log" 2>&1 || { cat "$OUT/load.log"; exit 1; }
-docker cp "$T" "$N:$TK" > /dev/null
+# (through a container: the token's store is root's, 0700, which docker cp, as
+# this user, cannot read)
+on_node mkdir -p "$TK"
+docker run --rm --network none -v "$T:/t:ro" --entrypoint python3 "$IMAGE" -c \
+    'import sys, tarfile; t = tarfile.open(fileobj=sys.stdout.buffer, mode="w|"); t.add("/t", arcname="."); t.close()' |
+    docker exec -i "$N" tar -C "$TK" -xf -
 on_node sh -c "chown -R 0:0 $TK && chmod -R go-rwx $TK/tokens"
-check "the token on the node: its module ($TK/lib), configuration ($TK/etc) and store ($TK/tokens), root's" \
-    on_node test -s "$TK/lib/libsofthsm2.so" -a -s "$TK/etc/softhsm2.conf" -a -d "$TK/tokens"
+check "the token on the node: its module ($TK/lib), configuration ($TK/etc) and store ($TK/tokens, the key's objects in it), root's" \
+    sh -c "docker exec $N test -s $TK/lib/libsofthsm2.so -a -s $TK/etc/softhsm2.conf && [ -n \"\$(docker exec $N find $TK/tokens -name '*.object')\" ]"
 REPO="${IMAGE%:*}" TAG="${IMAGE##*:}"
 [ "$REPO" = "$IMAGE" ] && TAG=latest
 kubectl create namespace "$NS" > /dev/null
