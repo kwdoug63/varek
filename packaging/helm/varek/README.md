@@ -536,6 +536,42 @@ node-1-3f9a0c2e71d4b856       node-1   3f9a0c2e71d4b856...     2d
 `signing.secretName` instead signs every node's streams with one key, a
 Secret (v1.34's way); then no node makes a key of its own.
 
+### A node's key in a device (v1.49)
+
+A node's key can be held in a device on the node, which signs and never
+gives out the key, instead of a key file the node agent makes
+(`signing.nodeKey.device`; docs/security/v1.49-hardware-roots.md, step 4c).
+
+- **A PKCS#11 token** (an HSM, a smart card, SoftHSM2): make a P-384 key in
+  it (`tools/varek_keygen --pkcs11`, or the token's own tool), and give its
+  URI, its module's path on the node in `module-path=`, with the PIN in a
+  Secret:
+
+  ```sh
+  kubectl -n varek-system create secret generic node-key-pin --from-file=pin=PINFILE
+  helm install varek ... \
+    --set-string 'signing.nodeKey.device.pkcs11=pkcs11:token=node;object=node-key;type=private?module-path=/usr/lib64/pkcs11/vendor.so' \
+    --set signing.nodeKey.device.pinSecret=node-key-pin \
+    --set 'signing.nodeKey.device.hostPaths[0].path=/usr/lib64/pkcs11' \
+    --set signing.requireHardwareKey=true
+  ```
+
+  Mount each directory the module and its configuration or store are in
+  (`hostPaths`, read-only unless `readOnly: false`), and give the module's
+  settings in `env`. The node image carries OpenSSL's `pkcs11` provider; a
+  module that needs a library the image doesn't have can't be loaded.
+- **The node's TPM:** make the key in it on the node
+  (`varek_keygen --tpm2 /var/lib/varek/key/node.key`, root's, 0400) before
+  installing, and set `signing.nodeKey.device.tpm2=true`, with `pinSecret`
+  if the key has an auth value. The node agent reaches the TPM through
+  `/dev/tpmrm0`, or the TCTI `env` names in `TPM2OPENSSL_TCTI`.
+
+With either, the node agent signs with the device's key, writes its public
+key where the plugin publishes it, and makes no key file: a missing or
+wrong key, or a wrong PIN, stops it with the reason. Each run's `run_start`
+names where its key is held, and `varek_audit.py --require-hardware-key`
+fails a stream that wasn't signed with a key in a device.
+
 ## Upgrading
 
 Upgrade the CRDs' chart first, then this one:
@@ -586,6 +622,12 @@ the chart's `fail`s name a value it cannot render with.
 | `nri.runtimeHandlers` | `[runc, crun]` | the runtime handlers whose containers run the Warden's filter; a supervised pod of another is refused by the plugin |
 | `signing.nodeKey.enabled`, `.dir`, `.pubDir` | `true`, `/var/lib/varek/key`, `/var/lib/varek/key-pub` | each node agent's own key, made at its first start, and where its public key is written (published as the node's `VarekNodeKey`) |
 | `signing.secretName` | `""` | one key for every node instead: a Secret with `key` and `key.pub` (from `tools/varek_keygen`) |
+| `signing.nodeKey.device.pkcs11` | `""` | v1.49: the node's key in a PKCS#11 token: its `pkcs11:` URI, with `module-path=` and no PIN |
+| `signing.nodeKey.device.tpm2` | `false` | v1.49: the node's key in its TPM, a TSS2 key file at `signing.nodeKey.dir/node.key` |
+| `signing.nodeKey.device.pinSecret` | `""` | a Secret with `pin`: the token's PIN (required) or the TPM key's auth value |
+| `signing.nodeKey.device.hostPaths` | `[]` | the node's directories the token's module and store are in (`{path, readOnly}`), mounted at their own paths |
+| `signing.nodeKey.device.env` | `[]` | the module's settings (`{name, value}`), in the node agent's container |
+| `signing.requireHardwareKey` | `false` | refuse an install whose nodes' key isn't held in a device |
 | `signing.checkpointEvery` | `256` | a checkpoint every this many records |
 | `anchor.enabled`, `anchor.file` | `false`, `anchor` | each run's checkpoints appended to the node's anchor, in the streams' directory |
 | `exporter.enabled`, `exporter.maxFollowers` | `true`, `64` | the streams as OCSF in the exporter's log; at most this many followed at once |

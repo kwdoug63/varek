@@ -12,6 +12,11 @@ name: Kubernetes
 #          cluster (varek/v1_4/tests/v1470_kind.sh): an approval from chat
 #          (stand-ins for Slack and an IdP) crossing from the relay on one
 #          node to the bridge and node agent on the other;
+#   hardware-key  v1.49 step 4c: the node agent's key held in a SoftHSM2
+#          token on the node (varek/v1_4/tests/v1490_kind.sh): the key made in
+#          the token by the node image's varek_keygen, the chart's
+#          signing.nodeKey.device, a pod's stream signed by the token and
+#          audited with --require-hardware-key, a wrong PIN refused;
 #   sweep  the suites run under the Warden and again with each agent run as
 #          a pod's container under the node agent, each check compared
 #          (varek/v1_4/tests/v1340_sweep.sh); every difference has its
@@ -106,6 +111,42 @@ jobs:
         with:
           name: kind-relay
           path: ${{ runner.temp }}/kind-relay
+
+  hardware-key:
+    name: ${{ matrix.arch == 'arm64' && 'The node agent''s key in a token, on kind, arm64' || 'The node agent''s key in a token, on kind' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y build-essential libseccomp-dev libssl-dev
+      - name: Build the tool the audit uses (the certificate checker)
+        run: make -C varek/v1_4 tools/vdp_cert_check
+      - name: kind, pinned
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install sigs.k8s.io/kind@v0.33.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: The host
+        run: |
+          uname -srm; kind version; kubectl version --client; helm version --short
+      - name: Build the node image
+        run: docker build -f packaging/container/Containerfile --target node -t varek-node:ci .
+      - name: The node agent's key in a token, on kind
+        run: varek/v1_4/tests/v1490_kind.sh --image varek-node:ci --out "$RUNNER_TEMP/kind-hw"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: kind-hw${{ matrix.arch == 'arm64' && '-arm64' || '' }}
+          path: ${{ runner.temp }}/kind-hw
 
   sweep:
     name: ${{ matrix.arch == 'arm64' && 'The suites under the node agent, arm64' || 'The suites under the node agent' }}

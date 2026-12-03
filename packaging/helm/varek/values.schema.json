@@ -107,11 +107,66 @@
             },
             "pubDir": {
               "type": "string"
+            },
+            "device": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "pkcs11": {
+                  "type": "string"
+                },
+                "tpm2": {
+                  "type": "boolean"
+                },
+                "pinSecret": {
+                  "type": "string"
+                },
+                "hostPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "path"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "readOnly": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "env": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "value"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },
         "checkpointEvery": {
           "type": "number"
+        },
+        "requireHardwareKey": {
+          "type": "boolean"
         }
       }
     },

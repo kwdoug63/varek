@@ -13,6 +13,8 @@
 # Stages:
 #   build    AlmaLinux 9, binary-compatible with RHEL 9, with the build
 #            dependencies (CodeReady Builder; v1.41: no EPEL); nothing of it ships
+#            but what it installs in /out: the Warden and, v1.49, OpenSSL's
+#            providers for a key in a device (providers.sh)
 #   runtime  Red Hat's Universal Base Image 9 (minimal), the image (D6)
 #   test     Ubuntu 24.04 with what CI installs, to run the suites inside a
 #            container (tests/container_sweep.sh): --target test
@@ -47,6 +49,10 @@ RUN varek-deps build
 COPY varek/v1_4 /src/varek/v1_4
 COPY v1_6 /src/v1_6
 COPY v1_7 /src/v1_7
+# v1.49 step 4c: OpenSSL's providers for a key held in a device (pkcs11,
+# tpm2), staged in /out with their licenses
+COPY packaging/container/providers.sh /usr/local/sbin/varek-providers
+RUN varek-providers /out
 RUN make -C /src/varek/v1_4 clean all varek-init \
  && make -C /src/varek/v1_4 install DESTDIR=/out PREFIX=/opt/varek BINDIR=/usr/bin \
  && install -D -m 0755 /src/varek/v1_4/varek-init /node/opt/varek/varek-init

@@ -55,9 +55,13 @@ elif command -v dnf >/dev/null 2>&1; then
         retry dnf -y -q install dnf-plugins-core
         dnf config-manager --set-enabled crb
         # glibc-static (CodeReady Builder): the launcher, varek-init, is static (v1.34)
-        retry dnf -y -q install gcc make libseccomp-devel openssl-devel python3 glibc-static ;;
+        retry dnf -y -q install gcc make libseccomp-devel openssl-devel python3 glibc-static
+        # v1.49 step 4c: the device providers (providers.sh): pkcs11-provider's
+        # module, and what tpm2-openssl's release builds with
+        retry dnf -y -q install pkcs11-provider tpm2-tss-devel pkgconf-pkg-config tar gzip ;;
     test) echo "deps.sh: the test stage is Ubuntu's (see the Containerfile)" >&2; exit 2 ;;
-    runtime) retry dnf -y -q install libseccomp openssl-libs python3 python3-cryptography ;;
+    # v1.49 step 4c: tpm2-tss, the TPM's software stack, which tpm2.so links
+    runtime) retry dnf -y -q install libseccomp openssl-libs python3 python3-cryptography tpm2-tss libstdc++ ;;
     esac
     dnf clean all >/dev/null
 elif command -v microdnf >/dev/null 2>&1; then
@@ -65,7 +69,10 @@ elif command -v microdnf >/dev/null 2>&1; then
     # v1.41: every package is UBI's own (libsodium, which needed EPEL, is no
     # longer used: the Warden's hashing and signing are the host's OpenSSL)
     # v1.41: python3-cryptography too (UBI's), the audit's signature checks
-    retry microdnf -y install libseccomp openssl-libs python3 python3-cryptography >/dev/null
+    # v1.49 step 4c: tpm2-tss (UBI's), the TPM's software stack, which the
+    # image's tpm2.so links (providers.sh)
+    # and libstdc++: a token's PKCS#11 module may be C++ (SoftHSM2's is)
+    retry microdnf -y install libseccomp openssl-libs python3 python3-cryptography tpm2-tss libstdc++ >/dev/null
     microdnf clean all >/dev/null
 else
     echo "deps.sh: no apt-get, dnf or microdnf" >&2; exit 2
