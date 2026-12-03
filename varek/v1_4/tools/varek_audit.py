@@ -5090,6 +5090,87 @@ def _ns_text(ns):
     return datetime.datetime.fromtimestamp(ns / 1e9, datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+HANDOVER_HDR = b"VAREK-KEY-HANDOVER-1\n"
+_HO_FIELDS = ("old_key", "new_key", "time_ns", "reason", "old_sig", "new_sig")
+
+
+def _handover(raw):
+    """v1.49 step 3 (A9): a key hand-over (varek_keygen --rotate; the format is
+    in varek_keyspec.h): exactly seven lines; both keys' signatures over the
+    first five. (dict, None) or (None, why)."""
+    if len(raw) > 2048 or not raw.startswith(HANDOVER_HDR) or not raw.endswith(b"\n"):
+        return None, "not a key hand-over (its first line must be VAREK-KEY-HANDOVER-1)"
+    lines = raw[len(HANDOVER_HDR):-1].split(b"\n")
+    if len(lines) != 6:
+        return None, "a key hand-over has seven lines"
+    h = {}
+    for name, line in zip(_HO_FIELDS, lines):
+        n = name.encode()
+        if not line.startswith(n + b" ") or len(line) == len(n) + 1:
+            return None, "a key hand-over's lines must be old_key, new_key, time_ns, reason, old_sig, new_sig"
+        h[name] = line[len(n) + 1:].decode("ascii", "replace")
+    hexok = lambda v, mx: 0 < len(v) <= mx and len(v) % 2 == 0 and re.fullmatch(r"[0-9a-f]+", v)
+    if not (hexok(h["old_key"], 194) and hexok(h["new_key"], 194) and re.fullmatch(r"[1-9][0-9]{0,18}", h["time_ns"])
+            and re.fullmatch(r"[ -~]{1,200}", h["reason"]) and hexok(h["old_sig"], 230) and hexok(h["new_sig"], 230)):
+        return None, "a key hand-over's keys, time, reason or signatures are malformed"
+    if h["old_key"] == h["new_key"]:
+        return None, "a key hand-over must name two different keys"
+    h["time_ns"] = int(h["time_ns"])
+    body = raw[:len(raw) - len(lines[4]) - len(lines[5]) - 2]
+    for who, sig in (("old", "old_sig"), ("new", "new_sig")):
+        try:
+            ok = varek_ed25519.verify_p384(bytes.fromhex(h[who + "_key"]), body, bytes.fromhex(h[sig]))
+        except ValueError:
+            ok = False
+        if not ok:
+            return None, ("the old key's signature does not verify (the old key did not vouch for the new one)"
+                          if who == "old" else
+                          "the new key's signature does not verify (the new key is not shown to be held)")
+    h["sha256"] = hashlib.sha256(raw).hexdigest()
+    return h, None
+
+
+def _key_chain(path, first, t0):
+    """v1.49 step 3 (A9): --key-chain DIR. The keys a chain of valid hand-overs
+    in DIR, each made before the run began (t0), reaches from the pinned key
+    first: {key hex: [hand-overs from first]}; and the hand-overs refused,
+    with why ([(name, why)]); or (None, why)."""
+    try:
+        names = sorted(os.listdir(path))
+    except OSError as e:
+        return None, None, f"--key-chain {path}: {e.strerror}"
+    good, refused = [], []
+    for name in names:
+        fp = os.path.join(path, name)
+        try:
+            if not os.path.isfile(fp) or os.path.islink(fp):
+                continue
+            with open(fp, "rb") as fh:
+                raw = fh.read(4097)
+        except OSError as e:
+            refused.append((name, e.strerror))
+            continue
+        if not raw.startswith(HANDOVER_HDR):
+            continue                         # not a hand-over: the directory may hold other files
+        h, why = _handover(raw)
+        if h is None:
+            refused.append((name, why))
+        elif not isinstance(t0, int) or h["time_ns"] >= t0:
+            refused.append((name, "made after the run began"))
+        else:
+            h["name"] = name
+            good.append(h)
+    reach = {first: []}
+    todo = [first]
+    while todo:
+        k = todo.pop(0)
+        for h in sorted(good, key=lambda h: h["time_ns"]):
+            if h["old_key"] == k and h["new_key"] not in reach:
+                reach[h["new_key"]] = reach[k] + [h]
+                todo.append(h["new_key"])
+    return reach, refused, None
+
+
 def _node_keys(path):
     """v1.36 step 9 (D10): --node-keys, the cluster's VarekNodeKey resources
     as `kubectl get vareknodekeys -o json` writes them (a List, or one
@@ -5223,9 +5304,13 @@ class Integrity:
                 if self.pinned is None:
                     head.append("--pubkey is not a public key (194 hex characters, P-384; or 64, Ed25519) "
                                 "or a file holding one")
+                elif self.pinned != self.pk and a.key_chain:     # v1.49 step 3 (A9)
+                    self.follow_chain(rs, head)
                 elif self.pinned != self.pk:
                     head.append(f"the stream is signed by {self.pk.hex()}, not by the pinned key "
                                 f"{self.pinned.hex()}")
+                if a.key_chain and self.pinned is not None:
+                    self.check_named_handover(rs, head)
             every = rs.get("checkpoint_every")
             self.every = every if isinstance(every, int) and every >= 1 else None
             self.every_bad = self.every is None
@@ -5240,6 +5325,39 @@ class Integrity:
         for kind, c in self.early:
             self.take(kind, c)
         self.early = []
+
+    def follow_chain(self, rs, head):
+        """v1.49 step 3 (A9): the stream's key, reached from the pinned key
+        through hand-overs (--key-chain), is relied on as the pinned key is"""
+        a = self.a
+        reach, refused, why = _key_chain(a.key_chain, self.pinned.hex(), rs.get("timestamp_ns"))
+        if reach is None:
+            head.append(why)
+            return
+        self.chain_refused = refused
+        path = reach.get(self.pk.hex())
+        if path is None:
+            head.append(f"the stream is signed by {self.pk.hex()}, which no chain of valid key hand-overs made "
+                        f"before the run reaches from the pinned key {self.pinned.hex()} (--key-chain "
+                        f"{a.key_chain}: {len(refused)} refused)")
+            for name, w in refused:
+                head.append(f"... key hand-over {name}: {w}")
+            return
+        self.key_note = (f"{self.pk.hex()[:16]}..., reached from the pinned key {self.pinned.hex()[:16]}... "
+                         f"through {len(path)} key hand-over(s): " + ", ".join(h["name"] for h in path))
+        self.chain_path = path
+        self.pinned = self.pk
+
+    def check_named_handover(self, rs, head):
+        """v1.49 step 3 (A9): a run_start naming the hand-over that gave the key
+        its place: with --key-chain, that hand-over must be in the chain"""
+        kh, path = rs.get("key_handover"), getattr(self, "chain_path", None)
+        if kh is None or not path:           # the stream's own key pinned: no chain followed
+            return
+        if not isinstance(kh, dict) or not any(h["sha256"] == kh.get("sha256") and h["old_key"] == kh.get("old_key")
+                                               and h["new_key"] == self.pk.hex() for h in path):
+            head.append("run_start names a key hand-over (key_handover) that is not in the chain --key-chain "
+                        "follows to the stream's key")
 
     def load_anchor(self):
         """read_anchor, keeping only this run's lines (on disk)"""
@@ -6086,6 +6204,9 @@ def main(argv=None):
     ap.add_argument("--pubkey", help="the Warden's signing public key (194 hex characters, P-384; 64 for an "
                     "Ed25519 key of v1.40 or earlier; or a .pub file from tools/varek_keygen): signatures must "
                     "verify under it")
+    ap.add_argument("--key-chain", metavar="DIR", help="v1.49: a directory of key hand-overs (varek_keygen "
+                    "--rotate): a stream signed by a key that a chain of valid hand-overs, each made before the run "
+                    "began, reaches from --pubkey is relied on as --pubkey is")
     ap.add_argument("--node-keys", metavar="LIST", help="v1.36 (D10): the cluster's VarekNodeKey resources "
                     "(kubectl get vareknodekeys -o json): the stream must be signed by the key listed for its "
                     "node, and not one retired before the run began")
@@ -6115,6 +6236,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.pubkey and a.node_keys:
         ap.error("--pubkey and --node-keys each say which key to rely on: give one")
+    if a.key_chain and not a.pubkey:
+        ap.error("--key-chain follows hand-overs from the key --pubkey names: give --pubkey")
     if a.list_runs:
         if not a.anchor:
             ap.error("--list-runs needs --anchor")

@@ -43,6 +43,26 @@
 #      - A6 at run_end: the TPM stopped after the run's last checkpoint
 #        was signed: run_end is left out, and the stream ends with its
 #        sign_error, which the audit fails.
+#   3. Keys made in the device, and key hand-overs (step 3, A8 and A9).
+#      - varek_keygen --pkcs11 makes a key on the token (never extractable,
+#        made there) and --tpm2 in the TPM (with or without an auth value);
+#        the Warden signs with each, and the audit passes under its public
+#        key. Refused: a second key of the same name, a URI naming no key,
+#        pin-value=, a PIN file others can read, overwriting a key file.
+#      - varek_keygen --rotate: key file -> token -> TPM; the Warden's
+#        --key-handover puts the hand-over in run_start; the audit with the
+#        first key and --key-chain passes, and without it fails. The Warden
+#        refuses a hand-over to another key, one changed after signing, one
+#        dated after now, and --key-handover without --sign-key.
+#      - The plan's forgeries, each failing the audit: a hand-over not
+#        signed by the old key; one not signed by the new key; one made
+#        after the run; a stream signed by a key no chain reaches.
+#      - The varek command: `varek init --sign-key` (a token's key, made with
+#        --make-key, and --require-hardware-key, refused without a key in a
+#        device), `varek run`, `varek key rotate --to tpm2` (without a TPM,
+#        a second key on the token; with neither, a key file) and `varek audit`,
+#        which pins the first key and follows the hand-over; the run before
+#        the hand-over still audits.
 #
 # Needs: softhsm2, opensc (pkcs11-tool), pkcs11-provider, swtpm, tpm2-tools,
 # tpm2-openssl. A part whose tools are missing is skipped, and says so.
@@ -503,6 +523,212 @@ EOF
 else
     skip "section 2 with a TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
 fi
+
+echo "== 3. keys made in the device, and key hand-overs =="
+KG="$HERE/tools/varek_keygen"
+FILEPUB="$(cat "$T/keys/file.key.pub")"
+# run_by OUT, then the Warden's key options: a short signed run
+run_by() { local out="$1"; shift; run_signed "$out" "$@"; [ -n "${SWTPM_PID:-}" ] && flush; true; }
+mkdir -p "$T/chain" "$T/forged"
+if [ $HAVE_P11 = 1 ]; then
+    PURI="pkcs11:token=varek-v1490;object=varek-made?module-path=$SOFTHSM_SO&pin-source=file:$T/keys/pin"
+    o="$("$KG" --pkcs11 "$PURI" "$T/keys/made.pub" 2>&1)"; rc=$?
+    MADEPUB="$(cat "$T/keys/made.pub" 2>/dev/null)"
+    attrs="$(pkcs11-tool --module "$SOFTHSM_SO" --login --pin 123456 --list-objects --type privkey 2>/dev/null | grep -A4 'label: *varek-made')"
+    [ $rc = 0 ] && [ ${#MADEPUB} = 194 ] && grep -q "never extractable" <<<"$attrs" && grep -q "local" <<<"$attrs" \
+      && pass "varek_keygen --pkcs11: a P-384 key made on the token (sensitive, never extractable, made there); only its public key written" \
+      || flunk "keygen --pkcs11 (rc $rc): $o / $attrs"
+    o="$("$KG" --pkcs11 "$PURI" "$T/keys/made2.pub" 2>&1)"
+    grep -q "already matches the URI" <<<"$o" && pass "... a second key of the same name refused (the Warden takes a URI one key matches)" || flunk "keygen twice: $o"
+    o="$("$KG" --pkcs11 "pkcs11:token=varek-v1490?module-path=$SOFTHSM_SO&pin-source=file:$T/keys/pin" "$T/keys/made3.pub" 2>&1)"
+    grep -q "must name the new key (object=NAME)" <<<"$o" && pass "... a URI that names no key refused" || flunk "keygen no object: $o"
+    o="$("$KG" --pkcs11 "pkcs11:token=varek-v1490;object=x?module-path=$SOFTHSM_SO&pin-value=123456" "$T/keys/made4.pub" 2>&1)"
+    grep -q "pin-value" <<<"$o" && [ ! -e "$T/keys/made4.pub" ] && pass "... pin-value= refused, as by the Warden" || flunk "keygen pin-value: $o"
+    chmod 644 "$T/keys/pin"
+    o="$("$KG" --pkcs11 "pkcs11:token=varek-v1490;object=y?module-path=$SOFTHSM_SO&pin-source=file:$T/keys/pin" "$T/keys/made5.pub" 2>&1)"
+    chmod 600 "$T/keys/pin"
+    grep -q "a group or other user can read or write it" <<<"$o" && pass "... a PIN file others can read refused" || flunk "keygen pin mode: $o"
+    run_by "$T/s-made" --sign-key "$PURI"
+    o="$(audit "$T/s-made" "$MADEPUB" --require-hardware-key)"
+    grep -q "varek_audit: PASS" <<<"$o" && pass "the Warden signs with the key varek_keygen made on the token; audit PASS under its public key" \
+      || flunk "run with the made token key: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o") $(grep -m1 Refusing "$T/s-made")"
+else
+    skip "varek_keygen --pkcs11, a PKCS#11 key (needs softhsm2, opensc and pkcs11-provider)"
+fi
+
+if [ $HAVE_TPM = 1 ]; then
+    # The TPM was stopped in section 2: started again, its lockout reset.
+    swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
+        --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
+        --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 && SWTPM_PID="$(cat "$T/swtpm.pid")"
+    tpm2_dictionarylockout --clear-lockout > /dev/null 2>&1
+    flush
+    o="$("$KG" --tpm2 "$T/keys/tmade.key" 2>&1)"; rc=$?; flush
+    TMADEPUB="$(cat "$T/keys/tmade.key.pub" 2>/dev/null)"
+    [ $rc = 0 ] && [ ${#TMADEPUB} = 194 ] && head -1 "$T/keys/tmade.key" | grep -q "BEGIN TSS2 PRIVATE KEY" \
+       && [ "$(stat -c %a "$T/keys/tmade.key")" = 600 ] \
+      && pass "varek_keygen --tpm2: a P-384 key made in the TPM; its TSS2 key file (0600) and public key written" \
+      || flunk "keygen --tpm2 (rc $rc): $o"
+    o="$("$KG" --tpm2 "$T/keys/tmade-a.key" --auth "$T/keys/auth" 2>&1)"; rc=$?; flush
+    TMADEAPUB="$(cat "$T/keys/tmade-a.key.pub" 2>/dev/null)"
+    [ $rc = 0 ] && [ ${#TMADEAPUB} = 194 ] && pass "... one with an auth value (--auth FILE)" || flunk "keygen --tpm2 --auth (rc $rc): $o"
+    o="$("$KG" --tpm2 "$T/keys/tmade.key" 2>&1)"
+    grep -q "exists already" <<<"$o" && pass "... an existing key file is not overwritten" || flunk "keygen --tpm2 overwrite: $o"
+    run_by "$T/s-tmade" --sign-key "$T/keys/tmade-a.key" --sign-key-pin "$T/keys/auth"
+    o="$(audit "$T/s-tmade" "$TMADEAPUB" --require-hardware-key)"
+    grep -q "varek_audit: PASS" <<<"$o" && pass "the Warden signs with the key varek_keygen made in the TPM; audit PASS under its public key" \
+      || flunk "run with the made TPM key: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o") $(grep -m1 Refusing "$T/s-tmade")"
+else
+    skip "varek_keygen --tpm2, a TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
+fi
+
+# A9: hand-overs. With both devices: the key file hands over to the token's
+# key, and the token's key to the TPM's; without them, file keys stand in.
+"$KG" "$T/keys/k2.key" > /dev/null; "$KG" "$T/keys/k3.key" > /dev/null
+K2="$T/keys/k2.key"; K2PUB="$(cat "$K2.pub")"; K2PIN=()
+K3="$T/keys/k3.key"; K3PUB="$(cat "$K3.pub")"; K3PIN=()
+[ $HAVE_P11 = 1 ] && [ -n "${MADEPUB:-}" ] && { K2="$PURI"; K2PUB="$MADEPUB"; }
+[ $HAVE_TPM = 1 ] && [ -n "${TMADEAPUB:-}" ] && { K3="$T/keys/tmade-a.key"; K3PUB="$TMADEAPUB"; K3PIN=(--to-pin "$T/keys/auth"); }
+o1="$("$KG" --rotate --from "$T/keys/file.key" --to "$K2" --out "$T/chain/h1" --reason "to the token" 2>&1)"; flush
+K3FROM=(); [ "$K3" = "$T/keys/tmade-a.key" ] && K3FROM=("${K3PIN[@]}")
+o2="$("$KG" --rotate --from "$K2" --to "$K3" "${K3FROM[@]}" --out "$T/chain/h2" --reason "to the TPM" 2>&1)"; flush
+[ -s "$T/chain/h1" ] && [ -s "$T/chain/h2" ] && [ "$(wc -l < "$T/chain/h1")" = 7 ] && head -1 "$T/chain/h1" | grep -qx "VAREK-KEY-HANDOVER-1" \
+  && pass "varek_keygen --rotate: key file -> $([ "$K2" = "${PURI:-}" ] && echo "the token's key" || echo "a key file") -> $([ "$K3" = "$T/keys/tmade-a.key" ] && echo "the TPM's key" || echo "a key file"), each hand-over signed by both keys" \
+  || flunk "rotate: $o1 / $o2"
+K3OPT=(--sign-key "$K3"); [ "$K3" = "$T/keys/tmade-a.key" ] && K3OPT+=(--sign-key-pin "$T/keys/auth")
+run_by "$T/s-rot" "${K3OPT[@]}" --key-handover "$T/chain/h2"
+H2SHA="$(sha256sum "$T/chain/h2" | cut -d' ' -f1)"
+start_json "$T/s-rot" | grep -q "\"key_handover\":{\"sha256\":\"$H2SHA\",\"old_key\":\"$K2PUB\"" \
+  && pass "the Warden runs with the new key and --key-handover: run_start names the hand-over (its SHA-256 and the old key)" \
+  || flunk "key_handover in run_start: $(start_json "$T/s-rot" | grep -o '"key_handover":{[^}]*}') $(grep -m1 Refusing "$T/s-rot")"
+o="$(audit "$T/s-rot" "$FILEPUB" --key-chain "$T/chain")"
+grep -q "varek_audit: PASS" <<<"$o" && grep -q "through 2 key hand-over(s): h1, h2" <<<"$o" \
+  && pass "audit --pubkey (the first key) --key-chain: PASS, the stream's key reached through 2 hand-overs" \
+  || flunk "audit key chain: $(grep -m3 -E 'FAIL|PROBLEM|signed with' <<<"$o")"
+o="$(audit "$T/s-rot" "$FILEPUB")"
+grep -q "varek_audit: FAIL" <<<"$o" && grep -q "not by the pinned key" <<<"$o" \
+  && pass "... without --key-chain the first key does not vouch for it: FAIL" || flunk "audit no chain: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o")"
+refused "--key-handover to another key" "hands over to another key" "${K3OPT[@]}" --key-handover "$T/chain/h1"
+sed 's/^reason .*/reason to someone else/' "$T/chain/h2" > "$T/forged/h2-reason"
+refused "--key-handover changed after signing" "signature does not verify" "${K3OPT[@]}" --key-handover "$T/forged/h2-reason"
+refused "--key-handover without --sign-key" "--key-handover needs --sign-key" --key-handover "$T/chain/h2"
+flush
+
+# The plan's forgeries (A9), each of which must fail the audit. A forger
+# here holds key files: N, the key it would have trusted; X, another.
+"$KG" "$T/keys/n.key" > /dev/null; "$KG" "$T/keys/x.key" > /dev/null
+NPUB="$(cat "$T/keys/n.key.pub")"
+if python3 -c 'import cryptography' 2> /dev/null; then
+    forge() {   # OUT OLDHEX NEWHEX OLD_SIGNER NEW_SIGNER TIME_NS: a hand-over, signed by the PEM keys given
+        python3 - "$@" <<'EOF'
+import sys
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+out, old, new, osk, nsk, t = sys.argv[1:7]
+body = f"VAREK-KEY-HANDOVER-1\nold_key {old}\nnew_key {new}\ntime_ns {t}\nreason forged\n".encode()
+sig = lambda p: serialization.load_pem_private_key(open(p, "rb").read(), None).sign(body, ec.ECDSA(hashes.SHA384())).hex()
+open(out, "w").write(body.decode() + f"old_sig {sig(osk)}\nnew_sig {sig(nsk)}\n")
+EOF
+    }
+    NOW=$(date +%s%N); EARLY=$((NOW - 3600000000000))
+    run_by "$T/s-n" --sign-key "$T/keys/n.key"
+    for f in old new; do mkdir -p "$T/forged/$f"; done
+    forge "$T/forged/old/h" "$FILEPUB" "$NPUB" "$T/keys/x.key" "$T/keys/n.key" "$EARLY"
+    o="$(audit "$T/s-n" "$FILEPUB" --key-chain "$T/forged/old")"
+    grep -q "varek_audit: FAIL" <<<"$o" && grep -q "old key's signature does not verify" <<<"$o" \
+      && pass "forgery: a hand-over not signed by the old key (the forger's own key in its place) fails the audit" \
+      || flunk "forgery old sig: $(grep -m3 -E 'FAIL|PROBLEM|hand-over' <<<"$o")"
+    forge "$T/forged/new/h" "$FILEPUB" "$NPUB" "$T/keys/file.key" "$T/keys/x.key" "$EARLY"
+    o="$(audit "$T/s-n" "$FILEPUB" --key-chain "$T/forged/new")"
+    grep -q "varek_audit: FAIL" <<<"$o" && grep -q "new key's signature does not verify" <<<"$o" \
+      && pass "forgery: a hand-over not signed by the new key (the old key alone) fails the audit" \
+      || flunk "forgery new sig: $(grep -m3 -E 'FAIL|PROBLEM|hand-over' <<<"$o")"
+    refused "--key-handover dated after now" "dated after now" --sign-key "$T/keys/n.key" --key-handover \
+        "$(forge "$T/forged/future" "$FILEPUB" "$NPUB" "$T/keys/file.key" "$T/keys/n.key" "$((NOW + 86400000000000))"; echo "$T/forged/future")"
+else
+    skip "the hand-over signature forgeries (need the Python cryptography package)"
+fi
+mkdir -p "$T/forged/late"
+"$KG" --rotate --from "$T/keys/file.key" --to "$T/keys/n.key" --out "$T/forged/late/h" > /dev/null 2>&1
+o="$(audit "$T/s-n" "$FILEPUB" --key-chain "$T/forged/late")"
+grep -q "varek_audit: FAIL" <<<"$o" && grep -q "made after the run began" <<<"$o" \
+  && pass "forgery: a valid hand-over made after the run fails the audit (a key stolen later cannot vouch for an earlier run)" \
+  || flunk "forgery late: $(grep -m3 -E 'FAIL|PROBLEM|hand-over' <<<"$o")"
+mkdir -p "$T/forged/part"; cp "$T/chain/h1" "$T/forged/part/"
+o="$(audit "$T/s-rot" "$FILEPUB" --key-chain "$T/forged/part")"
+grep -q "varek_audit: FAIL" <<<"$o" && grep -q "which no chain of valid key hand-overs made before the run reaches" <<<"$o" \
+  && pass "forgery: a stream signed by a key no chain reaches (the last hand-over missing) fails the audit" \
+  || flunk "forgery unreachable: $(grep -m3 -E 'FAIL|PROBLEM' <<<"$o")"
+o="$(python3 "$HERE/tools/varek_audit.py" --policy "$T/p.txt" --checker "$HERE/tools/vdp_cert_check" --key-chain "$T/chain" "$T/s-rot" 2>&1)"
+grep -q "give --pubkey" <<<"$o" && pass "audit --key-chain without --pubkey refused" || flunk "key-chain without pubkey: $o"
+
+# The varek command (A8, A9): `varek init --sign-key`, `varek run`, `varek key
+# rotate`, `varek audit`. The token's key if there is a token, else a key file;
+# handed over to a key made in the TPM if there is one, else a new key file.
+V() { VAREK_CONFIG="$T/cli/etc/varek.conf" NO_COLOR=1 python3 "$HERE/tools/varek" "$@"; }
+mkdir -p "$T/cli/etc"
+INIT=(init --pack finance --log-dir "$T/cli/log")
+o="$(V "${INIT[@]}" --require-hardware-key 2>&1)"
+grep -q "needs a key in a device" <<<"$o" && [ ! -e "$T/cli/etc/varek.conf" ] && pass "varek init --require-hardware-key without a key in a device refused" \
+  || flunk "init require without key: $o"
+o="$(V "${INIT[@]}" --sign-key "$T/keys/file.key" --require-hardware-key 2>&1)"
+grep -q "is a key file" <<<"$o" && [ ! -e "$T/cli/etc/varek.conf" ] && pass "... and with a key file" || flunk "init require with file key: $o"
+if [ $HAVE_P11 = 1 ]; then
+    CURI="pkcs11:token=varek-v1490;object=varek-cli?module-path=$SOFTHSM_SO&pin-source=file:$T/keys/pin"
+    o="$(V "${INIT[@]}" --sign-key "$CURI" --make-key --require-hardware-key 2>&1)"; rc=$?; OLDDESC="the token's key"
+else
+    o="$(V "${INIT[@]}" 2>&1)"; rc=$?; OLDDESC="a key file"
+fi
+CONF="$(cat "$T/cli/etc/varek.conf" 2>/dev/null)"
+if [ $HAVE_P11 = 1 ]; then
+    [ $rc = 0 ] && grep -q "^require_hardware_key = yes" <<<"$CONF" && grep -q "^sign_key = pkcs11:" <<<"$CONF" \
+       && [ -s "$(sed -n 's/^sign_key_pub = //p' <<<"$CONF")" ] \
+      && pass "varek init --sign-key pkcs11:... --make-key --require-hardware-key: the key made on the token; the settings name it, its public key and the requirement" \
+      || flunk "varek init with the token (rc $rc): $o"
+else
+    [ $rc = 0 ] && pass "varek init (a key file; no token here)" || flunk "varek init (rc $rc): $o"
+fi
+o="$(V run -- /bin/true 2>&1)"; rc=$?; flush
+L1="$(ls -t "$T"/cli/log/*.log 2>/dev/null | head -1)"
+o2="$(V audit 2>&1)"
+[ $rc = 0 ] && grep -q "PASS" <<<"$o2" \
+  && { [ $HAVE_P11 = 0 ] || { start_json "$L1" | grep -q '"store":"pkcs11"' && start_json "$L1" | grep -q '"hardware_required":true'; }; } \
+  && pass "varek run signs with $OLDDESC$([ $HAVE_P11 = 1 ] && echo ', the hardware key required'); varek audit PASS" \
+  || flunk "varek run/audit with the first key (rc $rc): $o / $(grep -m3 -E 'FAIL|PROBLEM' <<<"$o2")"
+# The new key: in the TPM; else (the hardware key required) a second key made
+# on the token; else a key file.
+if [ $HAVE_TPM = 1 ]; then
+    o="$(V key rotate --to tpm2 --to-pin "$T/keys/auth" --reason "to the TPM" 2>&1)"; rc=$?; flush
+    NEWKIND=tpm2 NEWDESC="a key made in the TPM" want="signing key is in a TPM" WANTDESC="a TPM key, with its auth value file"
+elif [ $HAVE_P11 = 1 ]; then
+    o="$(V key rotate --to "${CURI/object=varek-cli/object=varek-cli2}" --make-key --reason "to a second token key" 2>&1)"; rc=$?
+    NEWKIND=pkcs11 NEWDESC="a second key made on the token" want="signing key is in a PKCS#11 token" WANTDESC="the token's key"
+else
+    o="$(V key rotate --to "$T/cli/etc/log2.key" --make-key --reason "to a new key file" 2>&1)"; rc=$?
+    NEWKIND=FILE NEWDESC="a new key file" want="signing key is a PKCS#8 PEM private key" WANTDESC="a key file"
+fi
+CONF="$(cat "$T/cli/etc/varek.conf")"
+HO="$(sed -n 's/^key_handover = //p' <<<"$CONF")"
+[ $rc = 0 ] && [ -s "$T/cli/log/keys/first.pub" ] && [ -s "$HO" ] && head -1 "$HO" | grep -qx VAREK-KEY-HANDOVER-1 \
+  && grep -q "reason to " "$HO" \
+  && pass "varek key rotate --to $NEWKIND: the hand-over in keys/, the first key kept as keys/first.pub, the settings name the new key and the hand-over" \
+  || flunk "varek key rotate (rc $rc): $o"
+o="$(V run -- /bin/true 2>&1)"; rc=$?; flush
+L2="$(ls -t "$T"/cli/log/*.log 2>/dev/null | head -1)"
+o2="$(V audit 2>&1)"
+[ $rc = 0 ] && [ "$L2" != "$L1" ] && start_json "$L2" | grep -q "\"key_handover\":{\"sha256\":\"$(sha256sum "$HO" | cut -d' ' -f1)\"" \
+   && grep -q "PASS" <<<"$o2" && grep -q "through 1 key hand-over" <<<"$o2" \
+  && pass "varek run with $NEWDESC names the hand-over; varek audit pins the first key and follows it: PASS" \
+  || flunk "varek run/audit after the hand-over (rc $rc): $o / $(grep -m3 -E 'FAIL|PROBLEM|hand-over' <<<"$o2")"
+o2="$(V audit "$L1" 2>&1)"
+grep -q "PASS" <<<"$o2" && pass "... and the run before it, signed by $OLDDESC, still audits: PASS" \
+  || flunk "audit of the first run after the hand-over: $(grep -m3 -E 'FAIL|PROBLEM' <<<"$o2")"
+o="$(V preflight --run 2>&1)"; rc=$?; flush
+grep -q "$want" <<<"$o" && grep -q "the Warden started, supervised /bin/true" <<<"$o" && ! grep -q "FAIL.*signing key\|FAIL.*PIN\|FAIL.*auth value" <<<"$o" \
+  && pass "varek preflight --run: the new key checked as $WANTDESC, and a trial run signed with it" \
+  || flunk "preflight with the new key (rc $rc): $(grep -E 'FAIL|signing key|Warden started' <<<"$o" | head -5)"
+o="$(V key rotate --to "$(sed -n 's/^sign_key = //p' <<<"$CONF")" 2>&1)"
+grep -q "names the key in use now" <<<"$o" && pass "varek key rotate to the key in use refused" || flunk "rotate to same key: $o"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "test_v1490: PASS"; else echo "test_v1490: FAIL"; fi
