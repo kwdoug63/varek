@@ -3,7 +3,7 @@
 Until v1.49, the key that signs the verdict stream was a file on the host. Root on the host could copy it, and sign forged records with it from then on: the hash chain and the off-host anchor stop a rewrite of records already written, not a forgery going forward with a stolen key. v1.49 lets the key be held where it can't be copied:
 - **A key in a token or a TPM.** `--sign-key` takes a `pkcs11:` URI (an HSM, a smart card, SoftHSM2) or a TSS2 key file (a TPM), as well as a key file. Every key loads through OpenSSL's `OSSL_STORE` and the host's providers (`pkcs11-provider`, `tpm2-openssl`): VAREK still implements no cryptography of its own. A PIN is never on a command line, in the policy or in the stream.
 - **The stream says where its key is.** `run_start` names the store (`file`, `pkcs11` or `tpm2`), each module with its SHA-256, and the token. `--require-hardware-key`, in the Warden, the audit, `varek init` and the chart, refuses a key file.
-- **Decisions don't wait on the device.** A device key's checkpoints are signed by a signing thread, in a `checkpoint_sig` record of their own. The p99 of a call falls to under a third of v1.48.0's with a key file.
+- **Decisions don't wait on the device.** A device key's checkpoints are signed by a signing thread, in a `checkpoint_sig` record of their own. A call's p99 falls to about a third of v1.48.0's with a key file.
 - **Keys made in the device, and handed over.** `varek_keygen --pkcs11` and `--tpm2` make the key where it stays. `varek key rotate` writes a hand-over both keys sign, and the audit follows a chain of them from the first key.
 - **Every VAREK key:** an approver's, standing grants' and approved plans', the evidence's, and the node agent's on Kubernetes, where the chart takes a token's key and the node image carries both providers.
 - **A confidential-VM profile:** `docs/install/confidential-vm.md` runs the Warden, unmodified, in a confidential VM on Google Cloud (AMD SEV-SNP, Intel TDX) or Amazon EC2 (AMD SEV-SNP). `tools/varek_cvm_check.py` records what the guest's kernel reports, and an attestation report bound to a nonce, for the vendor's tools to verify.
@@ -42,7 +42,7 @@ MIT · github.com/kwdoug63/varek
 - **The documents and the exports** (#318): the key's store in OCSF, SecOps (`varek_sign_key_store`), Sentinel (`SignKeyStore`) and Splunk (`varek_sign_key_store`, `varek_sign_key_token`); the TCB, the threat model's trust boundary 27, and the AARM mapping's R5 and R8.
 - **The confidential-VM profile** (#319): the guide, `tools/varek_cvm_check.py`, the threat model's sentences (C1, C3), and the shared soak with a key held in a device (`soak.sh --sign-key-pub`, `--require-hardware-key`).
 - **`varek demo`** (#312).
-- **The release** (this PR): `make latency-v1490` at the release, the notes and the versions.
+- **The release** (this PR): `make latency-v1490` at the release, the notes and the versions. Fixed: `latency_v1490.sh` counted its own figures file, tracked since step 2, as a change not committed.
 
 ### What changes for a user
 
@@ -82,7 +82,16 @@ MIT · github.com/kwdoug63/varek
   4. approvers' keys, grants, plans and the evidence;
   5. the node agent's key in a token and in a TPM.
 - **`make test-cli`: 366 passed, 1 skipped,** with `tests/test_varek_cvm_check.py` and `tests/test_varek_demo.py`.
-- **`make latency-v1490`** (`tests/latency_v1.49.0.txt`, at this release): LATENCY_TABLE
+- **`make latency-v1490`** (`tests/latency_v1.49.0.txt`, at this release): opens of an allowed file as `nobody`, a checkpoint after every 64 decision records, 5 rounds of 2,000 calls (medians of the rounds), measured at a622b3e against v1.48.0's Warden (its release commit ceb218f), with OpenSSL 3.0.13, SoftHSM2 and swtpm:
+
+  | The key | p50 | p90 | p99 | The Warden's time per decision |
+  |---|---|---|---|---|
+  | v1.48.0, a key file | 66 us | 100 us | 838 us | 57 us |
+  | v1.49.0, a key file | 67 us | 98 us | 847 us | 57 us |
+  | v1.49.0, a SoftHSM2 token's key | 71 us | 107 us | 283 us | 60 us |
+  | v1.49.0, a TPM's key (swtpm) | 71 us | 112 us | 295 us | 59 us |
+
+  A key file signs each checkpoint inline, so one call in 64 waits for the signature, in the p99. A device key's checkpoints are signed by the signing thread, so the p99 falls to about a third. p50 and the Warden's own time differ by at most 5 us between columns, about a round's spread on this host. Each run's 32 checkpoints were signed as expected: a key file's all inline, a device key's all in `checkpoint_sig` records.
 - **The confidential VMs** (C2): every host suite, then the shared 24-hour soak, in a Google Cloud SEV-SNP VM, a Google Cloud TDX VM and an Amazon EC2 SEV-SNP instance, with `varek_cvm_check.py` before and after. Each soak's key is a SoftHSM2 token's, with `--require-hardware-key`: this is also the release's soak with a key held in a device (step 7). Beside each, `varek demo all` runs every minute for the 24 hours (`tests/soak_demo/soak_demo.sh`). To follow, on Ken's accounts, before the tag; `docs/install/confidential-vm.md`'s table records them.
 - **The two soaks side by side, for six minutes** (here, before the runs): the shared soak's trial ended `soak_check: PASS`, every run's audit passing, and the demo's soak `soak_demo: PASS`, 11 of 11 passes as expected (peak `varek` RSS 52 MB).
 - **The shared soak's six-minute trial with a token's key** (#319): `soak_check: PASS`. Runs A, D, E, F and G each named the token in `run_start` (store `pkcs11`), and signed every checkpoint in its own `checkpoint_sig` record (A 226 of 226, D 253, E 242, F 135, G 243).
