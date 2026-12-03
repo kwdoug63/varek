@@ -91,10 +91,15 @@ int vks_secret_open(const char *path, char *why, size_t wn) {
     char *sl = strrchr(dir, '/');
     if (sl == dir) dir[1] = '\0'; else *sl = '\0';
     if (!realpath(dir, real)) { snprintf(why, wn, "its directory cannot be resolved"); return -1; }
+    /* v1.49 step 4 (A10): an approver who is not root signs with a PIN file of
+     * their own; root's are still accepted (and are all root accepts) */
+    uid_t me = geteuid();
+    const char *whose = me ? "root's or yours" : "root's";
     for (char *c = real + strlen(real); ; ) {
         struct stat ds;
-        if (stat(real[0] ? real : "/", &ds) < 0 || ds.st_uid != 0 || ((ds.st_mode & 022) && !(ds.st_mode & S_ISVTX))) {
-            snprintf(why, wn, "the directory %.200s must be root's and writable by no other user", real[0] ? real : "/");
+        if (stat(real[0] ? real : "/", &ds) < 0 || (ds.st_uid != 0 && ds.st_uid != me) ||
+                ((ds.st_mode & 022) && !(ds.st_mode & S_ISVTX))) {
+            snprintf(why, wn, "the directory %.200s must be %s and writable by no other user", real[0] ? real : "/", whose);
             return -1;
         }
         if (!real[0]) break;
@@ -105,7 +110,7 @@ int vks_secret_open(const char *path, char *why, size_t wn) {
     if (fd < 0) { snprintf(why, wn, "it cannot be opened (%s)", strerror(errno)); return -1; }
     struct stat st;
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) snprintf(why, wn, "it is not a regular file");
-    else if (st.st_uid != 0) snprintf(why, wn, "it is not root's");
+    else if (st.st_uid != 0 && st.st_uid != me) snprintf(why, wn, "it is not %s", whose);
     else if (st.st_mode & 077) snprintf(why, wn, "a group or other user can read or write it");
     else return fd;
     close(fd);

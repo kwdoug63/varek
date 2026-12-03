@@ -63,6 +63,22 @@
 #        a second key on the token; with neither, a key file) and `varek audit`,
 #        which pins the first key and follows the hand-over; the run before
 #        the hand-over still audits.
+#   4. The other keys (step 4a, A10).
+#      - varek_keygen --sign grant with the token's key, the TPM's (with its
+#        auth value) and a key file: each verifies under its public key;
+#        --pin with a key file and the wrong PIN refused.
+#      - `varek plan approve --key pkcs11:...`: the plan signed on the token
+#        runs under --require-approved-plan, run_start names the key, and the
+#        audit verifies it. An approver who is not root signs with a TPM key
+#        and an auth value file of their own; one others can read refused.
+#      - The evidence: varek_cyclonedx --sign-key signs with the token's and
+#        the TPM's key, verified under each and not another; varek_keygen
+#        --sign-json signs only a JSON object.
+#      - The exporters under a key chain: varek_cyclonedx and varek_ocsf with
+#        --pubkey FIRST --key-chain DIR export the stream signed after two
+#        hand-overs; without the chain, or with its last hand-over missing,
+#        refused. `varek export` signs with the key in use after the
+#        hand-over, for that run and the one before it.
 #
 # Needs: softhsm2, opensc (pkcs11-tool), pkcs11-provider, swtpm, tpm2-tools,
 # tpm2-openssl. A part whose tools are missing is skipped, and says so.
@@ -729,6 +745,135 @@ grep -q "$want" <<<"$o" && grep -q "the Warden started, supervised /bin/true" <<
   || flunk "preflight with the new key (rc $rc): $(grep -E 'FAIL|signing key|Warden started' <<<"$o" | head -5)"
 o="$(V key rotate --to "$(sed -n 's/^sign_key = //p' <<<"$CONF")" 2>&1)"
 grep -q "names the key in use now" <<<"$o" && pass "varek key rotate to the key in use refused" || flunk "rotate to same key: $o"
+
+echo "== 4. the other keys: approvers' keys, standing grants and plans, the evidence (step 4a, A10) =="
+# The keys section 3 made: the token's (PURI, MADEPUB), the TPM's with its
+# auth value (tmade-a.key), and always a key file.
+SK=(); [ $HAVE_P11 = 1 ] && [ -n "${MADEPUB:-}" ] && SK+=("token|$PURI||$MADEPUB")
+[ $HAVE_TPM = 1 ] && [ -n "${TMADEAPUB:-}" ] && SK+=("TPM|$T/keys/tmade-a.key|$T/keys/auth|$TMADEAPUB")
+SK+=("file|$T/keys/file.key||$FILEPUB")
+printf 'grant\nallow path exact %s/d/f1 readonly\ncount 1\n' "$T" > "$T/g4.grant"
+for e in "${SK[@]}"; do
+    IFS='|' read -r what key pin pub <<<"$e"
+    PO=(); [ -n "$pin" ] && PO=(--pin "$pin")
+    rm -f "$T/g4.grant.sig"
+    o="$("$KG" --sign grant "$key" "$T/g4.grant" "${PO[@]}" 2>&1)"; rc=$?; [ -n "${SWTPM_PID:-}" ] && flush
+    [ $rc = 0 ] && grep -q "^key $pub$" "$T/g4.grant.sig" && "$KG" --verify grant "$pub" "$T/g4.grant" > /dev/null 2>&1 \
+      && pass "varek_keygen --sign grant with the $what's key: the signature names its key and verifies under it" \
+      || flunk "--sign grant, $what (rc $rc): $o"
+done
+o="$("$KG" --sign grant "$T/keys/file.key" "$T/g4.grant" --force --pin "$T/keys/pin" 2>&1)"
+grep -q "not a PEM key file" <<<"$o" && pass "... --pin with a key file refused" || flunk "--sign --pin with a key file: $o"
+if [ $HAVE_P11 = 1 ] && [ -n "${MADEPUB:-}" ]; then
+    o="$("$KG" --sign grant "${PURI/pin-source=file:$T\/keys\/pin/pin-source=file:$T/keys/badpin}" "$T/g4.grant" --force 2>&1)"
+    [ $? != 0 ] && grep -qi "PIN" <<<"$o" && pass "... the token's key with the wrong PIN refused" || flunk "--sign wrong PIN: $o"
+    # An approved plan, signed on the token by `varek plan approve --key URI`,
+    # and run under --require-approved-plan.
+    printf 'require warden 1.42\napprover key=%s group=root name=hsm1\nallow path /usr/lib/ readonly\nallow path /usr/lib64/ readonly\nallow path /etc/ld.so.cache readonly\nallow path %s/d/ readonly\n' \
+        "$MADEPUB" "$T" > "$T/p42.txt"
+    printf 'plan 1.35\naction r1 file_open /usr/lib/ open=read\naction r2 file_open /usr/lib64/ open=read\naction r3 file_open /etc/ld.so.cache open=read\naction r4 file_open %s/d/ open=read\n' "$T" > "$T/a4.plan"
+    o="$(python3 "$HERE/tools/varek" plan approve "$T/a4.plan" --key "$PURI" 2>&1)"; rc=$?
+    grep -q "^kind plan$" "$T/a4.plan.sig" 2>/dev/null && grep -q "^key $MADEPUB$" "$T/a4.plan.sig" \
+      && pass "varek plan approve --key pkcs11:...: the plan signed on the token" || flunk "plan approve on the token (rc $rc): $o"
+    timeout 60 "$HERE/warden" "$T/p42.txt" --plan "$T/a4.plan" --require-approved-plan -- /bin/cat "$T/d/f1" > "$T/a4.out" 2> "$T/a4.log"
+    # (the agent runs as nobody here, outside $T: the run itself is what counts)
+    grep -q '"event":"run_end"' "$T/a4.log" && grep -q "the plan is approved by hsm1 (group root)" "$T/a4.log" \
+       && start_json "$T/a4.log" | grep -q "\"plan_approved_by\":{\"key\":\"$MADEPUB\"" \
+      && pass "--require-approved-plan: the plan the token's key approved runs; run_start names that key" \
+      || flunk "approved plan (token): $(cat "$T/a4.out") / $(grep warden "$T/a4.log" | tail -2)"
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$T/p42.txt" --checker "$HERE/tools/vdp_cert_check" --plan "$T/a4.plan" "$T/a4.log" 2>&1)"
+    grep -q "varek_audit: PASS" <<<"$o" && pass "... the audit verifies the token's signature over the plan's bytes" \
+      || flunk "audit of the approved plan: $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o")"
+    o="$(python3 "$HERE/tools/varek" approve some-run 1 --sign-key-pin "$T/keys/pin" 2>&1)"
+    grep -q -- "--sign-key-pin without --sign-key" <<<"$o" && pass "varek approve --sign-key-pin without --sign-key refused" || flunk "approve pin without key: $o"
+else
+    skip "an approved plan signed with a PKCS#11 key (needs softhsm2, opensc and pkcs11-provider)"
+fi
+if [ $HAVE_TPM = 1 ] && [ -n "${TMADEAPUB:-}" ] && id nobody > /dev/null 2>&1; then
+    # An approver who is not root: their own TPM key file and auth value file.
+    U="$(mktemp -d /tmp/varek_v1490u.XXXXXX)"; chmod 755 "$U"
+    mkdir "$U/me"; cp "$KG" "$U/kg"; chmod 755 "$U/kg"
+    cp "$T/keys/tmade-a.key" "$T/keys/auth" "$U/me/"; printf 'grant\ncount 1\n' > "$U/me/g"
+    chown -R nobody "$U/me"; chmod 700 "$U/me"; chmod 600 "$U/me/auth" "$U/me/tmade-a.key"
+    o="$(setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups env TPM2OPENSSL_TCTI="$TPM2OPENSSL_TCTI" \
+        "$U/kg" --sign grant "$U/me/tmade-a.key" "$U/me/g" --pin "$U/me/auth" 2>&1)"; rc=$?; flush
+    [ $rc = 0 ] && "$KG" --verify grant "$TMADEAPUB" "$U/me/g" > /dev/null 2>&1 \
+      && pass "an approver who is not root signs with a TPM key and an auth value file of their own (0600, in their own directory)" \
+      || flunk "non-root approver (rc $rc): $o"
+    chmod 644 "$U/me/auth"
+    o="$(setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups env TPM2OPENSSL_TCTI="$TPM2OPENSSL_TCTI" \
+        "$U/kg" --sign grant "$U/me/tmade-a.key" "$U/me/g" --force --pin "$U/me/auth" 2>&1)"; flush
+    grep -q "a group or other user can read or write it" <<<"$o" && pass "... their auth value file readable by others refused" || flunk "non-root pin mode: $o"
+    chmod 600 "$U/me/auth"
+    mkdir "$U/other"; cp -p "$U/me/auth" "$U/other/auth"; chown 4249 "$U/other"; chmod 755 "$U/other"
+    o="$(setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups env TPM2OPENSSL_TCTI="$TPM2OPENSSL_TCTI" \
+        "$U/kg" --sign grant "$U/me/tmade-a.key" "$U/me/g" --force --pin "$U/other/auth" 2>&1)"; flush
+    grep -q "must be root's or yours" <<<"$o" && pass "... and one in another user's directory refused" || flunk "non-root dir: $o"
+    rm -rf "$U"
+else
+    skip "an approver who is not root, with a TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
+fi
+
+# The evidence (CycloneDX), signed by a key in a device: varek_keygen
+# --sign-json signs only a JSON object.
+printf 'VAREK-LOG-SIG-2xxxxxxxx' > "$T/notjson"
+o="$("$KG" --sign-json "$T/keys/file.key" "$T/notjson" 2>&1)"
+[ $? != 0 ] && grep -q "signs one JSON object" <<<"$o" && pass "varek_keygen --sign-json refuses what is not a JSON object (a stream's signed message)" \
+  || flunk "--sign-json non-JSON: $o"
+CDX=(python3 "$HERE/tools/varek_cyclonedx.py" --keygen "$KG")
+EV=(); [ $HAVE_P11 = 1 ] && [ -n "${MADEPUB:-}" ] && EV+=("token|$T/s-made|$PURI||$MADEPUB")
+[ $HAVE_TPM = 1 ] && [ -n "${TMADEAPUB:-}" ] && EV+=("TPM|$T/s-tmade|$T/keys/tmade-a.key|$T/keys/auth|$TMADEAPUB")
+for e in "${EV[@]}"; do
+    IFS='|' read -r what stream key pin pub <<<"$e"
+    PO=(); [ -n "$pin" ] && PO=(--sign-key-pin "$pin")
+    o="$("${CDX[@]}" --log "$stream" --policy "$T/p.txt" --sign-key "$key" "${PO[@]}" --output "$T/bom-$what.json" 2>&1)"; rc=$?
+    [ -n "${SWTPM_PID:-}" ] && flush
+    v="$("${CDX[@]}" --verify "$T/bom-$what.json" --pubkey "$pub" 2>&1)"
+    [ $rc = 0 ] && grep -q '"algorithm": "ES384"' "$T/bom-$what.json" && [ -z "$(grep -i fail <<<"$v")" ] \
+       && ! "${CDX[@]}" --verify "$T/bom-$what.json" --pubkey "$FILEPUB" > /dev/null 2>&1 \
+      && pass "the CycloneDX evidence signed by the $what's key: --verify holds under its public key, and not under another" \
+      || flunk "evidence signed by the $what (rc $rc): $o / $v"
+done
+[ $HAVE_P11 = 1 ] || skip "the evidence signed with a PKCS#11 key (needs softhsm2, opensc and pkcs11-provider)"
+[ $HAVE_TPM = 1 ] || skip "the evidence signed with a TPM key (needs swtpm, tpm2-tools and tpm2-openssl)"
+o="$("${CDX[@]}" --log "$T/v-file" --policy "$T/p.txt" --sign-key "$T/keys/file.key" --sign-key-pin "$T/keys/pin" --output "$T/bom-x.json" 2>&1)"
+grep -q -- "--sign-key-pin is for a key in a device" <<<"$o" && pass "... --sign-key-pin with a key file refused" || flunk "cdx pin with file key: $o"
+
+# The exporters under a key chain: the stream signed after two hand-overs
+# (section 3's s-rot), from the first key.
+o="$("${CDX[@]}" --log "$T/s-rot" --policy "$T/p.txt" --pubkey "$FILEPUB" --key-chain "$T/chain" --output "$T/bom-rot.json" 2>&1)"; rc=$?
+[ $rc = 0 ] && grep -q "\"value\": \"$K3PUB\"" "$T/bom-rot.json" \
+  && pass "varek_cyclonedx --pubkey FIRST --key-chain DIR: the stream signed after two hand-overs exports" \
+  || flunk "cdx key chain (rc $rc): $o"
+o="$("${CDX[@]}" --log "$T/s-rot" --policy "$T/p.txt" --pubkey "$FILEPUB" --output "$T/bom-rot2.json" 2>&1)"
+[ $? != 0 ] && grep -q "not the one given" <<<"$o" && pass "... without --key-chain it is refused (signed by another key)" || flunk "cdx no chain: $o"
+o="$("${CDX[@]}" --log "$T/s-rot" --policy "$T/p.txt" --pubkey "$FILEPUB" --key-chain "$T/forged/part" --output "$T/bom-rot3.json" 2>&1)"
+[ $? != 0 ] && grep -q "which no chain of valid hand-overs made before the run reaches" <<<"$o" \
+  && pass "... and with the last hand-over missing" || flunk "cdx part chain: $o"
+o="$("${CDX[@]}" --log "$T/s-rot" --policy "$T/p.txt" --key-chain "$T/chain" --output "$T/bom-rot4.json" 2>&1)"
+grep -q "give --pubkey" <<<"$o" && pass "... --key-chain without --pubkey refused" || flunk "cdx chain without pubkey: $o"
+OCSF=(python3 "$HERE/tools/varek_ocsf.py" --policy "$T/p.txt" --checker "$HERE/tools/vdp_cert_check" --log "$T/s-rot")
+o="$("${OCSF[@]}" --pubkey "$FILEPUB" --key-chain "$T/chain" --output "$T/rot.ocsf" 2>&1)"; rc=$?
+o2="$("${OCSF[@]}" --pubkey "$FILEPUB" --output "$T/rot2.ocsf" 2>&1)"; rc2=$?
+[ $rc = 0 ] && [ -s "$T/rot.ocsf" ] && [ $rc2 != 0 ] \
+  && pass "varek_ocsf --pubkey FIRST --key-chain DIR: the audit follows the chain and the events are written; without it, refused" \
+  || flunk "ocsf key chain (rc $rc, $rc2): $(tail -2 <<<"$o") / $(tail -1 <<<"$o2")"
+
+# `varek export`, with the settings section 3 left: the key in use after the
+# hand-over (a TPM's, a second token key, or a key file).
+o="$(V export "$L2" 2>&1)"; rc=$?; [ -n "${SWTPM_PID:-}" ] && flush
+OUT2="${L2%.log}.cdx.json"
+v="$(V export --verify "$OUT2" 2>&1)"; rcv=$?
+[ $rc = 0 ] && [ $rcv = 0 ] && grep -q '"algorithm": "ES384"' "$OUT2" \
+  && pass "varek export: the evidence signed with $NEWDESC; varek export --verify holds" \
+  || flunk "varek export after the hand-over (rc $rc, verify $rcv): $o / $v"
+o="$(V export "$L1" 2>&1)"; rc=$?; [ -n "${SWTPM_PID:-}" ] && flush
+[ $rc = 0 ] && [ -s "${L1%.log}.cdx.json" ] \
+  && pass "... and for the run before the hand-over (checked from keys/first.pub through the chain), signed with today's key" \
+  || flunk "varek export of the first run: $o"
+o="$(V export --format ocsf "$L1" 2>&1)"; rc=$?
+[ $rc = 0 ] && [ -s "${L1%.log}.ocsf.jsonl" ] && pass "varek export --format ocsf of the run before the hand-over: audited through the chain" \
+  || flunk "varek export ocsf of the first run (rc $rc): $o"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "test_v1490: PASS"; else echo "test_v1490: FAIL"; fi

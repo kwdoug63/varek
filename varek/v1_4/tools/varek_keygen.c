@@ -26,9 +26,10 @@
 //       resource manager), with the auth value in FILE if given. Writes
 //       KEYFILE: the TSS2 key file, the key as that TPM wrapped it (0600),
 //       and KEYFILE.pub.
-//   varek_keygen --public KEY PUBFILE [--pin FILE]
+//   varek_keygen --public KEY PUBFILE|- [--pin FILE]
 //       an existing key's public key, KEY as the Warden's --sign-key takes
-//       it (a key the token's own tool made; v1.49 step 3, A8).
+//       it (a key the token's own tool made; v1.49 step 3, A8). With "-",
+//       only printed (v1.49 step 4).
 //   varek_keygen --rotate --from OLD --to NEW --out FILE [--reason TEXT]
 //                [--from-pin FILE] [--to-pin FILE]
 //       writes FILE, a key hand-over (varek_keyspec.h has its format), signed
@@ -37,6 +38,11 @@
 //       TSS2 key file, or a pkcs11: URI); --from-pin and --to-pin give a TPM
 //       key's auth value. Give FILE to the Warden (--key-handover) and keep it
 //       for the audit (varek_audit.py --key-chain DIR).
+//
+// v1.49 step 4 (A10): --sign grant|plan KEY FILE [--force] [--pin FILE] signs
+// standing grants and approved plans (and `varek approve --sign-key`) with KEY
+// named as above, and --sign-json KEY FILE [--pin FILE] signs a JSON object
+// (the CycloneDX export's signature), each by the provider that holds KEY.
 // In each, the private key never leaves the device; the provider signs.
 
 #include "../varek_fips.h"
@@ -88,40 +94,71 @@ static char *read_all_file(const char *path, size_t max, size_t *n) {
     return b;
 }
 
-/* v1.42 step 6: varek_keygen --sign KIND KEYFILE FILE [--force]: FILE.sig;
- * varek_keygen --verify KIND PUBHEX FILE: exit 0 if FILE.sig is a valid
- * signature of FILE as KIND by PUBHEX (varek_approval.h has the format) */
+/* v1.42 step 6: varek_keygen --sign KIND KEY FILE [--force] [--pin PINFILE]:
+ * FILE.sig; varek_keygen --verify KIND PUBHEX FILE: exit 0 if FILE.sig is a
+ * valid signature of FILE as KIND by PUBHEX (varek_approval.h has the format).
+ * v1.49 step 4 (A10): KEY is any key the Warden takes (varek_keyspec.h): a
+ * key file, a pkcs11: URI or a TSS2 key file, with its PIN or auth value's
+ * file (--pin), so an approver's key and the key that signs standing grants
+ * and approved plans can be held in a device.
+ * v1.49 step 4: varek_keygen --sign-json KEY FILE [--pin PINFILE] prints the
+ * ECDSA P-384 signature (DER, hex) of FILE, which must be one JSON object
+ * ({...}): the CycloneDX export's JSF signature. Every other message a key
+ * signs begins with a fixed prefix (VAREK-LOG-SIG-2, VAREK-KEY-CHECK-1,
+ * VAREK-KEY-HANDOVER-1, varek-approval-v1), never "{", so this can't be used
+ * to sign one of those. */
 static int sign_or_verify(int argc, char **argv) {
-    bool sign = !strcmp(argv[1], "--sign");
-    bool force = argc == 6 && !strcmp(argv[5], "--force");
-    if (!(argc == 5 || (sign && force)) || !vappr_kind_ok(argv[2])) {
-        fprintf(stderr, "usage: varek_keygen --sign grant|plan KEYFILE FILE [--force]\n"
-                        "       varek_keygen --verify grant|plan PUBHEX FILE\n");
+    bool sign = !strcmp(argv[1], "--sign"), json = !strcmp(argv[1], "--sign-json");
+    bool force = false;
+    const char *pin = NULL;
+    int nfix = json ? 4 : 5, bad = argc < nfix;
+    for (int i = nfix; !bad && i < argc; i++) {
+        if (sign && !strcmp(argv[i], "--force") && !force) force = true;
+        else if ((sign || json) && !strcmp(argv[i], "--pin") && !pin && i + 1 < argc) pin = argv[++i];
+        else bad = 1;
+    }
+    if (bad || (!json && !vappr_kind_ok(argv[2]))) {
+        fprintf(stderr, "usage: varek_keygen --sign grant|plan KEY FILE [--force] [--pin PINFILE]\n"
+                        "       varek_keygen --verify grant|plan PUBHEX FILE\n"
+                        "       varek_keygen --sign-json KEY FILE [--pin PINFILE]\n"
+                        "  KEY: a key file, a pkcs11: URI or a TSS2 key file (as the Warden's --sign-key)\n");
         return 2;
     }
-    char why[256] = {0};
-    if (vfips_init(sign ? VFIPS_INIT_SECURE_HEAP : 0, why, sizeof why) != 0) {
+    const char *keyarg = json ? argv[2] : argv[3], *file = json ? argv[3] : argv[4];
+    char why[512] = {0};
+    if (vfips_init(sign || json ? VFIPS_INIT_SECURE_HEAP : 0, why, sizeof why) != 0) {
         fprintf(stderr, "varek_keygen: crypto init failed: %s\n", why);
         return 1;
     }
     size_t fl = 0;
-    char *body = read_all_file(argv[4], 16u << 20, &fl);
+    char *body = read_all_file(file, 16u << 20, &fl);
     if (!body) return 1;
-    size_t pl = strlen(argv[4]);
+    if (json && (fl < 2 || body[0] != '{' || body[fl - 1] != '}')) {
+        fprintf(stderr, "varek_keygen: %s: --sign-json signs one JSON object ({...}), nothing else\n", file);
+        free(body);
+        return 1;
+    }
+    size_t pl = strlen(file);
     char *sigp = malloc(pl + 5);
     if (!sigp) { free(body); return 1; }
-    memcpy(sigp, argv[4], pl);
+    memcpy(sigp, file, pl);
     memcpy(sigp + pl, ".sig", 5);
     int rc = 1;
-    if (sign) {
-        size_t kl = 0;
-        char *pem = read_all_file(argv[3], 16384, &kl);
-        vfips_key *k = pem ? vfips_key_load_pem(pem, kl, why, sizeof why) : NULL;
-        if (pem) { vfips_memzero(pem, kl); free(pem); }
+    if (sign || json) {
+        vfips_key_where w;
+        vfips_key *k = vks_load(keyarg, pin, &w, why, sizeof why);
         char out[VAPPR_SIG_MAX];
-        if (!k) fprintf(stderr, "varek_keygen: %s: %s\n", argv[3], why[0] ? why : "cannot load the key");
-        else if (vappr_sign(k, argv[2], body, fl, out, sizeof out) != 0) fprintf(stderr, "varek_keygen: signing failed\n");
-        else {
+        if (!k) fprintf(stderr, "varek_keygen: %s\n", why[0] ? why : "cannot load the key");
+        else if (json) {
+            char sig[VFIPS_SIG_HEX_MAX];
+            if (vfips_sign(k, body, fl, sig, sizeof sig) < 0) {
+                vfips_err_text(why, sizeof why);
+                fprintf(stderr, "varek_keygen: signing failed%s%s\n", why[0] ? ": " : "", why);
+            } else { printf("%s\n", sig); rc = 0; }
+        } else if (vappr_sign(k, argv[2], body, fl, out, sizeof out) != 0) {
+            vfips_err_text(why, sizeof why);
+            fprintf(stderr, "varek_keygen: signing failed%s%s\n", why[0] ? ": " : "", why);
+        } else {
             if (force) unlink(sigp);
             if (write_new(sigp, out, 0644) == 0) { printf("%s\n", sigp); rc = 0; }
         }
@@ -280,12 +317,13 @@ static int rotate(int argc, char **argv) {
  * Warden uses: KEY is a pkcs11: URI, a TSS2 key file or a key file. */
 static int public_of(int argc, char **argv) {
     if (!(argc == 4 || (argc == 6 && !strcmp(argv[4], "--pin")))) {
-        fprintf(stderr, "usage: varek_keygen --public KEY PUBFILE [--pin FILE]\n");
+        fprintf(stderr, "usage: varek_keygen --public KEY PUBFILE|- [--pin FILE]\n");
         return 2;
     }
     char why[512] = {0}, pub[VFIPS_PUB_HEX_MAX + 2];
     if (vfips_init(0, why, sizeof why) != 0) { fprintf(stderr, "varek_keygen: crypto init failed: %s\n", why); return 1; }
-    if (access(argv[3], F_OK) == 0) { fprintf(stderr, "varek_keygen: %s exists already\n", argv[3]); return 1; }
+    bool out = !strcmp(argv[3], "-");      /* v1.49 step 4: the public key on stdout only */
+    if (!out && access(argv[3], F_OK) == 0) { fprintf(stderr, "varek_keygen: %s exists already\n", argv[3]); return 1; }
     vfips_key_where w;
     vfips_key *k = vks_load(argv[2], argc == 6 ? argv[5] : NULL, &w, why, sizeof why);
     if (!k) { fprintf(stderr, "varek_keygen: %s\n", why); return 1; }
@@ -295,13 +333,14 @@ static int public_of(int argc, char **argv) {
     size_t hl = strlen(pub);
     pub[hl] = '\n';
     pub[hl + 1] = '\0';
-    if (write_new(argv[3], pub, 0644) < 0) return 1;
+    if (!out && write_new(argv[3], pub, 0644) < 0) return 1;
     printf("%s", pub);
     return 0;
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 2 && (!strcmp(argv[1], "--sign") || !strcmp(argv[1], "--verify"))) return sign_or_verify(argc, argv);
+    if (argc >= 2 && (!strcmp(argv[1], "--sign") || !strcmp(argv[1], "--verify") ||
+                      !strcmp(argv[1], "--sign-json"))) return sign_or_verify(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--pkcs11")) return keygen_pkcs11(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--tpm2")) return keygen_tpm2(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--rotate")) return rotate(argc, argv);

@@ -43,7 +43,11 @@ unmerged specification proposal):
     --verify checks one against the public key the caller trusts (--pubkey,
     required); the key inside the BOM is not trusted. With --pubkey when
     exporting, the stream's own signatures must verify under that key, or no
-    BOM is written.
+    BOM is written. v1.49: --sign-key may also name a key in a device (a
+    pkcs11: URI or a TSS2 key file, with --sign-key-pin), signed through
+    varek_keygen --sign-json; and --key-chain DIR, with --pubkey FIRST,
+    accepts a stream signed by a key that valid hand-overs made before the
+    run reach from FIRST (as varek_audit.py --key-chain does).
   * components[] — one component per DISTINCT resolved object the agent was
     authorized to reach, each with the deciding rule as a property. Refused
     actions are summarized in the annotation, not minted as components (a
@@ -57,7 +61,8 @@ emits stable 1.6 today and leaves that binding for a 2.0 target.
 Usage:
     varek_cyclonedx.py --log bench.log --agent ./target_demo --policy policy.txt \
         [--output bom.json] [--serial urn:uuid:...] [--pubkey log.key.pub]
-        [--sign-key log.key]
+        [--sign-key log.key | --sign-key pkcs11:... --sign-key-pin FILE]
+        [--key-chain DIR]
     varek_cyclonedx.py --verify bom.json --pubkey log.key.pub
 
 --policy names the policy for the record. When it is a readable file, its
@@ -78,11 +83,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import varek_ed25519  # noqa: E402  (verification through `cryptography`: P-384, and Ed25519 for old logs)
+from varek_keychain import _key_chain  # noqa: E402  (v1.49: key hand-overs)
 
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
@@ -1182,23 +1191,82 @@ def _point(key):
                                          serialization.PublicFormat.UncompressedPoint)
 
 
-def public_key_of(key_path):
-    """The public key (hex: the uncompressed P-384 point) of a varek_keygen key file."""
+def is_device_key(spec):
+    """v1.49 step 4 (A10): a key held in a device: a pkcs11: URI (an HSM or
+    smart card) or a TSS2 key file (a TPM's). Its private half can't be read,
+    so it signs through varek_keygen, as the Warden's own key does."""
+    if spec.startswith("pkcs11:"):
+        return True
+    try:
+        with open(spec, "rb") as fh:
+            return fh.read(64).lstrip().startswith(b"-----BEGIN TSS2 PRIVATE KEY-----")
+    except OSError:
+        return False
+
+
+def _keygen_path(given=None):
+    if given:
+        return given
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "varek_keygen")
+    found = here if os.access(here, os.X_OK) else shutil.which("varek_keygen")
+    if not found:
+        raise SystemExit("varek_cyclonedx: a key in a device signs through varek_keygen, which is "
+                         "neither beside this tool nor on PATH (give --keygen)")
+    return found
+
+
+def _keygen(args, keygen):
+    q = subprocess.run([_keygen_path(keygen)] + args, capture_output=True, text=True, timeout=120)
+    if q.returncode != 0:
+        raise SystemExit(f"varek_cyclonedx: --sign-key: {(q.stderr or q.stdout).strip()}")
+    return q.stdout.strip()
+
+
+def public_key_of(key_path, pin=None, keygen=None):
+    """The public key (hex: the uncompressed P-384 point) of a varek_keygen key
+    file, or (v1.49) of a key in a device"""
+    if is_device_key(key_path):
+        pub = _keygen(["--public", key_path, "-"] + (["--pin", pin] if pin else []), keygen).lower()
+        if not re.fullmatch(r"04[0-9a-f]{192}", pub):
+            raise SystemExit(f"varek_cyclonedx: --sign-key {key_path}: not a P-384 key ({pub[:20]}...)")
+        return pub
+    if pin:
+        raise SystemExit("varek_cyclonedx: --sign-key-pin is for a key in a device (a pkcs11: URI or a "
+                         "TSS2 key file), not a key file")
     return _point(_load_sign_key(key_path)).hex()
 
 
-def sign_bom(bom, key_path):
+def sign_bom(bom, key_path, pin=None, keygen=None):
     """Add a JSF signature over the BOM: ES384 (ECDSA P-384, SHA-384), made by
     the host's OpenSSL through `cryptography`, with the varek_keygen key file
     the Warden signs its stream with. As JWA (RFC 7518, 3.4) says for JSF, the
-    value is R || S, 48 bytes each, not DER."""
-    key = _load_sign_key(key_path)
-    pt = _point(key)
+    value is R || S, 48 bytes each, not DER.
+    v1.49 step 4 (A10): a key in a device signs through varek_keygen
+    --sign-json, by the provider that holds it; the signature is verified here
+    under its public key before it is kept."""
+    device = is_device_key(key_path)
+    key = None if device else _load_sign_key(key_path)
+    pt = bytes.fromhex(public_key_of(key_path, pin, keygen)) if device else _point(key)
     bom.pop("signature", None)
     bom["signature"] = {"algorithm": "ES384",
                         "publicKey": {"kty": "EC", "crv": "P-384", "x": _b64u(pt[1:49]), "y": _b64u(pt[49:97])}}
     msg = jcs(bom)
-    r, sv = decode_dss_signature(key.sign(msg, ec.ECDSA(hashes.SHA384())))
+    if device:
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "bom.jcs")
+            with open(f, "wb") as fh:
+                fh.write(msg)
+            der_hex = _keygen(["--sign-json", key_path, f] + (["--pin", pin] if pin else []), keygen)
+        try:
+            der = bytes.fromhex(der_hex)
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), pt).verify(
+                der, msg, ec.ECDSA(hashes.SHA384()))
+        except Exception:
+            raise SystemExit(f"varek_cyclonedx: --sign-key {key_path}: the device's signature does not "
+                             f"verify under its public key")
+    else:
+        der = key.sign(msg, ec.ECDSA(hashes.SHA384()))
+    r, sv = decode_dss_signature(der)
     bom["signature"]["value"] = _b64u(r.to_bytes(48, "big") + sv.to_bytes(48, "big"))
     return pt
 
@@ -1272,16 +1340,37 @@ def verify_bom(path, pubkey_arg):
     return 0
 
 
-def check_stream_signatures(meta, pubkey_arg, complete):
+def check_stream_signatures(meta, pubkey_arg, complete, key_chain=None):
     """v1.18.0: verify the stream's signed records against the key the caller
     trusts (as tools/varek_audit.py --pubkey does for the signatures). Raises
-    StreamError on any failure; returns the key's hex."""
+    StreamError on any failure; returns the key's hex.
+    v1.49 step 4: with key_chain (a directory of key hand-overs), a stream
+    signed by another key passes if valid hand-overs made before the run
+    reach that key from the one given; a hand-over run_start names must be
+    on that path (as varek_audit.py --key-chain checks)."""
     pk = _read_pubkey(pubkey_arg, "--pubkey")
     lg = meta.get("log")
     if not lg:
         raise StreamError("varek_cyclonedx: --pubkey given, but the stream is not chained "
                           "(a Warden before v1.16): nothing is signed. Refusing to emit a BOM.")
-    named = str(meta.get("run_start", {}).get("log_pubkey", "")).lower()
+    rs = meta.get("run_start", {})
+    named = str(rs.get("log_pubkey", "")).lower()
+    if key_chain and named != pk.hex():
+        reach, refused, why = _key_chain(key_chain, pk.hex(), rs.get("timestamp_ns"))
+        if reach is None:
+            raise StreamError(f"varek_cyclonedx: {why}. Refusing to emit a BOM.")
+        if named not in reach:
+            raise StreamError(f"varek_cyclonedx: run_start names signing key {named or '(none)'}, which no "
+                              f"chain of valid hand-overs made before the run reaches from the key given "
+                              f"(--key-chain {key_chain}: {len(refused)} refused"
+                              + "".join(f"; {n}: {w}" for n, w in refused[:3]) + "). Refusing to emit a BOM.")
+        kh = rs.get("key_handover")
+        if kh is not None and not (isinstance(kh, dict) and any(
+                h["sha256"] == kh.get("sha256") and h["old_key"] == kh.get("old_key") and h["new_key"] == named
+                for h in reach[named])):
+            raise StreamError("varek_cyclonedx: run_start names a key hand-over (key_handover) that is not "
+                              "in the chain --key-chain follows to the stream's key. Refusing to emit a BOM.")
+        pk = bytes.fromhex(named)
     fmt = lg.get("fmt") or log_format(LOG_CHAIN_FORMAT)
     if len(pk) != fmt["key_len"]:
         raise StreamError(f"varek_cyclonedx: the key given is not of the stream's format "
@@ -1320,7 +1409,13 @@ def main(argv=None):
     ap.add_argument("--serial", help="BOM serialNumber (default: a fresh urn:uuid)")
     ap.add_argument("--allow-incomplete", action="store_true",
                     help="attest a stream with no run_end record (marked run.complete=false)")
-    ap.add_argument("--sign-key", help="sign the BOM (JSF, ES384: ECDSA P-384) with this varek_keygen key file")
+    ap.add_argument("--sign-key", help="sign the BOM (JSF, ES384: ECDSA P-384) with this varek_keygen key file; "
+                    "v1.49: or a key in a device (a pkcs11: URI or a TSS2 key file)")
+    ap.add_argument("--sign-key-pin", metavar="FILE", help="v1.49: the device key's PIN or auth value file")
+    ap.add_argument("--keygen", metavar="PATH", help="v1.49: varek_keygen, for a key in a device (default: "
+                    "beside this tool, else on PATH)")
+    ap.add_argument("--key-chain", metavar="DIR", help="v1.49: a directory of key hand-overs (varek_keygen "
+                    "--rotate); with --pubkey FIRST, a stream signed by a key they reach from FIRST passes")
     ap.add_argument("--verify", metavar="BOM",
                     help="verify a signed BOM against --pubkey and exit")
     ap.add_argument("--pubkey", help="the Warden's log public key (hex, or its .pub file): with "
@@ -1333,6 +1428,13 @@ def main(argv=None):
                   "carries proves only that someone holding that key signed it", file=sys.stderr)
             return 2
         return verify_bom(args.verify, args.pubkey)
+    if args.key_chain and not args.pubkey:
+        print("varek_cyclonedx: --key-chain follows hand-overs from the key --pubkey names: give --pubkey",
+              file=sys.stderr)
+        return 2
+    if args.sign_key_pin and not args.sign_key:
+        print("varek_cyclonedx: --sign-key-pin without --sign-key", file=sys.stderr)
+        return 2
 
     # Split on '\n' only, so a '\r' the agent wrote cannot start a new line.
     if args.log:
@@ -1353,10 +1455,10 @@ def main(argv=None):
     if args.sign_key and not args.pubkey:
         # v1.18.0: signing vouches for the BOM, so the stream it was made from
         # must verify: under the key given, or else under the signing key.
-        args.pubkey = public_key_of(args.sign_key)
+        args.pubkey = public_key_of(args.sign_key, args.sign_key_pin, args.keygen)
     if args.pubkey:
         log_info["verified_key"], log_info["unsigned_tail"] = \
-            check_stream_signatures(meta, args.pubkey, complete)
+            check_stream_signatures(meta, args.pubkey, complete, args.key_chain)
     if args.sign_key and log_info.get("unsigned_tail"):
         raise StreamError(f"varek_cyclonedx: the stream has no run_end and its last "
                           f"{log_info['unsigned_tail']} record(s) come after the last "
@@ -1382,7 +1484,7 @@ def main(argv=None):
                     warden_version, recorded_sha, log_info, meta.get("plan_gate"), policy_check,
                     meta)
     if args.sign_key:
-        sign_bom(bom, args.sign_key)
+        sign_bom(bom, args.sign_key, args.sign_key_pin, args.keygen)
 
     out = json.dumps(bom, indent=2)
     if args.output:

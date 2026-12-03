@@ -2577,7 +2577,8 @@ def cmd_plan_approve(args):
     """v1.42 step 6: an approver signs a plan (PLAN.sig), for --require-approved-plan"""
     if os.path.exists(args.plan + ".sig") and not args.force:
         raise CliError(f"{args.plan}.sig exists", fix="give --force to sign the plan again")
-    argv = [tool("varek_keygen"), "--sign", "plan", args.key, args.plan] + (["--force"] if args.force else [])
+    argv = [tool("varek_keygen"), "--sign", "plan", args.key, args.plan] + (["--force"] if args.force else []) \
+        + (["--pin", args.key_pin] if args.key_pin else [])          # v1.49 step 4: a key in a device
     q = run_cmd(argv, capture=True)
     if q.returncode != 0:
         fail(f"cannot sign {args.plan}: {(q.stderr or '').strip()}")
@@ -2605,14 +2606,17 @@ def cmd_plan_extend(args):
     return 1
 
 
-def approval_sign(kind, keyfile, text):
+def approval_sign(kind, keyfile, text, pin=None):
     """v1.42 step 6: (sig, key) of text signed as kind with keyfile, through
-    varek_keygen (the crypto backend; varek_approval.h has the format)"""
+    varek_keygen (the crypto backend; varek_approval.h has the format).
+    v1.49 step 4 (A10): keyfile may be a key in a device (a pkcs11: URI or a
+    TSS2 key file), with its PIN or auth value's file (pin)."""
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "x")
         with open(f, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
-        q = run_cmd([tool("varek_keygen"), "--sign", kind, keyfile, f], capture=True)
+        q = run_cmd([tool("varek_keygen"), "--sign", kind, keyfile, f] + (["--pin", pin] if pin else []),
+                    capture=True)
         if q.returncode != 0:
             raise CliError(f"cannot sign with {keyfile}: {(q.stderr or '').strip()}")
         with open(f + ".sig", encoding="ascii") as fh:
@@ -2622,6 +2626,8 @@ def approval_sign(kind, keyfile, text):
 
 
 def cmd_approve(args, deny=False):
+    if getattr(args, "sign_key_pin", None) and not args.sign_key:
+        raise CliError("--sign-key-pin without --sign-key", fix="name the key it unlocks with --sign-key")
     run = apv_run(args.run)
     req = f"{'deny' if deny else 'approve'} {args.id}\n"
     if args.reason:
@@ -2643,7 +2649,7 @@ def cmd_approve(args, deny=False):
                         text = p["proposal"]
             if text is None:
                 raise CliError(f"no open proposal {args.id} you may answer in {run}")
-        sig, key = approval_sign("grant", args.sign_key, text)
+        sig, key = approval_sign("grant", args.sign_key, text, args.sign_key_pin)
         req += f"sig {sig} key {key}\n"
     if text is not None:
         req += text
@@ -3264,9 +3270,7 @@ def _export_sent(args, sender, done):
         raise CliError("the policy file this run used is not on this host",
                        fix="restore it, or give it with --policy; the records name the policy the run used")
     ox = [sys.executable, tool("varek_ocsf.py"), "--policy", policy, "--checker", tool("vdp_cert_check")]
-    pub = args.pubkey or _pubkey(cfg, _log_format(log))
-    if pub:
-        ox += ["--pubkey", pub]
+    ox += _audit_key_args(cfg, log, args.pubkey)                       # v1.49 step 4: the key chain
     if cfg["anchor"] and os.path.isfile(cfg["anchor"]):
         ox += ["--anchor", cfg["anchor"]]
     ox += ["--follow", log] if args.follow else ["--log", log]
@@ -3327,9 +3331,7 @@ def cmd_export_ocsf(args):
     argv = [sys.executable, tool("varek_ocsf.py"), "--policy", policy, "--checker", tool("vdp_cert_check")]
     # review: the key given, else the configured one; the stream is audited
     # with it for --verify too
-    pub = args.pubkey or _pubkey(cfg, _log_format(log))
-    if pub:
-        argv += ["--pubkey", pub]
+    argv += _audit_key_args(cfg, log, args.pubkey)                     # v1.49 step 4: the key chain
     if cfg["anchor"] and os.path.isfile(cfg["anchor"]):
         argv += ["--anchor", cfg["anchor"]]
     if args.verify:
@@ -3394,20 +3396,31 @@ def cmd_export(args):
                        fix="restore it; the evidence must name the policy the run used")
     argv = [sys.executable, tool("varek_cyclonedx.py"), "--log", log,
             "--policy", policy, "--agent", args.agent, "--output", out]
-    if not args.no_sign and cfg["sign_key"] and _key_store(cfg["sign_key"]) != "file":     # v1.49 step 3
-        raise CliError("the evidence is signed with a key file, and this host's signing key is in a device",
-                       fix="`varek export --no-sign`: the evidence then carries the run's own signed records")
+    # v1.49 step 4: with key hand-overs, the stream is checked from the first
+    # key through the chain (a run from before a hand-over passes too)
+    kargs = _audit_key_args(cfg, log)
     if not args.no_sign and cfg["sign_key"]:
-        if not os.access(cfg["sign_key"], os.R_OK):
-            raise CliError("signing the evidence needs the signing key, which only root can read",
+        # v1.49 step 4 (A10): a key in a device signs the evidence too, by
+        # its provider (varek_keygen --sign-json), with its PIN file
+        dev = _key_store(cfg["sign_key"]) != "file"
+        need = ([] if cfg["sign_key"].startswith("pkcs11:") else [cfg["sign_key"]]) + \
+            ([cfg["sign_key_pin"]] if cfg["sign_key_pin"] else [])
+        if not all(os.access(f, os.R_OK) for f in need):
+            raise CliError("signing the evidence needs the signing key" + (" and its PIN file" if dev else "") +
+                           ", which only root can read",
                            fix="run `sudo varek export`, or `varek export --no-sign`")
         argv += ["--sign-key", cfg["sign_key"]]
+        if dev:
+            argv += (["--sign-key-pin", cfg["sign_key_pin"]] if cfg["sign_key_pin"] else []) + \
+                ["--keygen", tool("varek_keygen")]
         # v1.41: a run of v1.40 or earlier is checked under its retired key's
         # public half, and the evidence signed with today's key
         if _pubkey(cfg, _log_format(log)) and _pubkey(cfg, _log_format(log)).endswith(V140_PUB):
             argv += ["--pubkey", _pubkey(cfg, _log_format(log))]
-    elif _pubkey(cfg, _log_format(log)):
-        argv += ["--pubkey", _pubkey(cfg, _log_format(log))]
+        elif "--key-chain" in kargs:
+            argv += kargs
+    elif kargs:
+        argv += kargs
     if args.allow_incomplete:
         argv.append("--allow-incomplete")
     rc = run_cmd(argv, check=False).returncode
@@ -4367,7 +4380,9 @@ def build_parser():
                                      "pinned in the policy by `approver key=... group=...`). The Warden checks "
                                      "PLAN.sig over the plan's very bytes at the start.")
     x.add_argument("plan", help="the plan")
-    x.add_argument("--key", required=True, help="the approver's private key (varek_keygen KEYFILE)")
+    x.add_argument("--key", required=True, help="the approver's key: a varek_keygen key file, or (v1.49) a "
+                   "key in a device, a pkcs11: URI or a TSS2 key file")
+    x.add_argument("--key-pin", metavar="FILE", help="v1.49: the device key's PIN or auth value file (0600, yours)")
     x.add_argument("--force", action="store_true", help="write over PLAN.sig")
     x.set_defaults(fn=cmd_plan_approve)
 
@@ -4447,8 +4462,11 @@ def build_parser():
     sp.add_argument("--narrow", metavar="FILE", help="a grant narrower than the proposal: its count, time "
                     "and scope no wider")
     sp.add_argument("--reason", help="why, recorded with the grant")
-    sp.add_argument("--sign-key", metavar="KEYFILE", help="v1.42: also sign the grant with an approver's key "
-                    "(pinned in the policy by `approver key=... group=...`), recorded with it")
+    sp.add_argument("--sign-key", metavar="KEY", help="v1.42: also sign the grant with an approver's key "
+                    "(pinned in the policy by `approver key=... group=...`), recorded with it; v1.49: a key "
+                    "file, or a key in a device (a pkcs11: URI or a TSS2 key file)")
+    sp.add_argument("--sign-key-pin", metavar="FILE", help="v1.49: the device key's PIN or auth value file "
+                    "(0600, yours)")
     sp = add("deny", cmd_deny, "refuse a proposed grant (v1.42)")
     sp.add_argument("run", help="the run id (or its verdict log)")
     sp.add_argument("id", help="the proposal's id (varek pending)")

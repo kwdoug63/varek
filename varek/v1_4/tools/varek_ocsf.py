@@ -60,7 +60,7 @@ not narrow it, "sent" holds the refusal, and the status is Failure.
 
 Usage:
     varek_ocsf.py --log STREAM --policy POLICY --checker vdp_cert_check
-        [--pubkey KEY] [--anchor FILE] [--allow-incomplete] [--device NAME]
+        [--pubkey KEY [--key-chain DIR]] [--anchor FILE] [--allow-incomplete] [--device NAME]
         [--output EVENTS]
         The stream is audited first (tools/varek_audit.py); a stream the
         audit refuses is not exported.
@@ -1037,6 +1037,8 @@ def audit(args, log):
             "--policy", args.policy, "--checker", args.checker]
     if args.pubkey:
         argv += ["--pubkey", args.pubkey]
+    if getattr(args, "key_chain", None):                 # v1.49 step 4: key hand-overs
+        argv += ["--key-chain", args.key_chain]
     if args.anchor:
         argv += ["--anchor", args.anchor]
     if args.allow_incomplete:
@@ -1313,6 +1315,8 @@ def main(argv=None):
     ap.add_argument("--policy", required=True, help="the policy file the run used")
     ap.add_argument("--checker", help="tools/vdp_cert_check (for the audit)")
     ap.add_argument("--pubkey")
+    ap.add_argument("--key-chain", metavar="DIR", help="v1.49: key hand-overs; the audit follows them from "
+                    "--pubkey (varek_audit.py --key-chain)")
     ap.add_argument("--anchor")
     ap.add_argument("--allow-incomplete", action="store_true")
     ap.add_argument("--device", default=os.uname().nodename, help="the host's name in each event's device")
@@ -1324,6 +1328,8 @@ def main(argv=None):
                     help="v1.40: write the events from the first whose record is at position N or later "
                          "(the rest of an export that failed partway; the stream is audited whole)")
     args = ap.parse_args(argv)
+    if args.key_chain and not args.pubkey:
+        ap.error("--key-chain follows hand-overs from the key --pubkey names: give --pubkey")
     try:
         if not args.checker:
             ap.error("exporting and --verify need --checker (the stream is audited)")
