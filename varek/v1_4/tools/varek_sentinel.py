@@ -134,6 +134,8 @@ def row(ev):
         "McpArguments": _get(ev, "api", "request", "data") if isinstance(_get(ev, "api", "request", "data"), dict) else None,
         "McpNarrowed": True if isinstance(_get(ev, "api", "request", "data"), dict) and
         ("narrowed" in ev["api"]["request"]["data"] or "narrowed_sha256" in ev["api"]["request"]["data"]) else None,
+        # v1.49 step 5: where run_start's signing key is held (file, pkcs11 or tpm2)
+        "SignKeyStore": (_get(v, "sign_key", "store") if isinstance(_get(v, "sign_key", "store"), str) else None),
         "OcsfEvent": ev,
     }
     return {k: x for k, x in r.items() if x is not None and x != ""}

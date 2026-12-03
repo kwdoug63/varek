@@ -35,7 +35,8 @@ A UDM event carries (G4):
     and varek_idp_issuer (v1.47 step 6), an MCP call's
     varek_mcp_arguments (the arguments it was decided on, as JSON),
     varek_mcp_arguments_sha256 (record-args=hash), varek_mcp_narrowed and
-    varek_mcp_sent_sha256 (v1.48 step 6), and the whole
+    varek_mcp_sent_sha256 (v1.48 step 6), run_start's
+    varek_sign_key_store (v1.49 step 5: file, pkcs11 or tpm2), and the whole
     OCSF event as JSON in
     ocsf_event, so nothing the OCSF export says is lost on the way.
 
@@ -281,6 +282,9 @@ def udm(ev, line=None):
         "varek_mcp_arguments_sha256": md.get("arguments_sha256") if isinstance(md.get("arguments_sha256"), str) else None,
         "varek_mcp_narrowed": "true" if ("narrowed" in md or "narrowed_sha256" in md) else None,
         "varek_mcp_sent_sha256": _get(md, "sent", "sha256") if isinstance(md.get("sent"), dict) else None,
+        # v1.49 step 5: where run_start's signing key is held (file, pkcs11 or tpm2)
+        "varek_sign_key_store": (_get(v, "sign_key", "store") if isinstance(_get(v, "sign_key", "store"), str)
+                                 else None),
         "ocsf_event": line if line is not None else json.dumps(ev, sort_keys=True, separators=(",", ":")),
     }
     out["additional"] = {k: x for k, x in extra.items() if x not in (None, "")}

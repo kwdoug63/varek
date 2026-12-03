@@ -46,6 +46,7 @@ It adds:
   | `varek_labels`, `varek_egress`, `varek_held`, `varek_label_seq` | v1.46: the labels the run held when the call was decided (indexed), whether the call sends (indexed), and for a `label` record (`varek_event` `label`) the labels it added and the set after |
   | `varek_approver`, `varek_revoker`, `varek_idp_issuer`, `varek_user`, `varek_user_email` | v1.47: who approved or denied a proposal, or revoked a grant (`varek_event` `grant_end`): a user's name, `root`, or `idp:ISSUER#SUBJECT`; for one an identity provider signed in, its issuer, the subject and their email |
   | `varek_mcp_arguments_sha256`, `varek_mcp_narrowed_sha256`, `varek_mcp_sent_sha256`, `varek_mcp_sent_refused`, `varek_mcp_other_members` | v1.48: an MCP call's arguments: their digest (`record-args=hash`), a narrowed call's narrowed digest, the body sent or why the proxy refused it, and how many members no rule names. The arguments themselves are in `api.request.data.arguments{}` |
+  | `varek_sign_key_store`, `varek_sign_key_token` | v1.49: on `run_start`, where the run's signing key is held (`file`, `pkcs11` or `tpm2`) and, for a token, its label. The token's manufacturer, model and serial, and each module's path and SHA-256, are in `unmapped.varek.sign_key` |
 
 - **the macros `varek_events`** (`index=varek sourcetype="varek:ocsf"`),
   which the dashboard reads: change it if the events go to another index;

@@ -133,6 +133,12 @@ az deployment group create -g RESOURCE_GROUP --template-file /opt/varek/integrat
   instead. For a call its rule narrowed, it also holds the narrowed form
   and the body sent (its length and SHA-256), and `McpNarrowed` is true.
   Redeploy `azuredeploy.json` to add the columns.
+- **Where the signing key is held** (v1.49): a run's `varek.run_start` row
+  says, in `SignKeyStore`, whether its key is a file (`file`), in a PKCS#11
+  token (`pkcs11`) or in a TPM (`tpm2`). The token's label, manufacturer,
+  model and serial, and each module's path and SHA-256, are in
+  `OcsfEvent.unmapped.varek.sign_key`. Redeploy `azuredeploy.json` to add
+  the column.
 - **The workbook, *VAREK: the Warden's decisions***: counts; refusals over
   time, by policy line and by agent; runs; the latest refusals; dry runs;
   failed audits.

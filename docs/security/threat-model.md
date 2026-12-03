@@ -349,6 +349,26 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
     the call's values at the rule's pointers, and the audit re-derives it.
     The approver may narrow the grant within the step_up rule; a grant
     neither drops nor sets.
+- **Trust boundary 27 (v1.49.0):** a signing key held in a device, between
+  the Warden, OpenSSL's `pkcs11` and `tpm2` providers, the token's PKCS#11
+  module or the TPM's TSS libraries, and the device itself
+  (`docs/security/v1.49-hardware-roots.md`).
+  - **The providers and the token's module are trusted.** They run inside
+    the Warden, as root, and could sign with another key or log the PIN.
+    The Warden loads them only for a device key, refuses a token module
+    that isn't root's in root-only directories, and records each one's
+    path and SHA-256 in the signed `run_start` (`sign_key`). A module
+    that signs with another key fails the audit, which verifies under the
+    public key it trusts.
+  - **The device is trusted to keep the key.** A key made with
+    `varek_keygen --pkcs11` is marked sensitive and never extractable on the
+    token; one made with `--tpm2` exists outside the TPM only wrapped by
+    it. VAREK reads neither key, and implements no cryptography of its own.
+  - **The PIN is a credential file:** root's (or, for an approver signing
+    from the command line, the caller's own), readable by no one else, in
+    directories no one else may write, and never on a command line or in a
+    URI (`pin-value=` is refused). On Kubernetes it is a Secret's key,
+    mounted as a file into the node agent only.
 
 ## 3. Adversary models
 
@@ -1072,6 +1092,37 @@ Model-B techniques below, with the residual limits stated honestly.
     `varek_mcp_*` fields and Sentinel's `McpArguments`, or the digest alone
     with `record-args=hash`.
 
+- **Signing keys held in a device (v1.49.0, trust boundary 27).** The
+  Warden's `--sign-key`, the node agent's `--node-key`, approvers' keys and
+  the evidence's signature may each be a PKCS#11 token's key (an HSM or a
+  smart card, by a `pkcs11:` URI) or a TPM 2.0's (a TSS2 key file).
+  - *The gap this closes:* a key file can be copied by anyone who reads it
+    (root on the host, a backup, a disk image), and the copy signs streams
+    the audit accepts, wherever and whenever it is used. A device key can't
+    be copied: the private key never leaves the device (`make test-v1490`,
+    section 1, checks that the private scalar can't be read through the
+    provider).
+  - *A host can require it:* `--require-hardware-key` refuses a key file in
+    the Warden and the node agent, and the audit's `--require-hardware-key`
+    fails a stream whose signed `run_start` names one (`make test-v1490`,
+    sections 1 and 5; `tests/v1490_kind.sh` on Kubernetes).
+  - *The decision path doesn't wait on the device:* a device key's
+    checkpoints are signed by a thread of their own, each signature in a
+    `checkpoint_sig` record the audit verifies; a device that fails mid-run
+    stops the Warden after an unsigned `sign_error` record, which the audit
+    names (`make test-v1490`, section 2).
+  - *A new key without a gap:* a key hand-over signed by the old key and
+    the new lets the audit and the exporters follow a host's keys from the
+    first one they trust. A hand-over not signed by both keys, one made
+    after the run, and a stream signed by a key no chain reaches each fail
+    the audit (`make test-v1490`, section 3).
+  - *The security tools see it* (v1.49 step 5): the OCSF `run_start` event
+    carries `sign_key` (where the key is held, each module's path and
+    SHA-256, a token's label, manufacturer, model and serial), SecOps'
+    `varek_sign_key_store`, Sentinel's `SignKeyStore` and Splunk's
+    `varek_sign_key_store` name the store (`make test-v1490`, section 2;
+    `tests/test_varek_sentinel.py`, `tests/test_varek_secops.py`).
+
 The per-class status of every known bypass class is maintained in
 `docs/security/bypass-classes.md`.
 
@@ -1116,6 +1167,20 @@ are claimed as solved.
    trusted, not verified. See the Trusted Computing Base document.
 
 ## 6. Residual risks (acknowledged)
+
+- Signing keys held in a device (v1.49.0, `v1.49-hardware-roots.md`):
+  - *Root on the host can still use the device.* While the device is
+    attached and logged in (or its PIN file is readable to root), root can
+    ask it to sign: a stream it writes that way passes the audit. What a
+    device key removes is a copy of the key used later, from somewhere
+    else; it bounds a forgery to the time root holds the host.
+  - *A smart card's login may outlast the Warden.* A card reached through
+    `pcscd` may keep its login across processes on the host. The policy
+    must not let the agent reach the card's reader or `pcscd`'s socket.
+  - *Not recorded: a TPM's manufacturer and firmware version.* The tpm2
+    provider doesn't report them; `run_start` names the TCTI only.
+  - *Not in FIPS mode.* Neither provider is a FIPS provider, so a device
+    key is refused in FIPS mode and always in the Defense build.
 
 - Pointer-argument operations rely on the supervisor-performs-and-inject pattern.
   Path resolution is performed once by the supervisor (v1.12), but in-kernel,

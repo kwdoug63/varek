@@ -171,10 +171,18 @@ v1.42.0 adds STEP_UP and DEFER (`docs/security/v1.42-step-up-defer.md`), with ap
 
 **v1.42.0:** approval and deferral receipts. A hold or proposal (`step_up`, `defer`) with its reason, rule and timeout; the `grant` with its text, its approver, its signature and its time; the ending (`approved`, `denied`, `resolved`, `escalated`, `timeout`, `abandoned`); each use, its decision naming the grant or the marker; the freeze and thaw; each webhook post's outcome. All are chained and signed like every record, and the audit replays them.
 
+**v1.49.0:** the receipts' signing key may be held in a device (`docs/security/v1.49-hardware-roots.md`), so that whoever reads the host's disk can't copy it and sign receipts elsewhere. Each claim, with its test:
+- **A PKCS#11 token's key or a TPM's signs the run,** and the audit verifies the receipts under its public key alone (`make test-v1490`, section 1, with SoftHSM2 and swtpm). The private key can't be read through the provider (section 1).
+- **`run_start` names where the key is held:** the store, each module's path and SHA-256, a token's label, manufacturer, model and serial, or a TPM's TCTI. A stream whose `run_start` was changed to say otherwise fails the audit (section 1).
+- **A host can require it:** `varek_audit --require-hardware-key` fails a stream signed by a key file (section 1); the node agent on Kubernetes refuses a key file under `--require-hardware-key` (section 5; `tests/v1490_kind.sh`).
+- **Checkpoints are still signed in order:** a device key's signatures are written in `checkpoint_sig` records, each verified; one removed, moved, swapped or taken from another fails the audit (section 2).
+- **A key replaced without a gap in the receipts:** a key hand-over signed by the old key and the new is followed by the audit from the first key it trusts; a hand-over not signed by both, one made after the run, and a stream no chain reaches fail it (section 3).
+- **Approvals signed in a device:** an approver's grant, a standing grant and an approved plan may be signed with a device key, verified as before (section 4).
+
 **Gaps against AARM's receipt schema:**
 - a record is covered by the signature of the next checkpoint through the chain; it is not signed on its own.
 
-**Tests:** `make test-v1160` (the audit chain and every forgery), `make test-v1410`, `make test-v1161`, `tests/test_varek_v140_logs.py`.
+**Tests:** `make test-v1160` (the audit chain and every forgery), `make test-v1410`, `make test-v1161`, `tests/test_varek_v140_logs.py`, `make test-v1490` (v1.49.0: keys held in a device).
 
 ### R6: Identity binding (MUST)
 
@@ -209,6 +217,7 @@ v1.42.0 adds STEP_UP and DEFER (`docs/security/v1.42-step-up-defer.md`), with ap
 - **Live and batch:** `--follow` streams a live run, and a finished run is exported in batch.
 - **Filtering:** the analytics rules filter by decision.
 - **v1.42.0:** each approval, deferral, grant, ending, freeze and webhook post is an OCSF event of its own (Application Lifecycle, with OCSF's own dispositions: Delayed, Challenge, Approved, Rejected), in every destination; Sentinel raises an incident for an approval nobody gave in time, and Splunk has a macro for it.
+- **v1.49.0:** `run_start`'s event says where the run's signing key is held (`unmapped.varek.sign_key`), and SecOps (`varek_sign_key_store`), Sentinel (`SignKeyStore`) and Splunk (`varek_sign_key_store`) name the store in a field of their own, so a rule can find a run signed by a key file where a device is required (`make test-v1490`, section 2; `tests/test_varek_sentinel.py`, `tests/test_varek_secops.py`).
 
 **Tests:** `tests/test_varek_otel.py`, `test_varek_splunk.py`, `test_varek_sentinel.py`, `test_varek_falcon.py`, `test_varek_export_resume.py`, `test_varek_ocsf_v142.py` (v1.42), and `make test-v1420` section 13 (the Warden's own v1.42 streams, exported); live tests are in `docs/security/v1.39-security-operations.md`.
 

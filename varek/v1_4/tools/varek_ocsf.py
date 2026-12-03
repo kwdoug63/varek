@@ -797,6 +797,9 @@ class Exporter:
                     v[k] = rec[k]
             if isinstance(rec.get("notify"), dict):
                 v["notify_helper"] = rec["notify"]
+            for k in ("sign_key", "key_handover"):                         # v1.49 step 5: where the key is held
+                if isinstance(rec.get(k), dict):
+                    v[k] = rec[k]
         elif ev_name in V142_EVENTS or ev_name in V147_EVENTS:             # v1.42 step 8; v1.47 step 6
             out_ev = self._v142_event(rec, ev_name)
         elif ev_name == "label":                                           # v1.46 step 6
