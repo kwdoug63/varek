@@ -25,7 +25,10 @@ The page shows the run's own output, step by step. The 120-second wait for an ap
 | `refusal_rewritten.log` | tampering: a refusal rewritten as allowed |
 | `SHA256SUMS` | checksums of the files above |
 
-`varek-secops-demo-20261203.tar.gz` is the same set as one archive.
+`varek-secops-demo-20261203.tar.gz` is the same set as one archive, with SHA-256
+`afdc0340bb02470ad11ab53ca5a0ccaa4aa9a0a32e8095f6532aa0b0a0f180aa`. `verdicts.log` has SHA-256 `f3ccb34e2dc9a4d3bc10233390bfe37d88151917da711dddd3c575d4bf4cb665`, and `policy.txt` has `95a66f92f4ac13fb23f8b540b1b58076bc378fd4e71c39ae124a23b425e0dd5a`. That's the policy hash in the log's signed `run_start`.
+
+The log is published exactly as the Warden wrote it. Its paths are the demo's own folder under `/var/tmp`, and its operator is `root`. Editing it in any way would break the audit.
 
 To audit it, from the repository root after `make -C varek/v1_4 all`:
 

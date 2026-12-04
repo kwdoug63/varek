@@ -1,0 +1,2 @@
+# The run's published evidence: keep its logs (the repository ignores *.log elsewhere)
+!*.log
