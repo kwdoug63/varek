@@ -111,9 +111,13 @@ MIT · github.com/kwdoug63/varek
   - **The FIPS acceptance first,** on `varek-rhel9-fips` (RHEL 9, FIPS mode): PASS. `test_v1281` 232 checks in FIPS mode (1 skipped). Evidence SHA-256 `dcf6e8665001846105f40f4f2baca8283d0d09451764030d7ec37201963aa99d`.
   - **Part A, the shared soak** (a turn a minute, from 13:57:54 CST): `soak_check: PASS`, every run's Warden 1.48.0.
     - **Run G, v1.48's MCP arguments:** 1,440 creates allowed and 1,440 refused on their arguments; 1,440 status changes narrowed; 144 of 144 deletions held and approved. The server got 3,024 `tools/call` requests, the allowed calls exactly. Its audit passed.
-    - **Run F, v1.47's approvals from the identity provider,** and runs A to E as before. Run B did all 1,296 of its turns of work.
+    - **Runs A to F,** run F with v1.47's approvals from the identity provider: each passed its checks, as `soak_check: PASS` requires. Run B did all 1,296 of its turns of work.
   - **Part B, the five sector packs on the core build** (from 13:50:57 CST): `packloop: PASS`, 1,440 runs, all as expected, crypto provider `default`.
   - **Part C, the same packs on the Defense build in FIPS mode** (from 17:46:31 CST): `packloop: PASS`, 1,440 runs (288 for each pack), all as expected, crypto provider `fips`, FIPS mode still on at the end.
+  - **What backs these results.** Each part's report was read on its host when the soak ended, December 3, and summarized then.
+    - Parts A and B: their raw output wasn't kept, and both instances are gone, so their lines above come from that summary.
+    - Part C: its report was read again on December 4, from the host's own files: `packloop: 1440 runs (healthcare 288, finance 288, cybersecurity 288, utility 288, national-defense 288); 1440 as expected, 0 not; crypto provider fips`, then `packloop: PASS`.
+    - The FIPS acceptance: its evidence archive is named by the SHA-256 above.
   - **Ubuntu's automatic updates stayed on** on Parts A and B. `unattended-upgrade` ran at 00:43 CST on December 3 and upgraded libraries outside the soak's path (libgpgme11t64, util-linux, libsmartcols1, libmount1, fdisk, libnghttp2-14). Python was untouched, and nothing failed. From v1.49 on, the soak's runbook turns the timers off first.
 
 ## Known limits
