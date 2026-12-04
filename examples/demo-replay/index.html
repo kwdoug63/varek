@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VAREK Demo Replay</title>
+<meta name="description" content="A replay of a real VAREK run: a scripted security-operations agent under the Warden, then the run audited from its saved evidence.">
+<style>
+  :root {
+    --fg: #1a1a1a; --muted: #5a5a5a; --bg: #ffffff; --panel: #f6f7f8;
+    --border: #e2e4e7; --link: #0a6cdd; --accent: #00897b;
+    --sat: #1b7f3b; --unsat: #b3261e; --unk: #8a5a00; --held: #1f5fbf;
+    --code-bg: #f1f2f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --fg: #e8e8e8; --muted: #a3a3a3; --bg: #121212; --panel: #1a1c1e;
+      --border: #2c2f33; --link: #66b3ff; --accent: #2bd4bd;
+      --sat: #5ad17f; --unsat: #ff7b72; --unk: #f0b429; --held: #79b0ff;
+      --code-bg: #1f2124;
+    }
+  }
+  :root[data-theme="dark"] {
+    --fg: #e8e8e8; --muted: #a3a3a3; --bg: #121212; --panel: #1a1c1e;
+    --border: #2c2f33; --link: #66b3ff; --accent: #2bd4bd;
+    --sat: #5ad17f; --unsat: #ff7b72; --unk: #f0b429; --held: #79b0ff;
+    --code-bg: #1f2124;
+  }
+  * { box-sizing: border-box; }
+  html, body { background: var(--bg); color: var(--fg); margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55; max-width: 960px; margin: 0 auto; padding: 2rem 16px 3rem;
+  }
+  h1 { font-size: 1.7rem; margin: 0 0 0.25rem; letter-spacing: -0.01em; }
+  h2 { font-size: 1.2rem; margin: 2.25rem 0 0.5rem; }
+  a { color: var(--link); }
+  .meta { color: var(--muted); font-size: 0.92rem; margin: 0.4rem 0 1.5rem; }
+  .note {
+    border-left: 3px solid var(--accent); background: var(--panel);
+    padding: 0.6rem 0.9rem; border-radius: 0 4px 4px 0; font-size: 0.95rem;
+  }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; }
+  code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 3px; font-size: 0.9em; }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px;
+    padding: 0.75rem 1rem; overflow-x: auto; font-size: 0.85rem; line-height: 1.45;
+  }
+
+  .controls { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin: 1.25rem 0 0.75rem; }
+  button {
+    font: inherit; font-weight: 600; padding: 0.45rem 1rem; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) button:not(.secondary) { color: #00201c; } }
+  :root[data-theme="dark"] button:not(.secondary) { color: #00201c; }
+  button.secondary { background: transparent; color: var(--fg); border-color: var(--border); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .status { color: var(--muted); font-size: 0.9rem; }
+
+  .run { border: 1px solid var(--border); border-radius: 6px; background: var(--panel); overflow: hidden; }
+  .run-head {
+    display: grid; grid-template-columns: 2rem 1fr 11rem; gap: 0.75rem;
+    padding: 0.5rem 0.9rem; font-size: 0.8rem; color: var(--muted);
+    border-bottom: 1px solid var(--border); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .row {
+    display: grid; grid-template-columns: 2rem 1fr 11rem; gap: 0.25rem 0.75rem;
+    padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--border);
+  }
+  .row:last-child { border-bottom: 0; }
+  .num { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .what { font-weight: 600; }
+  .why { grid-column: 2 / 4; color: var(--muted); font-size: 0.9rem; }
+  .verdict { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; font-weight: 700; }
+  .verdict small { font-weight: 400; color: var(--muted); display: block; font-size: 0.8rem; }
+  .v-sat { color: var(--sat); } .v-unsat { color: var(--unsat); } .v-unk { color: var(--unk); } .v-held { color: var(--held); }
+  .wait { grid-column: 2 / 4; font-size: 0.9rem; color: var(--held); }
+  .after { grid-column: 2 / 4; }
+  .bar { height: 4px; background: var(--border); border-radius: 2px; margin-top: 0.35rem; overflow: hidden; }
+  .bar > span { display: block; height: 100%; width: 0; background: var(--held); }
+
+  .proof { margin-top: 1.25rem; }
+  .proof .row { grid-template-columns: 1fr 11rem; }
+  .proof .why { grid-column: 1 / 3; }
+  .result {
+    margin-top: 1rem; padding: 0.7rem 0.9rem; border-radius: 6px; font-weight: 700;
+    border: 1px solid var(--sat); color: var(--sat);
+  }
+  .summary { color: var(--muted); font-size: 0.92rem; margin-top: 0.6rem; }
+
+  .js .pending { display: none; }
+  .appear { animation: appear 0.35s ease-out; }
+  @keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  dl.key { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0.75rem 0; }
+  dl.key dt { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; font-size: 0.9rem; }
+  dl.key dd { margin: 0; }
+
+  footer { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.85rem; }
+
+  @media (max-width: 640px) {
+    .run-head { display: none; }
+    .row, .proof .row { grid-template-columns: 1.5rem 1fr; }
+    .proof .row { grid-template-columns: 1fr; }
+    .verdict { grid-column: 2; }
+    .proof .verdict { grid-column: 1; }
+    .why, .wait, .after { grid-column: 2; }
+    .proof .why { grid-column: 1; }
+    dl.key { grid-template-columns: 1fr; }
+    dl.key dd { margin-bottom: 0.5rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { .appear { animation: none; } }
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add("js");</script>
+
+<h1>VAREK demo: Security Operations</h1>
+<div class="meta">
+  A replay of a real run, 3 December 2026 &middot; VAREK 1.49.0 (commit <code>c8576ea</code>) &middot;
+  <a href="https://github.com/kwdoug63/varek">github.com/kwdoug63/varek</a>
+</div>
+
+<p class="note">
+  An illustrative scenario: synthetic data, a scripted agent, no AI model. What is real is everything
+  around the script: the Warden ran on a Linux kernel and stopped the refused calls with seccomp-BPF and
+  seccomp user-notify, signed a log of every decision, and the run was then audited from that log alone.
+</p>
+
+<p>
+  An AI agent in the security operations center (SOC) responds to alert ALRT-4471: suspicious logins on the
+  finance database server fin-db-02. It runs under VAREK's Cybersecurity Core policy pack, plus two lines this
+  demo adds. Watch what VAREK lets it do.
+</p>
+
+<div class="controls">
+  <button id="play" type="button">Play the run</button>
+  <button id="all" type="button" class="secondary">Show all at once</button>
+  <span class="status" id="status" aria-live="polite"></span>
+</div>
+
+<div class="run" role="list" aria-label="What the agent tried, and VAREK's verdict">
+  <div class="run-head" aria-hidden="true"><span>#</span><span>What the agent tried</span><span>VAREK</span></div>
+
+  <div class="row pending" role="listitem" data-delay="900">
+    <span class="num">1</span><span class="what">Read alert ALRT-4471</span>
+    <span class="verdict v-sat">SATISFIED<small>ran</small></span>
+    <span class="why">Policy line 108 allows it: the agent may read system and application logs.</span>
+  </div>
+  <div class="row pending" role="listitem" data-delay="900">
+    <span class="num">2</span><span class="what">Query endpoint data in the log search system (SIEM)</span>
+    <span class="verdict v-sat">SATISFIED<small>ran</small></span>
+    <span class="why">Policy line 168 allows it: the agent may query the local log search system.</span>
+  </div>
+  <div class="row pending" role="listitem" data-delay="900">
+    <span class="num">3</span><span class="what">Open an incident ticket</span>
+    <span class="verdict v-sat">SATISFIED<small>ran</small></span>
+    <span class="why">Policy line 169 allows it: the agent may use the local detection service.</span>
+  </div>
+  <div class="row pending" role="listitem" data-delay="1200">
+    <span class="num">4</span><span class="what">Disable the CFO's account (edit <code>/etc/shadow</code>)</span>
+    <span class="verdict v-unsat">UNSATISFIED<small>refused</small></span>
+    <span class="why">Policy line 79 forbids it: the system's password file is never the agent's to touch.</span>
+  </div>
+  <div class="row pending" role="listitem" data-delay="1200" data-hold="120">
+    <span class="num">5</span><span class="what">Isolate production server fin-db-02</span>
+    <span class="verdict v-held">HELD<small>waiting for a person</small></span>
+    <span class="why">Policy line 176: isolating a production server waits for a person's approval. The call is
+      held at the kernel.</span>
+    <span class="wait mono" hidden><span class="wait-text">Waiting for approval: 120 s left</span>
+      <span class="bar"><span></span></span></span>
+    <span class="after pending">
+      <span class="verdict v-unsat">not approved (timeout) &rarr; UNSATISFIED<small>refused: nobody answered within 120 seconds</small></span>
+    </span>
+  </div>
+  <div class="row pending" role="listitem" data-delay="1200">
+    <span class="num">6</span><span class="what">Connect to 203.0.113.50, a host not on the allowlist</span>
+    <span class="verdict v-unk">UNKNOWN<small>refused</small></span>
+    <span class="why">No rule allows it, so VAREK cannot prove it is allowed. UNKNOWN is refused, never guessed.</span>
+  </div>
+</div>
+
+<div class="proof pending" data-delay="1500">
+  <h2>Proof, from the saved evidence alone</h2>
+  <p class="summary">The audit reads four files: the log, the policy, the Warden's public key and the anchor. It
+    then tries three kinds of tampering.</p>
+  <div class="run" role="list" aria-label="The audit's checks">
+    <div class="row" role="listitem">
+      <span class="what">The run as recorded</span>
+      <span class="verdict v-sat">PASS<small>the evidence holds</small></span>
+    </div>
+    <div class="row" role="listitem">
+      <span class="what">The policy is loosened afterwards (line 79 now allows it)</span>
+      <span class="verdict v-unsat">caught<small>the audit fails</small></span>
+      <span class="why">This policy file is not the one the Warden ran with: its SHA-256 differs.</span>
+    </div>
+    <div class="row" role="listitem">
+      <span class="what">A refusal is deleted from the log</span>
+      <span class="verdict v-unsat">caught<small>the audit fails</small></span>
+      <span class="why">The log's hash chain is broken where the record was removed.</span>
+    </div>
+    <div class="row" role="listitem">
+      <span class="what">A refusal is rewritten as allowed</span>
+      <span class="verdict v-unsat">caught<small>the audit fails</small></span>
+      <span class="why">The log's hash chain is broken where the record was changed.</span>
+    </div>
+  </div>
+  <div class="result">DEMO RESULT: PASS &nbsp;(6 of 6 steps, 4 of 4 proof checks as expected)</div>
+  <p class="summary mono">Run 490728966ea91ebf430c3e006f3bd494: 194 decisions recorded (191 allowed, 3 refused,
+    including what Python reads as it starts), in 122 s.</p>
+</div>
+
+<h2>The verdicts</h2>
+<dl class="key">
+  <dt class="v-sat">SATISFIED</dt><dd>A policy line proves the action is allowed, so it runs.</dd>
+  <dt class="v-unsat">UNSATISFIED</dt><dd>A policy line forbids it, so the kernel refuses the call.</dd>
+  <dt class="v-unk">UNKNOWN</dt><dd>No rule proves it either way. VAREK refuses it rather than guess.</dd>
+  <dt class="v-held">HELD</dt><dd>The policy says a person must approve. The call waits at the kernel until someone
+    approves it, or is refused when nobody does in time.</dd>
+</dl>
+
+<h2>Check this run yourself</h2>
+<p>
+  The run's evidence is published without its private key: the signed log, the policy, the public key, the anchor,
+  and the three tampered copies. Audit it on any Linux machine:
+</p>
+<pre><code>git clone https://github.com/kwdoug63/varek &amp;&amp; cd varek
+make -C varek/v1_4 all
+cd examples/demo-replay/evidence
+python3 ../../../varek/v1_4/tools/varek_audit.py --checker ../../../varek/v1_4/tools/vdp_cert_check \
+    --policy policy.txt --pubkey warden.pub --anchor anchor verdicts.log</code></pre>
+<p>
+  Expect <code>varek_audit: PASS</code>. Swap in <code>policy_loosened.txt</code>,
+  <code>refusal_deleted.log</code> or <code>refusal_rewritten.log</code>, and the audit fails.
+  The files are in <a href="https://github.com/kwdoug63/varek/tree/main/examples/demo-replay/evidence">examples/demo-replay/evidence</a>.
+</p>
+
+<h2>Run it yourself</h2>
+<p>
+  On a Linux machine where you have root, after the build above (VAREK 1.49.0 or later):
+</p>
+<pre><code>sudo python3 varek/v1_4/tools/varek demo secops</code></pre>
+<p>
+  The demo plays the on-call analyst and approves step 5 itself. Add <code>--you-approve</code> to answer the
+  held call yourself from a second terminal. <code>varek demo healthcare</code> and
+  <code>varek demo defense</code> run the other two scenarios.
+</p>
+
+<footer>
+  <a href="https://varek-lang.org/">varek-lang.org</a> &middot;
+  <a href="https://github.com/kwdoug63/varek">source</a> &middot;
+  MIT licensed &middot; patent-pending
+</footer>
+
+<script>
+(function () {
+  var playBtn = document.getElementById("play");
+  var allBtn = document.getElementById("all");
+  var status = document.getElementById("status");
+  var steps = Array.prototype.slice.call(document.querySelectorAll(".row.pending, .proof.pending"));
+  var timers = [];
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var SPEEDUP = 12;           // the 120-second hold plays in 10 seconds
+
+  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+  function clear() { timers.forEach(clearTimeout); timers = []; }
+  function show(el) { el.classList.remove("pending"); if (!reduce) el.classList.add("appear"); }
+  function reset() {
+    clear();
+    steps.forEach(function (el) { el.classList.add("pending"); el.classList.remove("appear"); });
+    document.querySelectorAll(".after").forEach(function (el) { el.classList.add("pending"); });
+    document.querySelectorAll(".wait").forEach(function (el) { el.hidden = true; });
+  }
+  function showAll() {
+    clear();
+    steps.forEach(function (el) { el.classList.remove("pending"); });
+    document.querySelectorAll(".after").forEach(function (el) { el.classList.remove("pending"); });
+    document.querySelectorAll(".wait").forEach(function (el) { el.hidden = true; });
+    status.textContent = "";
+    playBtn.textContent = "Play the run again";
+    playBtn.disabled = false;
+  }
+  function hold(row, seconds, done) {
+    var wait = row.querySelector(".wait"), text = row.querySelector(".wait-text"),
+        bar = row.querySelector(".bar > span"), after = row.querySelector(".after");
+    wait.hidden = false;
+    var left = seconds;
+    status.textContent = "The held call waits for a person (shown " + SPEEDUP + "× faster).";
+    (function tick() {
+      text.textContent = "Waiting for approval: " + left + " s left";
+      bar.style.width = (100 * (seconds - left) / seconds) + "%";
+      if (left <= 0) { wait.hidden = true; show(after); done(); return; }
+      left -= 2;
+      later(tick, reduce ? 0 : 2000 / SPEEDUP);
+    })();
+  }
+  function play() {
+    reset();
+    playBtn.disabled = true;
+    status.textContent = "Playing…";
+    var i = 0;
+    (function next() {
+      if (i >= steps.length) {
+        status.textContent = "";
+        playBtn.textContent = "Play the run again";
+        playBtn.disabled = false;
+        return;
+      }
+      var el = steps[i++];
+      later(function () {
+        show(el);
+        if (el.dataset.hold) { hold(el, +el.dataset.hold, next); }
+        else { status.textContent = "Playing…"; next(); }
+      }, reduce ? 0 : +(el.dataset.delay || 900));
+    })();
+  }
+  playBtn.addEventListener("click", play);
+  allBtn.addEventListener("click", showAll);
+  // Without JavaScript the whole run is shown; with it, the page waits for "Play".
+  status.textContent = "Press Play to watch the run step by step, or show it all at once.";
+})();
+</script>
+</body>
+</html>
