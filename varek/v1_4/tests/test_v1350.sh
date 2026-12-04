@@ -260,8 +260,11 @@ check "without plan 1.35: an as= field UNKNOWN, said why" grep -qF 'is UNKNOWN: 
 echo "== 6. a run held to its plan (--hold-to-plan) =="
 mkdir -p "$OUT/w"
 chmod 777 "$OUT/w"
+# A file the test makes for the plan's step to cover (not /etc/hostname,
+# which Google Cloud's Ubuntu images do not have)
+NOTE="$OUT/w/note"; echo "varek-v1350-note-$$" > "$NOTE"; chmod 644 "$NOTE"
 HP="$OUT/hold.policy"
-printf 'require warden 1.27\nallow exec /usr/bin/cat\nallow exec /usr/bin/tee\nallow exec /usr/bin/stat\nallow exec /usr/bin/sh\nallow exec /usr/bin/true\nallow exec /usr/bin/false\nallow exec /usr/bin/python3\nallow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ld.so.cache readonly\nallow path /etc/hostname readonly\nallow path /etc/passwd readonly\nallow path %s/w/\nallow host 127.0.0.1:%s\nallow host 127.0.0.1:%s\n' "$OUT" 20801 20802 > "$HP"
+printf 'require warden 1.27\nallow exec /usr/bin/cat\nallow exec /usr/bin/tee\nallow exec /usr/bin/stat\nallow exec /usr/bin/sh\nallow exec /usr/bin/true\nallow exec /usr/bin/false\nallow exec /usr/bin/python3\nallow path /usr/ readonly\nallow path /lib readonly\nallow path /etc/ld.so.cache readonly\nallow path /etc/passwd readonly\nallow path %s/w/\nallow host 127.0.0.1:%s\nallow host 127.0.0.1:%s\n' "$OUT" 20801 20802 > "$HP"
 base() { printf 'plan 1.35\naction r1 file_open /usr/ open=read\naction r2 file_open /lib/ open=read\naction r3 file_open /etc/ld.so.cache open=read\n'; }
 # The agent in the C locale: under another (en_US.UTF-8 on Rocky Linux 9 and
 # Amazon Linux 2023) glibc opens its message catalog to say "Permission
@@ -272,9 +275,9 @@ held() {   # held <plan> <agent...>: run held, stderr in held.err
     LC_ALL=C "$WARDEN" "$HP" --plan "$pl" --hold-to-plan -- "$@" > "$OUT/held.out" 2> "$OUT/held.err"
 }
 rec_of() { grep '^{"event"\|^{"seq"\|"decision_final"' "$OUT/held.err" | grep -F "\"resolved\":\"$1\"" | head -1; }
-{ base; printf 'action h file_open /etc/hostname open=read\n'; } > "$OUT/h1.plan"
-held "$OUT/h1.plan" /usr/bin/cat /etc/hostname /etc/passwd
-grep -q "$(cat /etc/hostname)" "$OUT/held.out" && pass "held: a file a step covers is read" || flunk "held: a file a step covers is read"
+{ base; printf 'action h file_open %s open=read\n' "$NOTE"; } > "$OUT/h1.plan"
+held "$OUT/h1.plan" /usr/bin/cat "$NOTE" /etc/passwd
+grep -qF "varek-v1350-note-$$" "$OUT/held.out" && pass "held: a file a step covers is read" || flunk "held: a file a step covers is read"
 R=$(rec_of /etc/passwd)
 grep -q '"decision_raw":"ALLOW","decision_final":"DENY","rule":"outside_plan"' <<<"$R" && grep -q "\"plan\":\"$OUT/h1.plan\"" <<<"$R" \
     && pass "held: a file the policy allows but no step covers: refused, outside_plan, the policy's verdict kept, the plan named" \
@@ -351,8 +354,8 @@ sed 's/^require warden 1.27$/require warden 1.35/' "$HP" > "$RP"; printf 'requir
 "$WARDEN" "$RP" --plan "$OUT/h1.plan" -- /usr/bin/true > /dev/null 2> "$OUT/rp.err"
 [ $? = 1 ] && grep -q 'refusing to start' "$OUT/rp.err" \
     && pass "require plan: a plan not held (no --hold-to-plan) refused" || flunk "require plan: --plan alone"
-"$WARDEN" "$RP" --plan "$OUT/h1.plan" --hold-to-plan -- /usr/bin/cat /etc/hostname /etc/passwd > "$OUT/rp.out" 2> "$OUT/rp.err"
-grep -q "$(cat /etc/hostname)" "$OUT/rp.out" && grep -q '"rule":"outside_plan"' "$OUT/rp.err" \
+"$WARDEN" "$RP" --plan "$OUT/h1.plan" --hold-to-plan -- /usr/bin/cat "$NOTE" /etc/passwd > "$OUT/rp.out" 2> "$OUT/rp.err"
+grep -qF "varek-v1350-note-$$" "$OUT/rp.out" && grep -q '"rule":"outside_plan"' "$OUT/rp.err" \
     && pass "require plan: a held run runs, held" || flunk "require plan: held run"
 python3 "$HERE/tools/varek_audit.py" --policy "$RP" --checker "$CHECKER" "$OUT/rp.err" > "$OUT/audit" 2>&1 \
     && grep -q 'varek_audit: PASS' "$OUT/audit" && pass "require plan: varek_audit accepts the held run" \
