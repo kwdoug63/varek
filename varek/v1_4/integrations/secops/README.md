@@ -8,11 +8,40 @@ Four YARA-L rules raise a detection for a refusal, a failed audit, a dry
 run's let-through and an approval nobody gave in time, and a dashboard
 gives an overview.
 
-**Built against a stand-in, not yet tested in an instance.** The export is
-tested against a stand-in Google (`tests/test_varek_secops.py`). The rules
-and the dashboard are checked against what the export writes
-(`tests/test_varek_secops_content.py`). The ship gate, in Google's
-development instance, comes before v1.44.0 ships; see section 6 below.
+**Checked in Google's development instance, December 3 and 4, 2026, not
+yet past the ship gate.** The checks used synthetic events: two runs of
+`varek demo secops`, exported with `--secops-auth token`.
+- **The export:** each run went in as 203 UDM events, in 3 requests. The
+  fields were as the export writes them, `additional` included, and search
+  found each run's 3 refusals with the policy line that decided them.
+- **The rules:** all five loaded. `varek_action_refused` and
+  `varek_approval_timeout` raised their detections live for the second run
+  (3 and 1), about 5 minutes after its import. A Retrohunt over the first
+  run raised the same 3 and 1.
+- **No live detections for the first run.** Its events were imported about
+  3 minutes after the rules went live. For events imported before a rule is
+  live, run a Retrohunt.
+- **Still to check:**
+  - a refusal searchable within a minute of its import (the time wasn't
+    measured);
+  - the other three rules live (the demo makes none of their events);
+  - the dashboard, imported and drawn.
+
+  `gate_runs.sh OUT_DIR` (as root, from a source checkout with the Warden
+  built) makes the events for those three rules. It runs two synthetic
+  runs, with bash's builtins as the agent:
+  - **a labelled run:** a file labelled `phi` is read, then a send to
+    203.0.113.50 (a documentation address) is refused while `phi` is held;
+  - **a dry run:** a file the policy denies is let through.
+
+  It also writes `policy_changed.txt`. Export the labelled run with that
+  policy and `--follow`, and the one event sent is the audit's verdict,
+  failed. Make `OUT_DIR` where the agent, which runs as `nobody`, can enter
+  every directory above it, such as under `/var/tmp`.
+
+Before that, the export was built against a stand-in Google
+(`tests/test_varek_secops.py`), and the rules and the dashboard were checked
+against what the export writes (`tests/test_varek_secops_content.py`).
 
 What's here:
 
