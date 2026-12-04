@@ -38,6 +38,9 @@
 #        first), its signature taken from another, two swapped, one moved
 #        after run_end, run_start no longer saying separate, the stream
 #        re-signed with another key.
+#      - A device slower than the run (the TPM, with a checkpoint every 2
+#        decisions): the queue of 256 fills, and each checkpoint is still
+#        signed over its own chain value; the audit passes, anchored.
 #      - A6: the TPM stopped mid-run: the Warden stops, its last record an
 #        unsigned sign_error with the provider's reason; the agent does not
 #        run on; the audit fails the run, naming the device's failure; the
@@ -280,9 +283,27 @@ fi
 if [ $HAVE_TPM = 1 ]; then
     PORT=$((23000 + RANDOM % 2000))
     mkdir -p "$T/tpm"
-    swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
-        --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
-        --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 && SWTPM_PID="$(cat "$T/swtpm.pid")"
+    # The emulator, started and stopped. Its pid is read once its pid file
+    # is written, and a stop waits until it has exited: A6 needs the TPM gone,
+    # and a pid not known is said, not passed over (a TPM still answering
+    # would let the Warden sign on).
+    tpm_start() {
+        : > "$T/swtpm.pid"
+        swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
+            --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
+            --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 || return 1
+        for i in $(seq 50); do [ -s "$T/swtpm.pid" ] && break; sleep 0.1; done
+        SWTPM_PID="$(cat "$T/swtpm.pid")"
+        [ -n "$SWTPM_PID" ]
+    }
+    tpm_stop() {
+        [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator's pid is not known: it cannot be stopped"; return 1; }
+        kill "$SWTPM_PID" 2>/dev/null
+        for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
+        kill -0 "$SWTPM_PID" 2>/dev/null && { kill -9 "$SWTPM_PID" 2>/dev/null; sleep 0.2; }
+        SWTPM_PID=""
+    }
+    tpm_start
     export TPM2OPENSSL_TCTI="swtpm:host=127.0.0.1,port=$PORT" TPM2TOOLS_TCTI="swtpm:host=127.0.0.1,port=$PORT"
     # swtpm has no resource manager: the objects each process loads stay in
     # the TPM after it exits, so they are flushed between steps (a host's
@@ -497,6 +518,32 @@ if [ $HAVE_TPM = 1 ]; then
       && pass "a TPM key: $pn checkpoints signed by the thread, each in its checkpoint_sig; audit PASS, signed and anchored" \
       || { flunk "tpm2 separate: $pr $pn"; grep -E 'PROBLEM|FAIL|integrity' <<<"$o" | head -3; }
 
+    # A device slower than the run: with a checkpoint every 2 decisions the
+    # agent's loop outruns the emulator, the queue of 256 fills, and each
+    # checkpoint then waits for room (said once on the status line). Each is
+    # still signed over its own chain value, and the run audits, anchored.
+    # (Before v1.49.0's tag, a checkpoint queued while the queue was full was
+    # signed over the chain value after the checkpoint_sig records written to
+    # make room, and the audit refused the stream.)
+    : > "$T/anchor-slow"
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 2 --anchor "$T/anchor-slow" \
+        -- /bin/bash -c "while [ ! -e $T/d/stop ]; do read -r x < $T/d/f1; done" > /dev/null 2> "$T/s-slow" &
+    WP=$!
+    for i in $(seq 300); do grep -q 'slower than this run' "$T/s-slow" 2>/dev/null && break; sleep 0.1; done
+    if grep -q 'slower than this run' "$T/s-slow"; then
+        sleep 1                         # more checkpoints queued while it is full
+        touch "$T/d/stop"
+        wait "$WP"; rc=$?; flush
+        read -r pr pn <<<"$(pairs "$T/s-slow")"
+        o="$(audit "$T/s-slow" "$TPMPUB" --anchor "$T/anchor-slow")"
+        [ $rc = 0 ] && [ "$pr" = ok ] && grep -q "varek_audit: PASS" <<<"$o" && grep -q "integrity: signed, anchored" <<<"$o" \
+          && pass "a device slower than the run: the queue filled, $pn checkpoints each signed over its own chain value; audit PASS, signed and anchored" \
+          || { flunk "a device slower than the run (rc $rc): $(cut -c1-120 <<<"$pr $pn"); $(grep -m2 -E 'FAIL|PROBLEM' <<<"$o" | cut -c1-200)"; }
+    else
+        touch "$T/d/stop"; wait "$WP"; flush
+        skip "a device slower than the run (the emulator kept up with the agent's loop for 30 s)"
+    fi
+
     # A6: the TPM lost mid-run. The agent reads a file again and again until
     # the Warden stops; the emulator is stopped once the stream holds a
     # signed checkpoint.
@@ -504,7 +551,7 @@ if [ $HAVE_TPM = 1 ]; then
         -- /bin/bash -c "while :; do read -r x < $T/d/f1; done" > /dev/null 2> "$T/s-lost" &
     WP=$!
     for i in $(seq 100); do grep -q '"event":"checkpoint_sig"' "$T/s-lost" 2>/dev/null && break; sleep 0.1; done
-    kill "$SWTPM_PID" 2>/dev/null; SWTPM_PID=""
+    tpm_stop
     wait "$WP"; rc=$?
     last="$(grep '^{' "$T/s-lost" | tail -1)"
     if [ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q '"event":"sign_error"' <<<"$last" && grep -q '"signing":"checkpoint"' <<<"$last" \
@@ -525,9 +572,7 @@ if [ $HAVE_TPM = 1 ]; then
     # signed, and the agent then exits, so the next signature is run_end's.
     # As nothing may follow run_end, it is left out: the stream ends with the
     # sign_error. (The agent waits on its stdin, which makes no decision.)
-    swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
-        --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
-        --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 && SWTPM_PID="$(cat "$T/swtpm.pid")"
+    tpm_start
     # Each stop without a TPM2_Shutdown, and each wrong auth value above,
     # counts as a dictionary-attack failure; the emulator's small allowance
     # is spent by now, so its lockout is reset (the lockout auth is empty).
@@ -548,7 +593,7 @@ EOF
     }
     for i in $(seq 150); do ready && break; sleep 0.1; done
     if ready; then
-        kill "$SWTPM_PID" 2>/dev/null; SWTPM_PID=""
+        tpm_stop
         echo go >&7
         wait "$WP"; rc=$?
         last="$(grep '^{' "$T/s-end" | tail -1)"
@@ -602,9 +647,7 @@ fi
 
 if [ $HAVE_TPM = 1 ]; then
     # The TPM was stopped in section 2: started again, its lockout reset.
-    swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
-        --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
-        --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 && SWTPM_PID="$(cat "$T/swtpm.pid")"
+    tpm_start
     tpm2_dictionarylockout --clear-lockout > /dev/null 2>&1
     flush
     o="$("$KG" --tpm2 "$T/keys/tmade.key" 2>&1)"; rc=$?; flush

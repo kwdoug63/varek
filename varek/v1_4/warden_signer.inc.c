@@ -192,8 +192,14 @@ static void sg_drain(int how) {
     g_rotating = rot;
 }
 
-/* rec_end: a checkpoint just written, its signature to follow. */
-static void sg_queue(const unsigned char *chain, uint64_t records) {
+/* rec_end: a checkpoint just written, its signature to follow. chain is
+ * g_chain itself: it is copied first, as with the queue full the
+ * checkpoint_sig records written below move g_chain on (before v1.49.0's
+ * tag, a checkpoint queued then was signed over the chain value after them,
+ * which the audit refused: test_v1490, "a device slower than the run"). */
+static void sg_queue(const unsigned char *chain_now, uint64_t records) {
+    unsigned char chain[VFIPS_CHAIN_LEN];
+    memcpy(chain, chain_now, sizeof chain);
     pthread_mutex_lock(&g_sg_mu);
     while (g_sg_in - g_sg_out >= SG_QMAX) {
         pthread_mutex_unlock(&g_sg_mu);
