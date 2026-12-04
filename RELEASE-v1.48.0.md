@@ -107,7 +107,14 @@ MIT · github.com/kwdoug63/varek
 
     The server got exactly the 75 allowed calls. The Warden decided a call's arguments in p50 43 us, p99 256 us. As the agent saw them, a create took p50 6.4 ms, a narrowed call 4.7 ms, and an approved deletion 129.7 ms (held until the script approved). Its audit passed.
   - **Runs A to F as before,** on the 1.48.0 Warden.
-- **The 24-hour soak:** to follow, on Ken's AWS instances, before the tag.
+- **The 24-hour soak passed,** December 2 to 3, 2026 (CST), on ceb218f, the release commit. Three parts ran at once on three AWS instances, as for v1.46.0:
+  - **The FIPS acceptance first,** on `varek-rhel9-fips` (RHEL 9, FIPS mode): PASS. `test_v1281` 232 checks in FIPS mode (1 skipped). Evidence SHA-256 `dcf6e8665001846105f40f4f2baca8283d0d09451764030d7ec37201963aa99d`.
+  - **Part A, the shared soak** (a turn a minute, from 13:57:54 CST): `soak_check: PASS`, every run's Warden 1.48.0.
+    - **Run G, v1.48's MCP arguments:** 1,440 creates allowed and 1,440 refused on their arguments; 1,440 status changes narrowed; 144 of 144 deletions held and approved. The server got 3,024 `tools/call` requests, the allowed calls exactly. Its audit passed.
+    - **Run F, v1.47's approvals from the identity provider,** and runs A to E as before. Run B did all 1,296 of its turns of work.
+  - **Part B, the five sector packs on the core build** (from 13:50:57 CST): `packloop: PASS`, 1,440 runs, all as expected, crypto provider `default`.
+  - **Part C, the same packs on the Defense build in FIPS mode** (from 17:46:31 CST): `packloop: PASS`, 1,440 runs (288 for each pack), all as expected, crypto provider `fips`, FIPS mode still on at the end.
+  - **Ubuntu's automatic updates stayed on** on Parts A and B. `unattended-upgrade` ran at 00:43 CST on December 3 and upgraded libraries outside the soak's path (libgpgme11t64, util-linux, libsmartcols1, libmount1, fdisk, libnghttp2-14). Python was untouched, and nothing failed. From v1.49 on, the soak's runbook turns the timers off first.
 
 ## Known limits
 
