@@ -75,9 +75,9 @@ MIT · github.com/kwdoug63/varek
   - the CRI-O and containerd cells;
   - the chart on kind;
   - CodeQL.
-- **`make test-v1490`: PASS, 135 checks** in CI's Warden build (x86-64, Ubuntu 24.04, SoftHSM2 and swtpm), none skipped; 133 here, on Linux 6.18 as root, where the two containers under the node agent were skipped for want of runc:
+- **`make test-v1490`: PASS, 136 checks** in CI's Warden build (x86-64, Ubuntu 24.04, SoftHSM2 and swtpm), none skipped; 134 here, on Linux 6.18 as root, where the two containers under the node agent were skipped for want of runc:
   1. the loader: each kind of key signs, and the audit verifies the stream under the public key alone; the refusals (`pin-value=`, a PIN file with the wrong owner or mode, a file key under `--require-hardware-key`, a device key in the Defense build's FIPS mode);
-  2. the signing thread, a device stopped mid-run and before `run_end`, and the exports' `sign_key`;
+  2. the signing thread, a device slower than the run (its queue full), a device stopped mid-run and before `run_end`, and the exports' `sign_key`;
   3. keys made in the device, the hand-over, the key chain and its four forgeries;
   4. approvers' keys, grants, plans and the evidence;
   5. the node agent's key in a token and in a TPM.
