@@ -194,6 +194,12 @@ jobs:
             --pubkey /tmp/ci_key/log.key.pub --sign-key /tmp/ci_key/log.key --output /tmp/ci_signed.json
           python3 varek/v1_4/tools/varek_cyclonedx.py --verify /tmp/ci_signed.json --pubkey /tmp/ci_key/log.key.pub
           python3 varek/v1_4/tests/cdx_schema_check.py /tmp/ci_bom.json /tmp/ci_signed.json
+      - name: the hosted demo server (deploy/demo-server, after the Python suites' pytest is installed; its unit tests, then a real run of all three scenarios through it)
+        timeout-minutes: 15
+        run: |
+          python3 -m pytest -q deploy/demo-server/tests
+          shellcheck deploy/demo-server/setup.sh
+          sudo python3 deploy/demo-server/tests/real_run.py
       - name: v1.34 step 6 the Helm chart (lint, and each setting's render checked and against Kubernetes' schemas)
         run: |
           # the runner's helm (ubuntu-latest has one); kubeconform built pinned

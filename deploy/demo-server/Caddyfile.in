@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# setup.sh writes this to /etc/caddy/Caddyfile with @DOMAIN@ filled in.
+# Caddy gets the domain's certificate from Let's Encrypt on its own once the
+# domain's DNS record points here. No access log: a sign-in link carries a code.
+@DOMAIN@ {
+	encode gzip
+	header -Server
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 16KB
+	}
+	reverse_proxy 127.0.0.1:8080
+}

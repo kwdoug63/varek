@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+# The hosted demo's web service: unprivileged, on 127.0.0.1:8080, behind Caddy.
+[Unit]
+Description=VAREK hosted demo: the web service
+After=network.target varek-demo-runner.service
+Wants=varek-demo-runner.service
+
+[Service]
+Type=simple
+User=varek-demo
+Group=varek-demo
+ExecStart=/usr/bin/python3 -E -s /opt/varek-demo/lib/web.py
+Environment=VAREK_DEMO_CONFIG=/etc/varek-demo/config.json
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/varek-demo/codes -/run/varek-demo
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+MemoryMax=256M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+# The hosted demo's runner: root, because `varek demo` is (deploy/demo-server/README.md).
+# It takes only "start <scenario> <run>" and "decide <run> approve|deny", from the
+# varek-demo group, over /run/varek-demo/runner.sock.
+[Unit]
+Description=VAREK hosted demo: the runner (starts varek demo)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -E -s /opt/varek-demo/lib/runner.py
+Environment=VAREK_DEMO_CONFIG=/etc/varek-demo/config.json
+RuntimeDirectory=varek-demo
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+# varek demo needs root, namespaces and seccomp; keep what doesn't get in its way
+ProtectHome=yes
+PrivateTmp=yes
+TasksMax=512
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
