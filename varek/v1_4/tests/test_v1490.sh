@@ -105,7 +105,15 @@ flunk() { printf '  %-6s %s\n' FAIL "$1"; fail=1; }
 skip() { printf '  %-6s %s\n' SKIP "$1"; }
 T="$(mktemp -d /tmp/varek_v1490.XXXXXX)"; chmod 700 "$T"
 SWTPM_PID=""
-cleanup() { [ -n "$SWTPM_PID" ] && kill "$SWTPM_PID" 2>/dev/null; rm -rf "$T"; }
+# The TPM emulator left running is stopped on its control port first: where
+# AppArmor confines swtpm, a signal from root is refused (see tpm_stop).
+cleanup() {
+    if [ -n "$SWTPM_PID" ]; then
+        command -v swtpm_ioctl > /dev/null && swtpm_ioctl --tcp 127.0.0.1:$((PORT + 1)) -s > /dev/null 2>&1
+        kill "$SWTPM_PID" 2>/dev/null
+    fi
+    rm -rf "$T"
+}
 trap cleanup EXIT
 [ "$(id -u)" = 0 ] || { echo "test_v1490: run as root"; exit 2; }
 
