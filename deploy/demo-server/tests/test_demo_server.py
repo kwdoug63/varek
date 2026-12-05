@@ -194,6 +194,8 @@ def test_a_run_is_its_sessions_alone(server):
     assert req(s, "GET", "/api/run/" + run, cookie=tok2)[0] == 404
     assert req(s, "GET", "/api/run/" + run)[0] == 404
     assert req(s, "GET", "/api/run/%s/evidence" % run, cookie=tok2)[0] == 404
+    assert req(s, "GET", "/api/run/%s%%0a/evidence" % run, cookie=tok1)[0] == 404
+    assert req(s, "GET", "/api/run/%s/../%s" % (run, run), cookie=tok1)[0] == 404
     assert req(s, "POST", "/api/run/%s/decide" % run, {"decision": "approve"}, cookie=tok2)[0] == 404
     wait_for(s, tok1, run, lambda d: d["state"] == "done")
 

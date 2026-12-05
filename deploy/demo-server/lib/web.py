@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import demo_common  # noqa: E402
 
-RUN_PATH = re.compile(r"^/api/run/([0-9a-f]{32})(/decide|/evidence)?$")
+RUN_PATH = re.compile(r"^/api/run/([0-9a-f]{32})(/decide|/evidence)?\Z")
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
@@ -138,6 +138,15 @@ class App:
                 self.sessions = {k: v for k, v in self.sessions.items() if v["expires"] > now}
             self.sessions[token] = {"code": h, "expires": now + self.cfg["session_hours"] * 3600, "run": None}
         return 200, self.me(self.sessions[token], now), token
+
+    def owned(self, token, run):
+        """the run as this server named it when it started it, if this session did;
+        what the visitor's URL says is only compared, never used"""
+        with self.mu:
+            for r, t in self.owner.items():
+                if t == token and r == run:
+                    return r
+        return None
 
     def me(self, s, now):
         rec = self.codes.get(s["code"]) or {}
@@ -266,8 +275,8 @@ def make_handler(app):
             m = RUN_PATH.match(u.path)
             if not m or m.group(2) == "/decide":
                 return self._send(404, {"error": "not found"})
-            run = m.group(1)
-            if not s or app.owner.get(run) != token:
+            run = app.owned(token, m.group(1)) if s else None
+            if not run:
                 return self._send(404, {"error": "not found"})
             if m.group(2) == "/evidence":
                 p = os.path.join(app.runs_dir, run, "evidence.tar.gz")
@@ -275,10 +284,10 @@ def make_handler(app):
                     data = open(p, "rb").read()
                 except OSError:
                     return self._send(404, {"error": "not ready"})
-                st = app.run_state(run) or {}
+                sc = (app.run_state(run) or {}).get("scenario")
                 return self._send(200, data, "application/gzip", {
                     "Content-Disposition": 'attachment; filename="varek-demo-%s-%s.tar.gz"'
-                                           % (st.get("scenario", "run"), run[:8])})
+                                           % (sc if sc in demo_common.SCENARIOS else "run", run[:8])})
             code, body = app.poll(run)
             return self._send(code, body)
 
@@ -317,8 +326,9 @@ def make_handler(app):
                 code, res = app.start(token, s, body, now)
                 return self._send(code, res)
             m = RUN_PATH.match(u.path)
-            if m and m.group(2) == "/decide" and app.owner.get(m.group(1)) == token:
-                code, res = app.decide(m.group(1), body)
+            run = app.owned(token, m.group(1)) if m and m.group(2) == "/decide" else None
+            if run:
+                code, res = app.decide(run, body)
                 return self._send(code, res)
             return self._send(404, {"error": "not found"})
 
