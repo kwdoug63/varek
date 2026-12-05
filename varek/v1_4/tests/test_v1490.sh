@@ -105,7 +105,15 @@ flunk() { printf '  %-6s %s\n' FAIL "$1"; fail=1; }
 skip() { printf '  %-6s %s\n' SKIP "$1"; }
 T="$(mktemp -d /tmp/varek_v1490.XXXXXX)"; chmod 700 "$T"
 SWTPM_PID=""
-cleanup() { [ -n "$SWTPM_PID" ] && kill "$SWTPM_PID" 2>/dev/null; rm -rf "$T"; }
+# The TPM emulator left running is stopped on its control port first: where
+# AppArmor confines swtpm, a signal from root is refused (see tpm_stop).
+cleanup() {
+    if [ -n "$SWTPM_PID" ]; then
+        command -v swtpm_ioctl > /dev/null && swtpm_ioctl --tcp 127.0.0.1:$((PORT + 1)) -s > /dev/null 2>&1
+        kill "$SWTPM_PID" 2>/dev/null
+    fi
+    rm -rf "$T"
+}
 trap cleanup EXIT
 [ "$(id -u)" = 0 ] || { echo "test_v1490: run as root"; exit 2; }
 
@@ -287,20 +295,44 @@ if [ $HAVE_TPM = 1 ]; then
     # is written, and a stop waits until it has exited: A6 needs the TPM gone,
     # and a pid not known is said, not passed over (a TPM still answering
     # would let the Warden sign on).
+    # What answers on the emulator's port: its process, as ss sees it.
+    tpm_port() { ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1; }
     tpm_start() {
         : > "$T/swtpm.pid"
         swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
             --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
-            --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 || return 1
+            --daemon --pid file="$T/swtpm.pid" > /dev/null 2> "$T/swtpm.err" \
+          || { flunk "the TPM emulator did not start: $(tail -1 "$T/swtpm.err"); port $PORT: $(tpm_port)"; return 1; }
         for i in $(seq 50); do [ -s "$T/swtpm.pid" ] && break; sleep 0.1; done
         SWTPM_PID="$(cat "$T/swtpm.pid")"
-        [ -n "$SWTPM_PID" ]
+        [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator wrote no pid file: $(tail -1 "$T/swtpm.err")"; return 1; }
     }
+    # A stop is asked of the emulator itself, on its control port
+    # (swtpm_ioctl -s): Ubuntu's AppArmor profile for swtpm, where it is
+    # enforced, refuses root's signals, even SIGKILL, and the emulator then
+    # answers on (the EC2 SEV-SNP instance, Dec 5, 2026). A signal is the
+    # fallback, without swtpm_ioctl. The stop is checked: the process gone,
+    # and nothing answering on the port. If either isn't so, it says what
+    # (the stop's own errors, the process's AppArmor confinement, what holds
+    # the port).
     tpm_stop() {
         [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator's pid is not known: it cannot be stopped"; return 1; }
-        kill "$SWTPM_PID" 2>/dev/null
-        for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
-        kill -0 "$SWTPM_PID" 2>/dev/null && { kill -9 "$SWTPM_PID" 2>/dev/null; sleep 0.2; }
+        local why="" conf
+        conf="$(cat /proc/"$SWTPM_PID"/attr/current 2>/dev/null)"
+        if command -v swtpm_ioctl > /dev/null; then
+            why="$(swtpm_ioctl --tcp 127.0.0.1:$((PORT + 1)) -s 2>&1)" || why="swtpm_ioctl: ${why:-failed}"
+            for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
+        fi
+        if kill -0 "$SWTPM_PID" 2>/dev/null; then
+            why="$why $(kill "$SWTPM_PID" 2>&1)"
+            for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
+            kill -0 "$SWTPM_PID" 2>/dev/null && { why="$why $(kill -9 "$SWTPM_PID" 2>&1)"; sleep 0.2; }
+        fi
+        local held; held="$(tpm_port)"
+        if kill -0 "$SWTPM_PID" 2>/dev/null || [ -n "$held" ]; then
+            flunk "the TPM emulator still answers after its stop (pid $SWTPM_PID${conf:+, confined: $conf}; stop: ${why:-no error}; port $PORT: ${held:-free}; $(pgrep -a swtpm | wc -l) swtpm running)"
+            [ -n "$held" ] && kill -9 "${held#pid=}" 2>/dev/null
+        fi
         SWTPM_PID=""
     }
     tpm_start
@@ -579,7 +611,11 @@ if [ $HAVE_TPM = 1 ]; then
     tpm2_dictionarylockout --clear-lockout > /dev/null 2>&1
     flush
     mkfifo "$T/in"; exec 7<>"$T/in"
-    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 2 \
+    # A checkpoint after every record, so none is left to sign at the end:
+    # with every 2, an odd count (bash reads the locale's files when LANG is
+    # set, as under sudo) leaves the last record for a checkpoint of its own,
+    # and that, not run_end, is the signature that fails.
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 1 \
         -- /bin/bash -c "read -r x < $T/d/f1; read -r x < $T/d/f2; read -r y" < "$T/in" > /dev/null 2> "$T/s-end" &
     WP=$!
     ready() { python3 - "$T/s-end" <<'EOF'
