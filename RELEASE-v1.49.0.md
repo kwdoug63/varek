@@ -43,6 +43,11 @@ MIT · github.com/kwdoug63/varek
 - **The confidential-VM profile** (#319): the guide, `tools/varek_cvm_check.py`, the threat model's sentences (C1, C3), and the shared soak with a key held in a device (`soak.sh --sign-key-pub`, `--require-hardware-key`).
 - **`varek demo`** (#312).
 - **The release** (this PR): `make latency-v1490` at the release, the notes and the versions. Fixed: `latency_v1490.sh` counted its own figures file, tracked since step 2, as a change not committed.
+- **Fixed after the release PR, from the confidential VMs' runs:**
+  - **The signing thread** (#325): a checkpoint queued while the signing queue was full, because the device signs more slowly than the run makes checkpoints, was signed over the wrong chain value, and the audit refused the stream. It's now signed over its own.
+  - **The tests:** `test-v1350` no longer needs `/etc/hostname`, which Google Cloud's Ubuntu image lacks (#325), and its `make` target builds `warden-proxy`, which its policies need (#331). `test-v1490` stops its TPM emulator on the emulator's control port, because Ubuntu's AppArmor profile for `swtpm` refuses root's signals, and its check of A6 at `run_end` no longer depends on the number of records (#336).
+  - **`varek_cvm_check.py`** reads the journal when `dmesg` no longer holds the boot's lines (#333).
+- **Also in this tag:** a replay page of a real `varek demo secops` run (#321); the hosted demo server's deployment (#330); SecOps checked in Google's development instance, with its dashboard (#327, #328, #332, #334, #335); and v1.48.0's soak result in its notes (#326).
 
 ### What changes for a user
 
@@ -92,7 +97,10 @@ MIT · github.com/kwdoug63/varek
   | v1.49.0, a TPM's key (swtpm) | 71 us | 112 us | 295 us | 59 us |
 
   A key file signs each checkpoint inline, so one call in 64 waits for the signature, in the p99. A device key's checkpoints are signed by the signing thread, so the p99 falls to about a third. p50 and the Warden's own time differ by at most 5 us between columns, about a round's spread on this host. Each run's 32 checkpoints were signed as expected: a key file's all inline, a device key's all in `checkpoint_sig` records.
-- **The confidential VMs** (C2): every host suite, then the shared 24-hour soak, in a Google Cloud SEV-SNP VM, a Google Cloud TDX VM and an Amazon EC2 SEV-SNP instance, with `varek_cvm_check.py` before and after. Each soak's key is a SoftHSM2 token's, with `--require-hardware-key`: this is also the release's soak with a key held in a device (step 7). Beside each, `varek demo all` runs every minute for the 24 hours (`tests/soak_demo/soak_demo.sh`). To follow, on Ken's accounts, before the tag; `docs/install/confidential-vm.md`'s table records them.
+- **The confidential VMs** (C2): every host suite, then the shared 24-hour soak, in a Google Cloud SEV-SNP VM, a Google Cloud TDX VM and an Amazon EC2 SEV-SNP instance, with `varek_cvm_check.py` before and after. Each soak's key is a SoftHSM2 token's, with `--require-hardware-key`: this is also the release's soak with a key held in a device (step 7). Beside each, `varek demo all` runs every minute for the 24 hours (`tests/soak_demo/soak_demo.sh`). Run December 3 to 5, 2026, on Ken's accounts, from commit c8576ea; `docs/install/confidential-vm.md`'s table records them:
+  - **The 24-hour soaks:** on all three, the shared soak with the token's key ended `soak_check: PASS`, and the demo's `soak_demo: PASS`.
+  - **`varek_cvm_check.py`:** PASS before each run, finding the platform expected (`sev-snp`, `tdx`, `sev-snp`), and PASS after it on Google Cloud. On EC2 the check after 26 hours said platform `none`: the boot's line had left `dmesg`'s buffer (fixed, #333). Run again after a reboot it passed, with an attestation report.
+  - **The host suites:** every suite passed but one on each VM, and each was a test fault, now fixed. On Google Cloud, `test-v1350` failed 2 checks for want of `/etc/hostname`; run again at e933343, with everything built, it passed (129 checks) on both. On EC2, `test-v1490` failed A6's 5 checks, because AppArmor kept the test's TPM emulator from stopping, and the Warden rightly went on signing; at #336's 79c0bd9 it passed twice (134 checks each).
 - **The two soaks side by side, for six minutes** (here, before the runs): the shared soak's trial ended `soak_check: PASS`, every run's audit passing, and the demo's soak `soak_demo: PASS`, 11 of 11 passes as expected (peak `varek` RSS 52 MB).
 - **The shared soak's six-minute trial with a token's key** (#319): `soak_check: PASS`. Runs A, D, E, F and G each named the token in `run_start` (store `pkcs11`), and signed every checkpoint in its own `checkpoint_sig` record (A 226 of 226, D 253, E 242, F 135, G 243).
 

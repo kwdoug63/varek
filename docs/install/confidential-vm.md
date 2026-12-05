@@ -133,6 +133,38 @@ every `make test-*` but the Kubernetes ones), then the shared 24-hour soak
 
 | Platform | Machine | Kernel | Suites | 24-hour soak | Date |
 |---|---|---|---|---|---|
-| Google Cloud, AMD SEV-SNP | n2d-standard-2 | | not yet run | not yet run | |
-| Google Cloud, Intel TDX | c3-standard-4 | | not yet run | not yet run | |
-| Amazon EC2, AMD SEV-SNP | m6a.large | | not yet run | not yet run | |
+| Google Cloud, AMD SEV-SNP | n2d-standard-2 | Ubuntu 24.04's GCP kernel | every suite PASS but `test-v1350`: 2 FAIL, a test fault [1]; re-run, PASS (129) | PASS [3] | Dec 3 to 5, 2026 |
+| Google Cloud, Intel TDX | c3-standard-4 | Ubuntu 24.04's GCP kernel | the same as SEV-SNP's [1] | PASS [3] | Dec 3 to 5, 2026 |
+| Amazon EC2, AMD SEV-SNP | m6a.large | 7.0.0-1018-aws | every suite PASS but `test-v1490`: 5 FAIL, a test fault [2]; re-run twice, PASS (134 each) | PASS [3][4] | Dec 3 to 5, 2026 |
+
+Every run began at commit c8576ea, the v1.49.0 release PR's merge. After
+the soaks, #325 fixed the signing thread: a checkpoint queued while the
+queue was full could be signed over the wrong chain value, and the audit
+then refused the stream. The re-runs below are at or after that fix.
+
+1. **Google Cloud, `test-v1350`.** Google Cloud's Ubuntu 24.04 image has no
+   `/etc/hostname`, and two checks read it; they now read a file the test
+   makes (#325). `make test-v1350` again at e933343, with everything built
+   first as the sweep does: PASS, 129 checks, on both VMs (December 5).
+2. **Amazon EC2, `test-v1490`.** All five FAILs were check A6's (a device
+   that fails mid-run). Ubuntu's AppArmor profile for `swtpm` is enforced on
+   this image, and it refuses root's signals to the emulator, `SIGKILL`
+   included. So the test's TPM emulator never stopped, and the Warden rightly
+   went on signing. The test now stops the emulator on its control port
+   (`swtpm_ioctl -s`) and checks it stopped (#336). Its check of A6 at
+   `run_end` also now signs a checkpoint after every record, so a run with an
+   odd number of records can't put a signed checkpoint before `run_end`.
+   `make test-v1490` at 79c0bd9 (#336), twice: PASS, 134 checks each, every A6
+   check passing (December 5). The one SKIP, as in CI's runs without runc:
+   the containers under the node agent.
+3. **Each soak:** a SoftHSM2 token's key, with `--require-hardware-key`, after
+   a six-minute trial with the same key (`soak_check: PASS`). The soak ended
+   `soak_check: PASS`, and `varek demo all`, every minute beside it, ended
+   `soak_demo: PASS`. `varek_cvm_check.py` passed before the run and after
+   it, finding the platform expected (on Amazon EC2, after a reboot: note 4).
+4. **Amazon EC2, the check after the soak** said platform `none`. After 26
+   hours the kernel's boot line had scrolled out of `dmesg`'s buffer, and the
+   check didn't look in the journal; it does now (#333). The boot's journal
+   held the line ("Memory Encryption Features active: AMD SEV SEV-ES
+   SEV-SNP"), and the check, run again after a reboot, passed with an
+   attestation report (1,184 bytes).
