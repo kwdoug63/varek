@@ -144,7 +144,9 @@ choose the file. It's a private dashboard, over the last 7 days.
 The file is in the form the native dashboards export, and so import: the
 dashboard and its layout, then its charts, then their queries, each linked
 by name (`tests/test_varek_secops_content.py` checks the links). Its names
-and etags are VAREK's own; an import gives each part a new name.
+are VAREK's own; an import gives each part a new name. It has no etags:
+SecOps sets its own, and refused an import whose etags it hadn't issued
+("dashboard etag mismatch: invalid argument").
 
 The first draft, in another form, was refused on Dec 4, 2026: "Invalid
 dashboard JSON. Some fields might be missing." This form follows an export

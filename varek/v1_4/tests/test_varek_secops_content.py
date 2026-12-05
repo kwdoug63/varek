@@ -244,13 +244,16 @@ def test_the_dashboards_panels_draw_from_the_same_events(tmp_path):
 def test_the_dashboard_is_in_the_form_secops_imports():
     """the form Google SecOps' native dashboards export, and so import (an export of one of Google's own
     dashboards, Dec 4, 2026): the dashboard, its charts and their queries, each linked by name; a draft
-    in another form was refused ("Invalid dashboard JSON. Some fields might be missing.")"""
+    in another form was refused ("Invalid dashboard JSON. Some fields might be missing."). No etags: an
+    export's are SecOps' own, and the import refused the file's ("dashboard etag mismatch: invalid
+    argument", Dec 4, 2026)"""
     top = dashboard()
     assert list(top) == ["dashboards"] and len(top["dashboards"]) == 1
     d = top["dashboards"][0]
     assert set(d) == {"dashboard", "dashboardCharts", "dashboardQueries"}
     dash, charts, queries = d["dashboard"], d["dashboardCharts"], d["dashboardQueries"]
-    assert set(dash) == {"name", "displayName", "description", "definition", "type", "etag", "access"}
+    assert "etag" not in json.dumps(top)
+    assert set(dash) == {"name", "displayName", "description", "definition", "type", "access"}
     assert dash["displayName"] == "VAREK: the Warden's decisions"
     assert (dash["type"], dash["access"]) == ("CUSTOM", "DASHBOARD_PRIVATE")
     assert set(dash["definition"]) == {"filters", "charts"}
@@ -271,11 +274,11 @@ def test_the_dashboard_is_in_the_form_secops_imports():
     byq = {x["name"]: x for x in queries}
     assert len(byq) == len(queries) == 8
     for c in charts:
-        assert set(c) == {"name", "displayName", "description", "chartDatasource", "visualization", "tileType",
-                          "etag"}, c["displayName"]
+        assert set(c) == {"name", "displayName", "description", "chartDatasource", "visualization",
+                          "tileType"}, c["displayName"]
         assert c["tileType"] == "TILE_TYPE_VISUALIZATION" and c["chartDatasource"]["dataSources"] == ["UDM"]
         q = byq[c["chartDatasource"]["dashboardQuery"]]
-        assert set(q) == {"name", "query", "input", "etag", "dialect"} and q["dialect"] == "YL2"
+        assert set(q) == {"name", "query", "input", "dialect"} and q["dialect"] == "YL2"
         assert q["input"] == {"relativeTime": {"timeUnit": "DAY", "startTimeVal": "7"}}
         assert "$e." not in q["query"], c["displayName"]    # a search's fields are bare
         names = set(re.findall(r"^\s*\$(\w+) = ", q["query"], re.M))     # what the query gives its chart

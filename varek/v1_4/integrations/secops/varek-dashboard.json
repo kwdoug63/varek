@@ -134,8 +134,7 @@
           ]
         },
         "type": "CUSTOM",
-        "access": "DASHBOARD_PRIVATE",
-        "etag": "cf243aa8222f55162d591f9533e23ff300cace0c1607f49c9b7bbbb43511556f"
+        "access": "DASHBOARD_PRIVATE"
       },
       "dashboardCharts": [
         {
@@ -184,8 +183,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "3d8a65d44eb5ae85afc26d6aace696a98929cbb1c2125a4185a8709f0e436566"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "33a48546-30c2-51ef-81ee-8d79436a36ab",
@@ -227,8 +225,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "ecf7972436dc407cf09835eef0cf9a93c870082306de401cc8cb77c604d2c8b7"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "403924a7-4f31-5f3a-9fdc-d190442d352f",
@@ -276,8 +273,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "2c35987dd9c4cb072a84811f43457780a5b510d21e04d47f5ab7fe515bfbcf6f"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "e4852310-309a-55ad-9cd3-f0df95e72883",
@@ -324,8 +320,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "683c3d4e1c2c7a6a0a293e8c1ae1a72db3df9a396efd97797be4f3d5f46371af"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "ebce344c-c761-56de-a02d-a0ebb25768e9",
@@ -385,8 +380,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "5ef59c6d446e9d2b2911aa68164925a671cdc7866114568f28f383b3ef7b0e01"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "9646c440-35b3-595a-8372-95b998007108",
@@ -430,8 +424,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "9be77e7dc2e8978d3c8e3af39c49d5d9cd19275d7b64344afa5736d369652a7a"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "d1c6a7ef-789f-527e-97bf-856ecda9ff77",
@@ -483,8 +476,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "b9b9a8008bb56eadd72ae6a6e4e276f5c0abc3115a382836f1484ae5cfcc6ea2"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         },
         {
           "name": "a1c92a4d-3314-5bf8-bd13-9a849e95c4bf",
@@ -532,8 +524,7 @@
             ],
             "groupingType": "Off"
           },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "e45e20c92127935f3f7ef822e2ca0c73e8397f852356a25e9ea465b1e181d45e"
+          "tileType": "TILE_TYPE_VISUALIZATION"
         }
       ],
       "dashboardQueries": [
@@ -546,8 +537,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "11fe998377f754c5dd89f65745c6271aa60baa8729ffae6e9c4ef020888f864f"
+          "dialect": "YL2"
         },
         {
           "name": "b93d725a-abca-5e33-a421-5b8ded6b2e5c",
@@ -558,8 +548,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "fd7f9aaf262f3e3db726cc8736a742c7ea4d01b96dba1e895ae858cec90edc34"
+          "dialect": "YL2"
         },
         {
           "name": "75ffde4d-6273-5b25-af8c-446346ea79e8",
@@ -570,8 +559,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "afb5dba69dcf52f7b8e8c4a4ed14a951c200572516d858c9631a73c90024fb44"
+          "dialect": "YL2"
         },
         {
           "name": "c46a5176-8048-51b9-a173-4287d3a71d75",
@@ -582,8 +570,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "7d627950278097a1d10b045450603f9cc1a237cf97ab7e4549fad3b7315909d8"
+          "dialect": "YL2"
         },
         {
           "name": "6d93d78e-41df-5deb-8a88-cb6c80c69831",
@@ -594,8 +581,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "14620f9b57f52f074749dba69abb35b67b719a9ea23ef7f85c995ce93c9f8862"
+          "dialect": "YL2"
         },
         {
           "name": "a21379fb-deef-50c8-a8b8-508c982339db",
@@ -606,8 +592,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "91ea273c958bba6eee5b779c71b196d42b9f4813ae96b8cbeb712f51f690dfea"
+          "dialect": "YL2"
         },
         {
           "name": "02515dee-4d84-5031-81eb-98ab9f4fe9b2",
@@ -618,8 +603,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "00c5b61dbc3172703c85bf24163d0c9bdeacf247f576902cf7067148ce7d3c29"
+          "dialect": "YL2"
         },
         {
           "name": "40301edc-a0a5-5fea-9409-a55427fcf15b",
@@ -630,8 +614,7 @@
               "startTimeVal": "7"
             }
           },
-          "dialect": "YL2",
-          "etag": "4a8dc8f167206719b996b8986a201d037aade038d66ad35d80de70a795c7d6a8"
+          "dialect": "YL2"
         }
       ]
     }
