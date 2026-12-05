@@ -40,10 +40,11 @@ exported with `--secops-auth token`.
   live, run a Retrohunt: one over that run raised the same detections.
 - **The dashboard:** made in the instance, with its charts linked to its
   time range, it showed the runs, and only the last 24 hours' when set to
-  them (December 5). `varek-dashboard.json` is its export.
-- **Still to check:**
-  - importing `varek-dashboard.json` into an instance (section 4);
-  - the size and rate limits.
+  them (December 5). `varek-dashboard.json` is its export, and that file
+  imported as a new dashboard (December 5, 13:30 CST): all eight panels
+  drew, each linked to the time range, with the original's figures over
+  7 days and over 24 hours.
+- **Still to check:** the size and rate limits.
 
 `gate_runs.sh OUT_DIR` (as root, from a source checkout with the Warden
 built) makes the events for the three rules `varek demo` doesn't. It runs
@@ -172,8 +173,9 @@ refused on Dec 4, 2026 ("Invalid dashboard JSON. Some fields might be
 missing."), and one in this form with VAREK's own etags was refused too
 ("dashboard etag mismatch"). So the dashboard was made in the development
 instance through its API, its charts were linked to its time range, and it
-was exported from there, as Google's partner guide asks. Importing this
-exported file is still to be tried.
+was exported from there, as Google's partner guide asks. This exported
+file imports (December 5, 2026, as a second dashboard beside the first):
+its eight panels drew, linked to the time range, with the first's figures.
 
 ## 5. Not through Google's OCSF parser
 
@@ -205,4 +207,4 @@ to 5, 2026, except as the top of this file says):
   1 min 58 s, the time Google took to make the events searchable.
 - **The dashboard,** imported and showing a live run. Made in the instance
   through its API (it refused hand-written imports), its export is
-  `varek-dashboard.json`; importing that is still to check.
+  `varek-dashboard.json`, and that file imports and draws.
