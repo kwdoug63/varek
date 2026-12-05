@@ -287,20 +287,33 @@ if [ $HAVE_TPM = 1 ]; then
     # is written, and a stop waits until it has exited: A6 needs the TPM gone,
     # and a pid not known is said, not passed over (a TPM still answering
     # would let the Warden sign on).
+    # What answers on the emulator's port: its process, as ss sees it.
+    tpm_port() { ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1; }
     tpm_start() {
         : > "$T/swtpm.pid"
         swtpm socket --tpmstate dir="$T/tpm" --tpm2 --server type=tcp,port=$PORT,bindaddr=127.0.0.1 \
             --ctrl type=tcp,port=$((PORT + 1)),bindaddr=127.0.0.1 --flags not-need-init,startup-clear \
-            --daemon --pid file="$T/swtpm.pid" > /dev/null 2>&1 || return 1
+            --daemon --pid file="$T/swtpm.pid" > /dev/null 2> "$T/swtpm.err" \
+          || { flunk "the TPM emulator did not start: $(tail -1 "$T/swtpm.err"); port $PORT: $(tpm_port)"; return 1; }
         for i in $(seq 50); do [ -s "$T/swtpm.pid" ] && break; sleep 0.1; done
         SWTPM_PID="$(cat "$T/swtpm.pid")"
-        [ -n "$SWTPM_PID" ]
+        [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator wrote no pid file: $(tail -1 "$T/swtpm.err")"; return 1; }
     }
+    # A stop is checked: the process gone, and nothing answering on the port.
+    # If either isn't so, it says what (the kill's own error, the process's
+    # AppArmor confinement, what holds the port), and kills what holds it.
     tpm_stop() {
         [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator's pid is not known: it cannot be stopped"; return 1; }
-        kill "$SWTPM_PID" 2>/dev/null
+        local why conf
+        conf="$(cat /proc/"$SWTPM_PID"/attr/current 2>/dev/null)"
+        why="$(kill "$SWTPM_PID" 2>&1)"
         for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
-        kill -0 "$SWTPM_PID" 2>/dev/null && { kill -9 "$SWTPM_PID" 2>/dev/null; sleep 0.2; }
+        kill -0 "$SWTPM_PID" 2>/dev/null && { why="$why $(kill -9 "$SWTPM_PID" 2>&1)"; sleep 0.2; }
+        local held; held="$(tpm_port)"
+        if kill -0 "$SWTPM_PID" 2>/dev/null || [ -n "$held" ]; then
+            flunk "the TPM emulator still answers after its stop (pid $SWTPM_PID${conf:+, confined: $conf}; kill: ${why:-no error}; port $PORT: ${held:-free}; $(pgrep -a swtpm | wc -l) swtpm running)"
+            [ -n "$held" ] && kill -9 "${held#pid=}" 2>/dev/null
+        fi
         SWTPM_PID=""
     }
     tpm_start
@@ -579,7 +592,11 @@ if [ $HAVE_TPM = 1 ]; then
     tpm2_dictionarylockout --clear-lockout > /dev/null 2>&1
     flush
     mkfifo "$T/in"; exec 7<>"$T/in"
-    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 2 \
+    # A checkpoint after every record, so none is left to sign at the end:
+    # with every 2, an odd count (bash reads the locale's files when LANG is
+    # set, as under sudo) leaves the last record for a checkpoint of its own,
+    # and that, not run_end, is the signature that fails.
+    timeout 60 "$HERE/warden" "$T/p.txt" --sign-key "$T/keys/tpm.key" --checkpoint-every 1 \
         -- /bin/bash -c "read -r x < $T/d/f1; read -r x < $T/d/f2; read -r y" < "$T/in" > /dev/null 2> "$T/s-end" &
     WP=$!
     ready() { python3 - "$T/s-end" <<'EOF'
