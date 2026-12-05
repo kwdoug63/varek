@@ -8,36 +8,54 @@ Four YARA-L rules raise a detection for a refusal, a failed audit, a dry
 run's let-through and an approval nobody gave in time, and a dashboard
 gives an overview.
 
-**Checked in Google's development instance, December 3 and 4, 2026, not
-yet past the ship gate.** The checks used synthetic events: two runs of
-`varek demo secops`, exported with `--secops-auth token`.
-- **The export:** each run went in as 203 UDM events, in 3 requests. The
-  fields were as the export writes them, `additional` included, and search
-  found each run's 3 refusals with the policy line that decided them.
-- **The rules:** all five loaded. `varek_action_refused` and
-  `varek_approval_timeout` raised their detections live for the second run
-  (3 and 1), about 5 minutes after its import. A Retrohunt over the first
-  run raised the same 3 and 1.
+**Past the ship gate in Google's development instance, December 3 to 5,
+2026.** The checks used synthetic events: two runs of `varek demo secops`
+(December 3 and 4), then `gate_runs.sh`'s two runs (December 4), each
+exported with `--secops-auth token`.
+- **The export:** each `varek demo secops` run went in as 203 UDM events,
+  in 3 requests. The fields were as the export writes them, `additional`
+  included, and search found each run's 3 refusals with the policy line
+  that decided them.
+- **A refusal searchable: 1 min 58 s after the export,** not within a
+  minute. The labelled run, exported at 18:12:57 CST on December 4: a search
+  for its BLOCK events found nothing at 1 min 27 s, and its first two
+  (`resolution_failed`) at 1 min 58 s. Its other two refusals (`policy line
+  14` and `default_deny_unknown`) weren't in search results by 2 min 56 s,
+  though the dashboard already counted them, and their live detections,
+  each with its policy line, were created 4 min 23 s after the export. The
+  same search on December 5 found all 4. The delay is Google's: the time
+  SecOps takes to make an event it has accepted searchable.
+- **The rules:** all five loaded, and each raised its detections live, not
+  only in a Retrohunt:
+  - `varek_action_refused`: each refusal, with its run and policy line;
+  - `varek_approval_timeout`: the approval nobody gave;
+  - `varek_label_egress_refused`: the send refused while `phi` was held;
+  - `varek_dry_run_let_through`: the dry run's let-through, `policy line 14`;
+  - `varek_audit_failed`: the failed audit, its problems naming the
+    policy's SHA-256.
+  Those for `gate_runs.sh`'s runs were created 4 to 8 minutes after the
+  export.
 - **No live detections for the first run.** Its events were imported about
   3 minutes after the rules went live. For events imported before a rule is
-  live, run a Retrohunt.
+  live, run a Retrohunt: one over that run raised the same detections.
+- **The dashboard:** made in the instance, with its charts linked to its
+  time range, it showed the runs, and only the last 24 hours' when set to
+  them (December 5). `varek-dashboard.json` is its export.
 - **Still to check:**
-  - a refusal searchable within a minute of its import (the time wasn't
-    measured);
-  - the other three rules live (the demo makes none of their events);
-  - the dashboard, imported and drawn.
+  - importing `varek-dashboard.json` into an instance (section 4);
+  - the size and rate limits.
 
-  `gate_runs.sh OUT_DIR` (as root, from a source checkout with the Warden
-  built) makes the events for those three rules. It runs two synthetic
-  runs, with bash's builtins as the agent:
-  - **a labelled run:** a file labelled `phi` is read, then a send to
-    203.0.113.50 (a documentation address) is refused while `phi` is held;
-  - **a dry run:** a file the policy denies is let through.
+`gate_runs.sh OUT_DIR` (as root, from a source checkout with the Warden
+built) makes the events for the three rules `varek demo` doesn't. It runs
+two synthetic runs, with bash's builtins as the agent:
+- **a labelled run:** a file labelled `phi` is read, then a send to
+  203.0.113.50 (a documentation address) is refused while `phi` is held;
+- **a dry run:** a file the policy denies is let through.
 
-  It also writes `policy_changed.txt`. Export the labelled run with that
-  policy and `--follow`, and the one event sent is the audit's verdict,
-  failed. Make `OUT_DIR` where the agent, which runs as `nobody`, can enter
-  every directory above it, such as under `/var/tmp`.
+It also writes `policy_changed.txt`. Export the labelled run with that
+policy and `--follow`, and the one event sent is the audit's verdict,
+failed. Make `OUT_DIR` where the agent, which runs as `nobody`, can enter
+every directory above it, such as under `/var/tmp`.
 
 Before that, the export was built against a stand-in Google
 (`tests/test_varek_secops.py`), and the rules and the dashboard were checked
@@ -174,7 +192,8 @@ instance, by sending the same run both ways.
 
 ## 6. Checked only at the ship gate
 
-In Google's development instance, before v1.44.0 ships:
+In Google's development instance, before v1.44.0 ships (done December 3
+to 5, 2026, except as the top of this file says):
 - **The export:**
   - `events:import`'s endpoint and body, and its permission (G2);
   - the UDM field names, and whether `additional` takes plain string
@@ -182,5 +201,8 @@ In Google's development instance, before v1.44.0 ships:
   - the size and rate limits.
 - **The rules:** each one's YARA-L syntax and field paths, in the Rules
   Editor, and each raising its detection live.
-- **A refusal** searchable within a minute, with its policy line.
-- **The dashboard,** imported and showing a live run.
+- **A refusal** searchable within a minute, with its policy line. Measured:
+  1 min 58 s, the time Google took to make the events searchable.
+- **The dashboard,** imported and showing a live run. Made in the instance
+  through its API (it refused hand-written imports), its export is
+  `varek-dashboard.json`; importing that is still to check.
