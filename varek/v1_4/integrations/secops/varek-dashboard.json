@@ -1,639 +1,639 @@
 {
-  "dashboards": [
-    {
-      "dashboard": {
-        "name": "35858113-aeb0-55d7-b3bd-3b3c127b2354",
-        "displayName": "VAREK: the Warden's decisions",
-        "description": "Refusals by policy line, agent and run; dry runs; failed audits; approvals nobody gave in time. Draws on what `varek export --format secops` sends (VAREK's integrations/secops).",
-        "definition": {
-          "filters": [
-            {
-              "id": "GlobalTimeFilter",
-              "dataSource": "GLOBAL",
-              "filterOperatorAndFieldValues": [
+    "dashboards": [
+        {
+            "dashboard": {
+                "name": "a8ed896f-6f77-4450-810d-186090c059eb",
+                "displayName": "VAREK: the Warden's decisions",
+                "description": "Refusals by policy line, agent and run; dry runs; failed audits; approvals nobody gave in time. Draws on what `varek export --format secops` sends (VAREK's integrations/secops).",
+                "definition": {
+                    "filters": [
+                        {
+                            "id": "GlobalTimeFilter",
+                            "dataSource": "GLOBAL",
+                            "filterOperatorAndFieldValues": [
+                                {
+                                    "filterOperator": "PAST",
+                                    "fieldValues": [
+                                        "7",
+                                        "DAY"
+                                    ]
+                                }
+                            ],
+                            "displayName": "Global Time Filter",
+                            "chartIds": [
+                                "2dea0ab8-edfa-4b05-a7b7-b2f33856fe74",
+                                "34cd217d-c367-4e66-bd81-5595f3884b62",
+                                "8cb3c9e8-1135-4374-8ede-5c9d0c146250",
+                                "29b01e3a-c48b-4384-8c0d-f1482ed12081",
+                                "dffbec21-bba9-435f-8195-fe515c652703",
+                                "6c08b75f-328d-435b-8d08-98b32a10d624",
+                                "2cffb8b5-a80d-411a-9d59-1a29ed0070db",
+                                "93aa5be9-09e1-4cc9-a340-18ffd49c4749"
+                            ],
+                            "isStandardTimeRangeFilter": true,
+                            "isStandardTimeRangeFilterEnabled": true
+                        }
+                    ],
+                    "charts": [
+                        {
+                            "dashboardChart": "2dea0ab8-edfa-4b05-a7b7-b2f33856fe74",
+                            "chartLayout": {
+                                "startX": 0,
+                                "spanX": 48,
+                                "startY": 0,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "34cd217d-c367-4e66-bd81-5595f3884b62",
+                            "chartLayout": {
+                                "startX": 48,
+                                "spanX": 48,
+                                "startY": 0,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "8cb3c9e8-1135-4374-8ede-5c9d0c146250",
+                            "chartLayout": {
+                                "startX": 0,
+                                "spanX": 48,
+                                "startY": 34,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "29b01e3a-c48b-4384-8c0d-f1482ed12081",
+                            "chartLayout": {
+                                "startX": 48,
+                                "spanX": 48,
+                                "startY": 34,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "dffbec21-bba9-435f-8195-fe515c652703",
+                            "chartLayout": {
+                                "startX": 0,
+                                "spanX": 96,
+                                "startY": 68,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "6c08b75f-328d-435b-8d08-98b32a10d624",
+                            "chartLayout": {
+                                "startX": 0,
+                                "spanX": 48,
+                                "startY": 102,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "2cffb8b5-a80d-411a-9d59-1a29ed0070db",
+                            "chartLayout": {
+                                "startX": 48,
+                                "spanX": 48,
+                                "startY": 102,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        },
+                        {
+                            "dashboardChart": "93aa5be9-09e1-4cc9-a340-18ffd49c4749",
+                            "chartLayout": {
+                                "startX": 0,
+                                "spanX": 96,
+                                "startY": 136,
+                                "spanY": 34
+                            },
+                            "filtersIds": [
+                                "GlobalTimeFilter"
+                            ]
+                        }
+                    ]
+                },
+                "type": "CUSTOM",
+                "etag": "01a672fd573cbfb2a0cb415427436ac2191fa387a22695fe7a035eb926f8943e",
+                "access": "DASHBOARD_PRIVATE"
+            },
+            "dashboardCharts": [
                 {
-                  "filterOperator": "PAST",
-                  "fieldValues": [
-                    "7",
-                    "DAY"
-                  ]
+                    "name": "2dea0ab8-edfa-4b05-a7b7-b2f33856fe74",
+                    "displayName": "Refusals by policy line",
+                    "description": "What each policy line refused, and in how many runs",
+                    "chartDatasource": {
+                        "dashboardQuery": "e410bbbe-3893-4129-bf2c-dcab1aa726cf",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "columnDefs": [
+                            {
+                                "field": "decided_by",
+                                "header": "Decided by"
+                            },
+                            {
+                                "field": "text",
+                                "header": "What was refused"
+                            },
+                            {
+                                "field": "refusals",
+                                "header": "Refusals"
+                            },
+                            {
+                                "field": "runs",
+                                "header": "Runs"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "4420c5d013834edf8f66ef23a6d1e951ed812e1992225ec85e9c0180f64da533"
+                },
+                {
+                    "name": "6c08b75f-328d-435b-8d08-98b32a10d624",
+                    "displayName": "Dry runs: let through, not enforced",
+                    "description": "What a dry run would have refused, by run and policy line",
+                    "chartDatasource": {
+                        "dashboardQuery": "b8239203-573c-4229-8081-246de5a0cd17",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "columnDefs": [
+                            {
+                                "field": "run",
+                                "header": "Run"
+                            },
+                            {
+                                "field": "decided_by",
+                                "header": "Decided by"
+                            },
+                            {
+                                "field": "let_through",
+                                "header": "Let through"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "2308842ad011756d824330bfa9cb1c4311be40cc7d6507decc9b09a9c5abf4d0"
+                },
+                {
+                    "name": "dffbec21-bba9-435f-8195-fe515c652703",
+                    "displayName": "The latest refusals",
+                    "description": "The 50 latest refusals, one per decision",
+                    "chartDatasource": {
+                        "dashboardQuery": "953a365b-5c7b-446f-9763-a221441831dd",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "columnDefs": [
+                            {
+                                "field": "id",
+                                "header": "Decision"
+                            },
+                            {
+                                "field": "time",
+                                "header": "Time (Unix seconds)"
+                            },
+                            {
+                                "field": "host",
+                                "header": "Host"
+                            },
+                            {
+                                "field": "agent",
+                                "header": "Agent"
+                            },
+                            {
+                                "field": "decided_by",
+                                "header": "Decided by"
+                            },
+                            {
+                                "field": "file",
+                                "header": "File"
+                            },
+                            {
+                                "field": "reached",
+                                "header": "Host reached"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "21fd7e0529a28876a82464535df5eac028e3c4212b80229e969be7b8d591a876"
+                },
+                {
+                    "name": "2cffb8b5-a80d-411a-9d59-1a29ed0070db",
+                    "displayName": "Failed audits",
+                    "description": "Runs whose audit failed, and why",
+                    "chartDatasource": {
+                        "dashboardQuery": "578652ac-df37-4eb5-9967-47b5c60fad68",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "columnDefs": [
+                            {
+                                "field": "run",
+                                "header": "Run"
+                            },
+                            {
+                                "field": "time",
+                                "header": "Time (Unix seconds)"
+                            },
+                            {
+                                "field": "host",
+                                "header": "Host"
+                            },
+                            {
+                                "field": "mode",
+                                "header": "Audit"
+                            },
+                            {
+                                "field": "problems",
+                                "header": "Problems"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "596db8a0f2e018c2f655a4e7989c47f67a8b9e069769ec0fb12420ce50205205"
+                },
+                {
+                    "name": "29b01e3a-c48b-4384-8c0d-f1482ed12081",
+                    "displayName": "Refusals over time",
+                    "description": "Refusals per hour (UTC)",
+                    "chartDatasource": {
+                        "dashboardQuery": "401202bd-0822-439d-b399-ccec97589a3a",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "series": [
+                            {
+                                "seriesName": "none",
+                                "seriesType": "LINE",
+                                "encode": {
+                                    "x": "hour",
+                                    "y": "refusals"
+                                },
+                                "dataLabel": {},
+                                "itemStyle": {
+                                    "color": "#1a73e8"
+                                },
+                                "seriesUniqueValue": "none"
+                            }
+                        ],
+                        "xAxes": [
+                            {
+                                "axisType": "CATEGORY",
+                                "displayName": "Hour (UTC)"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE",
+                                "displayName": "Refusals"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "8be2bd75ce89c8c7764514571390a8488dadd23b5f6357f74fdd420737813c47"
+                },
+                {
+                    "name": "93aa5be9-09e1-4cc9-a340-18ffd49c4749",
+                    "displayName": "Approvals nobody gave in time",
+                    "description": "Holds and deferrals that timed out, by run and policy line",
+                    "chartDatasource": {
+                        "dashboardQuery": "1ff2a003-a04b-42d8-bd22-6212e5f5725e",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "columnDefs": [
+                            {
+                                "field": "run",
+                                "header": "Run"
+                            },
+                            {
+                                "field": "line",
+                                "header": "Policy line"
+                            },
+                            {
+                                "field": "expired",
+                                "header": "Timed out"
+                            },
+                            {
+                                "field": "waits",
+                                "header": "Waiting for"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "61da18c6454ebc6e962ae7aeec2711f79256bc6a9aa3cb606b967c175c844f9c"
+                },
+                {
+                    "name": "8cb3c9e8-1135-4374-8ede-5c9d0c146250",
+                    "displayName": "Refusals by run",
+                    "description": "Refusals by run and host, the newest first",
+                    "chartDatasource": {
+                        "dashboardQuery": "0542f5d6-57a8-4218-bc0a-e5bacbf9015c",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "VALUE"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "columnDefs": [
+                            {
+                                "field": "run",
+                                "header": "Run"
+                            },
+                            {
+                                "field": "host",
+                                "header": "Host"
+                            },
+                            {
+                                "field": "refusals",
+                                "header": "Refusals"
+                            },
+                            {
+                                "field": "last",
+                                "header": "Last refusal (Unix seconds)"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "df888f746d1694e8e33d6e31001d4dbd9291e6ba93dcad2673f805968a0092fb"
+                },
+                {
+                    "name": "34cd217d-c367-4e66-bd81-5595f3884b62",
+                    "displayName": "Refusals by agent",
+                    "description": "Refusals by the agent the Warden ran",
+                    "chartDatasource": {
+                        "dashboardQuery": "bcd2fd03-2fd3-4aab-ad8f-d36f784be186",
+                        "dataSources": [
+                            "UDM"
+                        ]
+                    },
+                    "visualization": {
+                        "series": [
+                            {
+                                "seriesType": "BAR",
+                                "encode": {
+                                    "x": "refusals",
+                                    "y": "agent"
+                                },
+                                "dataLabel": {}
+                            }
+                        ],
+                        "xAxes": [
+                            {
+                                "axisType": "VALUE",
+                                "displayName": "Refusals"
+                            }
+                        ],
+                        "yAxes": [
+                            {
+                                "axisType": "CATEGORY",
+                                "displayName": "Agent"
+                            }
+                        ],
+                        "legends": [
+                            {
+                                "legendOrient": "HORIZONTAL"
+                            }
+                        ],
+                        "groupingType": "Off"
+                    },
+                    "tileType": "TILE_TYPE_VISUALIZATION",
+                    "etag": "b637778078c69787cfcb66bef09b3d220d8fae3b14566fced2e7f7ea0ac0f318"
                 }
-              ],
-              "displayName": "Global Time Filter",
-              "chartIds": [
-                "46a83de0-10f1-5884-b848-fe5a89095c18",
-                "33a48546-30c2-51ef-81ee-8d79436a36ab",
-                "403924a7-4f31-5f3a-9fdc-d190442d352f",
-                "e4852310-309a-55ad-9cd3-f0df95e72883",
-                "ebce344c-c761-56de-a02d-a0ebb25768e9",
-                "9646c440-35b3-595a-8372-95b998007108",
-                "d1c6a7ef-789f-527e-97bf-856ecda9ff77",
-                "a1c92a4d-3314-5bf8-bd13-9a849e95c4bf"
-              ],
-              "isStandardTimeRangeFilter": true,
-              "isStandardTimeRangeFilterEnabled": true
-            }
-          ],
-          "charts": [
-            {
-              "dashboardChart": "46a83de0-10f1-5884-b848-fe5a89095c18",
-              "chartLayout": {
-                "startX": 0,
-                "spanX": 48,
-                "startY": 0,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "33a48546-30c2-51ef-81ee-8d79436a36ab",
-              "chartLayout": {
-                "startX": 48,
-                "spanX": 48,
-                "startY": 0,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "403924a7-4f31-5f3a-9fdc-d190442d352f",
-              "chartLayout": {
-                "startX": 0,
-                "spanX": 48,
-                "startY": 34,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "e4852310-309a-55ad-9cd3-f0df95e72883",
-              "chartLayout": {
-                "startX": 48,
-                "spanX": 48,
-                "startY": 34,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "ebce344c-c761-56de-a02d-a0ebb25768e9",
-              "chartLayout": {
-                "startX": 0,
-                "spanX": 96,
-                "startY": 68,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "9646c440-35b3-595a-8372-95b998007108",
-              "chartLayout": {
-                "startX": 0,
-                "spanX": 48,
-                "startY": 102,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "d1c6a7ef-789f-527e-97bf-856ecda9ff77",
-              "chartLayout": {
-                "startX": 48,
-                "spanX": 48,
-                "startY": 102,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            },
-            {
-              "dashboardChart": "a1c92a4d-3314-5bf8-bd13-9a849e95c4bf",
-              "chartLayout": {
-                "startX": 0,
-                "spanX": 96,
-                "startY": 136,
-                "spanY": 34
-              },
-              "filtersIds": [
-                "GlobalTimeFilter"
-              ]
-            }
-          ]
-        },
-        "type": "CUSTOM",
-        "access": "DASHBOARD_PRIVATE",
-        "etag": "cf243aa8222f55162d591f9533e23ff300cace0c1607f49c9b7bbbb43511556f"
-      },
-      "dashboardCharts": [
-        {
-          "name": "46a83de0-10f1-5884-b848-fe5a89095c18",
-          "displayName": "Refusals by policy line",
-          "description": "What each policy line refused, and in how many runs",
-          "chartDatasource": {
-            "dashboardQuery": "6ac41690-1c55-5937-9a7b-36ed0f9f2adf",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "xAxes": [
-              {
-                "axisType": "VALUE"
-              }
             ],
-            "yAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "columnDefs": [
-              {
-                "field": "decided_by",
-                "header": "Decided by"
-              },
-              {
-                "field": "text",
-                "header": "What was refused"
-              },
-              {
-                "field": "refusals",
-                "header": "Refusals"
-              },
-              {
-                "field": "runs",
-                "header": "Runs"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "3d8a65d44eb5ae85afc26d6aace696a98929cbb1c2125a4185a8709f0e436566"
-        },
-        {
-          "name": "33a48546-30c2-51ef-81ee-8d79436a36ab",
-          "displayName": "Refusals by agent",
-          "description": "Refusals by the agent the Warden ran",
-          "chartDatasource": {
-            "dashboardQuery": "b93d725a-abca-5e33-a421-5b8ded6b2e5c",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "series": [
-              {
-                "seriesType": "BAR",
-                "encode": {
-                  "x": "refusals",
-                  "y": "agent"
+            "dashboardQueries": [
+                {
+                    "name": "578652ac-df37-4eb5-9967-47b5c60fad68",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nadditional.fields[\"varek_event\"] = \"audit\"\nadditional.fields[\"varek_audit_passed\"] = \"false\"\n$run = additional.fields[\"varek_run\"]\nmatch:\n  $run\noutcome:\n  $time = max(metadata.event_timestamp.seconds)\n  $host = array_distinct(principal.hostname)\n  $mode = array_distinct(additional.fields[\"varek_audit_mode\"])\n  $problems = array_distinct(additional.fields[\"varek_audit_problems\"])\norder:\n  $time desc",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "56993a5050c5ec6f1a052e3843511a805c7c2bf73488c4732046c73b64a5dcd3",
+                    "dialect": "YL2"
                 },
-                "dataLabel": {}
-              }
-            ],
-            "xAxes": [
-              {
-                "axisType": "VALUE",
-                "displayName": "Refusals"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "CATEGORY",
-                "displayName": "Agent"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "ecf7972436dc407cf09835eef0cf9a93c870082306de401cc8cb77c604d2c8b7"
-        },
-        {
-          "name": "403924a7-4f31-5f3a-9fdc-d190442d352f",
-          "displayName": "Refusals by run",
-          "description": "Refusals by run and host, the newest first",
-          "chartDatasource": {
-            "dashboardQuery": "75ffde4d-6273-5b25-af8c-446346ea79e8",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "xAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "columnDefs": [
-              {
-                "field": "run",
-                "header": "Run"
-              },
-              {
-                "field": "host",
-                "header": "Host"
-              },
-              {
-                "field": "refusals",
-                "header": "Refusals"
-              },
-              {
-                "field": "last",
-                "header": "Last refusal (Unix seconds)"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "2c35987dd9c4cb072a84811f43457780a5b510d21e04d47f5ab7fe515bfbcf6f"
-        },
-        {
-          "name": "e4852310-309a-55ad-9cd3-f0df95e72883",
-          "displayName": "Refusals over time",
-          "description": "Refusals per hour (UTC)",
-          "chartDatasource": {
-            "dashboardQuery": "c46a5176-8048-51b9-a173-4287d3a71d75",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "series": [
-              {
-                "seriesName": "none",
-                "seriesType": "LINE",
-                "encode": {
-                  "x": "hour",
-                  "y": "refusals"
+                {
+                    "name": "401202bd-0822-439d-b399-ccec97589a3a",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$hour = timestamp.get_timestamp(metadata.event_timestamp.seconds, \"%Y-%m-%d %H:00\")\nmatch:\n  $hour\noutcome:\n  $refusals = count(metadata.product_log_id)\norder:\n  $hour asc",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "e33340f7e8a9acc5e30ec068625eda56e8ea4a0981025f99a072ae97a45497b9",
+                    "dialect": "YL2"
                 },
-                "dataLabel": {},
-                "itemStyle": {
-                  "color": "#1a73e8"
+                {
+                    "name": "1ff2a003-a04b-42d8-bd22-6212e5f5725e",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\n(additional.fields[\"varek_event\"] = \"step_up_end\" or additional.fields[\"varek_event\"] = \"defer_end\")\nadditional.fields[\"varek_ending\"] = \"timeout\"\n$run = additional.fields[\"varek_run\"]\n$line = additional.fields[\"varek_policy_line\"]\nmatch:\n  $run, $line\noutcome:\n  $expired = count(metadata.product_log_id)\n  $waits = array_distinct(additional.fields[\"varek_event\"])\norder:\n  $expired desc\nlimit:\n  25",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "e29bc6650923c6dd702131b0e73748a35ed58738b899af1c83b13b00d494c5e4",
+                    "dialect": "YL2"
                 },
-                "seriesUniqueValue": "none"
-              }
-            ],
-            "xAxes": [
-              {
-                "axisType": "CATEGORY",
-                "displayName": "Hour (UTC)"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "VALUE",
-                "displayName": "Refusals"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "683c3d4e1c2c7a6a0a293e8c1ae1a72db3df9a396efd97797be4f3d5f46371af"
-        },
-        {
-          "name": "ebce344c-c761-56de-a02d-a0ebb25768e9",
-          "displayName": "The latest refusals",
-          "description": "The 50 latest refusals, one per decision",
-          "chartDatasource": {
-            "dashboardQuery": "6d93d78e-41df-5deb-8a88-cb6c80c69831",
-            "dataSources": [
-              "UDM"
+                {
+                    "name": "0542f5d6-57a8-4218-bc0a-e5bacbf9015c",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$run = additional.fields[\"varek_run\"]\n$host = principal.hostname\nmatch:\n  $run, $host\noutcome:\n  $refusals = count(metadata.product_log_id)\n  $last = max(metadata.event_timestamp.seconds)\norder:\n  $last desc\nlimit:\n  25",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "615e7a8f198f6fede07fc230ad5989d18a69156291a9b275a354db71321a1e60",
+                    "dialect": "YL2"
+                },
+                {
+                    "name": "bcd2fd03-2fd3-4aab-ad8f-d36f784be186",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$agent = principal.application\nmatch:\n  $agent\noutcome:\n  $refusals = count(metadata.product_log_id)\norder:\n  $refusals desc\nlimit:\n  25",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "11dfd479a068febb5151f7002e478772e5b2e47e3d7da9b8f5ca5d2a59b812e0",
+                    "dialect": "YL2"
+                },
+                {
+                    "name": "e410bbbe-3893-4129-bf2c-dcab1aa726cf",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$decided_by = security_result.rule_name\n$text = security_result.summary\nmatch:\n  $decided_by, $text\noutcome:\n  $refusals = count(metadata.product_log_id)\n  $runs = count_distinct(additional.fields[\"varek_run\"])\norder:\n  $refusals desc\nlimit:\n  25",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "d2545b2254e2314d20bb733224bc072e86c401d0504249138c3e7a24847c89e9",
+                    "dialect": "YL2"
+                },
+                {
+                    "name": "b8239203-573c-4229-8081-246de5a0cd17",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nadditional.fields[\"varek_mode\"] = \"dry_run\"\nadditional.fields[\"varek_decision\"] = \"DENY\"\n$run = additional.fields[\"varek_run\"]\n$decided_by = security_result.rule_name\nmatch:\n  $run, $decided_by\noutcome:\n  $let_through = count(metadata.product_log_id)\norder:\n  $let_through desc\nlimit:\n  25",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "e22baa16e6a8dc39d868a09bacd2ef81795f874e1477a545daebd1e2796410ff",
+                    "dialect": "YL2"
+                },
+                {
+                    "name": "953a365b-5c7b-446f-9763-a221441831dd",
+                    "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$id = metadata.product_log_id\nmatch:\n  $id\noutcome:\n  $time = max(metadata.event_timestamp.seconds)\n  $host = array_distinct(principal.hostname)\n  $agent = array_distinct(principal.application)\n  $decided_by = array_distinct(security_result.rule_name)\n  $file = array_distinct(target.file.full_path)\n  $reached = array_distinct(target.hostname)\norder:\n  $time desc\nlimit:\n  50",
+                    "input": {
+                        "relativeTime": {
+                            "timeUnit": "DAY",
+                            "startTimeVal": "7"
+                        }
+                    },
+                    "etag": "cbe0ea8b15bc9f34b41c4fab1718687507c9f8b71538b291b3e3d9cc5a36ee31",
+                    "dialect": "YL2"
+                }
             ]
-          },
-          "visualization": {
-            "xAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "columnDefs": [
-              {
-                "field": "id",
-                "header": "Decision"
-              },
-              {
-                "field": "time",
-                "header": "Time (Unix seconds)"
-              },
-              {
-                "field": "host",
-                "header": "Host"
-              },
-              {
-                "field": "agent",
-                "header": "Agent"
-              },
-              {
-                "field": "decided_by",
-                "header": "Decided by"
-              },
-              {
-                "field": "file",
-                "header": "File"
-              },
-              {
-                "field": "reached",
-                "header": "Host reached"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "5ef59c6d446e9d2b2911aa68164925a671cdc7866114568f28f383b3ef7b0e01"
-        },
-        {
-          "name": "9646c440-35b3-595a-8372-95b998007108",
-          "displayName": "Dry runs: let through, not enforced",
-          "description": "What a dry run would have refused, by run and policy line",
-          "chartDatasource": {
-            "dashboardQuery": "a21379fb-deef-50c8-a8b8-508c982339db",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "xAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "columnDefs": [
-              {
-                "field": "run",
-                "header": "Run"
-              },
-              {
-                "field": "decided_by",
-                "header": "Decided by"
-              },
-              {
-                "field": "let_through",
-                "header": "Let through"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "9be77e7dc2e8978d3c8e3af39c49d5d9cd19275d7b64344afa5736d369652a7a"
-        },
-        {
-          "name": "d1c6a7ef-789f-527e-97bf-856ecda9ff77",
-          "displayName": "Failed audits",
-          "description": "Runs whose audit failed, and why",
-          "chartDatasource": {
-            "dashboardQuery": "02515dee-4d84-5031-81eb-98ab9f4fe9b2",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "xAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "columnDefs": [
-              {
-                "field": "run",
-                "header": "Run"
-              },
-              {
-                "field": "time",
-                "header": "Time (Unix seconds)"
-              },
-              {
-                "field": "host",
-                "header": "Host"
-              },
-              {
-                "field": "mode",
-                "header": "Audit"
-              },
-              {
-                "field": "problems",
-                "header": "Problems"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "b9b9a8008bb56eadd72ae6a6e4e276f5c0abc3115a382836f1484ae5cfcc6ea2"
-        },
-        {
-          "name": "a1c92a4d-3314-5bf8-bd13-9a849e95c4bf",
-          "displayName": "Approvals nobody gave in time",
-          "description": "Holds and deferrals that timed out, by run and policy line",
-          "chartDatasource": {
-            "dashboardQuery": "40301edc-a0a5-5fea-9409-a55427fcf15b",
-            "dataSources": [
-              "UDM"
-            ]
-          },
-          "visualization": {
-            "xAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "yAxes": [
-              {
-                "axisType": "VALUE"
-              }
-            ],
-            "legends": [
-              {
-                "legendOrient": "HORIZONTAL"
-              }
-            ],
-            "columnDefs": [
-              {
-                "field": "run",
-                "header": "Run"
-              },
-              {
-                "field": "line",
-                "header": "Policy line"
-              },
-              {
-                "field": "expired",
-                "header": "Timed out"
-              },
-              {
-                "field": "waits",
-                "header": "Waiting for"
-              }
-            ],
-            "groupingType": "Off"
-          },
-          "tileType": "TILE_TYPE_VISUALIZATION",
-          "etag": "e45e20c92127935f3f7ef822e2ca0c73e8397f852356a25e9ea465b1e181d45e"
         }
-      ],
-      "dashboardQueries": [
-        {
-          "name": "6ac41690-1c55-5937-9a7b-36ed0f9f2adf",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$decided_by = security_result.rule_name\n$text = security_result.summary\nmatch:\n  $decided_by, $text\noutcome:\n  $refusals = count(metadata.product_log_id)\n  $runs = count_distinct(additional.fields[\"varek_run\"])\norder:\n  $refusals desc\nlimit:\n  25",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "11fe998377f754c5dd89f65745c6271aa60baa8729ffae6e9c4ef020888f864f"
-        },
-        {
-          "name": "b93d725a-abca-5e33-a421-5b8ded6b2e5c",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$agent = principal.application\nmatch:\n  $agent\noutcome:\n  $refusals = count(metadata.product_log_id)\norder:\n  $refusals desc\nlimit:\n  25",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "fd7f9aaf262f3e3db726cc8736a742c7ea4d01b96dba1e895ae858cec90edc34"
-        },
-        {
-          "name": "75ffde4d-6273-5b25-af8c-446346ea79e8",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$run = additional.fields[\"varek_run\"]\n$host = principal.hostname\nmatch:\n  $run, $host\noutcome:\n  $refusals = count(metadata.product_log_id)\n  $last = max(metadata.event_timestamp.seconds)\norder:\n  $last desc\nlimit:\n  25",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "afb5dba69dcf52f7b8e8c4a4ed14a951c200572516d858c9631a73c90024fb44"
-        },
-        {
-          "name": "c46a5176-8048-51b9-a173-4287d3a71d75",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$hour = timestamp.get_timestamp(metadata.event_timestamp.seconds, \"%Y-%m-%d %H:00\")\nmatch:\n  $hour\noutcome:\n  $refusals = count(metadata.product_log_id)\norder:\n  $hour asc",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "7d627950278097a1d10b045450603f9cc1a237cf97ab7e4549fad3b7315909d8"
-        },
-        {
-          "name": "6d93d78e-41df-5deb-8a88-cb6c80c69831",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nsecurity_result.action = \"BLOCK\"\n$id = metadata.product_log_id\nmatch:\n  $id\noutcome:\n  $time = max(metadata.event_timestamp.seconds)\n  $host = array_distinct(principal.hostname)\n  $agent = array_distinct(principal.application)\n  $decided_by = array_distinct(security_result.rule_name)\n  $file = array_distinct(target.file.full_path)\n  $reached = array_distinct(target.hostname)\norder:\n  $time desc\nlimit:\n  50",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "14620f9b57f52f074749dba69abb35b67b719a9ea23ef7f85c995ce93c9f8862"
-        },
-        {
-          "name": "a21379fb-deef-50c8-a8b8-508c982339db",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nadditional.fields[\"varek_mode\"] = \"dry_run\"\nadditional.fields[\"varek_decision\"] = \"DENY\"\n$run = additional.fields[\"varek_run\"]\n$decided_by = security_result.rule_name\nmatch:\n  $run, $decided_by\noutcome:\n  $let_through = count(metadata.product_log_id)\norder:\n  $let_through desc\nlimit:\n  25",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "91ea273c958bba6eee5b779c71b196d42b9f4813ae96b8cbeb712f51f690dfea"
-        },
-        {
-          "name": "02515dee-4d84-5031-81eb-98ab9f4fe9b2",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\nadditional.fields[\"varek_event\"] = \"audit\"\nadditional.fields[\"varek_audit_passed\"] = \"false\"\n$run = additional.fields[\"varek_run\"]\nmatch:\n  $run\noutcome:\n  $time = max(metadata.event_timestamp.seconds)\n  $host = array_distinct(principal.hostname)\n  $mode = array_distinct(additional.fields[\"varek_audit_mode\"])\n  $problems = array_distinct(additional.fields[\"varek_audit_problems\"])\norder:\n  $time desc",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "00c5b61dbc3172703c85bf24163d0c9bdeacf247f576902cf7067148ce7d3c29"
-        },
-        {
-          "name": "40301edc-a0a5-5fea-9409-a55427fcf15b",
-          "query": "metadata.vendor_name = \"Sober Agentic Infrastructure\"\nmetadata.product_name = \"VAREK\"\n(additional.fields[\"varek_event\"] = \"step_up_end\" or additional.fields[\"varek_event\"] = \"defer_end\")\nadditional.fields[\"varek_ending\"] = \"timeout\"\n$run = additional.fields[\"varek_run\"]\n$line = additional.fields[\"varek_policy_line\"]\nmatch:\n  $run, $line\noutcome:\n  $expired = count(metadata.product_log_id)\n  $waits = array_distinct(additional.fields[\"varek_event\"])\norder:\n  $expired desc\nlimit:\n  25",
-          "input": {
-            "relativeTime": {
-              "timeUnit": "DAY",
-              "startTimeVal": "7"
-            }
-          },
-          "dialect": "YL2",
-          "etag": "4a8dc8f167206719b996b8986a201d037aade038d66ad35d80de70a795c7d6a8"
-        }
-      ]
-    }
-  ]
+    ]
 }
