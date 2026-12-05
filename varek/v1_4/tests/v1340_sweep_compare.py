@@ -33,6 +33,13 @@ CHECK = re.compile(r"^\s*(?:note\s+)?(PASS|FAIL|SKIP)\b[\s:]*(.*?)\s*$")
 PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) (\S+)")      # a pytest suite's failures and errors (test-cli)
 
 
+def figures(text):
+    """a check's text with each figure as #: a number, and its sign where
+    it is one ("-3 us" from a time measured below zero), but not a hyphen
+    inside a word ("SHA-256" stays "SHA-#")"""
+    return re.sub(r"(?<!\w)-?\d+|\d+", "#", re.sub(r"\s+", " ", text))
+
+
 def checks(path):
     out, seen = [], collections.Counter()
     if not os.path.exists(path):
@@ -46,7 +53,7 @@ def checks(path):
         if not m or not m.group(2):
             continue
         # a check's figures (times, counts) are not its identity
-        text = re.sub(r"\d+", "#", re.sub(r"\s+", " ", m.group(2)))
+        text = figures(m.group(2))
         seen[text] += 1
         out.append(((text, seen[text]), m.group(1)))
     return out
@@ -62,7 +69,7 @@ def after_check(path, text, nth, lines=2):
     seen = 0
     for i, l in enumerate(ls):
         m = CHECK.match(l)
-        if m and re.sub(r"\d+", "#", re.sub(r"\s+", " ", m.group(2))) == text:
+        if m and figures(m.group(2)) == text:
             seen += 1
             if seen == nth:
                 return [x for x in ls[i + 1:i + 1 + lines] if not CHECK.match(x)]
