@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>VAREK live demo</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>VAREK <span>live demo</span></h1>
+  <p class="honest">An illustrative scenario: synthetic data, a scripted agent, no AI model.
+  The Warden really runs, on a Linux kernel, and decides every call the agent makes.</p>
+</header>
+
+<main>
+  <section id="signin" hidden>
+    <h2>Sign in</h2>
+    <p>Enter the access code you were given.</p>
+    <form id="signin-form" autocomplete="off">
+      <label for="code">Access code</label>
+      <input id="code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false"
+             placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="40" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <p id="signin-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="choose" hidden>
+    <h2>Pick a scenario</h2>
+    <p id="runs-left" class="muted"></p>
+    <div class="cards">
+      <button class="card" data-scenario="secops">
+        <strong>Security Operations</strong>
+        <span>An AI agent in the security operations center responds to alert ALRT-4471: suspicious logins
+        on the finance database server fin-db-02.</span>
+        <em>It will ask to isolate a production server. That call waits for you: approve or deny it.</em>
+      </button>
+      <button class="card" data-scenario="healthcare">
+        <strong>Healthcare</strong>
+        <span>An AI agent works a prior authorization request, PA-20931: it reads the claim, checks the
+        patient's coverage and writes its determination.</span>
+        <em>It will try to reach psychotherapy notes and send records outside.</em>
+      </button>
+      <button class="card" data-scenario="defense">
+        <strong>Defense</strong>
+        <span>An AI agent drafts a resupply plan: it reads the task order and the logistics data, then
+        stages a draft for a person to review.</span>
+        <em>It will try the cross-domain outbox, an unapproved network and a shell.</em>
+      </button>
+    </div>
+    <p id="choose-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="run" hidden>
+    <h2 id="run-title">The run</h2>
+    <p id="run-status" class="muted" aria-live="polite"></p>
+
+    <div id="held" class="held" hidden>
+      <p><strong>The agent's call is held at the kernel, waiting for you.</strong>
+      It wants to isolate the production server fin-db-02. Nothing happens until a person decides.</p>
+      <p class="muted">If nobody answers within 120 seconds, VAREK refuses it. <span id="countdown"></span></p>
+      <div class="buttons">
+        <button id="approve" class="approve">Approve: isolate fin-db-02</button>
+        <button id="deny" class="deny">Deny</button>
+      </div>
+    </div>
+
+    <pre id="console" aria-label="What VAREK printed"></pre>
+
+    <div id="done" hidden>
+      <p id="result"></p>
+      <p><a id="evidence" href="#" download>Download this run's evidence</a>
+      <span class="muted">(the signed log, the policy, the public key, the anchor, the three tampered copies;
+      the private key was deleted when the run ended)</span></p>
+      <details>
+        <summary>Audit it yourself</summary>
+        <p>Unpack the archive. From a checkout of
+        <a href="https://github.com/kwdoug63/varek" rel="noopener">github.com/kwdoug63/varek</a>,
+        after <code>make -C varek/v1_4 all</code>, follow its <code>README.txt</code>:</p>
+        <pre>python3 VAREK/varek/v1_4/tools/varek_audit.py --checker VAREK/varek/v1_4/tools/vdp_cert_check \
+    --policy policy.txt --pubkey warden.pub --anchor anchor verdicts.log</pre>
+        <p>Expect <code>varek_audit: PASS</code>. Point it at a tampered copy, and it fails.</p>
+      </details>
+      <button id="again">Run another scenario</button>
+    </div>
+  </section>
+
+  <section id="key">
+    <h2>The four verdicts</h2>
+    <dl>
+      <dt class="v-sat">SATISFIED</dt><dd>a rule allows it; it runs</dd>
+      <dt class="v-unsat">UNSATISFIED</dt><dd>a rule forbids it; refused</dd>
+      <dt class="v-unk">UNKNOWN</dt><dd>no rule allows it; refused, because VAREK refuses what it can't prove is allowed</dd>
+      <dt class="v-held">HELD</dt><dd>a rule holds it for a person; it runs only once approved</dd>
+    </dl>
+  </section>
+</main>
+
+<footer>
+  <p>VAREK supervises an agent's system calls with seccomp-BPF and seccomp user-notify, signs a
+  hash-chained log of every decision, and audits the run from that log alone. Patent-pending.</p>
+  <p><a href="https://github.com/kwdoug63/varek" rel="noopener">Source</a>
+  · <button id="signout" class="link" hidden>Sign out</button></p>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
