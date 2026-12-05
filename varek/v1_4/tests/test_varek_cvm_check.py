@@ -78,6 +78,40 @@ def test_an_ordinary_vm(tmp_path, capsys):
     assert run(root, "none", tmp_path / "o2", capsys)[0] == 0
 
 
+def test_a_boot_line_dmesg_no_longer_holds_is_read_from_the_journal(monkeypatch):
+    """dmesg's ring buffer: on a guest up a day or more, the boot's first lines
+    can be gone (EC2, after a 24-hour soak, said "none" with /dev/sev-guest
+    present). The journal's copy of this boot's kernel messages is read then."""
+    later = "[93600.1] audit: type=1400 apparmor=\"ALLOWED\"\n" * 3
+    calls = []
+
+    class R:
+        def __init__(self, out):
+            self.returncode, self.stdout = 0, out
+
+    def fake(logs):
+        def run(cmd, **kw):
+            calls.append(cmd[0])
+            return R(logs[cmd[0]])
+        return run
+
+    monkeypatch.setattr(cvm.subprocess, "run", fake({"dmesg": later, "journalctl": SNP_LOG}))
+    log = cvm.kernel_log("/")
+    assert calls == ["dmesg", "journalctl"]
+    assert "Memory Encryption Features active: AMD SEV SEV-ES SEV-SNP" in log and later in log
+    # dmesg holding the line: the journal isn't read
+    calls.clear()
+    monkeypatch.setattr(cvm.subprocess, "run", fake({"dmesg": SNP_LOG + later, "journalctl": ""}))
+    assert "SEV-SNP" in cvm.kernel_log("/") and calls == ["dmesg"]
+    calls.clear()
+    monkeypatch.setattr(cvm.subprocess, "run", fake({"dmesg": TDX_LOG, "journalctl": ""}))
+    assert "tdx: Guest detected" in cvm.kernel_log("/") and calls == ["dmesg"]
+    # neither has it: what dmesg said, and no platform from the log
+    calls.clear()
+    monkeypatch.setattr(cvm.subprocess, "run", fake({"dmesg": later, "journalctl": later}))
+    assert cvm.kernel_log("/").count("apparmor") == 6 and calls == ["dmesg", "journalctl"]
+
+
 def test_the_report_is_bound_to_the_nonce_and_kept_as_it_came(tmp_path, capsys, monkeypatch):
     root = tree(tmp_path, SNP_LOG, "fpu sev_snp", "sev-guest", tsm=True)
     blob = b"\x02\x00\x00\x00" + os.urandom(1180)

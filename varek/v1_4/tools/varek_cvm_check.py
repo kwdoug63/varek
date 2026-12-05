@@ -49,19 +49,30 @@ def _read(root, path, limit=1 << 20):
         return None
 
 
+# the boot's lines that name the platform
+PLATFORM_LINES = ("Memory Encryption Features active", "tdx: Guest detected")
+
+
 def kernel_log(root):
-    """the kernel's messages: a file under --root (tests), else dmesg, else journalctl"""
+    """the kernel's messages: a file under --root (tests), else dmesg, and the
+    journal's copy of this boot's when dmesg doesn't hold the platform's lines.
+    dmesg reads a ring buffer: on a guest up a day or more, the boot's first
+    lines can have been overwritten (EC2, after a 24-hour soak, said "none").
+    The journal keeps the whole boot."""
     if root != "/":
         b = _read(root, "kmsg.txt")
         return b.decode("utf-8", "replace") if b else ""
+    logs = []
     for cmd in (["dmesg"], ["journalctl", "-k", "-b", "--no-pager", "-q"]):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if r.returncode == 0 and r.stdout:
-            return r.stdout
-    return ""
+            logs.append(r.stdout)
+            if any(m in r.stdout for m in PLATFORM_LINES):
+                break
+    return "\n".join(logs)
 
 
 def cpu_flags(root):
