@@ -141,16 +141,21 @@ Its eight panels are YARA-L 2.0 searches:
 **To add it:** **Dashboards** (the native dashboards) → **Import**, and
 choose the file. It's a private dashboard, over the last 7 days.
 
-The file is in the form the native dashboards export, and so import: the
-dashboard and its layout, then its charts, then their queries, each linked
-by name (`tests/test_varek_secops_content.py` checks the links). Its names
-and etags are VAREK's own; an import gives each part a new name.
+The file is the development instance's own export of this dashboard,
+unchanged (Dec 5, 2026): the dashboard and its layout, then its charts,
+then their queries, each linked by name. `tests/test_varek_secops_content.py`
+checks those links, that the time range reaches every chart, and that each
+panel's search reads only what `varek export --format secops` writes. The
+names in it are the export's own; it names no instance.
 
-The first draft, in another form, was refused on Dec 4, 2026: "Invalid
-dashboard JSON. Some fields might be missing." This form follows an export
-of one of Google's own dashboards from the development instance. It's
-imported, drawn and exported from there at the ship gate, as Google's
-partner guide asks, and that export replaces this file.
+A file written by hand can't be imported, because the import checks etags
+that only an instance issues. The first draft, in another form, was
+refused on Dec 4, 2026 ("Invalid dashboard JSON. Some fields might be
+missing."), and one in this form with VAREK's own etags was refused too
+("dashboard etag mismatch"). So the dashboard was made in the development
+instance through its API, its charts were linked to its time range, and it
+was exported from there, as Google's partner guide asks. Importing this
+exported file is still to be tried.
 
 ## 5. Not through Google's OCSF parser
 

@@ -57,9 +57,11 @@ def panels():
     them bare (as Google's own dashboards do), and the checks below read a rule's form"""
     d = dashboard()["dashboards"][0]
     q = {x["name"]: x["query"] for x in d["dashboardQueries"]}
+    by = {c["name"]: c for c in d["dashboardCharts"]}
+    laid = [by[x["dashboardChart"]] for x in d["dashboard"]["definition"]["charts"]]     # in the layout's order
     bare = re.compile(r'(?<![\w.$"])((?:' + "|".join(UDM_ROOTS) + r')\.)')
     return [(c["displayName"], bare.sub(r"$e.\1", q[c["chartDatasource"]["dashboardQuery"]]))
-            for c in d["dashboardCharts"]]
+            for c in laid]
 
 
 def filters(query):
@@ -242,9 +244,10 @@ def test_the_dashboards_panels_draw_from_the_same_events(tmp_path):
 
 
 def test_the_dashboard_is_in_the_form_secops_imports():
-    """the form Google SecOps' native dashboards export, and so import (an export of one of Google's own
-    dashboards, Dec 4, 2026): the dashboard, its charts and their queries, each linked by name; a draft
-    in another form was refused ("Invalid dashboard JSON. Some fields might be missing.")"""
+    """the form Google SecOps' native dashboards export, and so import: the dashboard, its charts and their
+    queries, each linked by name. The file is the development instance's own export of this dashboard
+    (Dec 5, 2026), as the import checks etags it issued itself; a draft in another form was refused
+    ("Invalid dashboard JSON. Some fields might be missing."), and one with VAREK's own etags too."""
     top = dashboard()
     assert list(top) == ["dashboards"] and len(top["dashboards"]) == 1
     d = top["dashboards"][0]
@@ -256,9 +259,11 @@ def test_the_dashboard_is_in_the_form_secops_imports():
     assert set(dash["definition"]) == {"filters", "charts"}
     ids = [c["name"] for c in charts]
     assert len(set(ids)) == len(ids) == 8
-    assert [x["dashboardChart"] for x in dash["definition"]["charts"]] == ids      # each laid out, once
+    laid = [x["dashboardChart"] for x in dash["definition"]["charts"]]
+    assert sorted(laid) == sorted(ids)                    # each laid out, once (an export lists them in any order)
     (time,) = dash["definition"]["filters"]
-    assert time["id"] == "GlobalTimeFilter" and time["isStandardTimeRangeFilter"] and time["chartIds"] == ids
+    assert time["id"] == "GlobalTimeFilter" and time["isStandardTimeRangeFilter"]
+    assert sorted(time["chartIds"]) == sorted(ids)        # the time range reaches every chart
     boxes = []
     for x in dash["definition"]["charts"]:
         lay = x["chartLayout"]
