@@ -49,8 +49,17 @@ def dashboard():
     return json.load(open(os.path.join(SECOPS, "varek-dashboard.json")))
 
 
+UDM_ROOTS = ("metadata", "principal", "target", "security_result", "network", "additional")
+
+
 def panels():
-    return [(c["displayName"], c["query"]) for c in dashboard()["dashboard"]["charts"]]
+    """each chart's title and query, its UDM fields written as a rule's ($e.): a dashboard's query names
+    them bare (as Google's own dashboards do), and the checks below read a rule's form"""
+    d = dashboard()["dashboards"][0]
+    q = {x["name"]: x["query"] for x in d["dashboardQueries"]}
+    bare = re.compile(r'(?<![\w.$"])((?:' + "|".join(UDM_ROOTS) + r')\.)')
+    return [(c["displayName"], bare.sub(r"$e.\1", q[c["chartDatasource"]["dashboardQuery"]]))
+            for c in d["dashboardCharts"]]
 
 
 def filters(query):
@@ -220,8 +229,6 @@ def test_each_rule_catches_what_it_is_for_and_nothing_else(tmp_path):
 
 def test_the_dashboards_panels_draw_from_the_same_events(tmp_path):
     events = samples(tmp_path)
-    d = dashboard()
-    assert "_comment" in d and "ship gate" in d["_comment"]            # marked as a draft
     names = [n for n, _ in panels()]
     assert names == ["Refusals by policy line", "Refusals by agent", "Refusals by run", "Refusals over time",
                      "The latest refusals", "Dry runs: let through, not enforced", "Failed audits",
@@ -232,6 +239,54 @@ def test_the_dashboards_panels_draw_from_the_same_events(tmp_path):
         assert matches(conds, events), n                  # each panel draws something from a run
     refused = {n: matches(filters(q), events) for n, q in panels() if "Refusals" in n or "refusals" in n}
     assert len({len(v) for v in refused.values()}) == 1   # the refusal panels count the same events
+
+
+def test_the_dashboard_is_in_the_form_secops_imports():
+    """the form Google SecOps' native dashboards export, and so import (an export of one of Google's own
+    dashboards, Dec 4, 2026): the dashboard, its charts and their queries, each linked by name; a draft
+    in another form was refused ("Invalid dashboard JSON. Some fields might be missing.")"""
+    top = dashboard()
+    assert list(top) == ["dashboards"] and len(top["dashboards"]) == 1
+    d = top["dashboards"][0]
+    assert set(d) == {"dashboard", "dashboardCharts", "dashboardQueries"}
+    dash, charts, queries = d["dashboard"], d["dashboardCharts"], d["dashboardQueries"]
+    assert set(dash) == {"name", "displayName", "description", "definition", "type", "etag", "access"}
+    assert dash["displayName"] == "VAREK: the Warden's decisions"
+    assert (dash["type"], dash["access"]) == ("CUSTOM", "DASHBOARD_PRIVATE")
+    assert set(dash["definition"]) == {"filters", "charts"}
+    ids = [c["name"] for c in charts]
+    assert len(set(ids)) == len(ids) == 8
+    assert [x["dashboardChart"] for x in dash["definition"]["charts"]] == ids      # each laid out, once
+    (time,) = dash["definition"]["filters"]
+    assert time["id"] == "GlobalTimeFilter" and time["isStandardTimeRangeFilter"] and time["chartIds"] == ids
+    boxes = []
+    for x in dash["definition"]["charts"]:
+        lay = x["chartLayout"]
+        assert set(lay) == {"startX", "spanX", "startY", "spanY"} and lay["startX"] + lay["spanX"] <= 96
+        assert x["filtersIds"] == ["GlobalTimeFilter"]
+        boxes.append((lay["startX"], lay["startY"], lay["startX"] + lay["spanX"], lay["startY"] + lay["spanY"]))
+    for i, a in enumerate(boxes):                         # no two charts overlap
+        for b in boxes[i + 1:]:
+            assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b)
+    byq = {x["name"]: x for x in queries}
+    assert len(byq) == len(queries) == 8
+    for c in charts:
+        assert set(c) == {"name", "displayName", "description", "chartDatasource", "visualization", "tileType",
+                          "etag"}, c["displayName"]
+        assert c["tileType"] == "TILE_TYPE_VISUALIZATION" and c["chartDatasource"]["dataSources"] == ["UDM"]
+        q = byq[c["chartDatasource"]["dashboardQuery"]]
+        assert set(q) == {"name", "query", "input", "etag", "dialect"} and q["dialect"] == "YL2"
+        assert q["input"] == {"relativeTime": {"timeUnit": "DAY", "startTimeVal": "7"}}
+        assert "$e." not in q["query"], c["displayName"]    # a search's fields are bare
+        names = set(re.findall(r"^\s*\$(\w+) = ", q["query"], re.M))     # what the query gives its chart
+        vis = c["visualization"]
+        cols = [x["field"] for x in vis.get("columnDefs", [])]
+        enc = [v for s in vis.get("series", []) for v in s["encode"].values()]
+        assert bool(cols) != bool(enc), c["displayName"]   # a table, or a chart
+        assert set(cols + enc) <= names and (not cols or len(cols) == len(names)), (c["displayName"], names)
+        for s in vis.get("series", []):
+            assert s["seriesType"] in ("BAR", "LINE"), c["displayName"]
+    assert {x["chartDatasource"]["dashboardQuery"] for x in charts} == set(byq)
 
 
 def test_make_install_ships_the_content():

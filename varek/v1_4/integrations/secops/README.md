@@ -52,7 +52,7 @@ What's here:
 | `rules/varek_dry_run_let_through.yaral` | A dry run let through what its policy refuses (Informational) |
 | `rules/varek_approval_timeout.yaral` | v1.42: a `step_up` approval or a deferral nobody gave in time (Medium) |
 | `rules/varek_label_egress_refused.yaral` | v1.46: a send refused while the run held labelled data (High) |
-| `varek-dashboard.json` | A draft of the dashboard: refusals by policy line, agent and run, over time and the latest; dry runs; failed audits; approvals timed out |
+| `varek-dashboard.json` | The dashboard, to import: refusals by policy line, agent and run, over time and the latest; dry runs; failed audits; approvals timed out |
 
 These are Sentinel's five analytics rules and its workbook's panels, in
 YARA-L (`integrations/sentinel/`).
@@ -130,18 +130,27 @@ take the same text, for installing them as code.
 
 ## 4. The dashboard
 
-`varek-dashboard.json` is a draft. Its eight panels are YARA-L 2.0
-queries:
+`varek-dashboard.json` is the dashboard *VAREK: the Warden's decisions*.
+Its eight panels are YARA-L 2.0 searches:
 - refusals by policy line, by agent and by run;
 - refusals over time, and the latest refusals;
 - dry runs' let-throughs, counted apart from refusals;
 - failed audits;
 - approvals nobody gave in time.
 
-It's imported, drawn and exported from the development instance at the
-ship gate, as Google's partner guide asks, and that export replaces this
-file. Until then, build it by hand: **Dashboards** → **New**, with one
-chart per panel, its query pasted in.
+**To add it:** **Dashboards** (the native dashboards) → **Import**, and
+choose the file. It's a private dashboard, over the last 7 days.
+
+The file is in the form the native dashboards export, and so import: the
+dashboard and its layout, then its charts, then their queries, each linked
+by name (`tests/test_varek_secops_content.py` checks the links). Its names
+and etags are VAREK's own; an import gives each part a new name.
+
+The first draft, in another form, was refused on Dec 4, 2026: "Invalid
+dashboard JSON. Some fields might be missing." This form follows an export
+of one of Google's own dashboards from the development instance. It's
+imported, drawn and exported from there at the ship gate, as Google's
+partner guide asks, and that export replaces this file.
 
 ## 5. Not through Google's OCSF parser
 
