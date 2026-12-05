@@ -299,19 +299,30 @@ if [ $HAVE_TPM = 1 ]; then
         SWTPM_PID="$(cat "$T/swtpm.pid")"
         [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator wrote no pid file: $(tail -1 "$T/swtpm.err")"; return 1; }
     }
-    # A stop is checked: the process gone, and nothing answering on the port.
-    # If either isn't so, it says what (the kill's own error, the process's
-    # AppArmor confinement, what holds the port), and kills what holds it.
+    # A stop is asked of the emulator itself, on its control port
+    # (swtpm_ioctl -s): Ubuntu's AppArmor profile for swtpm, where it is
+    # enforced, refuses root's signals, even SIGKILL, and the emulator then
+    # answers on (the EC2 SEV-SNP instance, Dec 5, 2026). A signal is the
+    # fallback, without swtpm_ioctl. The stop is checked: the process gone,
+    # and nothing answering on the port. If either isn't so, it says what
+    # (the stop's own errors, the process's AppArmor confinement, what holds
+    # the port).
     tpm_stop() {
         [ -n "$SWTPM_PID" ] || { flunk "the TPM emulator's pid is not known: it cannot be stopped"; return 1; }
-        local why conf
+        local why="" conf
         conf="$(cat /proc/"$SWTPM_PID"/attr/current 2>/dev/null)"
-        why="$(kill "$SWTPM_PID" 2>&1)"
-        for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
-        kill -0 "$SWTPM_PID" 2>/dev/null && { why="$why $(kill -9 "$SWTPM_PID" 2>&1)"; sleep 0.2; }
+        if command -v swtpm_ioctl > /dev/null; then
+            why="$(swtpm_ioctl --tcp 127.0.0.1:$((PORT + 1)) -s 2>&1)" || why="swtpm_ioctl: ${why:-failed}"
+            for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
+        fi
+        if kill -0 "$SWTPM_PID" 2>/dev/null; then
+            why="$why $(kill "$SWTPM_PID" 2>&1)"
+            for i in $(seq 50); do kill -0 "$SWTPM_PID" 2>/dev/null || break; sleep 0.1; done
+            kill -0 "$SWTPM_PID" 2>/dev/null && { why="$why $(kill -9 "$SWTPM_PID" 2>&1)"; sleep 0.2; }
+        fi
         local held; held="$(tpm_port)"
         if kill -0 "$SWTPM_PID" 2>/dev/null || [ -n "$held" ]; then
-            flunk "the TPM emulator still answers after its stop (pid $SWTPM_PID${conf:+, confined: $conf}; kill: ${why:-no error}; port $PORT: ${held:-free}; $(pgrep -a swtpm | wc -l) swtpm running)"
+            flunk "the TPM emulator still answers after its stop (pid $SWTPM_PID${conf:+, confined: $conf}; stop: ${why:-no error}; port $PORT: ${held:-free}; $(pgrep -a swtpm | wc -l) swtpm running)"
             [ -n "$held" ] && kill -9 "${held#pid=}" 2>/dev/null
         fi
         SWTPM_PID=""
