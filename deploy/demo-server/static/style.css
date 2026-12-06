@@ -67,5 +67,11 @@ dd { margin: 0; }
 footer { margin: 48px auto 32px; color: var(--muted); font-size: 0.9rem; border-top: 1px solid var(--line); padding-top: 16px; }
 a { color: var(--accent); }
 details { margin: 8px 0 16px; }
+/* a collapsed section's line reads as a link, so visitors open it */
+summary { color: var(--accent); cursor: pointer; width: fit-content; }
+summary:hover { text-decoration: underline; }
+summary::marker { color: var(--accent); font-size: 1.25em; }
+summary::-webkit-details-marker { color: var(--accent); }
+details[open] .if-closed, details:not([open]) .if-open { display: none; }
 [hidden] { display: none !important; }
 @media (max-width: 520px) { dl { grid-template-columns: 1fr; } dd { margin-bottom: 8px; } }
