@@ -310,6 +310,16 @@ def test_the_page_and_its_headers(server):
     s = server
     st, body, _, r = req(s, "GET", "/")
     assert st == 200 and b"no AI model" in body
+    # how to ask for a code: in the sign-in view only (shown and hidden with it), and nothing about the server
+    signin = body[body.index(b'<section id="signin"'):]
+    signin = signin[:signin.index(b"</section>")]
+    assert b"Don't have a code?" in signin and body.count(b"Don't have a code?") == 1
+    assert b'href="mailto:support@soberagents.ai?subject=VAREK%20live%20demo%20access%20code"' in signin
+    assert b"varek-demo-code" not in body
+    # "Audit it yourself" reads as a link and starts collapsed
+    assert b'<details>\n        <summary>Audit it yourself <span class="if-closed">(show steps)</span>' in body
+    css = req(s, "GET", "/style.css")[1]
+    assert b"summary { color: var(--accent); cursor: pointer;" in css and b"summary:hover { text-decoration: underline; }" in css
     csp = r.getheader("Content-Security-Policy")
     assert "default-src 'none'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
     assert r.getheader("Referrer-Policy") == "no-referrer"      # a sign-in link carries its code

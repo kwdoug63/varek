@@ -25,6 +25,9 @@
       <button type="submit">Sign in</button>
     </form>
     <p id="signin-error" class="error" role="alert"></p>
+    <p id="get-code" class="muted">Don't have a code? Email
+    <a href="mailto:support@soberagents.ai?subject=VAREK%20live%20demo%20access%20code">support@soberagents.ai</a>
+    and we'll send you one.</p>
   </section>
 
   <section id="choose" hidden>
@@ -75,7 +78,7 @@
       <span class="muted">(the signed log, the policy, the public key, the anchor, the three tampered copies;
       the private key was deleted when the run ended)</span></p>
       <details>
-        <summary>Audit it yourself</summary>
+        <summary>Audit it yourself <span class="if-closed">(show steps)</span><span class="if-open">(hide steps)</span></summary>
         <p>Unpack the archive. From a checkout of
         <a href="https://github.com/kwdoug63/varek" rel="noopener">github.com/kwdoug63/varek</a>,
         after <code>make -C varek/v1_4 all</code>, follow its <code>README.txt</code>:</p>
