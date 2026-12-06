@@ -63,8 +63,11 @@ rm -rf /root/.cache /home/*/.cache /root/.aws /home/*/.aws
 
 say "Checking for secrets"
 [ ! -e /etc/varek ] || die "/etc/varek must not ship (each buyer makes their own key)"
-found=$(grep -rlsI --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev \
-        -e 'BEGIN [A-Z ]*PRIVATE KEY' -e 'BEGIN OPENSSH PRIVATE KEY' \
+# A key file's header is a line on its own (RSA, EC, PKCS#8, OpenSSH, TSS2).
+# Match only that, so a script that compares a header as a string
+# (tools/varek_preflight.sh, since 1.49.0) is not taken for a key.
+found=$(grep -rlsIE --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev \
+        -e '^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[[:space:]]*$' \
         /etc /root /home /opt /usr/local 2>/dev/null || true)
 [ -z "$found" ] || die "private key material found: $found"
 ls /home/*/.ssh/authorized_keys /root/.ssh/authorized_keys 2>/dev/null && die "authorized_keys left behind" || true
