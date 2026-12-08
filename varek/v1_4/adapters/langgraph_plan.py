@@ -78,8 +78,10 @@ def walk(roots):
             return "mcp"
         if "Pregel" in names:
             return "graphs"
+        if "VarekToolGate" in names:      # v1.50: VAREK's tool-call gate (integrations/langchain)
+            return "gates"
         return None
-    return vp.walk_objects(roots, kind, ("models", "tools", "mcp", "graphs"), lambda m: warn(m))
+    return vp.walk_objects(roots, kind, ("models", "tools", "mcp", "graphs", "gates"), lambda m: warn(m))
 
 
 def url_hostport(u):
@@ -95,12 +97,15 @@ def model_host(m, region):
     for attr in ("openai_api_base", "base_url", "anthropic_api_url", "azure_endpoint", "endpoint_url", "api_base"):
         v = getattr(m, attr, None)
         if v and isinstance(v, (str,)) and "://" in v:
-            return url_hostport(v), f"{cls} ({attr} {v})"
+            hp = url_hostport(v)
+            if vp.loopback_numeric(hp) != hp:       # v1.50: a loopback name, as the address the agent dials
+                return vp.loopback_numeric(hp), f"{cls} ({attr} {v}, a loopback name written as its address)"
+            return hp, f"{cls} ({attr} {v})"
     for client_attr in ("root_client", "client"):
         c = getattr(m, client_attr, None)
         bu = getattr(c, "base_url", None)
         if bu is not None and "://" in str(bu):
-            return url_hostport(bu), f"{cls} (its client's base URL)"
+            return vp.loopback_numeric(url_hostport(bu)), f"{cls} (its client's base URL)"
     if "Bedrock" in cls:
         r = getattr(m, "region_name", None) or region
         h = vp.bedrock_host(r)
@@ -109,7 +114,14 @@ def model_host(m, region):
         loc = getattr(m, "location", None) or "us-central1"
         return f"{loc}-aiplatform.googleapis.com:443", f"{cls} in {loc}"
     if "Ollama" in cls:
-        return "localhost:11434", f"{cls} (its default base URL)"
+        # v1.50: its default base URL is http://localhost:11434 (or OLLAMA_HOST); a loopback address is
+        # decided on the address alone (only a numeric rule allows it), so the step names the address
+        oh = os.environ.get("OLLAMA_HOST")
+        if oh:
+            hp = url_hostport(oh if "://" in oh else "http://" + oh)
+            if hp:
+                return vp.loopback_numeric(hp), f"{cls} (OLLAMA_HOST {oh})"
+        return "127.0.0.1:11434", f"{cls} (its default base URL, localhost:11434, as the address it dials)"
     for key, host in (("OpenAI", "openai"), ("Anthropic", "anthropic"), ("Google", "google"),
                       ("Gemini", "gemini"), ("Mistral", "mistral"), ("Groq", "groq"), ("Cohere", "cohere"),
                       ("DeepSeek", "deepseek"), ("XAI", "xai"), ("Together", "together"),
@@ -205,6 +217,13 @@ def generate(a):
             hosts.append(("model", h, why))
         else:
             tool_notes.append(f"model {why}: its host is not known: name it with --host")
+    for g in found["gates"]:
+        sock = getattr(g, "varek_gate_socket", None)
+        if isinstance(sock, str) and sock.startswith("/"):
+            hosts.append(("varek_gate", "unix:" + sock, "VAREK's tool-call gate (VarekToolGate), which each "
+                          "tool call is sent to before the tool starts"))
+        else:
+            tool_notes.append("VarekToolGate: its socket is not known: name it with --host unix:/PATH")
     for h in a.host:
         hosts.append(("host", h, "--host"))
     vp.host_steps(P, hosts)

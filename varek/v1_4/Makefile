@@ -761,7 +761,7 @@ INSTALL_TOOLS := tools/varek tools/vdp_check tools/vdp_cert_check tools/varek_ke
 	tools/varek_preflight.sh tools/varek_anchor_forward.py tools/varek_anchor_receiver.sh \
 	tools/varek_license.py tools/varek_vm.py tools/varek_bench.py tools/varek_bench_proxy.py tools/bench_proxy_client.py tools/varek_bench_launch.py \
 	tools/varek_baseline.py tools/varek_suggest.py tools/varek_container.py tools/varek_node_export.py tools/varek_mcp_tools.py \
-	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py \
+	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py tools/varek_plancheck.py \
 	tools/bench_workload
 
 install: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
@@ -785,6 +785,11 @@ install: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/
 	# v1.40: Microsoft Sentinel's templates (integrations/sentinel/README.md)
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/sentinel
 	install -m 0644 integrations/sentinel/README.md integrations/sentinel/*.json $(DESTDIR)$(PREFIX)/integrations/sentinel/
+	# v1.50: the tool-call gate and its LangChain/LangGraph shim (integrations/langchain/README.md)
+	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/langchain
+	install -m 0644 integrations/langchain/README.md integrations/langchain/varek_langchain.py \
+	    integrations/langchain/varek-gate.service $(DESTDIR)$(PREFIX)/integrations/langchain/
+	install -m 0755 integrations/langchain/varek_gate.py $(DESTDIR)$(PREFIX)/integrations/langchain/
 	# v1.43: the Palantir Ontology MCP integration (integrations/palantir/README.md)
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/palantir/clients
 	install -m 0644 integrations/palantir/README.md integrations/palantir/omcp.policy.example \
