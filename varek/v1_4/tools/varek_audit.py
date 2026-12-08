@@ -530,11 +530,13 @@ def policy_approvers(checker, policy):
     "approvers" mode): {"keys": {KEY: (group, name)}, "rules": {LINE: group},
     "unknown": LINE}, a group "" where the rule names none. v1.47 step 1:
     "idp": {LINE: an identity provider's group} (a rule's, or the on unknown
-    or on outside_plan line's), "issuers": {URL: (audience, jwks, claim)}."""
+    or on outside_plan line's), "issuers": {URL: (audience, jwks, claim)}.
+    v1.50 step 1: "caps": {LINE: N, or "single_use"}, a capped line's cap
+    (a rule's, or the on unknown line's)."""
     q = subprocess.run([checker, policy, "approvers"], capture_output=True, text=True)
     if q.returncode != 0:
         raise ValueError(q.stderr.strip() or "the checker failed")
-    out = {"keys": {}, "rules": {}, "unknown": 0, "idp": {}, "issuers": {}}
+    out = {"keys": {}, "rules": {}, "unknown": 0, "idp": {}, "issuers": {}, "caps": {}}
     for ln in q.stdout.splitlines():
         f = ln.split()
         if len(f) == 5 and f[0] == "approver":
@@ -547,6 +549,9 @@ def policy_approvers(checker, policy):
             out["idp"][int(f[1])] = f[2]
         elif len(f) == 6 and f[0] == "approver-issuer" and f[1].isdigit():
             out["issuers"][f[2]] = (f[3], "" if f[4] == "-" else f[4], f[5])
+        elif len(f) == 3 and f[0] in ("rule-cap", "unknown-cap") and f[1].isdigit() and \
+                (f[2] == "single_use" or f[2].isdigit()):
+            out["caps"][int(f[1])] = f[2] if f[2] == "single_use" else int(f[2])
         else:
             raise ValueError(f"unexpected checker output {ln!r}")
     return out

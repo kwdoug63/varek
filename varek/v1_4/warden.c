@@ -714,20 +714,6 @@ static int policy_load(const char *path, struct policy *p) {
                 "`on outside_plan` line differently; refusing to start\n", path);
         return -1;
     }
-    /* v1.50 step 1 (docs/security/v1.50-grant-count.md): a cap on a line's
-     * grants is read, but not enforced until step 2; a policy naming one
-     * fails closed here rather than run with a cap it would not apply */
-    for (size_t i = 0; i < p->v.n; i++)
-        if (p->v.rules[i].su_max_count) {
-            fprintf(stderr, "[warden] policy %s:%d: max_count= and single_use are not enforced by this Warden "
-                    "yet (v1.50 step 2); refusing to start\n", path, p->v.rules[i].line);
-            return -1;
-        }
-    if (p->v.unk_max_count) {
-        fprintf(stderr, "[warden] policy %s:%d: max_count= and single_use are not enforced by this Warden "
-                "yet (v1.50 step 2); refusing to start\n", path, p->v.unk_line);
-        return -1;
-    }
     /* v1.26: and the proxy directives */
     bool proxy_same = p->v.proxy == (p->c.proxy != 0) && p->v.proxy_nports == p->c.proxy_nports;
     for (size_t k = 0; proxy_same && k < p->v.proxy_nports; k++)
@@ -6534,7 +6520,7 @@ static void usage(const char *argv0) {
         "              [--session <id>] [--breaker-state <file>] [--gate-status <file>]]]\n"
         "              [--sign-key <key>] [--sign-key-pin <file>] [--require-hardware-key]\n"
         "              [--key-handover <file>]\n"
-        "              [--grants <dir>] [--require-approved-plan] [--intent <file>]\n"
+        "              [--grants <dir>] [--grants-strict] [--require-approved-plan] [--intent <file>]\n"
         "              [--notify-as <user>] [--notify-bin <warden-notify>]\n"
         "              [--anchor <path>] [--checkpoint-every <n>] [--run-as <user>]\n"
         "              [--dns-server <a.b.c.d[:port]>] [--dns-ttl-min <s>] [--dns-ttl-max <s>]\n"
@@ -6803,6 +6789,8 @@ int main(int argc, char **argv) {
             g_hold_req = true;
         } else if (strcmp(argv[i], "--grants") == 0 && !grants_dir && i + 1 < argc) {   /* v1.42 step 6 */
             grants_dir = argv[++i];
+        } else if (strcmp(argv[i], "--grants-strict") == 0) {   /* v1.50 step 2 (D9) */
+            g_grants_strict = true;
         } else if (strcmp(argv[i], "--node-agent") == 0 && !node_sock && i + 1 < argc) {   /* v1.34 step 2 */
             node_sock = argv[++i];
         } else if (strcmp(argv[i], "--node-streams") == 0 && !node_streams && i + 1 < argc) {

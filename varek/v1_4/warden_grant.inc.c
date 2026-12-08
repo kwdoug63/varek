@@ -144,6 +144,8 @@ static int grant_policy_check(const struct policy *p, const char *path) {
         g_unk_rule.line = p->v.unk_line;
         memcpy(g_unk_rule.su_approvers, p->v.unk_approvers, sizeof g_unk_rule.su_approvers);
         memcpy(g_unk_rule.su_idp, p->v.unk_idp, sizeof g_unk_rule.su_idp);    /* v1.47 step 2 */
+        g_unk_rule.su_max_count = p->v.unk_max_count;                         /* v1.50 step 2 */
+        g_unk_rule.su_single_use = p->v.unk_single_use;
     }
     g_gr_p = p;
     /* v1.42 step 4: asked of the kernel itself (a child tries it), since
@@ -1602,6 +1604,10 @@ static void apv_pending(int c, const struct ucred *cr) {
                 pp->id, su->line, su->su_approvers, (pp->expires_ms - now + 999) / 1000);
         apv_cat_json(line, sizeof line, &k, pp->text);
         apv_cat(line, sizeof line, &k, "\"");
+        /* v1.50 step 2 (D4): the line's cap, for varek approve to check a narrowing against */
+        if (su->su_max_count)
+            apv_cat(line, sizeof line, &k, ",\"max_count\":%u%s", su->su_max_count,
+                    su->su_single_use ? ",\"single_use\":true" : "");
         /* v1.46 step 4 (D6): the labels the approver would release, and how each was acquired */
         for (size_t lk = 0, n1 = 0; g_lbl_p && lk < g_lbl_p->v.nlabels; lk++) {
             if (!(pp->held >> lk & 1)) continue;
@@ -1858,6 +1864,55 @@ static const char *apv_idp_check(const char *prefix, const char *id, const vdp_r
 static const char *apv_sig_check(const vdp_rule_t *su, const char *text, const char *key, const char *sig,
                                  int *ki, char *why, size_t wn);            /* warden_signed.inc.c */
 static void signed_by_json(FILE *f, int ki, const char *sig);
+/* v1.50 step 2 (docs/security/v1.50-grant-count.md, D3 b): each grant text
+ * approved under a capped line this run, by its id (the SHA-256 of the text)
+ * and the counts approved under it so far. One text may approve two open
+ * proposals (v1.42 step 9: the audit joins their counts); under a capped line
+ * the joined count stays within the cap, and under single_use a text is
+ * approved once. A grant leaves g_live when it can allow nothing more
+ * (grant_retire), so the tally is kept apart, for the run. */
+struct cap_tally { char id[65]; uint32_t total; };
+static struct cap_tally *g_cap_tally;
+static size_t g_ncap_tally, g_cap_tally_max;
+
+static struct cap_tally *cap_tally_find(const char *id) {
+    for (size_t i = 0; i < g_ncap_tally; i++) if (!strcmp(g_cap_tally[i].id, id)) return &g_cap_tally[i];
+    return NULL;
+}
+
+/* NULL, or why a further approval of grant id (count n) under su passes its cap */
+static const char *cap_tally_check(const vdp_rule_t *su, const char *id, uint32_t n, char *ans, size_t an) {
+    if (!su->su_max_count) return NULL;
+    const struct cap_tally *t = cap_tally_find(id);
+    if (!t) return NULL;
+    if (su->su_single_use)
+        snprintf(ans, an, "refused: line %d is single_use, and this grant's text was approved already this run "
+                 "(one approval, one call)", su->line);
+    else if ((uint64_t)t->total + n > su->su_max_count)
+        snprintf(ans, an, "refused: this grant's text was approved already this run; joined, its count %llu would "
+                 "pass the rule's max_count %u (line %d)", (unsigned long long)t->total + n, su->su_max_count, su->line);
+    else return NULL;
+    return ans;
+}
+
+/* After the grant is recorded: its count, tallied (0, or -1 out of memory) */
+static int cap_tally_add(const vdp_rule_t *su, const char *id, uint32_t n) {
+    if (!su->su_max_count) return 0;
+    struct cap_tally *t = cap_tally_find(id);
+    if (t) { t->total += n; return 0; }
+    if (g_ncap_tally == g_cap_tally_max) {
+        size_t m = g_cap_tally_max ? g_cap_tally_max * 2 : 16;
+        struct cap_tally *nt = realloc(g_cap_tally, m * sizeof *nt);
+        if (!nt) return -1;
+        g_cap_tally = nt;
+        g_cap_tally_max = m;
+    }
+    t = &g_cap_tally[g_ncap_tally++];
+    snprintf(t->id, sizeof t->id, "%s", id);
+    t->total = n;
+    return 0;
+}
+
 static const char *apv_answer(const struct ucred *cr, bool approve, const char *id, const char *reason,
                               const char *text, const char *skey, const char *ssig, const char *idtok,
                               char *ans, size_t an) {
@@ -1952,6 +2007,15 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
         return "refused: no digest";
     }
     for (int i = 0; i < 32; i++) snprintf(g->id + 2 * i, 3, "%02x", h[i]);
+    /* v1.50 step 2 (D3 b): a text approved already, under a capped line */
+    const char *over = cap_tally_check(su, g->id, g->v.count, ans, an);
+    if (!over && cap_tally_add(su, g->id, g->v.count) < 0) over = "refused: out of memory";
+    if (over) {
+        vdp_grant_free(&g->v);
+        vdpc_grant_free(&g->c);
+        free(g);
+        return over;
+    }
     g_live[g_nlive++] = g;
     FILE *f = rec_begin();
     fprintf(f, "{\"event\":\"grant\",\"run\":\"%s\",\"id\":\"%s\",\"proposal\":\"%s\",\"approver_uid\":%u,\"approver\":\"",

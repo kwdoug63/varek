@@ -369,9 +369,11 @@ test-v1490: warden tools/vdp_cert_check tools/varek_keygen tools/vdp_check
 
 # v1.50: a cap on a line's grants (docs/security/v1.50-grant-count.md).
 # Step 1: max_count= and single_use in the procedure, the checker and the
-# oracle; the Warden's refusal until step 2 (no root)
-test-v1500: warden warden-proxy tools/vdp_check tools/vdp_cert_check
-	@./tests/test_v1500.sh
+# oracle (no root). Step 2: grants under a cap in both parsers; standing
+# grants, runtime approvals and an expired standing grant under a real
+# Warden (root)
+test-v1500: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check tools/varek_keygen
+	@sudo ./tests/test_v1500.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.

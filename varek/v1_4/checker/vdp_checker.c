@@ -3147,6 +3147,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
                 size_t max = k == 1 ? 255 : k == 2 ? 32 : 64;
                 if (!k || (got & k) || !grant_word_ok(strchr(t, '=') + 1, max)) rc = fail(err, en, "grant", ln, "bad for");
                 got |= k;
+                if (k == 4) g->run = true;                 /* v1.50 step 2 */
             }
             seen |= 4;
         } else if (!strcmp(tok[0], "count")) {
@@ -3156,6 +3157,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
             for (size_t i = 0; ok && i < vl; i++) { ok = isdigit((unsigned char)tok[1][i]); x = x * 10 + (uint32_t)(tok[1][i] - '0'); }
             if ((seen & 8) || !ok || x > 1000000) rc = fail(err, en, "grant", ln, "bad count");
             seen |= 8;
+            g->count = x;                                  /* v1.50 step 2 */
         } else if (!strcmp(tok[0], "until")) {
             if ((seen & 16) || nt != 2 || !grant_time_ok(tok[1])) rc = fail(err, en, "grant", ln, "bad until");
             seen |= 16;
@@ -3200,6 +3202,13 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
         while (k < p->napv_issuers && strcmp(p->apv_issuers[k].iss, g->apv_iss)) k++;
         if (k == p->napv_issuers) rc = fail(err, en, "grant", g->apv_line, "approver from an untrusted issuer");
         else if (!want[0] || strcmp(want, g->apv_group)) rc = fail(err, en, "grant", g->apv_line, "approver of another group");
+    }
+    if (rc == 0) {                            /* v1.50 step 2 (D2, D3): its line's cap */
+        uint32_t mc = g->su_unknown ? p->unk_max_count : p->rules[g->su_rule].su_max_count;
+        bool one = g->su_unknown ? p->unk_single_use != 0 : p->rules[g->su_rule].su_single_use;
+        if (mc && !(seen & 8)) rc = fail(err, en, "grant", ln, "no count under a capped line");
+        else if (mc && g->count > mc) rc = fail(err, en, "grant", ln, "count past the line's max_count");
+        else if (one && !g->run) rc = fail(err, en, "grant", ln, "no run under a single_use line");
     }
     vdpc_policy_t *tmp = rc == 0 ? calloc(1, sizeof *tmp) : NULL;
     if (rc == 0 && !tmp) rc = fail(err, en, "grant", 0, "out of memory");
