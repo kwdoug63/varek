@@ -1,3 +1,8 @@
+# Legacy (v1.1): in-process, without the Warden, and it does not build as it stands
+# (varek_core/Cargo.toml is empty). Kept so existing copies keep working (v1.35, D10).
+# For a LangChain or LangGraph agent, use VAREK's tool-call gate:
+# varek/v1_4/integrations/langchain/README.md, and examples/local-llama/.
+
 from langchain.agents import initialize_agent, AgentType
 from langchain.llms import OpenAI
 from circuit_breaker import VarekCircuitBreakerTool

@@ -1,3 +1,17 @@
+> **Legacy (v1.1).** This example runs in the agent's own process and uses
+> none of the Warden. It loads `varek_core/target/release/libvarek_core.so`,
+> a Rust library built from `varek_core/src/lib.rs`, but `varek_core/Cargo.toml`
+> is empty, so the library does not build as it stands. It also uses
+> LangChain's pre-1.0 `initialize_agent`, which LangChain 1.x replaced with
+> `create_agent`. It is kept so existing copies keep working
+> (v1.35, D10). For a LangChain or LangGraph agent today, use VAREK's
+> tool-call gate ([`varek/v1_4/integrations/langchain/README.md`](../../../varek/v1_4/integrations/langchain/README.md)):
+> each tool call is decided by the Warden under the run's policy, and the
+> tool starts only on SATISFIED. Run the agent under the Warden with
+> `varek run --plan PLAN --hold-to-plan`, its plan written by
+> `varek plan generate --from langgraph`. A complete agent:
+> [`examples/local-llama/`](../../local-llama/README.md).
+
 # Hardening LangChain Agents: Building Deterministic Circuit Breakers with LLVM
 
 **Stop securing probabilistic agents with probabilistic glue code.**
