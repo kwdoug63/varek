@@ -158,13 +158,6 @@ jobs:
           set -o pipefail
           sudo make -C varek/v1_4 test-v1490 | tee "$RUNNER_TEMP/v1490.log"
           ! grep -q 'SKIP' "$RUNNER_TEMP/v1490.log"
-      - name: v1.50 the tool-call gate (the manifest, the gate's verdicts through the Warden, the LangChain shim, the adapter on the demo agent)
-        run: |
-          # The adapter's part needs the framework pins: it must run here, not skip.
-          # The demo end to end (VAREK_TEST_DEMO=1) needs VAREK installed and PyPI; it is run by hand.
-          set -o pipefail
-          sudo make -C varek/v1_4 test-v1500 VAREK_FW_PYTHON=/var/tmp/varek-fw/bin/python3 | tee "$RUNNER_TEMP/v1500.log"
-          ! grep -q 'SKIP   VAREK_FW_PYTHON' "$RUNNER_TEMP/v1500.log"
       - name: v1.42 the shared soak's harness, for six minutes (runs A to C, and D, v1.42's approvals)
         timeout-minutes: 20
         run: |
@@ -213,3 +206,15 @@ jobs:
           helm version --short
           GOBIN=/tmp/ci_bin go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
           KUBECONFORM=/tmp/ci_bin/kubeconform make -C varek/v1_4 test-varek-chart
+      - name: v1.50 the tool-call gate and the local model demo end to end (the manifest, the gate's verdicts through the Warden, the LangChain shim, the adapter on the demo agent; the demo installed, with the gate and without it, the scripted model and ChatOllama against a stand-in for Ollama's API)
+        timeout-minutes: 20
+        run: |
+          # Last: the demo needs VAREK installed (make install), and nothing
+          # after it may find the installed varek in place of the checkout's.
+          # Every part must run here: a part skipped is a failure. The demo's
+          # agent gets the hash-pinned framework set (pip checks each hash).
+          sudo make -C varek/v1_4 install
+          set -o pipefail
+          sudo make -C varek/v1_4 test-v1500 VAREK_FW_PYTHON=/var/tmp/varek-fw/bin/python3 VAREK_TEST_DEMO=1 \
+              VAREK_DEMO_REQUIREMENTS="$GITHUB_WORKSPACE/varek/v1_4/adapters/requirements-frameworks-ci.txt" | tee "$RUNNER_TEMP/v1500.log"
+          ! grep -q 'SKIP' "$RUNNER_TEMP/v1500.log"

@@ -79,8 +79,17 @@ check "a policy the Warden will not load: UNKNOWN" sh -c "python3 '$GATE' --poli
 echo "2. the gate as a service, as nobody"
 install -d -m 0755 -o nobody "$OUT/run"
 touch "$OUT/gate.jsonl"; chown nobody "$OUT/gate.jsonl"
-setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups python3 "$GATE" --policy "$OUT/demo.policy" \
-    --manifest "$OUT/demo.manifest" --warden "$WARDEN" --socket "$OUT/run/gate.sock" --log "$OUT/gate.jsonl" \
+# nobody may not reach the checkout (on CI runners it is under a home directory
+# others cannot enter): the gate, the modules it loads and the Warden, laid out
+# as installed, where nobody can read them
+H="$OUT/home"
+install -d -m 0755 "$H/integrations/langchain" "$H/adapters" "$H/tools"
+install -m 0644 "$GATE" "$H/integrations/langchain/"
+install -m 0644 "$HERE/adapters/varek_plan.py" "$H/adapters/"
+install -m 0644 "$HERE/tools/varek_plancheck.py" "$H/tools/"
+install -m 0755 "$WARDEN" "$H/warden"
+setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups python3 "$H/integrations/langchain/varek_gate.py" --policy "$OUT/demo.policy" \
+    --manifest "$OUT/demo.manifest" --warden "$H/warden" --socket "$OUT/run/gate.sock" --log "$OUT/gate.jsonl" \
     --socket-mode 0666 > "$OUT/gate.out" 2>&1 &
 GPID=$!
 for _ in $(seq 50); do [ -S "$OUT/run/gate.sock" ] && break; sleep 0.1; done

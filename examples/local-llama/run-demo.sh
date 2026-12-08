@@ -33,6 +33,9 @@ RUN_AS=${VAREK_DEMO_USER:-${SUDO_USER:-nobody}}
 VAREK_HOME=${VAREK_HOME:-/opt/varek}
 GATE_SOCK=/run/varek-gate/gate.sock
 PY=${VAREK_DEMO_PYTHON:-/usr/bin/python3}    # the system's Python; the agent's venv is made from it
+# the agent's packages: requirements.txt, or a file with every version and hash
+# pinned (CI: varek/v1_4/adapters/requirements-frameworks-ci.txt; pip then checks each hash)
+REQS=${VAREK_DEMO_REQUIREMENTS:-$HERE/requirements.txt}
 MODE=${1:-all}
 
 [ "$(id -u)" = 0 ] || { echo "run-demo.sh: run it as root (sudo ./run-demo.sh)"; exit 1; }
@@ -49,11 +52,11 @@ install -m 0644 "$HERE"/agent.py "$HERE"/tools.py "$HERE"/scripted_model.py "$HE
 install -m 0644 "$REPO/varek/v1_4/integrations/langchain/varek_langchain.py" "$BASE/app/"
 rm -rf "$BASE/notes"
 install -d -m 0755 -o "$RUN_AS" -g "$GROUP" "$BASE/notes"
-if ! cmp -s "$HERE/requirements.txt" "$BASE/venv/.requirements" 2> /dev/null; then
+if ! cmp -s "$REQS" "$BASE/venv/.requirements" 2> /dev/null; then
     rm -rf "$BASE/venv"
     "$PY" -m venv "$BASE/venv"
-    "$BASE/venv/bin/pip" install -q -r "$HERE/requirements.txt"
-    cp "$HERE/requirements.txt" "$BASE/venv/.requirements"
+    "$BASE/venv/bin/pip" install -q -r "$REQS"
+    cp "$REQS" "$BASE/venv/.requirements"
 fi
 # compiled now, as root: the agent may not write its own __pycache__ (the policy keeps its code read-only)
 "$BASE/venv/bin/python3" -m compileall -q "$BASE/venv" "$BASE/app" > /dev/null || true

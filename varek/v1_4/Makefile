@@ -369,9 +369,11 @@ test-v1490: warden tools/vdp_cert_check tools/varek_keygen tools/vdp_check
 
 # v1.50: the tool-call gate and the local model demo, as root. VAREK_FW_PYTHON
 # (a Python with adapters/requirements-frameworks.txt) adds the adapter on the
-# demo agent; VAREK_TEST_DEMO=1 (VAREK installed) runs the demo end to end.
+# demo agent; VAREK_TEST_DEMO=1 (VAREK installed) runs the demo end to end, its
+# agent's packages from VAREK_DEMO_REQUIREMENTS if set (run-demo.sh).
 test-v1500: warden tools/vdp_cert_check
-	@sudo VAREK_FW_PYTHON="$(VAREK_FW_PYTHON)" VAREK_TEST_DEMO="$(VAREK_TEST_DEMO)" ./tests/test_v1500.sh ./warden
+	@sudo VAREK_FW_PYTHON="$(VAREK_FW_PYTHON)" VAREK_TEST_DEMO="$(VAREK_TEST_DEMO)" \
+		VAREK_DEMO_REQUIREMENTS="$(VAREK_DEMO_REQUIREMENTS)" ./tests/test_v1500.sh ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.
