@@ -455,7 +455,7 @@ def check_d(a, say, problems, D):
     recs = load(os.path.join(W, "verdicts.log"))
     apv = load(os.path.join(W, "approvals.jsonl"))
     rs = next((r for r in recs if r.get("event") == "run_start"), {})
-    say(f"D (v1.42.0): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
+    say(f"D (v1.42.0, v1.50.0's caps): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
         + ("" if any(r.get("event") == "run_end" for r in recs) else " (no run_end)"))
     if not rs:
         problems.append("D: no run_start (see d/verdicts.log)")
@@ -463,8 +463,8 @@ def check_d(a, say, problems, D):
     if not any(r.get("event") == "run_end" for r in recs):
         problems.append("D: the stream has no run_end")
     try:
-        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 42):
-            problems.append(f"D: the Warden is {rs.get('warden')}, not 1.42 or later")
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 50):
+            problems.append(f"D: the Warden is {rs.get('warden')}, not 1.50 or later (its policy has caps)")
     except ValueError:
         problems.append(f"D: the Warden's version {rs.get('warden')!r}")
     turns = [r for r in agent if "task" in r]
@@ -517,6 +517,32 @@ def check_d(a, say, problems, D):
         say(f"  the standing grant {standing[0]['id'][:16]}, signed by {standing[0]['signed_by'].get('name')}: used {uses} times")
         if uses != st_ok:
             problems.append(f"D: the standing grant used {uses} times for {st_ok} reads")
+        # v1.50.0: under max_count=N each use numbered, 1 to its uses, of the grant's count
+        nums = [r.get("cert_grant_use") for r in recs
+                if r.get("cert_grant") == standing[0]["id"] and r.get("decision_final") == "ALLOW"]
+        cnts = {r.get("cert_grant_count") for r in recs
+                if r.get("cert_grant") == standing[0]["id"] and r.get("decision_final") == "ALLOW"}
+        say(f"  ... under max_count: its uses numbered 1 to {max(nums) if nums and all(type(n) is int for n in nums) else '?'}, "
+            f"of count {sorted(cnts, key=str)}")
+        if nums != list(range(1, len(nums) + 1)) or len(cnts) > 1:
+            problems.append(f"D: the standing grant's uses are not numbered 1 to {len(nums)} of one count "
+                            f"(first: {nums[:5]}, counts {sorted(cnts, key=str)})")
+    # v1.50.0: under single_use each runtime grant is count 1, allows one call and its text is approved once
+    rt_uses = {}
+    for r in recs:
+        if r.get("decision_final") == "ALLOW" and r.get("cert_grant") in {g["id"] for g in runtime}:
+            rt_uses[r["cert_grant"]] = rt_uses.get(r["cert_grant"], 0) + 1
+    bad = [g["id"][:16] for g in runtime if "\ncount 1\n" not in g.get("text", "")]
+    ids = [g["id"] for g in runtime]
+    say(f"  single_use: {len(runtime)} runtime grants, {len(set(ids))} texts, each used "
+        f"{sorted(set(rt_uses.values())) or [0]} time(s)")
+    if bad or len(set(ids)) != len(ids) or any(n != 1 for n in rt_uses.values()):
+        problems.append(f"D: under single_use, a runtime grant not count 1 ({bad[:3]}), a text approved twice "
+                        f"({len(ids) - len(set(ids))}) or a grant used other than once")
+    skipped = [r for r in recs if r.get("event") == "grant_skipped"]
+    say(f"  the expired standing grant: {len(skipped)} grant_skipped record(s)")
+    if len(skipped) != 1 or skipped[0].get("file") != "expired.grant" or skipped[0].get("why") != "until passed":
+        problems.append(f"D: the expired standing grant is not skipped once (grant_skipped: {len(skipped)})")
     if dends.get("timeout", 0) != len(dturns) or set(dends) - {"timeout", "abandoned"} or dends.get("abandoned", 0) > 1:
         problems.append(f"D: {len(dturns)} deferred reads, but the deferrals' endings are {dends}")
     held_ref = sum(1 for r in recs if r.get("held") is True and r.get("decision_final") == "DENY")

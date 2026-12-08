@@ -11,6 +11,86 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.50.0] - 2026-12-08 — A cap on how often an approval may be used
+
+A grantable rule may bound the grants under it. `max_count=N` on a `step_up`
+rule, on a `defer` rule with `escalate` or on the `on unknown defer escalate`
+line means every grant under it says `count M` with M no more than N, so a
+grant with `until` alone is refused there. `single_use` means `max_count=1`,
+and also that the rule takes no standing grant and that one grant text is
+approved once a run: one approval, one call. Both grant parsers enforce the
+cap, so a grant past it is refused wherever it comes from: a standing grant
+at the start, a runtime approval on the socket, an approval from an identity
+provider once its token verifies. Each use under a capped line is certified
+with its number and its grant's count, which the independent checker
+verifies and the audit recounts from the stream; the exports carry them. A
+standing grant whose only fault is an `until` already passed is now skipped
+and recorded (`grant_skipped`) rather than refusing the start
+(`--grants-strict` keeps the old refusal). The grammar is 1.50. A policy
+without a cap decides, records, audits and exports exactly as in v1.49.0.
+See `RELEASE-v1.50.0.md`.
+
+### Added
+
+- v1.50.0, a cap on a line's grants (`docs/security/v1.50-grant-count.md`):
+  `max_count=N` (1 to 1,000,000) and `single_use` on a grantable line,
+  after `require warden 1.50`, in the decision procedure, the certificate
+  checker and the cross-check's oracle; `rule-cap` and `unknown-cap` in
+  `vdp_check` and `vdp_cert_check`'s `approvers` output, compared by the
+  Warden at load; the cross-check's `--fuzz-v150` stream (200 policies a
+  seed in `make crosscheck`).
+- The cap enforced on grants (D2 to D4, D7): `vdp_grant_parse` and
+  `vdpc_grant_load` refuse a grant past its line's cap, one with no count
+  under a capped line, and one naming no run under a `single_use` line (so
+  no standing grant); the Warden's run-wide tally of each capped grant text
+  approved, which refuses a joined approval past `max_count` and any second
+  approval under `single_use`; `pending` and `varek pending` show a
+  proposal's cap, and `varek approve --narrow` refuses a count past it
+  before sending; the decision procedure skips a grant past its line's cap.
+- Each use certified (D5): `cert_grant_use` and `cert_grant_count` on a
+  call allowed under a capped line's grant; `vdpc_check_grant_use`, checked
+  by the Warden on every such use; `use=K/M` in `vdp_cert_check POLICY
+  batch`.
+- The audit (D6): the caps read from the checker's `approvers` lines; a
+  grant past its cap or with no count, a standing grant under `single_use`,
+  a joined grant past the cap or under `single_use`, and a use whose number
+  is not its recount or whose count is not its grant's, each refused;
+  `grant_skipped` checked (right after `run_start`, its `until` passed then,
+  no call allowed under it).
+- The exports: under a capped line, OCSF's `grant` event carries `count`,
+  `max_count` and `single_use`, and an allowed call's event `grant_use` and
+  `grant_count`; `grant_skipped` an event of its own; Sentinel's
+  `GrantUse`, `GrantCount`, `GrantMaxCount` and `GrantSingleUse` (deploy
+  `azuredeploy.json` again for the columns); SecOps' `varek_grant_use`,
+  `varek_grant_count`, `varek_max_count` and `varek_single_use`; Splunk's
+  aliases of the same names.
+- `make test-v1500` (`tests/test_v1500.sh`): the grammar in all three
+  readings, grants in both parsers, standing and runtime grants under a
+  real Warden, an identity provider's approval past the cap, D9, the
+  checker on `use=K/M`, the audit on 14 forged streams, and the exports.
+- `make fuzz-grant` (`tests/grant_fuzz_test.c`, in CI) and
+  `fuzz-grant-libfuzzer`: both grant parsers on mutated grant texts under
+  ASan and UBSan, required to agree, every grant both accept within its
+  line's cap.
+- The shared soak's run D under caps: its held reads under `single_use`,
+  its standing grant under `max_count=N`, and an expired standing grant
+  skipped.
+
+### Changed
+
+- The Warden's release is 1.50.0 (`run_start` says so), and the grammar is
+  1.50 (`require warden 1.51` is refused).
+- A standing grant whose only fault is an `until` that has passed is skipped,
+  with a `grant_skipped` record after `run_start`, instead of refusing the
+  start (D9). Any other fault still refuses it. `--grants-strict` (the
+  Warden and `varek run`) keeps v1.49.0's refusal.
+- From `require warden 1.50`, a grantable rule that names no tool can't be
+  for a tool named `single_use` or `max_count=N`: those words are its cap,
+  as `escalate` is on a defer rule. Under an older `require` they are names,
+  as before.
+
+---
+
 ## [1.49.0] - 2026-12-03 — Signing keys held in a device, and confidential VMs
 
 The key that signs the verdict stream may be held in a PKCS#11 token (an
