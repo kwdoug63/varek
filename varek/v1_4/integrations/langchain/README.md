@@ -122,8 +122,9 @@ cannot read. The format is meant to sit behind an HTTP front later, for hosted
 agent platforms.
 
 **Measured:** an uncached decision took a median of 5.3 ms (20 calls; max 7.5
-ms) on a 4-vCPU Linux VM (`make test-v1500` prints it). A cached one takes
-well under a millisecond.
+ms) on a 4-vCPU Linux VM (`make test-v1500` prints it). With Mistral 7B
+answering on the same four CPUs (the local-llama demo, CPU only), its 12
+decisions took 6 to 22 ms each. A cached one takes well under a millisecond.
 
 ## The shim
 

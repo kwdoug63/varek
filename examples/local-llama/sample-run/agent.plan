@@ -30,7 +30,7 @@ action file_notes_2 file_open /srv/varek-llama-demo/notes open=read
 # the hosts the agent reaches
 #   127.0.0.1:11434: ChatOllama (base_url http://127.0.0.1:11434)
 action model net_connect 127.0.0.1:11434
-#   unix:/run/varek-gate/gate.sock: VAREK's tool-call gate (VarekToolGate), which each tool call is sent to before the tool starts
+#   unix:/run/varek-gate/gate.sock: VAREK's tool-call gate (VarekToolGate), which each tool call is sent to; the tool starts only on SATISFIED
 action varek_gate net_connect unix:/run/varek-gate/gate.sock
 #   unix:/run/varek-llama-demo/intel.sock: --host
 action host net_connect unix:/run/varek-llama-demo/intel.sock

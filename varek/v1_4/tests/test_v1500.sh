@@ -161,7 +161,7 @@ if [ "${VAREK_TEST_DEMO:-}" = 1 ] && command -v varek > /dev/null; then
     kill $FPID 2>/dev/null
     check "  the plan names 127.0.0.1:11434" grep -q '^action model net_connect 127.0.0.1:11434$' "$D/agent.plan"
     check "  ChatOllama asked for mistral:7b" grep -q '"model": "mistral:7b"' "$OUT/ollama.jsonl"
-    check "  the same verdicts" sh -c "grep -c '^  VAREK ' '$D/gate.console.txt' | grep -qx 7 && grep -qF 'VAREK UNSATISFIED purge_logs file=auth.log' '$D/gate.console.txt'"
+    check "  the same verdicts" sh -c "grep -c '^  VAREK ' '$D/gate.console.txt' | grep -qx 9 && grep -qF 'VAREK UNSATISFIED purge_logs file=auth.log' '$D/gate.console.txt'"
     check "  nothing refused at the kernel" grep -q "No refusals" "$D/gate.refusals.txt"
 else
     echo "  SKIP   set VAREK_TEST_DEMO=1 (with VAREK installed) to run the demo"

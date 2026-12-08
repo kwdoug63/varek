@@ -3,8 +3,8 @@
 """
 fake_ollama.py: a stand-in for Ollama's chat API (POST /api/chat), for
 tests/test_v1500.sh: it answers each turn with the next tool calls of a
-fixed script (the demo's, examples/local-llama/scripted_model.py), then
-with text. It lets the test run the demo agent through langchain-ollama's
+fixed script (the demo's, examples/local-llama/scripted_model.py, for the
+alert the request names), then with text. It lets the test run the demo agent through langchain-ollama's
 real client (ChatOllama, its HTTP to 127.0.0.1:11434) where no model is
 installed. It is no model: it reads only how many turns the agent has had.
 
@@ -28,8 +28,8 @@ def script():
     if SCRIPT is None:
         # the script's data only (the module imports langchain_core, which this test's Python may not have)
         src = open(spec.origin, encoding="utf-8").read()
-        start = src.index("DEMO_SCRIPT = [")
-        end = src.index("\n]\n", start) + 3
+        start = src.index("DEMO_SCRIPT = {")
+        end = src.index("\n}\n", start) + 3
         ns = {}
         exec(compile(src[start:end], spec.origin, "exec"), ns)
         SCRIPT = ns["DEMO_SCRIPT"]
@@ -53,13 +53,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         req = json.loads(self.rfile.read(n) or b"{}")
-        turn = sum(1 for m in req.get("messages", []) if m.get("role") == "assistant")
-        steps = script()
+        msgs = req.get("messages", [])
+        turn = sum(1 for m in msgs if m.get("role") == "assistant")
+        first = next((m.get("content", "") for m in msgs if m.get("role") == "user"), "")
+        steps = next((t for alert, t in script().items() if alert in first), [])
         if turn < len(steps):
             msg = {"role": "assistant", "content": "",
                    "tool_calls": [{"function": {"name": t, "arguments": a}} for t, a in steps[turn]]}
         else:
-            msg = {"role": "assistant", "content": "Triage done (fake_ollama)."}
+            msg = {"role": "assistant", "content": "Triage done for this alert (fake_ollama)."}
         if self.log_file:
             with open(self.log_file, "a") as f:
                 f.write(json.dumps({"path": self.path, "model": req.get("model"), "turn": turn,
