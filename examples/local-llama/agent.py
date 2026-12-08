@@ -18,10 +18,19 @@ each.
 import importlib.util
 import json
 import os
+import socket
 import sys
 
-from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware
+# urllib3 (LangChain loads it, through langsmith and requests) checks on import
+# whether IPv6 works by binding a socket to [::1]:0. The Warden refuses every
+# bind but one form, so on a host with IPv6 that check is a refusal in the
+# verdict stream (net.bind [::1]:0, EPERM), with or without the gate. The agent
+# reaches only 127.0.0.1 and Unix sockets: tell urllib3 there is no IPv6, and it
+# does not try.
+socket.has_ipv6 = False
+
+from langchain.agents import create_agent  # noqa: E402
+from langchain.agents.middleware import AgentMiddleware  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

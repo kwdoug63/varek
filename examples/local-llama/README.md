@@ -116,6 +116,12 @@ audit and verdict stream, the plan, and the gate's decisions are written to
   may write text that imitates a tool's result, even a verdict. The demo
   prints that text marked "the model's reply (its own text, not a verdict)".
   Only lines that begin `VAREK` are VAREK's.
+- **No IPv6 check.** On import, urllib3 (which LangChain loads) binds a
+  socket to `[::1]:0` to see whether IPv6 works. The Warden refuses every
+  `bind` but one form, so on a host with IPv6 that check shows up as one
+  refusal (`net.bind [::1]:0`, EPERM) in both runs. The agent reaches only
+  127.0.0.1 and Unix sockets, so `agent.py` sets `socket.has_ipv6 = False`
+  before LangChain loads, and urllib3 skips the check.
 - **Verdict lines can come out of order.** The calls of one turn run
   concurrently, and each verdict prints when its decision returns.
 - **The gate checks the manifest's arguments, not the tool's.** A call with
