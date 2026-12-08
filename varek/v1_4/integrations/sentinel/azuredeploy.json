@@ -239,6 +239,26 @@
               "description": "v1.49: where run_start's signing key is held: file, pkcs11 or tpm2"
             },
             {
+              "name": "GrantUse",
+              "type": "int",
+              "description": "v1.50: under a capped line, which use of its grant an allowed call is (1 to GrantCount)"
+            },
+            {
+              "name": "GrantCount",
+              "type": "int",
+              "description": "v1.50: under a capped line, the grant's count"
+            },
+            {
+              "name": "GrantMaxCount",
+              "type": "int",
+              "description": "v1.50: on a grant row, its policy line's max_count (1 for single_use)"
+            },
+            {
+              "name": "GrantSingleUse",
+              "type": "boolean",
+              "description": "v1.50: on a grant row, its policy line is single_use"
+            },
+            {
               "name": "OcsfEvent",
               "type": "dynamic",
               "description": "the whole OCSF 1.9.0 event"
@@ -404,6 +424,22 @@
               {
                 "name": "SignKeyStore",
                 "type": "string"
+              },
+              {
+                "name": "GrantUse",
+                "type": "int"
+              },
+              {
+                "name": "GrantCount",
+                "type": "int"
+              },
+              {
+                "name": "GrantMaxCount",
+                "type": "int"
+              },
+              {
+                "name": "GrantSingleUse",
+                "type": "boolean"
               },
               {
                 "name": "OcsfEvent",

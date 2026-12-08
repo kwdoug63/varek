@@ -285,6 +285,14 @@ def udm(ev, line=None):
         # v1.49 step 5: where run_start's signing key is held (file, pkcs11 or tpm2)
         "varek_sign_key_store": (_get(v, "sign_key", "store") if isinstance(_get(v, "sign_key", "store"), str)
                                  else None),
+        # v1.50 step 4: under a capped line, which use of its grant an allowed call is and the grant's count
+        # (a grant event's count), and a grant event's line's cap
+        "varek_grant_use": str(v["grant_use"]) if type(v.get("grant_use")) is int else None,
+        "varek_grant_count": next((str(x) for x in (v.get("grant_count"),
+                                                    v.get("count") if v.get("event") == "grant" else None)
+                                   if type(x) is int), None),
+        "varek_max_count": str(v["max_count"]) if type(v.get("max_count")) is int else None,
+        "varek_single_use": ("true" if v["single_use"] else "false") if type(v.get("single_use")) is bool else None,
         "ocsf_event": line if line is not None else json.dumps(ev, sort_keys=True, separators=(",", ":")),
     }
     out["additional"] = {k: x for k, x in extra.items() if x not in (None, "")}
