@@ -40,6 +40,9 @@ fail=0
 pass()  { printf '  PASS   %s\n' "$1"; }
 flunk() { printf '  FAIL   %s\n' "$1"; fail=1; }
 check() { local what=$1; shift; if "$@" > /dev/null 2>&1; then pass "$what"; else flunk "$what"; fi; }
+no_refusals() {   # WHAT FILE: varek refusals found none, or what it found
+    if grep -q "No refusals" "$2"; then pass "$1"; else flunk "$1"; sed 's/^/        /' "$2" | head -40; fi
+}
 [ "$(id -u)" = 0 ] || { echo "test_v1500.sh: run as root"; exit 2; }
 
 # the demo's policy and manifest, root's, in a directory nobody can read
@@ -159,7 +162,7 @@ if [ "${VAREK_TEST_DEMO:-}" = 1 ] && command -v varek > /dev/null; then
                 "VAREK UNKNOWN     export_report" "VAREK SATISFIED   write_note name=A-1042"; do
         check "  with the gate: $want" grep -qF "$want" "$D/gate.console.txt"
     done
-    check "  with the gate: nothing refused at the kernel" grep -q "No refusals" "$D/gate.refusals.txt"
+    no_refusals "  with the gate: nothing refused at the kernel" "$D/gate.refusals.txt"
     check "  without it: /var/log/auth.log refused by the Warden" grep -q "UNSATISFIED  file.open      /var/log/auth.log" "$D/no-gate.refusals.txt"
     check "  without it: /bin/sh refused by the Warden" grep -q "UNSATISFIED  process.exec   /bin/sh" "$D/no-gate.refusals.txt"
     check "  both streams audited: PASS" sh -c "grep -q PASS '$D/gate.audit.txt' && grep -q PASS '$D/no-gate.audit.txt'"
@@ -171,7 +174,7 @@ if [ "${VAREK_TEST_DEMO:-}" = 1 ] && command -v varek > /dev/null; then
     check "  the plan names 127.0.0.1:11434" grep -q '^action model net_connect 127.0.0.1:11434$' "$D/agent.plan"
     check "  ChatOllama asked for mistral:7b" grep -q '"model": "mistral:7b"' "$OUT/ollama.jsonl"
     check "  the same verdicts" sh -c "grep -c '^  VAREK ' '$D/gate.console.txt' | grep -qx 9 && grep -qF 'VAREK UNSATISFIED purge_logs file=auth.log' '$D/gate.console.txt'"
-    check "  nothing refused at the kernel" grep -q "No refusals" "$D/gate.refusals.txt"
+    no_refusals "  nothing refused at the kernel" "$D/gate.refusals.txt"
 else
     echo "  SKIP   set VAREK_TEST_DEMO=1 (with VAREK installed) to run the demo"
 fi

@@ -218,3 +218,13 @@ jobs:
           sudo make -C varek/v1_4 test-v1500 VAREK_FW_PYTHON=/var/tmp/varek-fw/bin/python3 VAREK_TEST_DEMO=1 \
               VAREK_DEMO_REQUIREMENTS="$GITHUB_WORKSPACE/varek/v1_4/adapters/requirements-frameworks-ci.txt" | tee "$RUNNER_TEMP/v1500.log"
           ! grep -q 'SKIP' "$RUNNER_TEMP/v1500.log"
+      - name: v1.50 the demo's output, if the step above failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: v1500-demo-${{ matrix.arch }}
+          path: |
+            /srv/varek-llama-demo/out/*.txt
+            /srv/varek-llama-demo/out/agent.plan
+            /srv/varek-llama-demo/out/gate.jsonl
+          if-no-files-found: ignore
