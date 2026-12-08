@@ -251,6 +251,15 @@ int main(int argc, char **argv) {
             printf("approver-issuer %d %s %s %s %s\n", g_pol.apv_issuers[k].line, g_pol.apv_issuers[k].iss,
                    g_pol.apv_issuers[k].aud, g_pol.apv_issuers[k].jwks[0] ? g_pol.apv_issuers[k].jwks : "-",
                    g_pol.apv_issuers[k].groups);
+        /* v1.50 step 1 (docs/security/v1.50-grant-count.md, D1): each grantable
+         * line's cap, only where it has one */
+        for (size_t i = 0; i < g_pol.n; i++) {
+            const vdp_rule_t *r = &g_pol.rules[i];
+            if (r->su_single_use) printf("rule-cap %d single_use\n", r->line);
+            else if (r->su_max_count) printf("rule-cap %d %u\n", r->line, r->su_max_count);
+        }
+        if (g_pol.unk_single_use) printf("unknown-cap %d single_use\n", g_pol.unk_line);
+        else if (g_pol.unk_max_count) printf("unknown-cap %d %u\n", g_pol.unk_line, g_pol.unk_max_count);
         return 0;
     }
     /* v1.48 step 1: the two halves of the object a call with arguments is

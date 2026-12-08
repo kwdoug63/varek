@@ -150,6 +150,8 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1470
       - name: v1.48 an MCP call's arguments (arg, only, record-args=hash in all three readings; calls with arguments decided and their certificates checked; the Warden's refusal until step 3; the proxy's reading of arguments and its NFC against Python's)
         run: sudo make -C varek/v1_4 test-v1480
+      - name: v1.50 a cap on a line's grants (max_count= and single_use in all three readings; the Warden's refusal until step 2)
+        run: make -C varek/v1_4 test-v1500
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)
         timeout-minutes: 20
         run: |

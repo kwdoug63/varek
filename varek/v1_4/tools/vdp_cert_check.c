@@ -308,6 +308,16 @@ args_ok:;
             printf("approver-issuer %d %s %s %s %s\n", pol.apv_issuers[k].line, pol.apv_issuers[k].iss,
                    pol.apv_issuers[k].aud, pol.apv_issuers[k].jwks[0] ? pol.apv_issuers[k].jwks : "-",
                    pol.apv_issuers[k].groups);
+        /* v1.50 step 1 (docs/security/v1.50-grant-count.md, D1): each grantable
+         * line's cap, only where it has one */
+        for (size_t i = 0; i < pol.n; i++) {
+            vdpc_rule_info_t ri;
+            vdpc_rule_info(&pol, i, &ri);
+            if (ri.su_single_use) printf("rule-cap %d single_use\n", ri.line);
+            else if (ri.su_max_count) printf("rule-cap %d %u\n", ri.line, ri.su_max_count);
+        }
+        if (pol.unk_single_use) printf("unknown-cap %d single_use\n", pol.unk_line);
+        else if (pol.unk_max_count) printf("unknown-cap %d %u\n", pol.unk_line, pol.unk_max_count);
         vdpc_free(&pol);
         return 0;
     }

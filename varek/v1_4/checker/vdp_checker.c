@@ -91,6 +91,8 @@ struct vdpc_rule {
     bool     step_up;                 /* v1.42: a step_up rule (allow false) */
     bool     defer;                   /* v1.42 step 5: a defer rule (allow, step_up false) */
     bool     su_escalate;             /* ... escalate */
+    uint32_t su_max_count;            /* v1.50 step 1: max_count= (0: none; 1 with single_use) */
+    bool     su_single_use;           /* v1.50 step 1: single_use */
     char     df_until[256];           /* ... until= */
     int      su_mode, su_scope;       /* v1.42: mode=, scope= */
     uint32_t su_timeout;              /* v1.42: timeout=, 0: not set */
@@ -284,6 +286,18 @@ static int fail(char *err, size_t n, const char *name, int line, const char *fmt
         }
     }
     return -1;
+}
+
+/* v1.50 step 1 (docs/security/v1.50-grant-count.md, D1): max_count='s value,
+ * a decimal 1 to 1000000 with no leading zero; 0 and it in *out, or -1 */
+static int cap_value(const char *v, uint32_t *out) {
+    size_t vl = strlen(v);
+    uint32_t x = 0;
+    bool ok = vl >= 1 && vl <= 7 && v[0] != '0';
+    for (size_t i = 0; ok && i < vl; i++) { ok = isdigit((unsigned char)v[i]); x = x * 10 + (uint32_t)(v[i] - '0'); }
+    if (!ok || x < 1 || x > 1000000) return -1;
+    *out = x;
+    return 0;
 }
 
 /* v1.26 section 5: "http://HOST:PORT" (one trailing '/'), HOST a host name
@@ -1474,12 +1488,24 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
             const char *o = tok[nt - 1], *v = strchr(o, '=');
             int k = !strncmp(o, "mode=", 5) ? 1 : !strncmp(o, "approvers=", 10) ? 2 : !strncmp(o, "timeout=", 8) ? 4
                   : !strncmp(o, "scope=", 6) ? 8 : !strncmp(o, "notify=", 7) ? 16 : !strncmp(o, "until=", 6) ? 32
-                  : !strcmp(o, "escalate") ? 64 : 0;
+                  : !strcmp(o, "escalate") ? 64 : !strncmp(o, "max_count=", 10) ? 128
+                  : !strcmp(o, "single_use") ? 256 : 0;
+            /* v1.50 step 1: before 1.50 they are no options, so the scan ends
+             * at them (a tool named single_use, as in 1.49) */
+            if (k >= 128 && !ver_ge(req_maj, req_min, 1, 50)) k = 0;
             if (!k) break;
-            if (r->step_up ? k > 16 : (k == 1 || k == 16)) return fail(err, en, name, ln, "an option of the other verb");
+            /* v1.50 step 1: max_count= (128) and single_use (256) are either verb's */
+            if (k < 128 && (r->step_up ? k > 16 : (k == 1 || k == 16)))
+                return fail(err, en, name, ln, "an option of the other verb");
             if (seen & k) return fail(err, en, name, ln, "step_up or defer option twice");
             seen |= k;
             if (k == 64) { r->su_escalate = true; nt--; continue; }
+            if (k == 256) { r->su_single_use = true; nt--; continue; }
+            if (k == 128) {
+                if (cap_value(v + 1, &r->su_max_count) < 0) return fail(err, en, name, ln, "bad max_count=");
+                nt--;
+                continue;
+            }
             v++;
             size_t vl = strlen(v);
             if (k == 32) {
@@ -1512,6 +1538,10 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
             nt--;
         }
         if (r->defer && !r->df_until[0]) return fail(err, en, name, ln, "defer without until=");
+        /* v1.50 step 1 (D1): one cap, after 1.50, on a line that takes grants */
+        if ((seen & 128) && (seen & 256)) return fail(err, en, name, ln, "max_count= with single_use");
+        if (r->su_single_use) r->su_max_count = 1;
+        if (r->su_max_count && r->defer && !r->su_escalate) return fail(err, en, name, ln, "max_count= or single_use on a defer rule without escalate");
     }
     if (!strcmp(tok[1], "path"))      { r->kind = VDPC_PATH; r->match = M_PREFIX; }
     else if (!strcmp(tok[1], "host")) { r->kind = VDPC_HOST; r->match = M_HOST; }
@@ -1915,10 +1945,19 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                     for (int i = 3; rc == 0 && i < nt; i++) {
                         const char *o = tok[i], *v = strchr(o, '=');
                         int k = !strncmp(o, "approvers=", 10) ? 2 : !strncmp(o, "timeout=", 8) ? 4
-                              : !strncmp(o, "scope=", 6) ? 8 : !strcmp(o, "escalate") ? 64 : 0;
+                              : !strncmp(o, "scope=", 6) ? 8 : !strcmp(o, "escalate") ? 64
+                              : !strncmp(o, "max_count=", 10) ? 128 : !strcmp(o, "single_use") ? 256 : 0;
                         if (!k || (seen & k)) { rc = fail(err, en, name, ln, "bad on unknown/outside_plan option"); break; }
                         seen |= k;
                         if (k == 64) { esc = true; continue; }
+                        /* v1.50 step 1: a cap, on the `on unknown` line only (an outside_plan call
+                         * is resolved by a plan extension, not a grant) */
+                        if (k == 256) { if (op) rc = fail(err, en, name, ln, "single_use on an on outside_plan line"); else p->unk_single_use = 1; continue; }
+                        if (k == 128) {
+                            if (op) rc = fail(err, en, name, ln, "max_count= on an on outside_plan line");
+                            else if (cap_value(v + 1, &p->unk_max_count) < 0) rc = fail(err, en, name, ln, "bad max_count=");
+                            continue;
+                        }
                         v++;
                         size_t vl = strlen(v);
                         if (k == 2) {
@@ -1938,6 +1977,10 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                         }
                     }
                     if (rc == 0 && !op && !esc) rc = fail(err, en, name, ln, "on unknown defer without escalate");
+                    if (rc == 0 && (seen & 128) && (seen & 256)) rc = fail(err, en, name, ln, "max_count= with single_use");
+                    if (rc == 0 && p->unk_single_use) p->unk_max_count = 1;
+                    if (rc == 0 && !op && p->unk_max_count && !ver_ge(req_maj, req_min, 1, 50))
+                        rc = fail(err, en, name, ln, "max_count= or single_use before 1.50");
                     if (rc == 0 && op && esc) rc = fail(err, en, name, ln, "escalate on on outside_plan");
                     if (rc == 0) *line = ln;
                 }
@@ -2510,6 +2553,8 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *o) {
     o->su_notify = r->su_notify;
     o->defer = r->defer;                              /* v1.42 step 5 */
     o->su_escalate = r->su_escalate;
+    o->su_max_count = r->su_max_count;         /* v1.50 step 1 */
+    o->su_single_use = r->su_single_use;
     o->df_until = r->df_until;
     o->kind = r->kind;
     o->match = r->match;
