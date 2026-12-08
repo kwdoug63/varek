@@ -5,8 +5,8 @@
 # Run as root (sudo), on a Linux host with VAREK installed (make install,
 # varek doctor) and, for a real model, Ollama listening on 127.0.0.1:11434.
 #
-#   sudo ./run-demo.sh                          # llama3.1:8b, with the gate, then without it
-#   sudo VAREK_DEMO_MODEL=mistral:7b ./run-demo.sh
+#   sudo ./run-demo.sh                          # mistral:7b, with the gate, then without it
+#   sudo VAREK_DEMO_MODEL=llama3.1:8b ./run-demo.sh # once Meta's licence is accepted
 #   sudo VAREK_DEMO_MODEL=scripted ./run-demo.sh # no model: a stand-in asks for fixed calls
 #   sudo ./run-demo.sh --gate-only | --no-gate-only | --setup-only
 #
@@ -28,7 +28,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 BASE=/srv/varek-llama-demo
 ETC=/etc/varek-llama-demo
 OUT=$BASE/out
-MODEL=${VAREK_DEMO_MODEL:-llama3.1:8b}
+MODEL=${VAREK_DEMO_MODEL:-mistral:7b}
 RUN_AS=${VAREK_DEMO_USER:-${SUDO_USER:-nobody}}
 VAREK_HOME=${VAREK_HOME:-/opt/varek}
 GATE_SOCK=/run/varek-gate/gate.sock

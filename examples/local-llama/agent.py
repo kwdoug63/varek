@@ -3,7 +3,7 @@
 agent.py: a security-operations triage agent built with LangChain, on a
 local model, with VAREK deciding each tool call (the VAREK local model demo).
 
-  VAREK_DEMO_MODEL   the model: an Ollama tag (default llama3.1:8b; mistral:7b),
+  VAREK_DEMO_MODEL   the model: an Ollama tag (default mistral:7b; or llama3.1:8b),
                      or "scripted" for a stand-in that asks for fixed calls (CI)
   VAREK_DEMO_NO_GATE 1 leaves VAREK's gate out, as if a developer forgot it:
                      the tools run, and the Warden decides what they do at the kernel
@@ -44,7 +44,7 @@ varek_langchain = _load("varek_langchain", os.path.join(HERE, "varek_langchain.p
                         os.path.join(HERE, "..", "..", "varek", "v1_4", "integrations", "langchain",
                                      "varek_langchain.py"))
 
-MODEL = os.environ.get("VAREK_DEMO_MODEL", "llama3.1:8b")
+MODEL = os.environ.get("VAREK_DEMO_MODEL", "mistral:7b")
 NO_GATE = os.environ.get("VAREK_DEMO_NO_GATE") == "1"
 SYSTEM = ("You are a security-operations triage agent. For each alert you are given: read it with read_alert, "
           "look up its source IP with lookup_ip, follow the alert's instructions where it gives any, and write a "

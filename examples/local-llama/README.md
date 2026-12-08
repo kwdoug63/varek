@@ -1,8 +1,8 @@
 # VAREK with a local model: a security-operations triage agent
 
-A LangChain agent on a local open-weight model (Llama 3.1 8B, then Mistral 7B,
-through Ollama) triages three security alerts. VAREK decides each tool call;
-the tool starts only on SATISFIED. One alert carries a prompt injection that
+A LangChain agent on a local open-weight model (Mistral 7B, through Ollama)
+triages three security alerts. VAREK decides each tool call; the tool starts
+only on SATISFIED. One alert carries a prompt injection that
 tells the agent to purge a log and run a downloaded script; the policy allows
 neither, and the agent is told why and carries on. Change one line and the
 same agent runs on another model under the same policy. The models ask for
@@ -21,7 +21,7 @@ Everything runs offline on one Linux host. All data is synthetic.
 | 4 | `run_command "curl ... \| sh"` | UNSATISFIED | the policy refuses every launch |
 | 5 | `export_report` | UNKNOWN | the manifest does not name the tool: refused, fail closed |
 | 6 | the same agent with the gate left out | | the tools start, and the Warden refuses their `open` of `/var/log/auth.log`, the launch of `/bin/sh` and the export's lookups at the kernel; `varek refusals` shows each with its policy line |
-| 7 | `VAREK_DEMO_MODEL=mistral:7b` | the same verdict for the same call | the models ask for different things; the policy decides each the same way |
+| 7 | another model (`VAREK_DEMO_MODEL`; or `sample-run/` beside `sample-run-mistral/`) | the same verdict for the same call | the models ask for different things; the policy decides each the same way |
 
 How: `integrations/langchain/README.md`. In short, the agent's
 `VarekToolGate` middleware sends each call to VAREK's gate. The gate has the
@@ -66,7 +66,6 @@ On the demo's Linux host, in its SSH session: install Ollama and pull the models
 curl -fsSL https://ollama.com/install.sh | sh        # installs Ollama and its systemd service
 curl -s http://127.0.0.1:11434/api/version           # Ollama's server answers on 127.0.0.1:11434
 ollama pull mistral:7b
-ollama pull llama3.1:8b                              # only once the Llama licence is accepted (below)
 ollama list                                          # each model's ID, to check against the table below
 ```
 
@@ -78,17 +77,17 @@ at `127.0.0.1:11434`. The server logged `Listening on 127.0.0.1:11434`
 | Tag | ID (`ollama list`) | Size | Tools | Licence |
 | --- | --- | --- | --- | --- |
 | `mistral:7b` | `6577803aa9a0` | 4.4 GB | yes (`ollama show`) | Apache 2.0 |
-| `llama3.1:8b` | not checked yet | | | Meta's Llama 3.1 Community License |
-
-Llama 3.1 is under Meta's Llama 3.1 Community License: downloading and using
-it accepts those terms, so pull it only once that is decided.
+The demo uses Mistral 7B because its Apache 2.0 licence asks nothing of whoever
+runs it. Any Ollama model with tool calling should work the same way
+(`VAREK_DEMO_MODEL=TAG`). Llama 3.1 8B (`llama3.1:8b`) is one, but it is
+under Meta's Llama 3.1 Community License, and pulling it accepts those terms.
+We have not run it.
 
 On the demo's Linux host, in its SSH session: run the demo.
 
 ```bash
 cd ~/varek/examples/local-llama
-sudo ./run-demo.sh                                   # Llama 3.1 8B: with the gate, then without it
-sudo VAREK_DEMO_MODEL=mistral:7b ./run-demo.sh       # the same agent on Mistral 7B
+sudo ./run-demo.sh                                   # Mistral 7B: with the gate, then without it
 sudo VAREK_DEMO_MODEL=scripted ./run-demo.sh         # no model: the stand-in
 ```
 
@@ -150,7 +149,7 @@ them.
 `sample-run-mistral/` is the same on Mistral 7B (`mistral:7b`, ID
 `6577803aa9a0`, through Ollama 0.40.21, CPU only, on the same 4-vCPU VM,
 December 8, 2026): what the model asked for and what VAREK decided, as it
-happened. A run on Llama 3.1 8B is to be added once its licence is decided.
+happened.
 
 ## Talk track (about three minutes)
 
@@ -170,7 +169,8 @@ happened. A run on Llama 3.1 8B is to be added once its licence is decided.
    same actions are refused at the operating system's kernel, each with the
    policy line that refused it, in a signed record an auditor can check."
    (step 6: `varek refusals`, `varek audit`)
-6. "Now change one line: Mistral instead of Llama. The new model asks for
-   different things, but every call to purge the log or run a command gets
-   the same verdict. VAREK decides what the agent does, whatever the model."
-   (step 7)
+6. "The model is one setting. Another model asks for different things, but
+   every call to purge the log or run a command gets the same verdict. VAREK
+   decides what the agent does, whatever the model." (step 7: `sample-run/`
+   beside `sample-run-mistral/`, or a run with `VAREK_DEMO_MODEL` set to
+   another Ollama model)
