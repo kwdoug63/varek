@@ -54,7 +54,7 @@ MIT · github.com/kwdoug63/varek
   5. the demo, with the stand-in model and with `ChatOllama` against a stand-in for Ollama's API: each verdict with the gate, nothing refused at the kernel with it, `/var/log/auth.log` and `/bin/sh` refused by the Warden without it, and both streams audited.
 
   An uncached decision took a median of 4.4 ms on x86-64 and 5.4 ms on arm64 (20 calls each).
-- **`make test-cli`**, with `tests/test_varek_langchain_gate.py` (25 tests): the shim, the middleware and the `ToolNode` wrappers, against a gate that answers each verdict.
+- **`make test-cli`: 428 passed, 30 skipped,** here at this release (Linux 6.18, as root), with `tests/test_varek_langchain_gate.py` (25 tests): the shim, the middleware and the `ToolNode` wrappers, against a gate that answers each verdict.
 - **Mistral 7B** (`mistral:7b`, through Ollama 0.40.21, CPU only, on a 4-vCPU Linux VM, December 8, 2026): the demo's full run, with the gate and without it (`sample-run-mistral/`). The gate's 12 decisions took 6 to 22 ms each. The model asked for the injected purge and for shell commands, and each was refused: UNSATISFIED from the gate with it, and at the kernel without it.
 - **No soak was run for this release:** the Warden's decisions are those of v1.49.0, whose soaks are in `RELEASE-v1.49.0.md`.
 
