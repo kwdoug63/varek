@@ -143,7 +143,7 @@ audit and verdict stream, the plan, and the gate's decisions are written to
 ## Sample run
 
 `sample-run/` is the output of `sudo VAREK_DEMO_MODEL=scripted ./run-demo.sh`
-on a 4-vCPU Linux VM (VAREK 1.49.0 plus this branch, December 8, 2026): the
+on a 4-vCPU Linux VM (VAREK 1.49.0 with the gate's changes, which v1.50.0 releases; December 8, 2026): the
 stand-in model, so its calls are fixed, but the same gate, the same Warden and
 the same policy as a real model's run. `gate.console.txt` and
 `no-gate.console.txt` are what the audience sees; `*.refusals.txt` and
