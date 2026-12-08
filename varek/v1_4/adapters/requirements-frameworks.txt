@@ -28,7 +28,7 @@ langchain-anthropic==1.7.10
 langchain-openai==1.8.3
 langchain-aws==1.9.3
 langchain-mcp-adapters==0.3.2
-openai-agents==0.24.0
+openai-agents==0.26.2
 openai==3.55.1
 anthropic==2.10.0
 mcp==1.30.0
