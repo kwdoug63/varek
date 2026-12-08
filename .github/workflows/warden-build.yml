@@ -74,7 +74,7 @@ jobs:
           # requirements-frameworks-ci.in; Dependabot recompiles it)
           /var/tmp/varek-fw/bin/pip install -q --require-hashes -r varek/v1_4/adapters/requirements-frameworks-ci.txt
           /var/tmp/varek-fw/bin/pip check
-          /var/tmp/varek-fw/bin/python -I -c 'import langgraph, langchain_anthropic, langchain_openai, langchain_aws, langchain_mcp_adapters, agents, openai, anthropic, mcp'
+          /var/tmp/varek-fw/bin/python -I -c 'import langgraph, langchain, langchain_ollama, langchain_anthropic, langchain_openai, langchain_aws, langchain_mcp_adapters, agents, openai, anthropic, mcp'
           chmod -R a+rX /var/tmp/varek-fw
       - name: Check the deployment scripts parse
         run: |
@@ -158,6 +158,13 @@ jobs:
           set -o pipefail
           sudo make -C varek/v1_4 test-v1490 | tee "$RUNNER_TEMP/v1490.log"
           ! grep -q 'SKIP' "$RUNNER_TEMP/v1490.log"
+      - name: v1.50 the tool-call gate (the manifest, the gate's verdicts through the Warden, the LangChain shim, the adapter on the demo agent)
+        run: |
+          # The adapter's part needs the framework pins: it must run here, not skip.
+          # The demo end to end (VAREK_TEST_DEMO=1) needs VAREK installed and PyPI; it is run by hand.
+          set -o pipefail
+          sudo make -C varek/v1_4 test-v1500 VAREK_FW_PYTHON=/var/tmp/varek-fw/bin/python3 | tee "$RUNNER_TEMP/v1500.log"
+          ! grep -q 'SKIP   VAREK_FW_PYTHON' "$RUNNER_TEMP/v1500.log"
       - name: v1.42 the shared soak's harness, for six minutes (runs A to C, and D, v1.42's approvals)
         timeout-minutes: 20
         run: |
