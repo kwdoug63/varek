@@ -463,3 +463,59 @@ def test_gate_server_and_shim(real_gate, tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --------------------------------------------- the plan adapter (langgraph) --
+
+try:
+    import langchain_ollama  # noqa: F401
+    HAVE_OLLAMA = True
+except ImportError:
+    HAVE_OLLAMA = False
+needs_ollama_pkg = pytest.mark.skipif(not (HAVE_LC and HAVE_OLLAMA), reason="needs langchain and langchain-ollama")
+
+AGENT = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("varek_langchain", {shim!r})
+vl = importlib.util.module_from_spec(spec); sys.modules["varek_langchain"] = vl; spec.loader.exec_module(vl)
+from langchain.agents import create_agent
+from langchain_ollama import ChatOllama
+agent = create_agent(ChatOllama(model="m"{base}), [], middleware=[vl.VarekToolGate(socket_path="/run/g/gate.sock")])
+"""
+
+
+def _plan(tmp_path, base="", env=None):
+    import subprocess
+    (tmp_path / "agent.py").write_text(AGENT.format(shim=os.path.join(INTEG, "varek_langchain.py"), base=base))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "adapters", "langgraph_plan.py"), str(tmp_path),
+                        "--entry", "agent.py:agent", "--no-runtime", "--host", "unix:/run/x/intel.sock",
+                        "--host", "[::1]:8080"],
+                       capture_output=True, text=True, env={**os.environ, **(env or {})})
+    assert r.returncode == 0, r.stderr
+    return [ln for ln in r.stdout.splitlines() if ln.startswith("action ")]
+
+
+@needs_ollama_pkg
+@pytest.mark.parametrize("base,env,want", [
+    ("", {}, "127.0.0.1:11434"),                                       # ChatOllama's default, localhost
+    (', base_url="http://localhost:11434"', {}, "127.0.0.1:11434"),
+    (', base_url="http://127.0.0.1:11500"', {}, "127.0.0.1:11500"),
+    (', base_url="http://gpu-box.internal:11434"', {}, "gpu-box.internal:11434"),
+    ("", {"OLLAMA_HOST": "localhost:12000"}, "127.0.0.1:12000"),
+])
+def test_adapter_writes_loopback_as_address(tmp_path, base, env, want):
+    steps = _plan(tmp_path, base, env)
+    assert f"action model net_connect {want}" in steps
+    assert "action varek_gate net_connect unix:/run/g/gate.sock" in steps
+    assert "action host net_connect unix:/run/x/intel.sock" in steps
+    assert "action host_2 net_connect [::1]:8080" in steps
+
+
+def test_loopback_numeric():
+    vp = gate.vp
+    assert vp.loopback_numeric("localhost:11434") == "127.0.0.1:11434"
+    assert vp.loopback_numeric("LOCALHOST.:80") == "127.0.0.1:80"
+    assert vp.loopback_numeric("api.localhost:80") == "127.0.0.1:80"
+    assert vp.loopback_numeric("ip6-localhost:80") == "[::1]:80"
+    assert vp.loopback_numeric("notlocalhost:80") == "notlocalhost:80"
+    assert vp.loopback_numeric("api.openai.com:443") == "api.openai.com:443"

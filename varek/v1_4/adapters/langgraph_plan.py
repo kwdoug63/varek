@@ -221,7 +221,7 @@ def generate(a):
         sock = getattr(g, "varek_gate_socket", None)
         if isinstance(sock, str) and sock.startswith("/"):
             hosts.append(("varek_gate", "unix:" + sock, "VAREK's tool-call gate (VarekToolGate), which each "
-                          "tool call is sent to before the tool starts"))
+                          "tool call is sent to; the tool starts only on SATISFIED"))
         else:
             tool_notes.append("VarekToolGate: its socket is not known: name it with --host unix:/PATH")
     for h in a.host:

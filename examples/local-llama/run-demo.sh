@@ -72,11 +72,12 @@ trap cleanup EXIT
 "$PY" "$HERE/intel_stub.py" --socket /run/varek-llama-demo/intel.sock &
 PIDS+=($!)
 install -d -m 0755 -o nobody /run/varek-gate
-install -d -m 0750 -o nobody /var/log/varek-gate
+# the gate's decisions for this invocation (a JSON line each), beside the runs' output
+rm -f "$OUT/gate.jsonl"; install -m 0644 -o nobody /dev/null "$OUT/gate.jsonl"
 # the gate runs as nobody: it reads the policy and the manifest, and runs the Warden's check
 setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups \
     "$PY" "$VAREK_HOME/integrations/langchain/varek_gate.py" --policy "$ETC/demo.policy" \
-    --manifest "$ETC/demo.manifest" --socket "$GATE_SOCK" --log /var/log/varek-gate/gate.jsonl \
+    --manifest "$ETC/demo.manifest" --socket "$GATE_SOCK" --log "$OUT/gate.jsonl" \
     --warden "$VAREK_HOME/warden" --foreground &
 PIDS+=($!)
 for _ in $(seq 50); do [ -S "$GATE_SOCK" ] && [ -S /run/varek-llama-demo/intel.sock ] && break; sleep 0.1; done
@@ -118,5 +119,4 @@ if [ "$MODE" = all ] || [ "$MODE" = --no-gate-only ]; then
     rm -f "$BASE"/notes/*
     VAREK_DEMO_NO_GATE=1 run_agent no-gate
 fi
-cp /var/log/varek-gate/gate.jsonl "$OUT/gate.jsonl" 2> /dev/null || true
 say "done: $OUT holds each run's console, refusals, audit and verdict stream, and the gate's decisions"

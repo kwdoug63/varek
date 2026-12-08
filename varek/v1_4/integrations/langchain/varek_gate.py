@@ -4,8 +4,8 @@
 varek_gate.py: VAREK's tool-call gate (v1.50).
 
 An agent framework's shim (varek_langchain.py for LangChain and LangGraph)
-sends each tool call here before the tool starts: the tool's name and its
-arguments, one JSON line over a Unix socket. The gate looks the tool up in
+sends each tool call here, and starts the tool only on SATISFIED: the
+tool's name and its arguments, one JSON line over a Unix socket. The gate looks the tool up in
 a manifest (root-owned, given with --manifest) that says which actions the
 tool takes (files, hosts, MCP calls, programs), fills in the arguments,
 writes those actions as a plan (one step per action), and has the Warden

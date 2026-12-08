@@ -2,9 +2,9 @@
 """
 varek_langchain.py: VAREK's tool-call gate for LangChain and LangGraph (v1.50).
 
-Each tool call the agent's model asks for is sent to VAREK's gate
-(varek_gate.py) before the tool starts. The tool starts only when the
-verdict is SATISFIED. UNSATISFIED and UNKNOWN are refused: the tool is
+VAREK decides each tool call the agent's model asks for: the call goes to
+VAREK's gate (varek_gate.py), and the tool starts only when the verdict is
+SATISFIED. UNSATISFIED and UNKNOWN are refused: the tool is
 not run, and the model is given the verdict and its reason as the tool's
 result (a ToolMessage with status "error"), so the agent can carry on.
 
