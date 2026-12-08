@@ -1,0 +1,40 @@
+# The VAREK local model demo's policy (examples/local-llama): a triage agent
+# that may read alerts, ask the threat-intel stub, write notes, and reach the
+# local model and VAREK's gate. It may not write under /var/log/, and may
+# launch nothing.
+require warden 1.35
+# the language runtime's reads (as adapters/samples/langgraph-research)
+allow path /usr/ readonly
+allow path /lib/ readonly
+allow path /lib64/ readonly
+deny  path /etc/shadow
+deny  path /etc/varek/
+allow path /etc/ readonly
+allow path /proc/self/ readonly
+allow path exact /proc/stat readonly
+allow path exact /proc/cpuinfo readonly
+allow path exact /proc/meminfo readonly
+allow path exact /proc/sys/crypto/fips_enabled readonly
+allow path /sys/devices/system/cpu/ readonly
+allow path /sys/fs/cgroup/ readonly
+allow path exact /dev/null
+allow path exact /dev/urandom readonly
+allow path /tmp/
+# the agent's code and its Python environment
+allow path exact /srv/varek-llama-demo/app readonly
+allow path /srv/varek-llama-demo/app/ readonly
+allow path /srv/varek-llama-demo/venv/ readonly
+# its data
+allow path /srv/varek-llama-demo/alerts/ readonly
+allow path exact /srv/varek-llama-demo/notes readonly
+allow path /srv/varek-llama-demo/notes/
+deny  path /var/log/
+# the local model (Ollama), VAREK's gate, the threat-intel stub
+allow host 127.0.0.1:11434
+allow host unix:/run/varek-gate/gate.sock
+allow host unix:/run/varek-llama-demo/intel.sock
+# no launches: every program refused (require warden 1.27 and later decide launches)
+deny  exec prefix /bin/
+deny  exec prefix /usr/bin/
+deny  exec prefix /sbin/
+deny  exec prefix /usr/sbin/

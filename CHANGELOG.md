@@ -9,6 +9,44 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+A tool-call gate for LangChain and LangGraph, released as an example ahead of
+a version: the tool starts only if VAREK's verdict on the call is SATISFIED;
+an UNSATISFIED or UNKNOWN verdict is returned to the model as the tool's
+result, with the policy's reason. The agent runs under `varek run
+--hold-to-plan` all the same, so what a tool really does is decided again at
+the kernel. A local model demo shows it on Mistral 7B. The grammar stays 1.48.
+
+### Added
+
+- The tool-call gate (`integrations/langchain/varek_gate.py`): a manifest
+  naming each tool's action (`tool NAME KIND TARGET [field=value]`, with
+  `{arg}` and `{arg:path}` placeholders), a Unix socket served as an
+  unprivileged user, the Warden's plan check per call, a 60-second cache and
+  a JSON log line per decision; `varek-gate.service`; `--check TOOL ARGS`.
+- The LangChain and LangGraph shim (`integrations/langchain/varek_langchain.py`):
+  `VarekToolGate` middleware for `create_agent`, and `wrap_tool_call` /
+  `awrap_tool_call` for LangGraph's `ToolNode` (`tool_node_wrappers()`). A
+  refusal is a `ToolMessage` with `status="error"` and the gate's answer as
+  its artifact.
+- `tools/varek_plancheck.py`: the parser of the Warden's plan check, shared
+  by `varek policy check --plan` and the gate.
+- `examples/local-llama/`: a security-operations triage agent on Mistral 7B
+  through Ollama, with a prompt-injected alert, run with the gate and without
+  it; a scripted stand-in model for CI; `sample-run/` and
+  `sample-run-mistral/`.
+- `make test-v1500` (`tests/test_v1500.sh`, `tests/fake_ollama.py`) and
+  `tests/test_varek_langchain_gate.py`.
+
+### Changed
+
+- The LangGraph adapter writes a loopback model host as its address
+  (`ChatOllama`'s default becomes `127.0.0.1:11434`), and writes the gate's
+  socket as a `net_connect` step when an agent uses `VarekToolGate`.
+- `adapters/requirements-frameworks.txt` pins `langchain` 1.5.2 and
+  `langchain-ollama` 1.2.0.
+- `examples/integrations/03-langchain-circuit-breaker/` is marked legacy,
+  pointing to the gate.
+
 ---
 
 ## [1.49.0] - 2026-12-03 — Signing keys held in a device, and confidential VMs
