@@ -7,14 +7,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased]
+## [1.50.0] - 2026-12-08 — A tool-call gate for LangChain and LangGraph, and a local model demo
 
-A tool-call gate for LangChain and LangGraph, released as an example ahead of
-a version: the tool starts only if VAREK's verdict on the call is SATISFIED;
-an UNSATISFIED or UNKNOWN verdict is returned to the model as the tool's
-result, with the policy's reason. The agent runs under `varek run
---hold-to-plan` all the same, so what a tool really does is decided again at
-the kernel. A local model demo shows it on Mistral 7B. The grammar stays 1.48.
+A tool-call gate for LangChain and LangGraph: the tool starts only if VAREK's
+verdict on the call is SATISFIED; an UNSATISFIED or UNKNOWN verdict is
+returned to the model as the tool's result, with the policy's reason. The
+agent runs under `varek run --hold-to-plan` all the same, so what a tool
+really does is decided again at the kernel. A local model demo shows it on
+Mistral 7B. The Warden's decisions are those of 1.49.0, and the grammar stays
+1.48. See [`RELEASE-v1.50.0.md`](./RELEASE-v1.50.0.md).
 
 ### Added
 
@@ -36,9 +37,13 @@ the kernel. A local model demo shows it on Mistral 7B. The grammar stays 1.48.
   `sample-run-mistral/`.
 - `make test-v1500` (`tests/test_v1500.sh`, `tests/fake_ollama.py`) and
   `tests/test_varek_langchain_gate.py`.
+- CI: the Warden build (`warden-build.yml`) runs `make test-v1500` with the
+  demo end to end, on x86-64 and arm64, and fails on any check skipped.
 
 ### Changed
 
+- The Warden's release is 1.50.0 (`run_start` says so), and so is the plan
+  adapter's; its decisions and the grammar (1.48) are those of 1.49.0.
 - The LangGraph adapter writes a loopback model host as its address
   (`ChatOllama`'s default becomes `127.0.0.1:11434`), and writes the gate's
   socket as a `net_connect` step when an agent uses `VarekToolGate`.
