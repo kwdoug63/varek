@@ -2828,6 +2828,21 @@ int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, in
     return vdpc_check_grant_lbl(p, g, subj, 0, kind, s, sl, f, has_flags, su, gc, why, wn);
 }
 
+int vdpc_check_grant_use(const vdpc_policy_t *p, const vdpc_grant_t *g, int has_use, uint32_t use, uint32_t count,
+                         char *why, size_t wn) {
+    uint32_t cap = g->su_unknown ? p->unk_max_count
+                 : g->su_rule >= 0 && (size_t)g->su_rule < p->n ? p->rules[g->su_rule].su_max_count : 0;
+    if (!cap) {
+        if (has_use) { snprintf(why, wn, "a use's number under a line with no cap"); return 0; }
+        return 1;
+    }
+    if (!has_use) { snprintf(why, wn, "a use under a capped line without its number and the grant's count"); return 0; }
+    if (count != g->count) { snprintf(why, wn, "the use's count is not the grant's"); return 0; }
+    if (!count || count > cap) { snprintf(why, wn, "the grant's count passes its line's cap"); return 0; }
+    if (use < 1 || use > count) { snprintf(why, wn, "the use's number is not 1 to the grant's count"); return 0; }
+    return 1;
+}
+
 int vdpc_check_grant_lbl(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, uint64_t held, int kind,
                          const char *s, size_t sl, uint32_t f, bool has_flags,
                          const vdpc_cert_t *su, const vdpc_cert_t *gc, char *why, size_t wn) {

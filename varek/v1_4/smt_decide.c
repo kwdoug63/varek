@@ -4168,6 +4168,10 @@ vdp_verdict_t vdp_decide_grant_lbl(const vdp_policy_t *p, const vdp_grant_t *con
         const vdp_grant_t *g = gs[k];
         if (!g || (unk ? !g->su_unknown : g->su_rule != *rule_index)) continue;
         if (g->held != held) continue;          /* v1.46 step 4: approved under exactly the labels held */
+        /* v1.50 step 3 (docs/security/v1.50-grant-count.md, D4): a grant past its
+         * line's cap takes no part (the parsers refuse one; defence in depth) */
+        uint32_t cap = unk ? p->unk_max_count : p->rules[*rule_index].su_max_count;
+        if (cap && (!g->count || g->count > cap)) continue;
         int gr = -1;
         vdp_why_t gw;
         if (decide_rules(g->rules, g->n, 0, 0, 0, kind, s, flags, has_flags, &gr, &gw) == VDP_SATISFIED) {

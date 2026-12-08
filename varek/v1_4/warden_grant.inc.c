@@ -202,6 +202,8 @@ static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a
     return v;
 }
 
+static const vdp_rule_t *grant_su(const struct live_grant *g);   /* v1.50 step 3: below */
+
 /* certify's check for an ALLOW under a grant: the certificate's second
  * half, recorded in a->gcert, and the checker's verdict on both halves. A
  * use is counted when the checker accepts. */
@@ -238,10 +240,19 @@ static bool grant_certify(const struct policy *p, struct action *a, int subj, in
         for (uint32_t k = 0; k < gc.nspan && n < sizeof a->gcert; k++)
             n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "%s%u-%u", k ? "," : "", gc.span[k][0], gc.span[k][1]);
     } else n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "-");
-    if (n < sizeof a->gcert) snprintf(a->gcert + n, sizeof a->gcert - n, "\"");
+    if (n < sizeof a->gcert) n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "\"");
+    /* v1.50 step 3 (docs/security/v1.50-grant-count.md, D5): under a capped
+     * line, the use's number (this use: one more than the uses counted) and
+     * the grant's count, certified with the rest; none under another line,
+     * so such a record is as v1.49's */
+    bool capped = grant_su(g)->su_max_count != 0;
+    uint32_t use = g->used + 1;
+    if (capped && n < sizeof a->gcert)
+        snprintf(a->gcert + n, sizeof a->gcert - n, ",\"cert_grant_use\":%u,\"cert_grant_count\":%u", use, g->v.count);
     if (!vdpc_check_grant_lbl(&p->c, &g->c, subj, a->lbl_held, kind, s, strlen(s),
                               vdp_oflags_from_native((uint32_t)a->open_flags),
-                              has_flags, su, &gc, a->check_why, sizeof a->check_why)) {
+                              has_flags, su, &gc, a->check_why, sizeof a->check_why) ||
+        !vdpc_check_grant_use(&p->c, &g->c, capped, use, g->v.count, a->check_why, sizeof a->check_why)) {
         for (char *q = a->check_why; *q; q++)
             if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '\'';
         return false;

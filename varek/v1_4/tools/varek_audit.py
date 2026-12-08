@@ -1589,6 +1589,13 @@ class GrantsCheck:
         gr, gw = rec.get("cert_grant_rule"), rec.get("cert_grant_witness")
         if g is None or type(gr) is not int or not isinstance(gw, str) or " " in gw or not gw:
             return None
+        # v1.50 step 3 (D5): a use's number and the grant's count, under a capped line, for the
+        # checker to judge (step 4 recounts them from the stream)
+        if "cert_grant_use" in rec or "cert_grant_count" in rec:
+            k, m = rec.get("cert_grant_use"), rec.get("cert_grant_count")
+            if type(k) is not int or type(m) is not int or k < 0 or m < 0:
+                return None
+            return f" grant={g['index']}:{gr}:{gw} use={k}/{m}"
         return f" grant={g['index']}:{gr}:{gw}"
 
 

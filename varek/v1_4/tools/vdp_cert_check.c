@@ -686,11 +686,12 @@ args_ok:;
         /* v1.46 step 1: labels=NAMES (the run's labels held) and
          * cert-labels=NAMES (the certificate's, the run's if not given), each
          * once, anywhere after the string; the other tokens are positional */
-        char *tk[8], *lb = NULL, *clb = NULL, *t;
+        char *tk[8], *lb = NULL, *clb = NULL, *use = NULL, *t;
         int ntk = 0, badl = 0;
         for (t = strtok_r(line, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
             if (ntk >= 3 && !strncmp(t, "labels=", 7)) { badl |= lb != NULL; lb = t + 7; }
             else if (ntk >= 3 && !strncmp(t, "cert-labels=", 12)) { badl |= clb != NULL; clb = t + 12; }
+            else if (ntk >= 3 && !strncmp(t, "use=", 4)) { badl |= use != NULL; use = t + 4; }   /* v1.50 step 3 */
             else if (ntk < 8) tk[ntk++] = t;
         }
         for (int i = ntk; i < 8; i++) tk[i] = NULL;
@@ -703,6 +704,16 @@ args_ok:;
         if (sj && (!strncmp(sj, "grant=", 6) || !strcmp(sj, "defer"))) { gs = sj; sj = NULL; }
         else gs = tk[6];
         if (badl || (gs && strncmp(gs, "grant=", 6) && strcmp(gs, "defer"))) { printf("{\"check\":\"error\",\"why\":\"bad input line\"}\n"); continue; }
+        /* v1.50 step 3: use=K/M, a use's number and the grant's count, with grant= only */
+        uint32_t uk = 0, um = 0;
+        if (use) {
+            const char *u1, *u2;
+            if (!gs || strncmp(gs, "grant=", 6) || parse_u32(use, &u1, &uk) < 0 || *u1 != '/' ||
+                parse_u32(u1 + 1, &u2, &um) < 0 || *u2) {
+                printf("{\"check\":\"error\",\"why\":\"bad use\"}\n");
+                continue;
+            }
+        }
         uint64_t held = 0, cheld = 0;
         if ((lb && vdpc_label_set(&pol, lb, &held) < 0) || (clb && vdpc_label_set(&pol, clb, &cheld) < 0)) {
             printf("{\"check\":\"error\",\"why\":\"bad labels\"}\n");
@@ -770,6 +781,7 @@ args_ok:;
             if (parse_witness(e2 + 1, &gc) < 0) { printf("{\"check\":\"error\",\"why\":\"bad grant witness\"}\n"); continue; }
             ok = vdpc_check_grant_lbl(&pol, &grants[gi], (int)subj, held, kind, s, sl, flags, has_flags, &c, &gc,
                                       why, sizeof why);      /* v1.46 step 4: with the run's labels */
+            if (ok) ok = vdpc_check_grant_use(&pol, &grants[gi], use != NULL, uk, um, why, sizeof why);   /* v1.50 step 3 */
         } else if (dfr)
             ok = vdpc_check_defer_lbl(&pol, (int)subj, held, kind, s, sl, flags, has_flags, &c, why, sizeof why);
         else
