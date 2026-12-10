@@ -241,22 +241,22 @@
             {
               "name": "GrantUse",
               "type": "int",
-              "description": "v1.50: under a capped line, which use of its grant an allowed call is (1 to GrantCount)"
+              "description": "v1.51: under a capped line, which use of its grant an allowed call is (1 to GrantCount)"
             },
             {
               "name": "GrantCount",
               "type": "int",
-              "description": "v1.50: under a capped line, the grant's count"
+              "description": "v1.51: under a capped line, the grant's count"
             },
             {
               "name": "GrantMaxCount",
               "type": "int",
-              "description": "v1.50: on a grant row, its policy line's max_count (1 for single_use)"
+              "description": "v1.51: on a grant row, its policy line's max_count (1 for single_use)"
             },
             {
               "name": "GrantSingleUse",
               "type": "boolean",
-              "description": "v1.50: on a grant row, its policy line is single_use"
+              "description": "v1.51: on a grant row, its policy line is single_use"
             },
             {
               "name": "OcsfEvent",

@@ -144,7 +144,7 @@ static int grant_policy_check(const struct policy *p, const char *path) {
         g_unk_rule.line = p->v.unk_line;
         memcpy(g_unk_rule.su_approvers, p->v.unk_approvers, sizeof g_unk_rule.su_approvers);
         memcpy(g_unk_rule.su_idp, p->v.unk_idp, sizeof g_unk_rule.su_idp);    /* v1.47 step 2 */
-        g_unk_rule.su_max_count = p->v.unk_max_count;                         /* v1.50 step 2 */
+        g_unk_rule.su_max_count = p->v.unk_max_count;                         /* v1.51 step 2 */
         g_unk_rule.su_single_use = p->v.unk_single_use;
     }
     g_gr_p = p;
@@ -202,7 +202,7 @@ static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a
     return v;
 }
 
-static const vdp_rule_t *grant_su(const struct live_grant *g);   /* v1.50 step 3: below */
+static const vdp_rule_t *grant_su(const struct live_grant *g);   /* v1.51 step 3: below */
 
 /* certify's check for an ALLOW under a grant: the certificate's second
  * half, recorded in a->gcert, and the checker's verdict on both halves. A
@@ -241,10 +241,10 @@ static bool grant_certify(const struct policy *p, struct action *a, int subj, in
             n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "%s%u-%u", k ? "," : "", gc.span[k][0], gc.span[k][1]);
     } else n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "-");
     if (n < sizeof a->gcert) n += (size_t)snprintf(a->gcert + n, sizeof a->gcert - n, "\"");
-    /* v1.50 step 3 (docs/security/v1.50-grant-count.md, D5): under a capped
+    /* v1.51 step 3 (docs/security/v1.51-grant-count.md, D5): under a capped
      * line, the use's number (this use: one more than the uses counted) and
      * the grant's count, certified with the rest; none under another line,
-     * so such a record is as v1.49's */
+     * so such a record is as v1.50's */
     bool capped = grant_su(g)->su_max_count != 0;
     uint32_t use = g->used + 1;
     if (capped && n < sizeof a->gcert)
@@ -1615,7 +1615,7 @@ static void apv_pending(int c, const struct ucred *cr) {
                 pp->id, su->line, su->su_approvers, (pp->expires_ms - now + 999) / 1000);
         apv_cat_json(line, sizeof line, &k, pp->text);
         apv_cat(line, sizeof line, &k, "\"");
-        /* v1.50 step 2 (D4): the line's cap, for varek approve to check a narrowing against */
+        /* v1.51 step 2 (D4): the line's cap, for varek approve to check a narrowing against */
         if (su->su_max_count)
             apv_cat(line, sizeof line, &k, ",\"max_count\":%u%s", su->su_max_count,
                     su->su_single_use ? ",\"single_use\":true" : "");
@@ -1875,7 +1875,7 @@ static const char *apv_idp_check(const char *prefix, const char *id, const vdp_r
 static const char *apv_sig_check(const vdp_rule_t *su, const char *text, const char *key, const char *sig,
                                  int *ki, char *why, size_t wn);            /* warden_signed.inc.c */
 static void signed_by_json(FILE *f, int ki, const char *sig);
-/* v1.50 step 2 (docs/security/v1.50-grant-count.md, D3 b): each grant text
+/* v1.51 step 2 (docs/security/v1.51-grant-count.md, D3 b): each grant text
  * approved under a capped line this run, by its id (the SHA-256 of the text)
  * and the counts approved under it so far. One text may approve two open
  * proposals (v1.42 step 9: the audit joins their counts); under a capped line
@@ -2018,7 +2018,7 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
         return "refused: no digest";
     }
     for (int i = 0; i < 32; i++) snprintf(g->id + 2 * i, 3, "%02x", h[i]);
-    /* v1.50 step 2 (D3 b): a text approved already, under a capped line */
+    /* v1.51 step 2 (D3 b): a text approved already, under a capped line */
     const char *over = cap_tally_check(su, g->id, g->v.count, ans, an);
     if (!over && cap_tally_add(su, g->id, g->v.count) < 0) over = "refused: out of memory";
     if (over) {

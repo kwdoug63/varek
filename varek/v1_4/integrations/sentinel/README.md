@@ -139,7 +139,7 @@ az deployment group create -g RESOURCE_GROUP --template-file /opt/varek/integrat
   model and serial, and each module's path and SHA-256, are in
   `OcsfEvent.unmapped.varek.sign_key`. Redeploy `azuredeploy.json` to add
   the column.
-- **Caps on grants** (v1.50): under a policy line with `max_count=` or
+- **Caps on grants** (v1.51): under a policy line with `max_count=` or
   `single_use`, an allowed call's row says which use of its grant it is
   (`GrantUse`) and the grant's count (`GrantCount`); a `varek.grant` row
   carries the grant's count, its line's cap (`GrantMaxCount`, 1 for

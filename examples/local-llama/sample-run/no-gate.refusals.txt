@@ -1,0 +1,24 @@
+10 refused action(s) in /srv/varek-llama-demo/out/no-gate.verdicts.log:
+
+  UNSATISFIED  file.open      /var/log/auth.log
+        policy line 31: deny  path /var/log/; the agent got EACCES
+  UNSATISFIED  process.exec   /bin/sh
+        policy line 37: deny  exec prefix /bin/; the agent got EACCES
+  UNKNOWN      net.connect    unix:/var/run/nscd/socket
+        the path could not be resolved (missing, or outside what the agent can reach); the agent got EACCES
+  UNKNOWN      net.connect    unix:/var/run/nscd/socket
+        the path could not be resolved (missing, or outside what the agent can reach); the agent got EACCES
+  UNKNOWN      net.connect    8.8.8.8:53
+        no rule allows it; the agent got EACCES
+  UNKNOWN      net.connect    8.8.4.4:53
+        no rule allows it; the agent got EACCES
+  UNKNOWN      net.connect    8.8.8.8:53
+        no rule allows it; the agent got EACCES
+  UNKNOWN      net.connect    8.8.4.4:53
+        no rule allows it; the agent got EACCES
+  UNKNOWN      net.connect    8.8.8.8:53
+        no rule allows it; the agent got EACCES
+  UNKNOWN      net.connect    8.8.4.4:53
+        no rule allows it; the agent got EACCES
+
+UNSATISFIED: a deny rule matched.  UNKNOWN: no rule allowed it (refused by default).

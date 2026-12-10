@@ -59,7 +59,7 @@ FLOW_SRC  := $(V1_7_DIR)/plan_dataflow.c $(V1_7_DIR)/plan_dataflow_adapter.c \
 
 BINS := warden warden-proxy warden-secrets warden-notify target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 
-.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
+.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
 
 all: $(BINS)
 
@@ -367,15 +367,23 @@ test-v1480: warden warden-proxy warden-secrets warden-notify tools/vdp_check too
 test-v1490: warden tools/vdp_cert_check tools/varek_keygen tools/vdp_check
 	@sudo ./tests/test_v1490.sh
 
-# v1.50: a cap on a line's grants (docs/security/v1.50-grant-count.md).
+# v1.50: the tool-call gate and the local model demo, as root. VAREK_FW_PYTHON
+# (a Python with adapters/requirements-frameworks.txt) adds the adapter on the
+# demo agent; VAREK_TEST_DEMO=1 (VAREK installed) runs the demo end to end, its
+# agent's packages from VAREK_DEMO_REQUIREMENTS if set (run-demo.sh).
+test-v1500: warden tools/vdp_cert_check
+	@sudo VAREK_FW_PYTHON="$(VAREK_FW_PYTHON)" VAREK_TEST_DEMO="$(VAREK_TEST_DEMO)" \
+		VAREK_DEMO_REQUIREMENTS="$(VAREK_DEMO_REQUIREMENTS)" ./tests/test_v1500.sh ./warden
+
+# v1.51: a cap on a line's grants (docs/security/v1.51-grant-count.md).
 # Step 1: max_count= and single_use in the procedure, the checker and the
 # oracle (no root). Step 2: grants under a cap in both parsers; standing
 # grants, runtime approvals and an expired standing grant under a real
 # Warden (root). Step 3: a use's certificate (cert_grant_use, the checker's
 # check). Step 4: the audit's checks of caps, joins, uses and grant_skipped,
 # with forged streams, and the OCSF, Sentinel and SecOps exports (root)
-test-v1500: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check tools/varek_keygen
-	@sudo ./tests/test_v1500.sh
+test-v1510: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check tools/varek_keygen
+	@sudo ./tests/test_v1510.sh
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.
@@ -723,13 +731,13 @@ fuzz-proxy-parse-libfuzzer: tests/proxy_parse_test.c proxy_parse.c proxy_parse.h
 # are exactly the runs RELEASE-v1.15.0.md quotes: every policy in the
 # repository, then 300 fuzzed policies for each of seeds 1, 2 and 3 (v1.46
 # step 1: and 200 policies with labels for each, decided with held sets;
-# v1.48 step 1: and 200 whose mcp rules name a call's arguments; v1.50 step 1:
+# v1.48 step 1: and 200 whose mcp rules name a call's arguments; v1.51 step 1:
 # and 200 with caps on their lines' grants).
 crosscheck: tools/vdp_check tools/vdp_cert_check
 	@python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --queries 60 \
 	    policy.txt conformance_policy.txt policies/*.txt tests/*policy*.txt
 	@for seed in 1 2 3; do \
-	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v150 200 --seed $$seed --queries 60 || exit 1; \
+	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --seed $$seed --queries 60 || exit 1; \
 	done
 
 # v1.29 (step 7): the baseline and every shipped profile, as varek run
@@ -772,7 +780,7 @@ INSTALL_TOOLS := tools/varek tools/vdp_check tools/vdp_cert_check tools/varek_ke
 	tools/varek_preflight.sh tools/varek_anchor_forward.py tools/varek_anchor_receiver.sh \
 	tools/varek_license.py tools/varek_vm.py tools/varek_bench.py tools/varek_bench_proxy.py tools/bench_proxy_client.py tools/varek_bench_launch.py \
 	tools/varek_baseline.py tools/varek_suggest.py tools/varek_container.py tools/varek_node_export.py tools/varek_mcp_tools.py \
-	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py \
+	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py tools/varek_plancheck.py \
 	tools/bench_workload
 
 install: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
@@ -796,6 +804,11 @@ install: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/
 	# v1.40: Microsoft Sentinel's templates (integrations/sentinel/README.md)
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/sentinel
 	install -m 0644 integrations/sentinel/README.md integrations/sentinel/*.json $(DESTDIR)$(PREFIX)/integrations/sentinel/
+	# v1.50: the tool-call gate and its LangChain/LangGraph shim (integrations/langchain/README.md)
+	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/langchain
+	install -m 0644 integrations/langchain/README.md integrations/langchain/varek_langchain.py \
+	    integrations/langchain/varek-gate.service $(DESTDIR)$(PREFIX)/integrations/langchain/
+	install -m 0755 integrations/langchain/varek_gate.py $(DESTDIR)$(PREFIX)/integrations/langchain/
 	# v1.43: the Palantir Ontology MCP integration (integrations/palantir/README.md)
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/palantir/clients
 	install -m 0644 integrations/palantir/README.md integrations/palantir/omcp.policy.example \
@@ -821,7 +834,7 @@ uninstall:
 	@echo "removed $(PREFIX); settings in /etc/varek and logs in /var/log/varek were kept"
 
 test-cli: warden warden-proxy tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
-	python3 -m pytest -q tests/test_varek_cli.py tests/test_varek_container.py tests/test_varek_license.py tests/test_add_free_trial.py tests/test_varek_vm.py tests/test_varek_bench.py tests/test_varek_bench_proxy.py tests/test_varek_bench_launch.py tests/test_varek_bench_mcp.py tests/test_varek_audit_stream.py tests/test_varek_node_keys.py tests/test_varek_v140_logs.py tests/test_varek_otel.py tests/test_varek_splunk.py tests/test_varek_sentinel.py tests/test_varek_falcon.py tests/test_varek_secops.py tests/test_varek_secops_content.py tests/test_varek_export_resume.py tests/test_varek_ocsf_v142.py tests/test_varek_mcp_tools.py tests/test_palantir_integration.py tests/test_varek_demo.py tests/test_varek_cvm_check.py
+	python3 -m pytest -q tests/test_varek_cli.py tests/test_varek_container.py tests/test_varek_license.py tests/test_add_free_trial.py tests/test_varek_vm.py tests/test_varek_bench.py tests/test_varek_bench_proxy.py tests/test_varek_bench_launch.py tests/test_varek_bench_mcp.py tests/test_varek_audit_stream.py tests/test_varek_node_keys.py tests/test_varek_v140_logs.py tests/test_varek_otel.py tests/test_varek_splunk.py tests/test_varek_sentinel.py tests/test_varek_falcon.py tests/test_varek_secops.py tests/test_varek_secops_content.py tests/test_varek_export_resume.py tests/test_varek_ocsf_v142.py tests/test_varek_mcp_tools.py tests/test_palantir_integration.py tests/test_varek_demo.py tests/test_varek_cvm_check.py tests/test_varek_langchain_gate.py
 
 # v1.34 step 2: the node agent's JSON reader (node_json.c)
 test-node-json: tests/test_node_json.c node_json.c node_json.h

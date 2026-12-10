@@ -51,6 +51,7 @@ import varek_vm  # noqa: E402
 import varek_container  # noqa: E402  (v1.32)
 import varek_mcp_tools  # noqa: E402  (v1.43)
 import varek_demo  # noqa: E402  (v1.49.0)
+import varek_plancheck  # noqa: E402  (v1.50: what the Warden said of a plan)
 
 CLI_VERSION = "1.3.0"
 DEFAULT_CONFIG = "/etc/varek/varek.conf"
@@ -1597,25 +1598,21 @@ def policy_check_plan(path, plan, shown=None):
     if not os.access(w, os.X_OK):
         raise CliError(f"no Warden at {w}", fix="install VAREK (make install), or set VAREK_HOME")
     r = subprocess.run([w, path, "--check-startup", "--plan", plan], capture_output=True, text=True)
-    lines = r.stderr.splitlines()
-    steps = [ln[len("[warden] plan: "):] for ln in lines if ln.startswith("[warden] plan: ")]
-    verdict = next((ln for ln in lines if ln.startswith(("[warden] plan authorized", "[warden] plan rejected",
-                                                          "[warden] plan load failed"))), None)
-    if verdict is None:
+    pc = varek_plancheck.parse(r.stderr, r.returncode)     # v1.50: shared with the tool-call gate
+    if pc.outcome == "not_started":
         # the Warden stopped before the plan (the policy would not start here)
-        why = next((ln for ln in reversed(lines) if ln.startswith("[warden] ")), f"exit {r.returncode}")
-        raise CliError(f"the Warden would not start with {path} here: {why[len('[warden] '):]}",
+        raise CliError(f"the Warden would not start with {path} here: {pc.detail}",
                        fix="`varek preflight` says what it needs")
     shown = shown or plan
-    for ln in steps:
+    for ln in pc.lines:
         info(f"  {ln}")
-    if r.returncode == 0:
-        ok(f"{shown}: authorized under {path} ({verdict.split('(', 1)[1].split(')', 1)[0]})")
+    if pc.outcome == "authorized":
+        ok(f"{shown}: authorized under {path} ({varek_plancheck.paren(pc.detail)})")
         return 0
-    if verdict.startswith("[warden] plan load failed"):
-        info(f"{shown}: the plan could not be read: {verdict.split(': ', 1)[1]}")
+    if pc.outcome == "load_failed":
+        info(f"{shown}: the plan could not be read: {pc.detail.split(': ', 1)[1]}")
     else:
-        info(f"{shown}: refused under {path} ({verdict.split('(', 1)[1].split(')', 1)[0]}): "
+        info(f"{shown}: refused under {path} ({varek_plancheck.paren(pc.detail)}): "
              f"`varek run --plan` would not start the agent")
     return 1
 
@@ -2186,7 +2183,7 @@ def cmd_run(args):
         argv += ["--require-approved-plan"]
     if getattr(args, "grants", None):                                 # v1.42 step 6
         argv += ["--grants", os.path.abspath(args.grants)]
-    if getattr(args, "grants_strict", False):                         # v1.50 step 2 (D9)
+    if getattr(args, "grants_strict", False):                         # v1.51 step 2 (D9)
         if not getattr(args, "grants", None):
             raise CliError("--grants-strict without --grants", fix="give the standing grants with --grants DIR")
         argv += ["--grants-strict"]
@@ -2538,7 +2535,7 @@ def cmd_pending(args):
             continue
         info(f"proposal {p['id']} (policy line {p['rule_line']}, ends in {p['expires_in']} s)"
              + (f", approvers {p['approvers']}" if p.get("approvers") else "")
-             + (", single_use: one approval, one call" if p.get("single_use")             # v1.50 step 2
+             + (", single_use: one approval, one call" if p.get("single_use")             # v1.51 step 2
                 else f", max_count={p['max_count']}" if p.get("max_count") else ""))
         for ln in p["proposal"].splitlines():
             info(f"    {_shown(ln)}")
@@ -2644,7 +2641,7 @@ def cmd_approve(args, deny=False):
     if not deny and args.narrow:
         with open(args.narrow, encoding="utf-8") as fh:
             text = fh.read()
-        # v1.50 step 2 (D4): a narrowing within the line's cap, checked here so
+        # v1.51 step 2 (D4): a narrowing within the line's cap, checked here so
         # the approver sees why before anything is sent (the Warden checks it too)
         prop = None
         for line in (apv_ask(run, "pending") or "").splitlines():
@@ -4448,9 +4445,9 @@ def build_parser():
                          "`varek plan approve`)")
     sp.add_argument("--grants", metavar="DIR",
                     help="v1.42: standing grants (DIR/NAME.grant, each signed: NAME.grant.sig), checked at the start; "
-                         "v1.50: one whose until has passed is skipped and recorded (grant_skipped)")
+                         "v1.51: one whose until has passed is skipped and recorded (grant_skipped)")
     sp.add_argument("--grants-strict", action="store_true",
-                    help="v1.50: refuse the start when a standing grant's until has passed, as v1.49 did")
+                    help="v1.51: refuse the start when a standing grant's until has passed, as v1.50 did")
     sp.add_argument("--intent", metavar="FILE",
                     help="v1.42: the user's request, as the agent framework received it: recorded in run_start (its "
                          "SHA-256, and its text up to 4 KiB, or a file beside the log) and shown to approvers "

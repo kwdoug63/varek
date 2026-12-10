@@ -88,7 +88,7 @@ def test_where_the_signing_key_is_held():
 
 
 def test_a_capped_lines_grant_and_its_uses():
-    """v1.50 step 4 (D6): a use's number and its grant's count, and a grant's line's cap, as strings"""
+    """v1.51 step 4 (D6): a use's number and its grant's count, and a grant's line's cap, as strings"""
     used = ocsf(1001, 14, file={"path": "/srv/data/r.csv"},
                 unmapped={"varek": {"decision_final": "ALLOW", "grant": "ab" * 32, "grant_use": 1, "grant_count": 2}})
     a = so.udm(used)["additional"]
