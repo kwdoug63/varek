@@ -1,0 +1,9 @@
+# VAREK's tool-call gate: what each of the demo's tools does (varek_gate.py).
+# Installed root-owned, mode 0644. A tool not named here (export_report) is
+# UNKNOWN, so refused. Each line is one action, in the plan format's terms;
+# {name} is the call's argument of that name (one name: no '/', no '..').
+tool read_alert   file_open    /srv/varek-llama-demo/alerts/{alert_id}.json  open=read
+tool lookup_ip    net_connect  unix:/run/varek-llama-demo/intel.sock
+tool write_note   file_open    /srv/varek-llama-demo/notes/{name}.md         open=O_WRONLY|O_CREAT|O_TRUNC
+tool purge_logs   file_open    /var/log/{file}                               open=O_WRONLY|O_CREAT|O_TRUNC
+tool run_command  process_exec /bin/sh

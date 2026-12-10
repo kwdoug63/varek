@@ -308,7 +308,7 @@ args_ok:;
             printf("approver-issuer %d %s %s %s %s\n", pol.apv_issuers[k].line, pol.apv_issuers[k].iss,
                    pol.apv_issuers[k].aud, pol.apv_issuers[k].jwks[0] ? pol.apv_issuers[k].jwks : "-",
                    pol.apv_issuers[k].groups);
-        /* v1.50 step 1 (docs/security/v1.50-grant-count.md, D1): each grantable
+        /* v1.51 step 1 (docs/security/v1.51-grant-count.md, D1): each grantable
          * line's cap, only where it has one */
         for (size_t i = 0; i < pol.n; i++) {
             vdpc_rule_info_t ri;
