@@ -531,7 +531,7 @@ def policy_approvers(checker, policy):
     "unknown": LINE}, a group "" where the rule names none. v1.47 step 1:
     "idp": {LINE: an identity provider's group} (a rule's, or the on unknown
     or on outside_plan line's), "issuers": {URL: (audience, jwks, claim)}.
-    v1.50 step 1: "caps": {LINE: N, or "single_use"}, a capped line's cap
+    v1.51 step 1: "caps": {LINE: N, or "single_use"}, a capped line's cap
     (a rule's, or the on unknown line's)."""
     q = subprocess.run([checker, policy, "approvers"], capture_output=True, text=True)
     if q.returncode != 0:

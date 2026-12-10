@@ -103,10 +103,10 @@ struct standing {
 static struct standing g_standing[GRANT_MAX];
 static size_t g_nstanding;
 
-/* v1.50 step 2 (docs/security/v1.50-grant-count.md, D9): a standing grant
+/* v1.51 step 2 (docs/security/v1.51-grant-count.md, D9): a standing grant
  * whose only fault is an until that has passed allows nothing, so it is
  * skipped, not fatal, and recorded after run_start (grant_skipped).
- * --grants-strict keeps v1.49's refusal of the start. */
+ * --grants-strict keeps v1.50's refusal of the start. */
 static bool g_grants_strict;
 struct skipped {
     char id[65];
@@ -202,13 +202,13 @@ static int standing_load(const struct policy *p, const char *dir, const char *on
             else if (g->v.run[0]) snprintf(why, sizeof why, "a standing grant names no run (for run=): it is for any run");
             else if (g->v.until && (long long)now >= (long long)g->v.until) {
                 if (g_grants_strict) snprintf(why, sizeof why, "its until has passed (--grants-strict)");
-                else expired = true;                            /* v1.50 step 2 (D9) */
+                else expired = true;                            /* v1.51 step 2 (D9) */
             }
         }
         unsigned char h[32];
         if (!why[0] && vfips_sha256(text, tl, h) != 0) snprintf(why, sizeof why, "no digest");
         if (!why[0] && expired) {
-            /* v1.50 step 2 (D9): its only fault: skipped, and recorded after run_start */
+            /* v1.51 step 2 (D9): its only fault: skipped, and recorded after run_start */
             struct skipped *k = &g_skipped[g_nskipped++];
             for (int j = 0; j < 32; j++) snprintf(k->id + 2 * j, 3, "%02x", h[j]);
             snprintf(k->file, sizeof k->file, "%s", names[i]);
@@ -260,7 +260,7 @@ static void signed_by_json(FILE *f, int ki, const char *sig) {
 
 /* After run_start: each standing grant live, and recorded */
 static void standing_start(void) {
-    /* v1.50 step 2 (D9): each standing grant skipped for its until, first */
+    /* v1.51 step 2 (D9): each standing grant skipped for its until, first */
     for (size_t i = 0; i < g_nskipped; i++) {
         FILE *f = rec_begin();
         fprintf(f, "{\"event\":\"grant_skipped\",\"run\":\"%s\",\"grant\":\"%s\",\"file\":\"", g_run_id,
