@@ -1,6 +1,6 @@
 # VAREK — Threat Model
 
-Version: current as of v1.50.0 (released December 2026) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.51.0 (released December 2026) · MIT · github.com/kwdoug63/varek
 
 This document states what VAREK defends, against whom, and what it explicitly
 does not defend. It is deliberately conservative: where a guarantee is
@@ -226,12 +226,12 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
     under it only when the decision procedure and the certificate checker
     both hold, the policy plus the grant. An approver cannot widen a rule,
     approve another run's call, or approve past the rule's `approvers=`
-    group. From v1.50.0 the rule may also bound the count an approver
+    group. From v1.51.0 the rule may also bound the count an approver
     writes (`max_count=N`, or `single_use`: one approval, one call, no
     standing grant): both grant parsers refuse a grant past it, whatever
     its signature or its identity provider's token, each use under it is
     certified with its number and checked, and the audit recounts them
-    (`docs/security/v1.50-grant-count.md`). Without a cap, the count is
+    (`docs/security/v1.51-grant-count.md`). Without a cap, the count is
     the approver's, as before.
   - *Who approves* is the Unix user on the approvers' socket, from its
     peer credentials (the kernel's word), never what the client says. A
@@ -1711,7 +1711,7 @@ are claimed as solved.
     plan approval and standing grants, ahead of time, are the main tools,
     and `step_up` belongs on destructive writes, payments and data
     leaving.
-  - *Use counts live in a run* (v1.50.0). `max_count=N` bounds the uses
+  - *Use counts live in a run* (v1.51.0). `max_count=N` bounds the uses
     of a grant within one run; across runs only `single_use` bounds them,
     by refusing standing grants. No ledger of spent grants is kept across
     runs, and two approvals of the same action are two grants, each

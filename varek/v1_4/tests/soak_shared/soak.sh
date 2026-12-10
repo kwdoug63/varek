@@ -4,7 +4,7 @@
 # soak.sh — the shared soak of v1.28.1, v1.29.0, v1.31.0 and, from v1.42.0,
 # its approvals, from v1.46.0, data flow, from v1.47.0, approvals from an
 # identity provider through the relay, from v1.48.0, an MCP call's
-# arguments and, from v1.50.0, caps on grants (run D): seven runs of the Warden side by side for 24 hours, then
+# arguments and, from v1.51.0, caps on grants (run D): seven runs of the Warden side by side for 24 hours, then
 # soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
@@ -25,7 +25,7 @@
 #      holds (mode=hold) until soak_approver.py approves its runtime grant,
 #      and one a standing grant allows (signed by the run's approver key,
 #      --grants); every tenth turn a read a defer rule holds until its
-#      timeout (its marker never written): refused. From v1.50.0 under caps:
+#      timeout (its marker never written): refused. From v1.51.0 under caps:
 #      the held read's line is single_use (each approval one call) and the
 #      standing grant's max_count=N (each use numbered, cert_grant_use), and
 #      an expired standing grant beside it is skipped (grant_skipped).
@@ -331,8 +331,8 @@ DT=$(python3 -c "print(max(2, min(20, int(float('$INTERVAL') / 3))))")      # th
 POLD="$OUT/d/policy.txt"
 NT=$(python3 -c "print(int($SECS / float('$INTERVAL')) + 10)")
 {
-    echo "# the shared soak, run D (soak.sh): v1.42.0's approvals, under v1.50.0's caps"
-    echo "require warden 1.50"
+    echo "# the shared soak, run D (soak.sh): v1.42.0's approvals, under v1.51.0's caps"
+    echo "require warden 1.51"
     echo "approver key=$(cat "$S/dkey.pub") group=varek-soak-apv name=soak-standing"
     for d in $SL; do echo "allow path $d readonly"; done
     echo "allow path exact /etc/ld.so.cache readonly"
@@ -349,7 +349,7 @@ printf 'grant\nstep_up line %s\nallow path exact %s readonly\ncount %s\nuntil %s
 "$V14/tools/varek_keygen" --sign grant "$S/dkey" "$OUT/d/grants/standing.grant" > /dev/null ||
     { echo "soak.sh: could not sign run D's standing grant"; exit 1; }
 chmod 644 "$OUT/d/grants/standing.grant" "$OUT/d/grants/standing.grant.sig"
-# v1.50.0 (D9): a standing grant whose until has passed, skipped at the start
+# v1.51.0 (D9): a standing grant whose until has passed, skipped at the start
 printf 'grant\nstep_up line %s\nallow path exact %s readonly\ncount 1\nuntil %s\n' "$SDL" "$AG/d/standing" \
     "$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)" > "$OUT/d/grants/expired.grant"
 "$V14/tools/varek_keygen" --sign grant "$S/dkey" "$OUT/d/grants/expired.grant" > /dev/null ||

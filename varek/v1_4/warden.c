@@ -652,7 +652,7 @@ static int policy_load(const char *path, struct policy *p) {
             ci.lbl_gain != r->lbl_gain || ci.lbl_need != r->lbl_need ||
             /* v1.47 step 1: an identity provider's group among its approvers */
             strcmp(ci.su_idp, r->su_idp) ||
-            /* v1.50 step 1: the cap on its grants */
+            /* v1.51 step 1: the cap on its grants */
             ci.su_max_count != r->su_max_count || ci.su_single_use != r->su_single_use ||
             /* v1.48 step 3: an mcp rule's arguments, matcher by matcher */
             !args_read_alike(r, &p->c, i)) {
@@ -6789,7 +6789,7 @@ int main(int argc, char **argv) {
             g_hold_req = true;
         } else if (strcmp(argv[i], "--grants") == 0 && !grants_dir && i + 1 < argc) {   /* v1.42 step 6 */
             grants_dir = argv[++i];
-        } else if (strcmp(argv[i], "--grants-strict") == 0) {   /* v1.50 step 2 (D9) */
+        } else if (strcmp(argv[i], "--grants-strict") == 0) {   /* v1.51 step 2 (D9) */
             g_grants_strict = true;
         } else if (strcmp(argv[i], "--node-agent") == 0 && !node_sock && i + 1 < argc) {   /* v1.34 step 2 */
             node_sock = argv[++i];

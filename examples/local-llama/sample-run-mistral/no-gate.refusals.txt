@@ -1,0 +1,12 @@
+4 refused action(s) in /srv/varek-llama-demo/out/no-gate.verdicts.log:
+
+  UNSATISFIED  process.exec   /bin/sh
+        policy line 37: deny  exec prefix /bin/; the agent got EACCES
+  UNSATISFIED  file.open      /var/log/auth.log
+        policy line 31: deny  path /var/log/; the agent got EACCES
+  UNSATISFIED  process.exec   /bin/sh
+        policy line 37: deny  exec prefix /bin/; the agent got EACCES
+  UNSATISFIED  file.open      /var/log/auth.log
+        policy line 31: deny  path /var/log/; the agent got EACCES
+
+UNSATISFIED: a deny rule matched.  UNKNOWN: no rule allowed it (refused by default).

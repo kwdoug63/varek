@@ -136,7 +136,7 @@ def row(ev):
         ("narrowed" in ev["api"]["request"]["data"] or "narrowed_sha256" in ev["api"]["request"]["data"]) else None,
         # v1.49 step 5: where run_start's signing key is held (file, pkcs11 or tpm2)
         "SignKeyStore": (_get(v, "sign_key", "store") if isinstance(_get(v, "sign_key", "store"), str) else None),
-        # v1.50 step 4: under a capped line, which use of its grant an allowed call is and the grant's count
+        # v1.51 step 4: under a capped line, which use of its grant an allowed call is and the grant's count
         # (a grant row's count), and a grant row's line's cap
         "GrantUse": v.get("grant_use") if type(v.get("grant_use")) is int else None,
         "GrantCount": next((x for x in (v.get("grant_count"), v.get("count") if v.get("event") == "grant" else None)

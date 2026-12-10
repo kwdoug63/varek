@@ -1,0 +1,37 @@
+# VAREK's tool-call gate (integrations/langchain/README.md). Copy to
+# /etc/systemd/system/, set the policy, manifest and the agent's group below,
+# then: systemctl daemon-reload && systemctl enable --now varek-gate
+#
+# It runs as an unprivileged user of its own (DynamicUser): it reads the
+# policy and the manifest (both must be readable by it, the manifest owned
+# by root and written by no one else) and runs the Warden's check, which
+# needs no root. Its socket is /run/varek-gate/gate.sock, writable by the
+# agent's group only.
+[Unit]
+Description=VAREK tool-call gate
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=varek-gate
+RuntimeDirectoryMode=0755
+LogsDirectory=varek-gate
+Environment=VAREK_HOME=/opt/varek
+ExecStart=/usr/bin/python3 -I /opt/varek/integrations/langchain/varek_gate.py \
+    --policy /etc/varek/agent.policy --manifest /etc/varek/tools.manifest \
+    --socket /run/varek-gate/gate.sock --log /var/log/varek-gate/gate.jsonl --foreground
+# the socket's group: the agent's user's group (edit; + runs it with root's privileges)
+ExecStartPost=+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/varek-gate/gate.sock ] && break; sleep 0.2; done; chgrp agents /run/varek-gate/gate.sock'
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

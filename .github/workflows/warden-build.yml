@@ -74,11 +74,11 @@ jobs:
           # requirements-frameworks-ci.in; Dependabot recompiles it)
           /var/tmp/varek-fw/bin/pip install -q --require-hashes -r varek/v1_4/adapters/requirements-frameworks-ci.txt
           /var/tmp/varek-fw/bin/pip check
-          /var/tmp/varek-fw/bin/python -I -c 'import langgraph, langchain_anthropic, langchain_openai, langchain_aws, langchain_mcp_adapters, agents, openai, anthropic, mcp'
+          /var/tmp/varek-fw/bin/python -I -c 'import langgraph, langchain, langchain_ollama, langchain_anthropic, langchain_openai, langchain_aws, langchain_mcp_adapters, agents, openai, anthropic, mcp'
           chmod -R a+rX /var/tmp/varek-fw
       - name: Check the deployment scripts parse
         run: |
-          python3 -m py_compile varek/v1_4/tools/varek_anchor_forward.py varek/v1_4/tools/varek_audit.py varek/v1_4/tools/varek_keychain.py varek/v1_4/tools/varek_cyclonedx.py varek/v1_4/tools/varek_bench.py varek/v1_4/tools/varek_node_export.py varek/v1_4/tools/varek_vm.py varek/v1_4/tools/varek_suggest.py varek/v1_4/tools/varek_mcp_tools.py varek/v1_4/tools/varek_demo.py varek/v1_4/tools/varek_cvm_check.py varek/v1_4/tools/varek_approval_relay.py varek/v1_4/tools/varek_relay_bridge.py varek/v1_4/integrations/palantir/omcp_measure.py varek/v1_4/integrations/palantir/omcp_token.py varek/v1_4/integrations/palantir/clients/omcp_agent.py varek/v1_4/integrations/palantir/demo_d5.py
+          python3 -m py_compile varek/v1_4/tools/varek_anchor_forward.py varek/v1_4/tools/varek_audit.py varek/v1_4/tools/varek_keychain.py varek/v1_4/tools/varek_cyclonedx.py varek/v1_4/tools/varek_bench.py varek/v1_4/tools/varek_plancheck.py varek/v1_4/tools/varek_node_export.py varek/v1_4/tools/varek_vm.py varek/v1_4/tools/varek_suggest.py varek/v1_4/tools/varek_mcp_tools.py varek/v1_4/tools/varek_demo.py varek/v1_4/tools/varek_cvm_check.py varek/v1_4/tools/varek_approval_relay.py varek/v1_4/tools/varek_relay_bridge.py varek/v1_4/integrations/palantir/omcp_measure.py varek/v1_4/integrations/palantir/omcp_token.py varek/v1_4/integrations/palantir/clients/omcp_agent.py varek/v1_4/integrations/palantir/demo_d5.py
           bash -n varek/v1_4/tools/varek_preflight.sh
           bash -n varek/v1_4/tools/varek_anchor_receiver.sh
       - name: Lint the shipped policies
@@ -150,9 +150,9 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1470
       - name: v1.48 an MCP call's arguments (arg, only, record-args=hash in all three readings; calls with arguments decided and their certificates checked; the Warden's refusal until step 3; the proxy's reading of arguments and its NFC against Python's)
         run: sudo make -C varek/v1_4 test-v1480
-      - name: v1.50 a cap on a line's grants (max_count= and single_use in all three readings; grants under a cap in both parsers; standing grants, runtime approvals and an expired standing grant under a real Warden; each use certified; the audit's checks and forgeries; the exports)
-        run: sudo make -C varek/v1_4 test-v1500
-      - name: v1.50 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
+      - name: v1.51 a cap on a line's grants (max_count= and single_use in all three readings; grants under a cap in both parsers; standing grants, runtime approvals and an expired standing grant under a real Warden; each use certified; the audit's checks and forgeries; the exports)
+        run: sudo make -C varek/v1_4 test-v1510
+      - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)
         timeout-minutes: 20
@@ -210,3 +210,25 @@ jobs:
           helm version --short
           GOBIN=/tmp/ci_bin go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
           KUBECONFORM=/tmp/ci_bin/kubeconform make -C varek/v1_4 test-varek-chart
+      - name: v1.50 the tool-call gate and the local model demo end to end (the manifest, the gate's verdicts through the Warden, the LangChain shim, the adapter on the demo agent; the demo installed, with the gate and without it, the scripted model and ChatOllama against a stand-in for Ollama's API)
+        timeout-minutes: 20
+        run: |
+          # Last: the demo needs VAREK installed (make install), and nothing
+          # after it may find the installed varek in place of the checkout's.
+          # Every part must run here: a part skipped is a failure. The demo's
+          # agent gets the hash-pinned framework set (pip checks each hash).
+          sudo make -C varek/v1_4 install
+          set -o pipefail
+          sudo make -C varek/v1_4 test-v1500 VAREK_FW_PYTHON=/var/tmp/varek-fw/bin/python3 VAREK_TEST_DEMO=1 \
+              VAREK_DEMO_REQUIREMENTS="$GITHUB_WORKSPACE/varek/v1_4/adapters/requirements-frameworks-ci.txt" | tee "$RUNNER_TEMP/v1500.log"
+          ! grep -q 'SKIP' "$RUNNER_TEMP/v1500.log"
+      - name: v1.50 the demo's output, if the step above failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: v1500-demo-${{ matrix.arch }}
+          path: |
+            /srv/varek-llama-demo/out/*.txt
+            /srv/varek-llama-demo/out/agent.plan
+            /srv/varek-llama-demo/out/gate.jsonl
+          if-no-files-found: ignore

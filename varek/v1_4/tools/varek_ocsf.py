@@ -136,7 +136,7 @@ O_CREAT = 0o100
 V142_EVENTS = ("step_up", "step_up_end", "grant", "defer", "defer_end", "run_frozen", "run_thawed",
                "plan_extended", "notify")
 V147_EVENTS = ("grant_end",)           # v1.47 step 6: a grant revoked (step 4, D7)
-V150_EVENTS = ("grant_skipped",)       # v1.50 step 4: a standing grant skipped for its until (D9)
+V151_EVENTS = ("grant_skipped",)       # v1.51 step 4: a standing grant skipped for its until (D9)
 EGRESS = ("net.connect", "net.proxy", "net.request", "net.mcp")    # v1.46 step 6: sends
 
 
@@ -145,7 +145,7 @@ class ExportError(Exception):
 
 
 def policy_caps(checker, policy):
-    """v1.50 step 4 (D6): each capped line's cap, as the checker reads the
+    """v1.51 step 4 (D6): each capped line's cap, as the checker reads the
     policy (its approvers mode's rule-cap and unknown-cap lines): {LINE: N,
     or "single_use"}; {} for a policy with none"""
     q = subprocess.run([checker, policy, "approvers"], capture_output=True, text=True)
@@ -160,7 +160,7 @@ def policy_caps(checker, policy):
 
 
 def _grant_line_count(text):
-    """v1.50 step 4: a grant's text's step_up line and count (None where it names none)"""
+    """v1.51 step 4: a grant's text's step_up line and count (None where it names none)"""
     line = count = None
     for ln in str(text or "").splitlines():
         w = ln.split()
@@ -264,7 +264,7 @@ class Exporter:
 
     def __init__(self, policy_path, device, caps=None):
         self.policy_path = policy_path
-        self.caps = caps or {}         # v1.50 step 4: a capped line's cap (policy_caps)
+        self.caps = caps or {}         # v1.51 step 4: a capped line's cap (policy_caps)
         with open(policy_path, "rb") as fh:
             data = fh.read()
         self.policy_sha = hashlib.sha256(data).hexdigest()
@@ -384,7 +384,7 @@ class Exporter:
                 v[k] = rec[k]
         if rec.get("cert_grant"):
             v["grant"] = rec["cert_grant"]
-            for k in ("use", "count"):                     # v1.50 step 4 (D6): this use, of the grant's count
+            for k in ("use", "count"):                     # v1.51 step 4 (D6): this use, of the grant's count
                 if type(rec.get("cert_grant_" + k)) is int:
                     v["grant_" + k] = rec["cert_grant_" + k]
             v.setdefault("certificate", {})["grant"] = {"id": rec.get("cert_grant"), "rule": rec.get("cert_grant_rule"),
@@ -696,7 +696,7 @@ class Exporter:
                 self.grant_prop[rid] = rec["proposal"]
             gl, gc = _grant_line_count(rec.get("text"))
             cap = self.caps.get(gl)
-            if cap is not None:                                        # v1.50 step 4 (D6): under a capped line
+            if cap is not None:                                        # v1.51 step 4 (D6): under a capped line
                 v.update({"count": gc, "max_count": 1 if cap == "single_use" else cap,
                           "single_use": cap == "single_use"})
             if isinstance(rec.get("approver_idp"), dict):              # v1.47 step 6: the token's details
@@ -784,7 +784,7 @@ class Exporter:
             name = (actor or {}).get("name") or who
             ev["message"] = (f"grant {str(rid)[:16]} {rec.get('ending')} by {name}, after {rec.get('uses')} use(s)" +
                              (f": {v['object']}" if v.get("object") else ""))
-        elif what == "grant_skipped":                                 # v1.50 step 4 (D9)
+        elif what == "grant_skipped":                                 # v1.51 step 4 (D9)
             v.update({k: rec.get(k) for k in ("grant", "file", "why", "until")})
             v["standing"] = True
             self._set(ev, 16, 1, rec.get("why"), 1)
@@ -843,7 +843,7 @@ class Exporter:
             for k in ("sign_key", "key_handover"):                         # v1.49 step 5: where the key is held
                 if isinstance(rec.get(k), dict):
                     v[k] = rec[k]
-        elif ev_name in V142_EVENTS + V147_EVENTS + V150_EVENTS:          # v1.42 step 8; v1.47 step 6; v1.50 step 4
+        elif ev_name in V142_EVENTS + V147_EVENTS + V151_EVENTS:          # v1.42 step 8; v1.47 step 6; v1.51 step 4
             out_ev = self._v142_event(rec, ev_name)
         elif ev_name == "label":                                           # v1.46 step 6
             out_ev = self._life(99, rec, "label")

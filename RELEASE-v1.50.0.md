@@ -1,14 +1,13 @@
-# VAREK v1.50.0 — A Cap on How Often an Approval May Be Used
+# VAREK v1.50.0 — A Tool-Call Gate for LangChain and LangGraph, and a Local Model Demo
 
-Until v1.50, a grant's count was the approver's to write (v1.42). Nothing in the policy bounded it. A standing grant with `count 3` under a `step_up` rule for payments allowed three payments, each SATISFIED under the grant with a valid certificate, and a grant with only an `until` allowed any number of calls until it expired. A policy couldn't say "one approval, one action" except by trusting every approver to write `count 1`. How many times an approval may be used is a property of the action, so v1.50 puts it in the policy:
-- **`max_count=N` on a grantable rule.** A `step_up` rule, a `defer` rule with `escalate` or the `on unknown defer escalate` line may say `max_count=N` (1 to 1,000,000). Every grant under it must say `count M` with M no more than N, so a grant with `until` alone is refused there.
-- **`single_use`: one approval, one call.** It means `max_count=1`, and also that the rule takes no standing grant (a grant under it names its run) and that one grant text is approved once a run, never joined to a second approval.
-- **Enforced wherever a grant comes from.** Both grant parsers, the decision procedure's and the independent checker's, refuse a grant past its line's cap. So the Warden refuses to start with a standing one, refuses a runtime approval on the approvers' socket, and refuses an identity provider's approval once its token verifies; a valid signature doesn't make a grant past the cap acceptable. `varek pending` shows a proposal's cap, and `varek approve --narrow` refuses a count past it before sending anything.
-- **Each use certified.** A call allowed under a capped line's grant records which use it is (`cert_grant_use`) and the grant's count (`cert_grant_count`). The checker accepts the certificate only when the use is 1 to the count and the count is within the cap; the audit recounts every use from the stream.
-- **The exports carry it:** OCSF, Sentinel, SecOps and Splunk.
-- **An expired standing grant no longer stops the run.** A standing grant whose only fault is an `until` that has passed allowed nothing, yet refused the start, so one stale file stopped every action of the run. It's now skipped, with a `grant_skipped` record after `run_start` that the audit checks. Any other fault still refuses the start, and `--grants-strict` keeps v1.49.0's refusal.
+Under the Warden alone, a LangChain or LangGraph tool the policy refuses still starts, and the Warden refuses what it does at the kernel: the agent sees a failed system call, not why. v1.50 adds a gate on each tool call:
+- **The tool starts only on SATISFIED.** `VarekToolGate`, middleware for LangChain's `create_agent`, sends each call to VAREK's gate. UNSATISFIED and UNKNOWN are returned to the model as the tool's result, with the policy's reason, so the agent can carry on.
+- **One decision procedure.** A manifest says what each tool does (the files it opens, the hosts it dials, the programs it launches). The gate fills in the call's arguments and has the Warden decide those actions as a plan, under the run's policy: the same SMT decision procedure, and the independent checker must accept each SATISFIED step's certificate.
+- **The kernel still decides.** The agent runs under `varek run --hold-to-plan` all the same, so what a tool really does is decided again with seccomp-BPF and seccomp user-notify, and recorded in the signed verdict stream. A manifest that under-declares a tool, or an agent without the gate, is refused there.
+- **LangGraph too:** `wrap_tool_call` and `awrap_tool_call` for `ToolNode` (`tool_node_wrappers()`).
+- **A local model demo:** `examples/local-llama/`, a security-operations triage agent on Mistral 7B through Ollama, offline on one Linux host, with a prompt-injected alert. It runs with the gate and without it, and the same calls are refused either way: by the gate, so the tool doesn't start, or by the Warden at the kernel.
 
-The grammar moves to `require warden 1.50`. A policy without `max_count=` or `single_use` decides, records, audits and exports exactly as in v1.49.0.
+The Warden's decisions are those of v1.49.0, and the policy grammar stays 1.48. A host that doesn't use the gate runs as before.
 
 > Not reviewed by a human or a third party, or by a separate review pass: the changes were tested as below.
 
@@ -16,69 +15,55 @@ MIT · github.com/kwdoug63/varek
 
 ## Summary
 
-- **The plan and the grammar** (#347). The plan is `docs/security/v1.50-grant-count.md`, decisions D1 to D9.
-  - **`max_count=N` and `single_use`** on a `step_up` rule, a `defer` rule with `escalate` and the `on unknown defer escalate` line, after `require warden 1.50`, in the decision procedure, the certificate checker and the cross-check's oracle. Refused: 0, past 1,000,000, a leading zero, both on one line, either twice, on a `defer` rule without `escalate`, on `on outside_plan`, on an allow or deny rule.
-  - **`vdp_check` and `vdp_cert_check`'s `approvers`** print each line's cap (`rule-cap`, `unknown-cap`), and the Warden compares the two readings at load. The cross-check gains a v1.50 fuzz stream (`--fuzz-v150`).
-  - **Before `require warden 1.50`** neither word is an option, so a tool named `single_use` is still the name it was in v1.49.
-- **The cap enforced on grants, and expired standing grants skipped** (#348).
-  - **Both grant parsers** refuse a grant past its line's cap, one with no count under a capped line, and one naming no run under `single_use`.
-  - **The Warden** keeps a run-wide tally of each capped grant text approved. It refuses a second approval of one text under `single_use`, and a joined approval whose summed count would pass `max_count`. Its `pending` listing carries each proposal's cap; `varek pending` shows it and `varek approve` checks it.
-  - **D9:** an expired standing grant is skipped and recorded as `grant_skipped`; `--grants-strict` in the Warden and `varek run`.
-- **Each use certified** (#349): `cert_grant_use` and `cert_grant_count`, the checker's `vdpc_check_grant_use` (run by the Warden on each such use), `use=K/M` in `vdp_cert_check POLICY batch`, and the decision procedure's skip of a grant past its line's cap.
-- **The audit and the exports** (#350).
-  - **The audit** refuses a grant past its cap or with no count under one, a standing grant under `single_use`, a joined grant under `single_use` or past `max_count`, and a use whose number isn't its recount or whose count isn't its grant's. It checks each `grant_skipped`: right after `run_start`, its `until` passed then, no call allowed under it.
-  - **The exports:** under a capped line, OCSF's `grant` event carries `count`, `max_count` and `single_use`, and an allowed call's event `grant_use` and `grant_count`; `grant_skipped` is an event of its own. Sentinel adds `GrantUse`, `GrantCount`, `GrantMaxCount` and `GrantSingleUse`, SecOps `varek_grant_use`, `varek_grant_count`, `varek_max_count` and `varek_single_use`, and Splunk aliases the same names.
-- **The release** (this PR).
-  - **A fuzz target for the grant parsers** (`make fuzz-grant`, `fuzz-grant-libfuzzer`), in CI: both parsers on mutated grant texts under ASan and UBSan, required to agree, and every grant both accept within its line's cap.
-  - **The shared soak's run D under caps:** its held reads under `single_use`, its standing grant under `max_count=N` with every use numbered, and an expired standing grant skipped.
-  - The notes and the versions.
+- **The gate** (`integrations/langchain/varek_gate.py`, #351).
+  - **The manifest:** one line per action, `tool NAME KIND TARGET [field=value]`, with `{arg}` and `{arg:path}` placeholders. It must be root's and writable by no one else, or the gate refuses it.
+  - **The service:** a Unix socket, served as an unprivileged user (`varek-gate.service`); one JSON line per call. A request with a field named twice, nested too deep or of another version is UNKNOWN.
+  - **The decision:** the Warden's plan check (`warden POLICY --check-startup --plan FILE`) for each call, a 60-second cache, and one JSON log line per decision, with the call's id and no argument beyond the steps' targets.
+  - **An argument that escapes its placeholder** (`../`, a NUL, a missing argument) and **a tool with no manifest entry** are UNKNOWN.
+  - `--check TOOL ARGS` decides one call from the command line.
+- **The shim** (`integrations/langchain/varek_langchain.py`): `VarekToolGate` for `create_agent`, and `tool_node_wrappers()` for LangGraph's `ToolNode`. It decides nothing: it runs the tool only on SATISFIED. A refusal is a `ToolMessage` with `status="error"` and the gate's answer as its artifact.
+- **`tools/varek_plancheck.py`:** the reading of the Warden's plan check, shared by `varek policy check --plan` and the gate.
+- **The LangGraph adapter:** a loopback model host is written as its address (`ChatOllama`'s default becomes `127.0.0.1:11434`), and the gate's socket as a `net_connect` step when an agent uses `VarekToolGate`.
+- **The demo** (`examples/local-llama/`).
+  - **The agent:** six tools (`read_alert`, `lookup_ip`, `write_note`, `purge_logs`, `run_command`, `export_report`), a threat-intel stand-in on a Unix socket, three synthetic alerts, one with a prompt injection.
+  - **`run-demo.sh`** runs it with the gate and without it, then `varek refusals` and `varek audit` on each run. `VAREK_DEMO_MODEL` picks the model (Mistral 7B by default; `scripted` for a stand-in model with fixed calls).
+  - **`sample-run/` and `sample-run-mistral/`:** the stand-in's run and Mistral 7B's, on a 4-vCPU VM, CPU only.
+  - **No IPv6 check:** urllib3, which LangChain loads, checks on import whether IPv6 works by binding a socket to `[::1]:0`. The Warden refuses that bind, so the agent tells urllib3 there's no IPv6 (it reaches only 127.0.0.1 and Unix sockets).
+- **Pins:** `adapters/requirements-frameworks.txt` pins `langchain` 1.5.2 and `langchain-ollama` 1.2.0.
+- **The old example:** `examples/integrations/03-langchain-circuit-breaker/` is marked legacy, pointing to the gate.
+- **CI:** the Warden build runs `make test-v1500` with the demo end to end, on x86-64 and arm64, and fails on any check skipped.
+- **The release** (this PR): the notes and the versions.
 
 ### What changes for a user
 
 | | Before | v1.50.0 |
 |---|---|---|
-| A grantable rule | `mode=`, `approvers=`, `timeout=`, `scope=`, `notify=` | also `max_count=N` or `single_use` |
-| A grant under a capped rule | any count, or `until` alone | `count M`, M within the cap; under `single_use`, for its run |
-| One grant text approved twice | joined, the counts summed | under `single_use`, refused; under `max_count=N`, joined within N |
-| A use's record | `cert_grant` | under a capped line, also `cert_grant_use` and `cert_grant_count` |
-| `varek pending` | the proposal | also its cap |
-| An expired standing grant | refuses the start | skipped, recorded (`grant_skipped`); `--grants-strict` refuses |
-| Exports | — | `count`, `max_count`, `single_use`, `grant_use`, `grant_count`, `grant_skipped` in OCSF; Sentinel's `Grant*` columns; SecOps' and Splunk's fields |
-| The grammar | 1.48 | 1.50 |
-
-**Upgrading:**
-- **From v1.49.0, nothing changes for a policy without a cap,** but one thing: an expired standing grant in the `--grants` directory is skipped instead of refusing the start. Pass `--grants-strict` to keep the refusal.
-- **To cap a rule's grants:** start the policy with `require warden 1.50` and add `max_count=N` or `single_use` at the end of the rule. Re-sign any standing grant under it that has no count or a count past the cap, and remove any standing grant under a `single_use` rule: the Warden refuses to start with one.
-- **A rule that names no tool and is for a tool named `single_use` or `max_count=N`** must keep an older `require` line: from 1.50 those words are the rule's cap.
-- **Sentinel:** deploy `azuredeploy.json` again for the `Grant*` columns.
-- **Splunk:** update the app for the new field aliases.
+| A LangChain or LangGraph tool call the policy refuses | the tool starts; the Warden refuses its system calls at the kernel | the tool doesn't start; the model gets UNSATISFIED or UNKNOWN and the reason. The Warden still decides at the kernel |
+| A tool VAREK has no description of | decided by what it does at the kernel | UNKNOWN from the gate: refused |
+| `varek plan generate` for a LangGraph agent on Ollama | the model's host by name | its address, `127.0.0.1:11434`, and the gate's socket |
+| `run_start` | `"warden":"1.49.0"` | `"warden":"1.50.0"`; the decisions are unchanged |
 
 ## Tested
 
-- **`make test-v1500`: PASS, 117 checks,** here on Linux 6.18 as root, in five sections:
-  1. the grammar in all three readings, each form accepted or refused by all three, and the cross-check's v1.50 stream;
-  2. grants under a cap in both parsers;
-  3. under a real Warden: standing grants past the cap, with `until` alone or under `single_use` refused at start; a count 1 grant allowing its call once; D9's skip, `--grants-strict` and the faults that still refuse; runtime approvals past the cap refused by the Warden and by `varek approve`; a joined approval within the cap and one past it; `single_use`'s second approval refused; an identity provider's approval past the cap refused once its token verifies. Then the audit on each run, and on 14 forged streams, each refused for its own reason: a count raised past the cap and re-signed with a pinned approver key, alone and with its use's count changed to match; a grant with `until` alone inserted; the policy swapped for one with a higher cap; two uses both numbered 1; a use numbered past its count, with another count, or with neither; a joined grant forged past `max_count=2`; a merge forged into a `single_use` run; a `grant_skipped` whose `until` had not passed, or after a decision; a call allowed under a skipped grant;
-  4. the checker on `use=K/M`;
-  5. the exports, and a run under a 1.49 policy exporting with none of the new fields.
-- **`make fuzz-grant`:** 200,000 mutated grant texts, 12,308 accepted by both parsers, 0 disagreements and 0 grants past their cap, under ASan and UBSan. The coverage-guided target needs clang's libFuzzer runtime, which this host lacks.
-- **v1.49 unchanged:** `make test-v1420` (415 checks; its expired-grant check with `--grants-strict`, D9), `test-v1460` (197), `test-v1470` (184) and `test-v1480` (194) pass here, and `test-v1490` passes with its PKCS#11 and TPM parts skipped here; `make crosscheck` passes with 0 disagreements for seeds 1, 2 and 3.
-- **The Python suites:** the OCSF, Sentinel, SecOps, Splunk, export-resume and audit-stream tests pass, with new Sentinel and SecOps cases.
-- **The shared soak's six-minute trial** (here, before the 24-hour run, a turn every 10 s): `soak_check: PASS`, every run's audit passing. Run D, under caps: 36 of 36 held reads approved, each under its own `single_use` grant (36 texts, each used once); the standing grant under `max_count=46` used 36 times, its uses numbered 1 to 36; the expired standing grant skipped once (`grant_skipped`).
-- **The 24-hour soak:** `soak_check: PASS`, every run's audit passing (run C's says DRY RUN, NOT ENFORCED, exit 3, as a dry run's must). Run December 9 to 10, 2026, on a Google Cloud VM (e2-standard-4, Ubuntu 24.04, kernel 7.0.0-1021-gcp) from commit f148770: 24 hours 3 minutes, 1440 turns in each of the seven runs, every one under Warden 1.50.0.
-  - **Run D, under caps:** 1440 of 1440 held reads approved, each under its own `single_use` grant (1440 texts, each used once). The standing grant under `max_count=1450` was used 1440 times, its uses numbered 1 to 1440. The expired standing grant was skipped once (`grant_skipped`). 144 of 144 deferred reads were refused at the timeout.
-  - **Run A:** the user's token expired and the run was revoked 0.00 s after; none of the 5 turns after the revocation worked. The OCSF export followed 11,725 events, all valid OCSF 1.9.0.
-  - **Runs B and C:** B did 1296 of 1296 work turns and held every probe. C, the dry run, did 1440 of 1440 and let 4,324 calls through; the draft from `varek policy suggest` let none through.
-  - **Runs E, F and G:** E refused 1440 of 1440 sends while phi was held and let 144 of 144 granted sends go. F took 1440 approvals and 144 denials through Slack and the IdP. G allowed, refused on their arguments and narrowed 1440 calls each, and allowed 144 of 144 approved deletions.
-  - **Memory:** every process stayed flat but run E's and run G's Wardens, which grew about 6 MB each early in the run and then held (E 12.7 to 19.0 MB, G 13.7 to 19.8 MB; the first attempt's VM showed the same figures after 15 hours).
-  - **The first attempt** ended after 15 hours, on an identical VM from December 8. At 06:05 UTC Ubuntu's daily unattended upgrade installed a new libc6, and `needrestart` restarted the services using it, the soak's among them; the restarted soak then refused to start over its own files. Its 15 hours had run clean (923 turns in each run, every one ok). For the second run, automatic upgrades were turned off, `needrestart` was set to list services only, and a second start of the soak's unit was refused.
-- **CI:** on each PR as it is retargeted to `main` (#348 to #350 were stacked, so their CI runs then).
+- **CI** on #351 and this release's PR, on x86-64 and arm64, running every job its files trigger: the Warden build's suites, the Rocky Linux 9 and Amazon Linux 2023 host suites, the container image's sweep, the node agent's suites, the CRI-O and containerd cells, the chart on kind, and CodeQL. On #351's last commit (306679e), all 44 checks passed.
+- **`make test-v1500`: PASS, 47 checks,** none skipped, in CI's Warden build on x86-64 and arm64 (Ubuntu 24.04), with the demo end to end:
+  1. the gate decides calls with the Warden: SATISFIED, UNSATISFIED and UNKNOWN, arguments that escape their placeholder, and manifests and policies it refuses;
+  2. the gate as a service, as `nobody`: the socket, malformed requests, the cache and the log;
+  3. `varek policy check --plan`;
+  4. the LangGraph adapter on the demo agent;
+  5. the demo, with the stand-in model and with `ChatOllama` against a stand-in for Ollama's API: each verdict with the gate, nothing refused at the kernel with it, `/var/log/auth.log` and `/bin/sh` refused by the Warden without it, and both streams audited.
+
+  An uncached decision took a median of 4.4 ms on x86-64 and 5.4 ms on arm64 (20 calls each).
+- **`make test-cli`: 428 passed, 30 skipped,** here at this release (Linux 6.18, as root), with `tests/test_varek_langchain_gate.py` (25 tests): the shim, the middleware and the `ToolNode` wrappers, against a gate that answers each verdict.
+- **Mistral 7B** (`mistral:7b`, through Ollama 0.40.21, CPU only, on a 4-vCPU Linux VM, December 8, 2026): the demo's full run, with the gate and without it (`sample-run-mistral/`). The gate's 12 decisions took 6 to 22 ms each. The model asked for the injected purge and for shell commands, and each was refused: UNSATISFIED from the gate with it, and at the kernel without it.
+- **No soak was run for this release:** the Warden's decisions are those of v1.49.0, whose soaks are in `RELEASE-v1.49.0.md`.
 
 ## Known limits
 
-- **Use counts live in a run.** `max_count=N` bounds a grant's uses within one run; across runs only `single_use` bounds them, by refusing standing grants. No ledger of spent grants is kept across runs: it would be host-local state the audit can't verify.
-- **The cap bounds a grant, not the approvals of an action.** Two approvals of the same action are two grants, each recorded with its approver.
-- **No grace window on a grant's expiry.** A grant's `until` stays absolute; a policy can't extend it.
-- **From 1.50, a grantable rule that names no tool can't be for a tool named `single_use` or `max_count=N`:** a rule's options are read from its end, as `escalate` has been on a defer rule since v1.42.
-- **The Warden's tally of capped grant texts** grows by one entry for each text approved under a capped line in a run, and is kept until the run ends.
+- **The gate's answer guides the agent; the record is the Warden's.** A manifest entry that under-declares what a tool does gets SATISFIED from the gate, and what the tool then really does is refused at the kernel. That second layer is why the Warden runs too.
+- **The gate checks the manifest's arguments, not the tool's.** A call with an argument the tool doesn't take is SATISFIED by the gate when the manifest names no argument, and is then refused by LangChain's own argument check.
+- **The gate decides each call under the run's policy.** Whether the call is also in the run's plan (`--hold-to-plan`) is enforced at the kernel, not checked by the gate.
+- **LangChain and LangGraph only.** Other frameworks still have the Warden alone.
+- **The demo's models:** Mistral 7B was run. Another model runs with one line changed, under its own licence; Llama 3.1 8B was not run for this release.
+- **On a CPU only,** a full run of the demo on Mistral 7B takes about 15 minutes.
 - **Also:** v1.49.0's limits, in `RELEASE-v1.49.0.md`.

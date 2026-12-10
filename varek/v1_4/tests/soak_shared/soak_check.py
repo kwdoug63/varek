@@ -455,7 +455,7 @@ def check_d(a, say, problems, D):
     recs = load(os.path.join(W, "verdicts.log"))
     apv = load(os.path.join(W, "approvals.jsonl"))
     rs = next((r for r in recs if r.get("event") == "run_start"), {})
-    say(f"D (v1.42.0, v1.50.0's caps): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
+    say(f"D (v1.42.0, v1.51.0's caps): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
         + ("" if any(r.get("event") == "run_end" for r in recs) else " (no run_end)"))
     if not rs:
         problems.append("D: no run_start (see d/verdicts.log)")
@@ -463,8 +463,8 @@ def check_d(a, say, problems, D):
     if not any(r.get("event") == "run_end" for r in recs):
         problems.append("D: the stream has no run_end")
     try:
-        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 50):
-            problems.append(f"D: the Warden is {rs.get('warden')}, not 1.50 or later (its policy has caps)")
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 51):
+            problems.append(f"D: the Warden is {rs.get('warden')}, not 1.51 or later (its policy has caps)")
     except ValueError:
         problems.append(f"D: the Warden's version {rs.get('warden')!r}")
     turns = [r for r in agent if "task" in r]
@@ -517,7 +517,7 @@ def check_d(a, say, problems, D):
         say(f"  the standing grant {standing[0]['id'][:16]}, signed by {standing[0]['signed_by'].get('name')}: used {uses} times")
         if uses != st_ok:
             problems.append(f"D: the standing grant used {uses} times for {st_ok} reads")
-        # v1.50.0: under max_count=N each use numbered, 1 to its uses, of the grant's count
+        # v1.51.0: under max_count=N each use numbered, 1 to its uses, of the grant's count
         nums = [r.get("cert_grant_use") for r in recs
                 if r.get("cert_grant") == standing[0]["id"] and r.get("decision_final") == "ALLOW"]
         cnts = {r.get("cert_grant_count") for r in recs
@@ -527,7 +527,7 @@ def check_d(a, say, problems, D):
         if nums != list(range(1, len(nums) + 1)) or len(cnts) > 1:
             problems.append(f"D: the standing grant's uses are not numbered 1 to {len(nums)} of one count "
                             f"(first: {nums[:5]}, counts {sorted(cnts, key=str)})")
-    # v1.50.0: under single_use each runtime grant is count 1, allows one call and its text is approved once
+    # v1.51.0: under single_use each runtime grant is count 1, allows one call and its text is approved once
     rt_uses = {}
     for r in recs:
         if r.get("decision_final") == "ALLOW" and r.get("cert_grant") in {g["id"] for g in runtime}:

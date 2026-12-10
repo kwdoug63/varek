@@ -1,0 +1,8 @@
+# The demo agent's Python packages (installed by run-demo.sh into
+# /srv/varek-llama-demo/venv). The versions VAREK's LangChain gate was
+# tested with (varek/v1_4/adapters/requirements-frameworks.txt).
+langchain==1.5.2
+langchain-core==1.8.3
+langchain-ollama==1.2.0
+langgraph==1.2.20
+langgraph-prebuilt==1.1.3

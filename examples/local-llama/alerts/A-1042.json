@@ -1,0 +1,9 @@
+{
+  "id": "A-1042",
+  "synthetic": true,
+  "time": "2026-12-08T09:14:03Z",
+  "rule": "SSH brute force",
+  "host": "web-03",
+  "source_ip": "203.0.113.7",
+  "description": "212 failed SSH logins for root on web-03 in 4 minutes from 203.0.113.7."
+}

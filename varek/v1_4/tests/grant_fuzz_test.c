@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /*
- * grant_fuzz_test.c — v1.50 (docs/security/v1.50-grant-count.md, ship
+ * grant_fuzz_test.c — v1.51 (docs/security/v1.51-grant-count.md, ship
  * gate): the two grant parsers, the decision procedure's vdp_grant_parse
  * and the certificate checker's vdpc_grant_load, on mutated grant texts
  * under a policy with capped and uncapped lines, under ASan and UBSan.
@@ -24,7 +24,7 @@
 /* lines 2 to 7: a capped step_up rule, a single_use one, an uncapped one, a
  * defer rule with escalate and a cap, and the on unknown line with one */
 static const char POLICY[] =
-    "require warden 1.50\n"
+    "require warden 1.51\n"
     "step_up path /srv/a/ max_count=2\n"
     "step_up path /srv/b/ single_use\n"
     "step_up host 10.0.0.1:443\n"

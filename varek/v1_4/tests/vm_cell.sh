@@ -125,6 +125,8 @@ if [ "$CMD" = inside ]; then
             'no git or no v1\.13\.0 tag'     # the checkout is shallow, without tags
             'needs a host in FIPS mode'     # v1.41: these VMs are not; tests/fips_acceptance.sh runs on one
             'cannot keep a held call waiting while the run is frozen'   # v1.42 step 4: RHEL 9's 5.14 kernel (5.19 needed); Amazon Linux 2023's 6.1 freezes
+            'VAREK_FW_PYTHON names no Python with langchain'   # v1.50: the framework pins install on Ubuntu, where warden-build.yml runs test-v1500 with them
+            'set VAREK_TEST_DEMO=1'         # v1.50: the demo end to end needs VAREK installed and PyPI; warden-build.yml runs it (its last step)
         )
         # v1.49 (A11): test_v1490's token and TPM parts skip only where the
         # host's repositories lack a package they need (arm64_sweep.sh lists

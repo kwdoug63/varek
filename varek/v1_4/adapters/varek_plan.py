@@ -21,9 +21,12 @@ import sys
 import types
 from urllib.parse import urlsplit
 
-VERSION = "1.50.0"
+VERSION = "1.51.0"
 LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
 HOSTPORT = re.compile(r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}")
+# v1.50: the other destinations a net_connect step names (as the Warden reads them): an IPv6 address
+# with its port, and a Unix socket's path
+NET_TARGET = re.compile(r"\[[0-9A-Fa-f:.]{2,45}\]:[0-9]{1,5}|unix:/[^\s\x00-\x1f\x7f]{1,4090}")
 MAX_STEPS = 256
 # the methods an MCP client sends before its first tool call (each decided by
 # the policy as a call, v1.31): the handshake, and the list of tools
@@ -271,10 +274,28 @@ def host_steps(P, hosts):
     P.comment()
     P.comment("the hosts the agent reaches")
     for lab, hp, why in hosts:
-        if not isinstance(hp, str) or not HOSTPORT.fullmatch(hp):
-            raise AdapterError(f"the host {hp!r} is not HOST:PORT")
+        if not isinstance(hp, str) or not (HOSTPORT.fullmatch(hp) or NET_TARGET.fullmatch(hp)):
+            raise AdapterError(f"the host {hp!r} is not HOST:PORT, [IPv6]:PORT or unix:/PATH")
         P.comment(f"  {hp}: {why}")
         P.step("net_connect", hp, lab)
+
+
+LOOPBACK_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback")
+
+
+def loopback_numeric(hp):
+    """v1.50: HOST:PORT with a loopback name written as its address
+    (localhost:11434 is 127.0.0.1:11434; ip6-localhost is [::1]): the
+    Warden decides a connection to a loopback address on the address
+    alone, so only a numeric rule allows it, and a run held to its plan is
+    covered only by a step naming the address the agent dials"""
+    if not isinstance(hp, str):
+        return hp
+    host, sep, port = hp.rpartition(":")
+    h = host.lower().rstrip(".")
+    if sep and (h in LOOPBACK_NAMES or h.endswith(".localhost")):
+        return f"[::1]:{port}" if h.startswith("ip6-") else f"127.0.0.1:{port}"
+    return hp
 
 
 def hostport_of_url(url, default_port=443):

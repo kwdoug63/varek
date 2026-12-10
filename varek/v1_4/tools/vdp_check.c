@@ -251,7 +251,7 @@ int main(int argc, char **argv) {
             printf("approver-issuer %d %s %s %s %s\n", g_pol.apv_issuers[k].line, g_pol.apv_issuers[k].iss,
                    g_pol.apv_issuers[k].aud, g_pol.apv_issuers[k].jwks[0] ? g_pol.apv_issuers[k].jwks : "-",
                    g_pol.apv_issuers[k].groups);
-        /* v1.50 step 1 (docs/security/v1.50-grant-count.md, D1): each grantable
+        /* v1.51 step 1 (docs/security/v1.51-grant-count.md, D1): each grantable
          * line's cap, only where it has one */
         for (size_t i = 0; i < g_pol.n; i++) {
             const vdp_rule_t *r = &g_pol.rules[i];
