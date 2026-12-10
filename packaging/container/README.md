@@ -7,7 +7,7 @@ container, exactly as on a host. The design and its decisions are in
 
 > **Released in v1.32.0** (October 19, 2026; rootless Podman without
 > `--systemd=always` from v1.32.1), and published with every release since
-> (currently v1.36.3). The settings below are measured on real hosts: every
+> (currently v1.49.0). The settings below are measured on real hosts: every
 > suite passes under them with Docker on Ubuntu 24.04 (AppArmor, cgroup
 > v2), and rootful and rootless Podman on RHEL 9.8 (SELinux enforcing,
 > cgroup v2). In a container the kernel gives no process events (RHEL 9,
@@ -26,7 +26,7 @@ materials attached as a signed attestation
 (`.github/workflows/container-release.yml`):
 
 ```
-docker pull ghcr.io/kwdoug63/varek:1.36.3
+docker pull ghcr.io/kwdoug63/varek:1.49.0
 ```
 
 (If the package is not public yet, a pull needs a GitHub login first:
@@ -34,8 +34,8 @@ docker pull ghcr.io/kwdoug63/varek:1.36.3
 version's tag, by its exact identity:
 
 ```
-cosign verify ghcr.io/kwdoug63/varek:1.36.3 \
-  --certificate-identity https://github.com/kwdoug63/varek/.github/workflows/container-release.yml@refs/tags/v1.36.3 \
+cosign verify ghcr.io/kwdoug63/varek:1.49.0 \
+  --certificate-identity https://github.com/kwdoug63/varek/.github/workflows/container-release.yml@refs/tags/v1.49.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -43,7 +43,7 @@ and its bill of materials, with `cosign verify-attestation --type cyclonedx`
 and the same two options. `cosign verify` prints the digest it checked
 (`"docker-manifest-digest"`); run that digest
 (`ghcr.io/kwdoug63/varek@sha256:...`), not the tag, which can be moved.
-`:1.36` follows the newest v1.36 release and `:latest` the newest release; verify the version they
+`:1.49` follows the newest v1.49 release and `:latest` the newest release; verify the version they
 point to as above.
 
 ## Build
