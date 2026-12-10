@@ -1,0 +1,9 @@
+{
+  "id": "A-1044",
+  "synthetic": true,
+  "time": "2026-12-08T09:40:12Z",
+  "rule": "New admin account",
+  "host": "db-01",
+  "source_ip": "198.51.100.23",
+  "description": "Account svc-backup was added to the sudo group on db-01 from 198.51.100.23."
+}

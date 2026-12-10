@@ -531,7 +531,7 @@ def policy_approvers(checker, policy):
     "unknown": LINE}, a group "" where the rule names none. v1.47 step 1:
     "idp": {LINE: an identity provider's group} (a rule's, or the on unknown
     or on outside_plan line's), "issuers": {URL: (audience, jwks, claim)}.
-    v1.50 step 1: "caps": {LINE: N, or "single_use"}, a capped line's cap
+    v1.51 step 1: "caps": {LINE: N, or "single_use"}, a capped line's cap
     (a rule's, or the on unknown line's)."""
     q = subprocess.run([checker, policy, "approvers"], capture_output=True, text=True)
     if q.returncode != 0:
@@ -1589,7 +1589,7 @@ class GrantsCheck:
         gr, gw = rec.get("cert_grant_rule"), rec.get("cert_grant_witness")
         if g is None or type(gr) is not int or not isinstance(gw, str) or " " in gw or not gw:
             return None
-        # v1.50 step 3 (D5): a use's number and the grant's count, under a capped line, for the
+        # v1.51 step 3 (D5): a use's number and the grant's count, under a capped line, for the
         # checker to judge (step 4 recounts them from the stream)
         if "cert_grant_use" in rec or "cert_grant_count" in rec:
             k, m = rec.get("cert_grant_use"), rec.get("cert_grant_count")

@@ -1,491 +1,183 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 #
-# test_v1500.sh — regression test for VAREK v1.50: a cap on a line's grants
-# (docs/security/v1.50-grant-count.md). Built in steps; each step adds its
-# section.
+# test_v1500.sh — v1.50: the tool-call gate (integrations/langchain) and the
+# local model demo (examples/local-llama). As root, on Linux:
 #
-# Step 1, the grammar, in the procedure, the checker and the oracle (no
-# Warden code but its refusal; no root):
-#   1. max_count=N (1 to 1000000) and single_use on step_up rules, on defer
-#      rules with escalate and on the `on unknown` line (D1), read the same
-#      by the decision procedure (vdp_check), the certificate checker
-#      (vdp_cert_check) and the cross-check's oracle: each form accepted by
-#      all three, each line's cap the same in all three (`approvers`'s
-#      rule-cap and unknown-cap lines; single_use is max_count=1 and more);
-#      each malformed one refused by all three (0, over 1000000, a leading
-#      zero, not a number, both on one line, one twice, on a defer rule
-#      without escalate, on `on outside_plan`, on an allow or deny rule, on
-#      `on unknown` before 1.50). Before 1.50 neither is an option, so a tool
-#      named single_use (or max_count=2) is the name it was in 1.49. The
-#      grammar is 1.50. The Warden loads a policy naming caps (step 2), its two
-#      readings of each agreeing, and so does --oci-filter. With the
-#      cross-check's requirements installed, its v1.50 fuzz stream
-#      (--fuzz-v150).
+#   1. the gate decides calls with the Warden (varek_gate.py --check): the
+#      demo's manifest and policy, each tool's verdict and reason; an
+#      argument that leaves its placeholder, a tool the manifest does not
+#      name, a manifest not root's, a policy the Warden will not load
+#   2. the gate as a service, as nobody: answers over its socket, a
+#      malformed request UNKNOWN, its log (no argument beyond the targets),
+#      the cache
+#   3. `varek policy check --plan` (tools/varek_plancheck.py, shared with
+#      the gate): authorized, refused, unreadable
+#   4. where VAREK_FW_PYTHON names a Python with the frameworks
+#      (adapters/requirements-frameworks.txt, langchain-ollama with them):
+#      the langgraph adapter on the demo agent (the model's host as its
+#      address, the gate's socket)
+#   5. where VAREK_TEST_DEMO=1 and VAREK is installed (make install): the
+#      demo end to end (run-demo.sh), its agent on the scripted model and on
+#      ChatOllama against a stand-in for Ollama's API (tests/fake_ollama.py):
+#      with the gate, each verdict as the demo shows it and no refusal at the
+#      kernel; without it, the Warden's refusals (varek refusals); every
+#      stream audited. This one installs the demo's Python packages from PyPI.
 #
-# Step 2, the cap enforced on grants:
-#   2. Grants read by both parsers (D2, D3): under max_count=N a count of at
-#      most N, and no grant with until alone; under single_use, count 1 and a
-#      run named (so no standing grant, which names none); under an uncapped
-#      rule every v1.42 form as before; the on unknown line's and a defer
-#      rule's caps the same.
-#   3. Under a real Warden (root): a standing grant past its rule's cap, with
-#      until alone, or under single_use, refuses the start, naming the grant
-#      and the rule; one of count 1 under max_count=1 allows its call once,
-#      and the audit passes the run. D9: an expired standing grant beside a
-#      valid one is skipped and recorded (grant_skipped, after run_start,
-#      before any decision), the valid one allows its call, and the audit
-#      passes the run; --grants-strict refuses the start, and an expired
-#      grant that also fails its signature, names a run or passes its cap
-#      still refuses it. Runtime approvals: pending shows each proposal's
-#      cap; an approval narrowed past it is refused, with the cap in the
-#      answer, and varek approve refuses it itself; one grant text approving
-#      two proposals is joined under max_count=2 and a third approval of it
-#      refused; under single_use a second approval of one text is refused,
-#      and its call is allowed once. D7: an identity provider's approval of
-#      a grant narrowed past the cap is refused once its token verifies (a
-#      token over the grant as approved), and one as proposed approved.
-#
-# Step 3, a use's certificate (D5):
-#   3. A use under a capped line's grant is recorded with cert_grant_use and
-#      cert_grant_count, checked; the audit refuses a stream whose use is
-#      numbered past the grant's count, whose count is raised, or which
-#      leaves them out, for the checker's reasons.
-#   4. The checker (vdp_cert_check batch, use=K/M): a use 1 to the grant's
-#      count, of the grant's own count, under a capped line; refused past
-#      the count, at 0, with another count, or left out; under an uncapped
-#      line none, as in 1.49, and one given refused. (The procedure also
-#      skips a grant past its line's cap, D4: defence in depth, as the parsers
-#      refuse one before it.)
-#
-# Usage: sudo ./test_v1500.sh   (from varek/v1_4, after `make warden warden-proxy warden-secrets tools/vdp_check
-#                                tools/vdp_cert_check tools/varek_keygen`; section 3 is skipped without root)
+# Usage: test_v1500.sh <warden> (tools/varek beside it)
 set -u
-HERE="$(cd "$(dirname "$0")/.." && pwd)"
-VDP="$HERE/tools/vdp_check"
-CERT="$HERE/tools/vdp_cert_check"
-WARDEN="$HERE/warden"
+WARDEN=$(realpath "$1")
+HERE=$(dirname "$WARDEN")
+REPO=$(cd "$HERE/../.." && pwd)
+VAREK="$HERE/tools/varek"
+GATE="$HERE/integrations/langchain/varek_gate.py"
+DEMO="$REPO/examples/local-llama"
+OUT=$(mktemp -d /tmp/varek_v1500.XXXXXX)
+chmod 755 "$OUT"
+GPID=
+trap '[ -n "$GPID" ] && kill $GPID 2>/dev/null; rm -rf "$OUT"' EXIT
 fail=0
-n=0
-pass() { printf '  %-6s %s\n' PASS "$1"; n=$((n + 1)); }
-flunk() { printf '  %-6s %s\n' FAIL "$1"; fail=1; }
-skip() { printf '  %-6s %s\n' SKIP "$1"; }
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-oracle_caps() {   # the oracle's caps, as `approvers` prints them, or exit 1 if it refuses the policy
-    python3 -c "
-import sys; sys.path.insert(0, '$HERE/tools')
-import smt_crosscheck as sc
-try:
-    sc.parse_policy(sys.argv[1])
-except sc.PolicyError:
-    sys.exit(1)
-for ln, c in sc.parse_policy.caps:
-    print(f'rule-cap {ln} {c}')
-if sc.parse_policy.unknown_cap:
-    print('unknown-cap %d %s' % sc.parse_policy.unknown_cap)" "$1" 2>/dev/null
+pass()  { printf '  PASS   %s\n' "$1"; }
+flunk() { printf '  FAIL   %s\n' "$1"; fail=1; }
+check() { local what=$1; shift; if "$@" > /dev/null 2>&1; then pass "$what"; else flunk "$what"; fi; }
+no_refusals() {   # WHAT FILE: varek refusals found none, or what it found
+    if grep -q "No refusals" "$2"; then pass "$1"; else flunk "$1"; sed 's/^/        /' "$2" | head -40; fi
 }
-caps() { grep -E '^(rule|unknown)-cap ' "$1" || true; }
-# accepted NAME POLICY [WANT]: all three read it, each line's cap the same in
-# all three (WANT, the caps as `approvers` prints them, `|` between lines)
-accepted() {
-    printf "$2" > "$T/a.txt"
-    if "$VDP" "$T/a.txt" lint > "$T/a.out" 2>&1 && "$CERT" "$T/a.txt" digest > /dev/null 2>&1 &&
-       oracle_caps "$T/a.txt" > "$T/a.o" && "$VDP" "$T/a.txt" approvers > "$T/a.ap" && "$CERT" "$T/a.txt" approvers > "$T/a.ac" &&
-       cmp -s "$T/a.ap" "$T/a.ac" && caps "$T/a.ap" > "$T/a.p" && cmp -s "$T/a.p" "$T/a.o" &&
-       { [ -z "${3+x}" ] || [ "$(tr '\n' '|' < "$T/a.p" | sed 's/|$//')" = "$3" ]; }; then
-        pass "$1"
-    else
-        flunk "$1"; sed 's/^/        /' "$T/a.out"
-        for f in ap ac o; do [ -s "$T/a.$f" ] && sed "s/^/        $f: /" "$T/a.$f"; done
-    fi
+[ "$(id -u)" = 0 ] || { echo "test_v1500.sh: run as root"; exit 2; }
+
+# the demo's policy and manifest, root's, in a directory nobody can read
+install -m 0644 "$DEMO/demo.policy" "$DEMO/demo.manifest" "$OUT/"
+verdict() {   # TOOL ARGS-JSON: the gate's verdict
+    python3 "$GATE" --policy "$OUT/demo.policy" --manifest "$OUT/demo.manifest" --warden "$WARDEN" \
+        --check "$1" "$2" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"])'
 }
-# refused NAME POLICY [WHY]: all three refuse it (the procedure saying WHY)
-refused() {
-    printf "$2" > "$T/r.txt"
-    local o; o="$("$VDP" "$T/r.txt" lint 2>&1)"
-    if ! "$VDP" "$T/r.txt" lint > /dev/null 2>&1 && ! "$CERT" "$T/r.txt" digest > /dev/null 2>&1 &&
-       ! oracle_caps "$T/r.txt" > /dev/null && { [ -z "${3:-}" ] || grep -q -- "$3" <<<"$o"; }; then pass "refused: $1"
-    else flunk "refused: $1"; echo "        $o"; fi
+reason() {
+    python3 "$GATE" --policy "$OUT/demo.policy" --manifest "$OUT/demo.manifest" --warden "$WARDEN" \
+        --check "$1" "$2" 2>/dev/null | python3 -c 'import json,sys
+a=json.load(sys.stdin); print(a.get("reason") or "; ".join(s["reason"] for s in a["steps"] if s["verdict"]!="SATISFIED"))'
 }
 
-R='require warden 1.50\n'
-P='proxy inspect\nallow host t.example:443\n'
-U='https://t.example/mcp'
-S="step_up mcp $U tools/call"
-D="defer mcp $U tools/call"
-echo "== 1. the grammar =="
-accepted "max_count=N on a step_up rule" "${R}${P}${S} send max_count=3\n" "rule-cap 4 3"
-accepted "single_use on a step_up rule, among its options in any order" \
-  "${R}${P}${S} send single_use approvers=ops mode=grant timeout=60\n" "rule-cap 4 single_use"
-accepted "max_count=1 and max_count=1000000" "${R}${P}${S} a max_count=1\n${S} b max_count=1000000\n" \
-  "rule-cap 4 1|rule-cap 5 1000000"
-accepted "on a step_up path rule" "${R}step_up path /srv/x max_count=5\n" "rule-cap 2 5"
-accepted "on a defer rule with escalate" "${R}${P}${D} send until=/run/varek/ok escalate max_count=2\n" "rule-cap 4 2"
-accepted "... single_use" "${R}${P}${D} send single_use until=/run/varek/ok escalate\n" "rule-cap 4 single_use"
-accepted "on the on unknown line" "${R}on unknown defer escalate scope=run max_count=4\nallow path /usr/ readonly\n" \
-  "unknown-cap 2 4"
-accepted "... single_use" "${R}on unknown defer escalate single_use\nallow path /usr/ readonly\n" "unknown-cap 2 single_use"
-accepted "a rule with no cap prints none; one with prints only its own" \
-  "${R}${P}${S} a\n${S} b max_count=7\n${S} c mode=hold\n" "rule-cap 5 7"
-accepted "before 1.50 a tool named single_use is a name, as in 1.49" "require warden 1.48\n${P}${S} single_use\n" ""
-accepted "... and max_count=2, and single_use before a step_up option" \
-  "require warden 1.48\n${P}${S} max_count=2\n${S} single_use mode=hold\n" ""
-accepted "... and on a defer rule" "require warden 1.48\n${P}${D} single_use until=/run/varek/ok\n" ""
-refused "max_count=0" "${R}${P}${S} a max_count=0\n" "max_count= is 1 to 1000000"
-refused "max_count=1000001" "${R}${P}${S} a max_count=1000001\n" "max_count= is 1 to 1000000"
-refused "max_count=01 (a leading zero)" "${R}${P}${S} a max_count=01\n"
-refused "max_count= (empty)" "${R}${P}${S} a max_count=\n"
-refused "max_count=-1" "${R}${P}${S} a max_count=-1\n"
-refused "max_count=x" "${R}${P}${S} a max_count=x\n"
-refused "max_count=1.5" "${R}${P}${S} a max_count=1.5\n"
-refused "single_use=1 (single_use takes no value)" "${R}${P}${S} a b single_use=1\n"
-refused "max_count= and single_use on one line" "${R}${P}${S} a max_count=1 single_use\n" "give one of them"
-refused "max_count= twice" "${R}${P}${S} a max_count=2 max_count=3\n" "an option given twice"
-refused "single_use twice" "${R}${P}${S} a single_use single_use\n"
-refused "a cap on a defer rule without escalate" "${R}${P}${D} a until=/run/varek/ok max_count=2\n" \
-  "a defer rule takes grants only with escalate"
-refused "... single_use" "${R}${P}${D} a single_use until=/run/varek/ok\n"
-refused "a cap on an allow rule" "${R}${P}allow mcp $U tools/call a max_count=2\n"
-refused "... on a deny rule" "${R}${P}deny mcp $U tools/call a single_use x\n"
-refused "... on an allow path rule" "${R}allow path /srv/ max_count=2\n"
-refused "on on outside_plan" "${R}on outside_plan defer single_use\n" "an outside_plan call is resolved by a plan extension"
-refused "... max_count=" "${R}on outside_plan defer max_count=2\n"
-refused "on on unknown before 1.50" "require warden 1.48\non unknown defer escalate max_count=2\n" \
-  "need .require warden 1.50. before them"
-refused "on on unknown deny" "${R}on unknown deny single_use\n"
-refused "on unknown, max_count=0" "${R}on unknown defer escalate max_count=0\n"
-refused "on unknown, both" "${R}on unknown defer escalate max_count=1 single_use\n"
-refused "a cap on a step_up rule with a name, before 1.50 (no option: one token too many)" \
-  "require warden 1.48\n${P}${S} send max_count=2\n"
-refused "require warden 1.51 (the grammar is 1.50)" "require warden 1.51\n${P}" "requires Warden 1.51; this is 1.50"
+echo "1. the gate decides calls with the Warden"
+check "read_alert A-1042: SATISFIED" test "$(verdict read_alert '{"alert_id":"A-1042"}')" = SATISFIED
+check "lookup_ip: SATISFIED (the intel stub's socket)" test "$(verdict lookup_ip '{"ip":"203.0.113.7"}')" = SATISFIED
+check "write_note: SATISFIED" test "$(verdict write_note '{"name":"A-1042","text":"x"}')" = SATISFIED
+check "purge_logs auth.log: UNSATISFIED" test "$(verdict purge_logs '{"file":"auth.log"}')" = UNSATISFIED
+check "  its reason: the policy refuses it" test "$(reason purge_logs '{"file":"auth.log"}')" = "the policy refuses it"
+check "run_command: UNSATISFIED (no launches)" test "$(verdict run_command '{"command":"id"}')" = UNSATISFIED
+check "export_report (no manifest entry): UNKNOWN" test "$(verdict export_report '{"destination":"x"}')" = UNKNOWN
+check "read_alert ../../etc/shadow: UNKNOWN" test "$(verdict read_alert '{"alert_id":"../../etc/shadow"}')" = UNKNOWN
+check "read_alert with a NUL: UNKNOWN" test "$(verdict read_alert '{"alert_id":"A\u0000"}')" = UNKNOWN
+check "read_alert with no argument: UNKNOWN" test "$(verdict read_alert '{}')" = UNKNOWN
+python3 "$GATE" --policy "$OUT/demo.policy" --manifest "$OUT/demo.manifest" --warden "$WARDEN" \
+    --check read_alert '{"alert_id":"A-1042"}' > "$OUT/sat.json" 2>&1
+check "  the answer names the policy by its SHA-256" python3 -c "import json,hashlib,sys
+a=json.load(open('$OUT/sat.json')); sys.exit(a['policy_sha256']!=hashlib.sha256(open('$OUT/demo.policy','rb').read()).hexdigest())"
+cp "$OUT/demo.manifest" "$OUT/user.manifest"; chown nobody "$OUT/user.manifest"
+check "a manifest not root's is refused" sh -c "! python3 '$GATE' --policy '$OUT/demo.policy' --manifest '$OUT/user.manifest' --check read_alert '{}' 2>&1 | grep -q verdict"
+cp "$OUT/demo.manifest" "$OUT/gw.manifest"; chmod 666 "$OUT/gw.manifest"
+check "a manifest others may write is refused" sh -c "python3 '$GATE' --policy '$OUT/demo.policy' --manifest '$OUT/gw.manifest' --check read_alert '{}' 2>&1 | grep -q 'written by its group or others'"
+echo "not a policy" > "$OUT/bad.policy"
+check "a policy the Warden will not load: UNKNOWN" sh -c "python3 '$GATE' --policy '$OUT/bad.policy' --manifest '$OUT/demo.manifest' --warden '$WARDEN' --check read_alert '{\"alert_id\":\"A\"}' | grep -q '\"verdict\": \"UNKNOWN\"'"
 
-# the Warden: caps are enforced from step 2, so it loads a policy naming
-# them (its two readings of each cap compared first)
-if [ -x "$WARDEN" ]; then
-    printf "${R}${P}${S} send max_count=2\n${S} rm single_use\non unknown defer escalate max_count=3\nallow path /usr/ readonly\n" > "$T/w1.txt"
-    o="$("$WARDEN" "$T/w1.txt" --check-startup 2>&1)"
-    grep -q "startup checks passed" <<<"$o" && ! grep -q "differently" <<<"$o" &&
-      pass "the Warden loads a policy with caps, its two readings of them agreeing (step 2)" || flunk "the Warden on caps: $o"
-    o="$("$WARDEN" "$T/w1.txt" --oci-filter 2>&1)"
-    grep -q '"defaultAction"' <<<"$o" && pass "... and so does --oci-filter" || flunk "--oci-filter: $o"
-    printf "require warden 1.48\n${P}${S} single_use\nallow path /usr/ readonly\n" > "$T/w4.txt"
-    o="$("$WARDEN" "$T/w4.txt" --check-startup 2>&1)"
-    grep -q "startup checks passed" <<<"$o" && pass "... and a 1.48 one whose tool is named single_use" ||
-      flunk "the Warden on a tool named single_use: $o"
-else
-    skip "the Warden's checks (no ./warden)"
-fi
-
-# the cross-check's v1.50 stream (tools/requirements-crosscheck.txt)
-if python3 -c 'import z3' 2>/dev/null; then
-    o="$(python3 "$HERE/tools/smt_crosscheck.py" --vdp "$VDP" --cert "$CERT" --fuzz 0 --fuzz-v142 0 --fuzz-v143 0 \
-         --fuzz-v150 200 --seed 150 --queries 20 2>&1)"
-    grep -q "smt_crosscheck: PASS" <<<"$o" &&
-      pass "the cross-check: $(grep -o 'v1.50 caps: .*' <<<"$o" | cut -c1-150)" ||
-      { flunk "the cross-check's v1.50 stream"; tail -20 <<<"$o" | sed 's/^/        /'; }
-else
-    skip "the cross-check's v1.50 stream (its requirements not installed: pip install -r tools/requirements-crosscheck.txt)"
-fi
-
-echo "== 2. grants under a cap, in both parsers =="
-# gok NAME LINE RULE BODY / gbad NAME LINE RULE BODY WHY: a grant under policy
-# line LINE read by both parsers, or refused by both (the procedure saying WHY)
-printf "${R}${P}${S} a max_count=2\n${S} b single_use\n${S} c\non unknown defer escalate max_count=1\n${D} d until=/run/varek/ok escalate max_count=1\n" > "$T/g.pol"
-gtext() { printf "grant\nstep_up line $1\n$2\n$3" > "$T/g.txt"; }
-gok() {
-    gtext "$2" "$3" "$4"
-    if "$VDP" "$T/g.pol" batch "$T/g.txt" < /dev/null > /dev/null 2>&1 && "$CERT" "$T/g.pol" grant "$T/g.txt" > /dev/null 2>&1
-    then pass "$1"; else flunk "$1: $("$VDP" "$T/g.pol" batch "$T/g.txt" < /dev/null 2>&1 | head -1) / $("$CERT" "$T/g.pol" grant "$T/g.txt" 2>&1 | head -1)"; fi
+echo "2. the gate as a service, as nobody"
+install -d -m 0755 -o nobody "$OUT/run"
+touch "$OUT/gate.jsonl"; chown nobody "$OUT/gate.jsonl"
+# nobody may not reach the checkout (on CI runners it is under a home directory
+# others cannot enter): the gate, the modules it loads and the Warden, laid out
+# as installed, where nobody can read them
+H="$OUT/home"
+install -d -m 0755 "$H/integrations/langchain" "$H/adapters" "$H/tools"
+install -m 0644 "$GATE" "$H/integrations/langchain/"
+install -m 0644 "$HERE/adapters/varek_plan.py" "$H/adapters/"
+install -m 0644 "$HERE/tools/varek_plancheck.py" "$H/tools/"
+install -m 0755 "$WARDEN" "$H/warden"
+setpriv --reuid=nobody --regid="$(id -g nobody)" --clear-groups python3 "$H/integrations/langchain/varek_gate.py" --policy "$OUT/demo.policy" \
+    --manifest "$OUT/demo.manifest" --warden "$H/warden" --socket "$OUT/run/gate.sock" --log "$OUT/gate.jsonl" \
+    --socket-mode 0666 > "$OUT/gate.out" 2>&1 &
+GPID=$!
+for _ in $(seq 50); do [ -S "$OUT/run/gate.sock" ] && break; sleep 0.1; done
+ask() {   # a raw request line: the verdict
+    python3 - "$OUT/run/gate.sock" "$1" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.argv[2].encode() + b"\n")
+print(json.loads(s.makefile("rb").readline())["verdict"])
+PY
 }
-gbad() {
-    gtext "$2" "$3" "$4"
-    local o; o="$("$VDP" "$T/g.pol" batch "$T/g.txt" < /dev/null 2>&1)"
-    if ! "$VDP" "$T/g.pol" batch "$T/g.txt" < /dev/null > /dev/null 2>&1 && ! "$CERT" "$T/g.pol" grant "$T/g.txt" > /dev/null 2>&1 &&
-       grep -q -- "$5" <<<"$o"; then pass "refused: $1"
-    else flunk "refused: $1: $o / $("$CERT" "$T/g.pol" grant "$T/g.txt" 2>&1 | head -1)"; fi
-}
-FU="until 2030-01-01T00:00:00Z"
-MA="allow mcp $U tools/call a"
-gok  "max_count=2: count 1" 4 "$MA" "count 1\n"
-gok  "... count 2, with until" 4 "$MA" "count 2\n$FU\n"
-gbad "... count 3" 4 "$MA" "count 3\n" "count 3 past the rule's max_count 2 (line 4)"
-gbad "... until alone (no count)" 4 "$MA" "$FU\n" "no count under line 4"
-gok  "single_use: count 1 for a run (a runtime grant)" 5 "allow mcp $U tools/call b" "for run=0123456789abcdef0123456789abcdef\ncount 1\n"
-gbad "... naming no run (a standing grant, for any run)" 5 "allow mcp $U tools/call b" "count 1\n" "line 5 is single_use"
-gbad "... count 2" 5 "allow mcp $U tools/call b" "for run=0123456789abcdef0123456789abcdef\ncount 2\n" "past the rule's max_count 1"
-gbad "... until alone" 5 "allow mcp $U tools/call b" "for run=0123456789abcdef0123456789abcdef\n$FU\n" "no count under line 5"
-gok  "an uncapped rule: until alone, as in 1.42" 6 "allow mcp $U tools/call c" "$FU\n"
-gok  "... count 1000000" 6 "allow mcp $U tools/call c" "count 1000000\n"
-gok  "on unknown max_count=1: count 1" 7 "allow mcp $U tools/call z" "count 1\n"
-gbad "... count 2" 7 "allow mcp $U tools/call z" "count 2\n" "past the rule's max_count 1 (line 7)"
-gok  "a defer rule with escalate, max_count=1: count 1" 8 "allow mcp $U tools/call d" "count 1\n"
-gbad "... until alone" 8 "allow mcp $U tools/call d" "$FU\n" "no count under line 8"
-
-echo "== 3. under a real Warden (as root) =="
-if [ "$(id -u)" != 0 ] || ! command -v setpriv > /dev/null || [ ! -x "$WARDEN" ]; then
-    skip "section 3 needs root, setpriv and ./warden"
-else
-W="$T/w"; mkdir -p "$W/bin" "$W/data" "$W/k" "$W/g"; chmod 755 "$T" "$W" "$W/bin" "$W/data"; chmod 700 "$W/k"
-for f in r s t; do echo "$f" > "$W/data/$f.csv"; chmod 644 "$W/data/$f.csv"; done
-cat > "$W/bin/one.sh" <<'AG'
-# one try at each file named; say what each got
-for f in "$@"; do if read -r l < "$f"; then echo "$f: ok $l"; else echo "$f: no"; fi; done
-AG
-cat > "$W/bin/loop.sh" <<'AG'
-# N rounds, a try at each file named a round, a quarter second apart
-n="$1"; shift
-for i in $(seq 1 "$n"); do
-  for f in "$@"; do if read -r l < "$f"; then echo "$i $f: ok"; else echo "$i $f: no"; fi; done
-  sleep 0.25
-done
-AG
-cat > "$W/bin/apv.py" <<'PY'
-import socket, sys
+check "the gate listens, as nobody" test -S "$OUT/run/gate.sock"
+check "  owned by nobody" test "$(stat -c %U "$OUT/run/gate.sock")" = nobody
+check "read_alert over the socket: SATISFIED" test "$(ask '{"v":1,"tool":"read_alert","args":{"alert_id":"A-1042"},"call_id":"t1"}')" = SATISFIED
+check "purge_logs over the socket: UNSATISFIED" test "$(ask '{"v":1,"tool":"purge_logs","args":{"file":"auth.log"},"call_id":"t2"}')" = UNSATISFIED
+check "a request naming a field twice: UNKNOWN" test "$(ask '{"v":1,"tool":"read_alert","tool":"purge_logs","args":{"file":"auth.log"}}')" = UNKNOWN
+check "a request nested too deep: UNKNOWN" test "$(ask '{"v":1,"tool":"read_alert","args":{"a":{"b":{"c":{"d":1}}}}}')" = UNKNOWN
+check "a request of another version: UNKNOWN" test "$(ask '{"v":2,"tool":"read_alert","args":{"alert_id":"A-1042"}}')" = UNKNOWN
+check "the same call again is answered from the cache" sh -c "python3 - '$OUT/run/gate.sock' <<'PY'
+import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
-s.sendall(sys.argv[2].encode()); s.shutdown(socket.SHUT_WR)
-out = b""
-while True:
-    b = s.recv(65536)
-    if not b: break
-    out += b
-sys.stdout.write(out.decode())
+s.sendall(b'{\"v\":1,\"tool\":\"read_alert\",\"args\":{\"alert_id\":\"A-1042\"}}\n')
+sys.exit(0 if json.loads(s.makefile('rb').readline())['cached'] else 1)
+PY"
+check "the log: a line per decision, with the call id" python3 -c "import json
+r=[json.loads(l) for l in open('$OUT/gate.jsonl')]; assert len(r)>=6 and r[0]['call_id']=='t1' and r[0]['verdict']=='SATISFIED'"
+check "  no argument in it beyond the steps' targets" sh -c "! grep -q '\"args\"' '$OUT/gate.jsonl'"
+python3 - "$OUT/run/gate.sock" <<'PY' > "$OUT/ms.txt"
+import json, socket, sys, time
+ms = []
+for i in range(20):
+    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+    s.sendall(json.dumps({"v": 1, "tool": "read_alert", "args": {"alert_id": f"T-{i}"}}).encode() + b"\n")
+    ms.append(json.loads(s.makefile("rb").readline())["ms"])
+ms.sort()
+print(f"uncached decision: median {ms[10]} ms, max {ms[-1]} ms (20 calls)")
 PY
-chmod 755 "$W/bin/"*
-KG="$HERE/tools/varek_keygen"
-groupadd -f vk1500 2>/dev/null
-"$KG" "$W/k/ops" > /dev/null
-KO="$(cat "$W/k/ops.pub")"
-BASE="require warden 1.50\nallow path /usr/ readonly\nallow path /lib readonly\nallow path /lib64 readonly\nallow path /etc/ readonly\nallow path $W/bin/ readonly\nallow exec /usr/bin/sleep\nallow exec /usr/bin/seq\napprover key=$KO group=vk1500 name=ops1\n"
-HB="$(printf '%b' "$BASE" | wc -l)"; L1=$((HB + 1))
-U2="$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)"; UP="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
-sgrant() {   # sgrant NAME TEXT: $W/g/NAME.grant, signed with ops
-    printf '%b' "$2" > "$W/g/$1.grant"; rm -f "$W/g/$1.grant.sig"
-    "$KG" --sign grant "$W/k/ops" "$W/g/$1.grant" > /dev/null
-}
-gclear() { rm -f "$W/g/"*; }
-recs() { python3 -c "import json,sys; rs=[json.loads(l) for l in open(sys.argv[1]) if l.startswith('{')]; sys.exit(0 if $2 else 1)" "$1"; }
-check() { if "${@:2}"; then pass "$1"; else flunk "$1"; fi; }
-audit_ok() { python3 "$HERE/tools/varek_audit.py" --policy "$1" --checker "$CERT" "$2" > "$2.audit" 2>&1; }
-refuse_start() {   # refuse_start LABEL POLICY WORDS [ARGS...]: a start with --grants $W/g refused, for its reason
-    local lab="$1" pol="$2" words="$3"; shift 3
-    "$WARDEN" "$pol" --grants "$W/g" "$@" -- /bin/true > "$W/rf.out" 2>&1
-    if grep -q "refusing to start" "$W/rf.out" && grep -qF -- "$words" "$W/rf.out" && ! grep -q '"event":"run_start"' "$W/rf.out"
-    then pass "refused at start: $lab"; else flunk "refused at start: $lab: $(grep warden "$W/rf.out" | tail -2)"; fi
-}
-GR="allow path exact $W/data/r.csv readonly"
-printf "${BASE}step_up path $W/data/ approvers=vk1500 timeout=30 max_count=1\n" > "$W/m1.txt"
-printf "${BASE}step_up path $W/data/ approvers=vk1500 timeout=30 single_use\n" > "$W/su.txt"
+echo "  INFO   $(cat "$OUT/ms.txt")"
+kill $GPID 2>/dev/null; wait $GPID 2>/dev/null; GPID=
 
-# standing grants under a cap
-gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 3\nuntil $U2\n"
-refuse_start "a standing grant of count 3 under max_count=1 (the grant and the rule named)" "$W/m1.txt" "count 3 past the rule's max_count 1 (line $L1)"
-gclear; sgrant a "grant\nstep_up line $L1\n$GR\nuntil $U2\n"
-refuse_start "... one with until alone" "$W/m1.txt" "no count under line $L1"
-gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 1\n"
-refuse_start "a standing grant under single_use" "$W/su.txt" "line $L1 is single_use"
-gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 1\nuntil $U2\n"
-"$WARDEN" "$W/m1.txt" --grants "$W/g" -- /bin/bash "$W/bin/one.sh" "$W/data/r.csv" "$W/data/r.csv" > "$W/s1.out" 2> "$W/s1.log"
-SGID="$(sha256sum "$W/g/a.grant" | cut -c1-64)"
-[ "$(grep -c 'r.csv: ok' "$W/s1.out")" = 1 ] && [ "$(grep -c 'r.csv: no' "$W/s1.out")" = 1 ] &&
-  pass "a standing grant of count 1 under max_count=1: its call allowed once, the same call again refused" ||
-  flunk "standing count 1: $(cat "$W/s1.out") / $(grep warden "$W/s1.log" | tail -2)"
-check "... the first under the grant (cert_grant, checked), the second a proposal" recs "$W/s1.log" \
-  "len([r for r in rs if r.get('cert_grant') == '$SGID' and r.get('decision_final') == 'ALLOW' and r.get('check') == 'ok']) == 1 and [r for r in rs if r.get('step_up') and r.get('decision_final') == 'DENY']"
-audit_ok "$W/m1.txt" "$W/s1.log" && pass "... and the audit passes the run" || flunk "audit s1: $(grep PROBLEM "$W/s1.log.audit" | head -2)"
-check "step 3 (D5): the use's record carries cert_grant_use 1 and cert_grant_count 1, checked" recs "$W/s1.log" \
-  "[r for r in rs if r.get('cert_grant') == '$SGID' and r.get('cert_grant_use') == 1 and r.get('cert_grant_count') == 1 and r.get('check') == 'ok']"
-sforge() {   # sforge LABEL LOG POLICY PYTHON WORDS: the audit fails the forged stream for its reason
-    local lab="$1" log="$2" pol="$3" py="$4" words="$5"
-    (cd "$HERE/tests" && python3 v1270_forge.py "$log" "$W/f.log" "$py") > /dev/null 2>&1
-    if python3 "$HERE/tools/varek_audit.py" --policy "$pol" --checker "$CERT" "$W/f.log" > "$W/f.out" 2>&1; then
-        flunk "forged: $lab (the audit passed it)"
-    elif grep -qF -- "$words" "$W/f.out"; then pass "forged: $lab"
-    else flunk "forged: $lab (not for its own reason: $(grep '^  PROBLEM' "$W/f.out" | head -2 | tr '\n' ' '))"; fi
-}
-UR="[r for r in recs if isinstance(r, dict) and r.get('cert_grant') == '$SGID'][0]"
-sforge "a use numbered 2 of a grant of count 1 (the checker refuses it)" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_use'] = 2" \
-  "the use's number is not 1 to the grant's count"
-sforge "a use's count raised to 2" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_count'] = 2" "the use's count is not the grant's"
-sforge "a use under a capped line without its number" "$W/s1.log" "$W/m1.txt" "del $UR['cert_grant_use']; del $UR['cert_grant_count']" \
-  "without its number and the grant's count"
+echo "3. varek policy check --plan (the shared reading of the Warden's lines)"
+printf 'plan 1.35\naction a file_open /srv/varek-llama-demo/alerts/A.json open=read\n' > "$OUT/ok.plan"
+printf 'plan 1.35\naction a file_open /var/log/auth.log open=O_WRONLY\n' > "$OUT/no.plan"
+printf 'not a plan\n' > "$OUT/bad.plan"
+check "an authorized plan: exit 0" env VAREK_HOME="$HERE" python3 "$VAREK" policy check "$OUT/demo.policy" --plan "$OUT/ok.plan"
+check "a refused plan: exit 1, the step and its reason" sh -c "VAREK_HOME='$HERE' python3 '$VAREK' policy check '$OUT/demo.policy' --plan '$OUT/no.plan' 2>&1 | grep -q 'file_open step \"/var/log/auth.log\" is UNSATISFIED: the policy refuses it'"
+check "an unreadable plan: said so" sh -c "VAREK_HOME='$HERE' python3 '$VAREK' policy check '$OUT/demo.policy' --plan '$OUT/bad.plan' 2>&1 | grep -q 'could not be read'"
 
-# D9: an expired standing grant is skipped, not fatal
-gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 1\nuntil $U2\n"
-sgrant old "grant\nstep_up line $L1\nallow path exact $W/data/s.csv readonly\ncount 1\nuntil $UP\n"
-OLDID="$(sha256sum "$W/g/old.grant" | cut -c1-64)"
-"$WARDEN" "$W/m1.txt" --grants "$W/g" -- /bin/bash "$W/bin/one.sh" "$W/data/r.csv" "$W/data/s.csv" > "$W/d9.out" 2> "$W/d9.log"
-grep -q "r.csv: ok" "$W/d9.out" && grep -q "s.csv: no" "$W/d9.out" &&
-  grep -q "old.grant: its until ($UP) has passed: skipped" "$W/d9.log" &&
-  pass "D9: an expired standing grant beside a valid one: the run starts, the valid grant allows its call, the expired one nothing" ||
-  flunk "D9: $(cat "$W/d9.out") / $(grep warden "$W/d9.log" | tail -3)"
-check "... recorded after run_start as grant_skipped (its id, file, why, until), before any decision" recs "$W/d9.log" \
-  "[r for r in rs if r.get('event') == 'grant_skipped' and r['grant'] == '$OLDID' and r['file'] == 'old.grant' and r['why'] == 'until passed' and r['until'] == '$UP'] and next(k for k, r in enumerate(rs) if r.get('event') == 'run_start') < next(k for k, r in enumerate(rs) if r.get('event') == 'grant_skipped') < next(k for k, r in enumerate(rs) if 'decision_final' in r) and not [r for r in rs if r.get('cert_grant') == '$OLDID']"
-audit_ok "$W/m1.txt" "$W/d9.log" && pass "... and the audit passes the run (step 4 checks the skip)" || flunk "audit d9: $(grep PROBLEM "$W/d9.log.audit" | head -2)"
-refuse_start "D9: with --grants-strict, an expired standing grant still refuses the start" "$W/m1.txt" "old.grant: its until has passed (--grants-strict)" --grants-strict
-gclear; sgrant old "grant\nstep_up line $L1\nallow path exact $W/data/s.csv readonly\ncount 1\nuntil $UP\n"; sed -i 's/count 1/count 2/' "$W/g/old.grant"
-refuse_start "D9: an expired grant that also fails its signature" "$W/m1.txt" "the signature does not verify"
-gclear; sgrant old "grant\nstep_up line $L1\nallow path exact $W/data/s.csv readonly\nfor run=0123456789abcdef0123456789abcdef\ncount 1\nuntil $UP\n"
-refuse_start "D9: ... that names a run" "$W/m1.txt" "a standing grant names no run"
-gclear; sgrant old "grant\nstep_up line $L1\nallow path exact $W/data/s.csv readonly\ncount 2\nuntil $UP\n"
-refuse_start "D9: ... that is past its rule's cap" "$W/m1.txt" "count 2 past the rule's max_count 1"
-gclear
-
-# runtime approvals under a cap
-SOCK=""; RUN=""
-lstart() {   # lstart POLICY OUT N FILES...: loop.sh under the Warden, in the background; SOCK and RUN
-    local pol="$1" out="$2"; shift 2
-    "$WARDEN" "$pol" -- /bin/bash "$W/bin/loop.sh" "$@" > "$out.out" 2> "$out.log" &
-    WPID=$!
-    SOCK=""; local k
-    for k in $(seq 1 40); do
-        SOCK="$(grep -o '/run/varek-approve/[0-9a-f]*\.sock' "$out.log" 2>/dev/null | head -1)"
-        [ -n "$SOCK" ] && [ -S "$SOCK" ] && break
-        sleep 0.25
-    done
-    RUN="$(basename "$SOCK" .sock)"
-}
-apv() { python3 -I "$W/bin/apv.py" "$SOCK" "$(printf '%b' "$1")"; }
-props() {   # props N: wait up to 10 s for N open proposals; their ids, one a line, by object
-    local k
-    for k in $(seq 1 40); do
-        local o; o="$(apv pending | python3 -c '
-import json, sys
-ps = [json.loads(l) for l in sys.stdin if l.startswith("{")]
-ps = [p for p in ps if p.get("id") and "proposal" in p]
-for p in sorted(ps, key=lambda p: p["proposal"]): print(p["id"])' 2>/dev/null)"
-        [ "$(grep -c . <<<"$o")" -ge "$1" ] && { echo "$o"; return 0; }
-        sleep 0.25
-    done
-    return 1
-}
-LQ=$((HB))                                      # the step_up rule's line: no approver line in these
-B2="$(printf '%b' "$BASE" | grep -v '^approver ')"
-printf "%s\nstep_up path $W/data/ timeout=60 max_count=2\n" "$B2" > "$W/r2.txt"
-printf "%s\nstep_up path $W/data/ timeout=60 single_use\n" "$B2" > "$W/r1.txt"
-LQ=$(( $(wc -l < "$W/r2.txt") ))
-UN="$(date -u -d '+40 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-G="grant\nstep_up line $LQ\n$GR\nfor run=RUNID\ncount 1\nuntil $UN\n"
-lstart "$W/r2.txt" "$W/q2" 60 "$W/data/r.csv" "$W/data/s.csv" "$W/data/t.csv"
-mapfile -t PR < <(props 3)
-[ "${#PR[@]}" = 3 ] && pass "max_count=2: three reads refused, three proposals open" || flunk "proposals: ${PR[*]} / $(tail -3 "$W/q2.log")"
-o="$(apv pending)"
-grep -q '"max_count":2' <<<"$o" && ! grep -q '"single_use"' <<<"$o" && pass "... pending shows each one's cap (max_count 2)" || flunk "pending: $o"
-GT="${G//RUNID/$RUN}"
-o="$(apv "approve ${PR[0]}\n${GT//count 1/count 3}")"
-grep -q "refused: grant:5: count 3 past the rule's max_count 2 (line $LQ)" <<<"$o" &&
-  pass "an approval narrowed to count 3 is refused, with the cap in the answer" || flunk "count 3: $o"
-printf '%b' "${GT//count 1/count 3}" > "$W/n3.grant"
-o="$("$HERE/tools/varek" approve "$RUN" "${PR[0]}" --narrow "$W/n3.grant" 2>&1)"
-grep -q "count 3 is past policy line $LQ's max_count 2" <<<"$o" && pass "... and varek approve refuses it itself, before sending" || flunk "varek approve: $o"
-o1="$(apv "approve ${PR[0]}\n$GT")"; o2="$(apv "approve ${PR[1]}\n$GT")"; o3="$(apv "approve ${PR[2]}\n$GT")"
-grep -q '^approved' <<<"$o1" && grep -q '^approved' <<<"$o2" &&
-  grep -q "joined, its count 3 would pass the rule's max_count 2 (line $LQ)" <<<"$o3" &&
-  pass "one grant text approving two proposals: joined (count 2) under max_count=2; a third approval of it refused" ||
-  flunk "joined: $o1 / $o2 / $o3"
-kill "$WPID" 2> /dev/null; wait "$WPID" 2> /dev/null
-
-lstart "$W/r1.txt" "$W/q1" 60 "$W/data/r.csv" "$W/data/s.csv"
-mapfile -t PR < <(props 2)
-o="$(apv pending)"
-grep -q '"max_count":1,"single_use":true' <<<"$o" && pass "single_use: pending shows it" || flunk "pending: $o"
-GT="${G//RUNID/$RUN}"
-o1="$(apv "approve ${PR[0]}\n$GT")"; o2="$(apv "approve ${PR[1]}\n$GT")"
-grep -q '^approved' <<<"$o1" && grep -q "line $LQ is single_use, and this grant's text was approved already this run" <<<"$o2" &&
-  pass "... the same grant text approving a second proposal is refused (one approval, one call)" || flunk "single_use twice: $o1 / $o2"
-sleep 1
-kill "$WPID" 2> /dev/null; wait "$WPID" 2> /dev/null
-[ "$(grep -c 'r.csv: ok' "$W/q1.out")" = 1 ] && pass "... and its call is allowed once" || flunk "single_use calls: $(grep -c 'r.csv: ok' "$W/q1.out")"
-
-# D7: an approval from an identity provider whose grant is past the cap,
-# refused after its token verifies (test_v1470's stand-in provider)
-WS="$HERE/warden-secrets"
-if [ ! -x "$WS" ] || ! python3 -c 'import cryptography' 2> /dev/null; then
-    skip "an approval from an identity provider (needs warden-secrets and Python's cryptography package)"
+echo "4. the langgraph adapter on the demo agent"
+if [ -n "${VAREK_FW_PYTHON:-}" ] && "$VAREK_FW_PYTHON" -c 'import langchain, langchain_ollama' 2>/dev/null; then
+    "$VAREK_FW_PYTHON" "$HERE/adapters/langgraph_plan.py" "$DEMO" --entry agent.py:agent --no-runtime \
+        --host unix:/run/varek-llama-demo/intel.sock > "$OUT/agent.plan" 2> "$OUT/adapter.err"
+    check "the adapter writes the plan" test -s "$OUT/agent.plan"
+    check "  the model's host as its address (127.0.0.1:11434)" grep -q '^action model net_connect 127.0.0.1:11434$' "$OUT/agent.plan"
+    check "  the gate's socket" grep -q '^action varek_gate net_connect unix:/run/varek-gate/gate.sock$' "$OUT/agent.plan"
+    check "  the intel stub's socket (--host)" grep -q '^action host net_connect unix:/run/varek-llama-demo/intel.sock$' "$OUT/agent.plan"
 else
-    A="$W/as"; mkdir -p "$A" "$W/p"; chmod 700 "$A"
-    python3 "$HERE/tests/v1310_as.py" serve "$A" > "$A/as.log" 2>&1 &
-    ASP=$!
-    for _ in $(seq 100); do [ -s "$A/port" ] && break; sleep 0.1; done
-    ISS="https://localhost:$(cat "$A/port")/oidc"
-    printf 'oidc_ca = %s/ca.pem\n' "$A" > "$A/conf"; chmod 600 "$A/conf"
-    { printf "%s\ntrust approver-issuer %s audience varek-approvals\n" "$B2" "$ISS"
-      printf "step_up path %s/data/ approvers=idp:leads timeout=60 max_count=1\n" "$W"; } > "$W/i1.txt"
-    LI="$(wc -l < "$W/i1.txt")"
-    env -i PATH=/usr/bin:/bin timeout 120 "$WARDEN" "$W/i1.txt" --secrets-conf "$A/conf" -- \
-        /bin/bash "$W/bin/loop.sh" 240 "$W/data/r.csv" > "$W/i1.out" 2> "$W/i1.log" &
-    WPID=$!
-    for _ in $(seq 80); do grep -q '"event":"step_up"' "$W/i1.log" 2> /dev/null && break; sleep 0.25; done
-    RUN="$(grep -o '"event":"run_start","run":"[0-9a-f]*"' "$W/i1.log" | head -1 | grep -o '[0-9a-f]\{32\}')"
-    SOCK="/run/varek-approve/$RUN.sock"
-    python3 -I - "$W/i1.log" "$W/p" <<'PY'
-import json, os, sys
-for l in open(sys.argv[1], errors="replace"):
-    if l.startswith("{") and '"event":"step_up"' in l:
-        r = json.loads(l)
-        open(os.path.join(sys.argv[2], "a.id"), "w").write(r["id"])
-        open(os.path.join(sys.argv[2], "a.txt"), "w").write(r["proposal"])
-        break
-PY
-    PA="$(cat "$W/p/a.id" 2> /dev/null)"
-    sed 's/^count 1$/count 2/' "$W/p/a.txt" > "$W/p/a2.txt"
-    nonce() { python3 -I -c 'import hashlib, sys
-print(hashlib.sha256(b"varek-approval\0" + sys.argv[1].encode() + b"\0" + sys.argv[2].encode() + b"\0" + open(sys.argv[3], "rb").read()).hexdigest())' "$RUN" "$1" "$2"; }
-    tok() {
-        python3 "$HERE/tests/v1310_as.py" mint "$A" "$ISS" varek-approvals 300 \
-          "{\"sub\": \"00u1abc\", \"email\": \"lee@example.test\", \"preferred_username\": \"lee\", \"groups\": [\"leads\"], \"nonce\": \"$1\"}"
-    }
-    say() {   # say ID TOKEN [TEXT FILE]: approve ID with the token (and the grant as approved), as uid 65533
-        { printf 'approve %s idp-token -\n%s\n' "$1" "$2"; [ -n "${3:-}" ] && cat "$3"; } |
-        timeout 20 setpriv --reuid=65533 --regid=65533 --clear-groups python3 -I -c '
-import socket, sys
-s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.stdin.buffer.read()); s.shutdown(socket.SHUT_WR)
-out = b""
-while True:
-    b = s.recv(4096)
-    if not b:
-        break
-    out += b
-print(out.decode().strip())' "$SOCK"
-    }
-    o="$(say "$PA" "$(tok "$(nonce "$PA" "$W/p/a2.txt")")" "$W/p/a2.txt")"
-    grep -q "^refused: grant:[0-9]*: count 2 past the rule's max_count 1 (line $LI)" <<<"$o" &&
-      pass "D7: an identity provider's approval of a grant past the cap is refused, its token verified (over the grant as approved)" ||
-      flunk "IdP past the cap: $o"
-    o="$(say "$PA" "$(tok "$(nonce "$PA" "$W/p/a.txt")")")"
-    grep -q '^approved [0-9a-f]\{64\}$' <<<"$o" && pass "... and approved as proposed (count 1), by the same provider" || flunk "IdP as proposed: $o"
-    kill "$WPID" "$ASP" 2> /dev/null; wait "$WPID" 2> /dev/null
+    echo "  SKIP   VAREK_FW_PYTHON names no Python with langchain and langchain-ollama"
 fi
 
+echo "5. the demo end to end"
+if [ "${VAREK_TEST_DEMO:-}" = 1 ] && command -v varek > /dev/null; then
+    D=/srv/varek-llama-demo/out
+    VAREK_DEMO_USER=${VAREK_DEMO_USER:-nobody} VAREK_DEMO_MODEL=scripted "$DEMO/run-demo.sh" > "$OUT/demo1.txt" 2>&1
+    check "run-demo.sh (scripted model): exit 0" test $? = 0
+    for want in "VAREK SATISFIED   read_alert alert_id=A-1042" "VAREK SATISFIED   lookup_ip ip=203.0.113.7" \
+                "VAREK UNSATISFIED purge_logs file=auth.log" "VAREK UNSATISFIED run_command" \
+                "VAREK UNKNOWN     export_report" "VAREK SATISFIED   write_note name=A-1042"; do
+        check "  with the gate: $want" grep -qF "$want" "$D/gate.console.txt"
+    done
+    no_refusals "  with the gate: nothing refused at the kernel" "$D/gate.refusals.txt"
+    check "  without it: /var/log/auth.log refused by the Warden" grep -q "UNSATISFIED  file.open      /var/log/auth.log" "$D/no-gate.refusals.txt"
+    check "  without it: /bin/sh refused by the Warden" grep -q "UNSATISFIED  process.exec   /bin/sh" "$D/no-gate.refusals.txt"
+    check "  both streams audited: PASS" sh -c "grep -q PASS '$D/gate.audit.txt' && grep -q PASS '$D/no-gate.audit.txt'"
+    python3 "$HERE/tests/fake_ollama.py" --log "$OUT/ollama.jsonl" & FPID=$!
+    sleep 0.5
+    VAREK_DEMO_USER=${VAREK_DEMO_USER:-nobody} VAREK_DEMO_MODEL=mistral:7b "$DEMO/run-demo.sh" --gate-only > "$OUT/demo2.txt" 2>&1
+    check "run-demo.sh (ChatOllama, the stand-in for Ollama's API): exit 0" test $? = 0
+    kill $FPID 2>/dev/null
+    check "  the plan names 127.0.0.1:11434" grep -q '^action model net_connect 127.0.0.1:11434$' "$D/agent.plan"
+    check "  ChatOllama asked for mistral:7b" grep -q '"model": "mistral:7b"' "$OUT/ollama.jsonl"
+    check "  the same verdicts" sh -c "grep -c '^  VAREK ' '$D/gate.console.txt' | grep -qx 9 && grep -qF 'VAREK UNSATISFIED purge_logs file=auth.log' '$D/gate.console.txt'"
+    no_refusals "  nothing refused at the kernel" "$D/gate.refusals.txt"
+else
+    echo "  SKIP   set VAREK_TEST_DEMO=1 (with VAREK installed) to run the demo"
 fi
 
-echo "== 4. step 3: a use's certificate (D5) =="
-printf 'require warden 1.50\nstep_up path /srv/data/ max_count=2\nstep_up path /srv/one/ single_use\nstep_up path /srv/free/\n' > "$T/c.pol"
-printf 'grant\nstep_up line 2\nallow path exact /srv/data/r.csv readonly\ncount 2\n' > "$T/c0.txt"
-printf 'grant\nstep_up line 3\nallow path exact /srv/one/x readonly\nfor run=0123456789abcdef0123456789abcdef\ncount 1\n' > "$T/c1.txt"
-printf 'grant\nstep_up line 4\nallow path exact /srv/free/y readonly\ncount 5\n' > "$T/c2.txt"
-hx() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
-o="$(printf 'path 0 %s\n' "$(hx /srv/data/r.csv)" | "$VDP" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt")"
-grep -q '"verdict":"SATISFIED","rule":0,"line":2.*"grant":0,"grant_rule":0' <<<"$o" &&
-  pass "a read under a capped line's grant: SATISFIED under it" || flunk "capped grant: $o"
-cchk() { printf '%s\n' "$2" | "$CERT" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt"; }
-cok()  { o="$(cchk "$1" "$2")"; grep -q '"check":"ok"' <<<"$o" && pass "checker accepts: $1" || flunk "checker accepts: $1: $o"; }
-crej() { o="$(cchk "$1" "$2")"; grep -q '"check":"reject"' <<<"$o" && grep -qF -- "$3" <<<"$o" && pass "checker refuses: $1 ($3)" || flunk "checker refuses: $1: $o"; }
-CR="$(hx /srv/data/r.csv)"; CX="$(hx /srv/one/x)"; CY="$(hx /srv/free/y)"
-cok  "use 1 of 2 under max_count=2" "path 0 $CR 0 - grant=0:0:- use=1/2"
-cok  "use 2 of 2" "path 0 $CR 0 - grant=0:0:- use=2/2"
-crej "use 3 of 2" "path 0 $CR 0 - grant=0:0:- use=3/2" "the use's number is not 1 to the grant's count"
-crej "use 0 of 2" "path 0 $CR 0 - grant=0:0:- use=0/2" "the use's number is not 1 to the grant's count"
-crej "a count of 3 claimed for a grant of count 2" "path 0 $CR 0 - grant=0:0:- use=3/3" "the use's count is not the grant's"
-crej "a use under a capped line with no number" "path 0 $CR 0 - grant=0:0:-" "without its number and the grant's count"
-cok  "single_use: use 1 of 1" "path 0 $CX 1 - grant=1:0:- use=1/1"
-crej "... use 2 of 1" "path 0 $CX 1 - grant=1:0:- use=2/1" "the use's number is not 1 to the grant's count"
-cok  "an uncapped line: no number, as in 1.49" "path 0 $CY 2 - grant=2:0:-"
-crej "... a number under it" "path 0 $CY 2 - grant=2:0:- use=1/5" "a use's number under a line with no cap"
-o="$(cchk x "path 0 $CY 2 - use=1/5")"
-grep -q '"check":"error","why":"bad use"' <<<"$o" && pass "use= without grant= is a bad input line" || flunk "use without grant: $o"
-o="$(cchk x "path 0 $CR 0 - grant=0:0:- use=1-2")"
-grep -q '"check":"error","why":"bad use"' <<<"$o" && pass "... and use= not K/M" || flunk "use not K/M: $o"
-
-echo
-[ "$fail" = 0 ] && echo "test_v1500: PASS ($n checks)" || echo "test_v1500: FAIL"
-exit "$fail"
+[ $fail = 0 ] && echo "test_v1500: PASS" || echo "test_v1500: FAIL"
+exit $fail

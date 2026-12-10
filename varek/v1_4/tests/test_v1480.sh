@@ -227,7 +227,7 @@ refused "arg without a matcher" "${R}${P}${M} x arg /q\n" "need: arg POINTER MAT
 refused "only twice" "${R}${P}${M} x only only\n" "only given twice"
 refused "record-args=all" "${R}${P}${M} x record-args=all\n" "record-args=hash"
 refused "record-args= twice" "${R}${P}${M} x record-args=hash record-args=hash\n"
-refused "require warden 1.51 (the grammar is 1.50)" "require warden 1.51\n${P}" "requires Warden 1.51; this is 1.50"
+refused "require warden 1.52 (the grammar is 1.51)" "require warden 1.52\n${P}" "requires Warden 1.52; this is 1.51"
 printf "${R}${P}${M} search arg /q prefix \"a\"\n${M} search\n" > "$T/l.txt"
 o="$("$VDP" "$T/l.txt" lint 2>&1)"
 grep -q ":4: reachability not decided (the rule's arg matchers are not part of this analysis)" <<<"$o" &&

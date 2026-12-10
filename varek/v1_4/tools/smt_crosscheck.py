@@ -1101,19 +1101,19 @@ def args_object(base, segs, extra):
 
 
 def cap_ok(v):
-    """v1.50 step 1: a max_count= value, 1 to 1000000 with no leading zero"""
+    """v1.51 step 1: a max_count= value, 1 to 1000000 with no leading zero"""
     return re.fullmatch(r"[1-9][0-9]{0,6}", v) is not None and int(v) <= 1000000
 
 
 def cap_of(seen, vals, where, req):
-    """v1.50 step 1: a line's cap from its options, "single_use", N or None:
-    one of max_count= and single_use, and only under `require warden 1.50`"""
+    """v1.51 step 1: a line's cap from its options, "single_use", N or None:
+    one of max_count= and single_use, and only under `require warden 1.51`"""
     if "max_count" in seen and "single_use" in seen:
         raise PolicyError(f"{where}: max_count= with single_use")
     if "max_count" not in seen and "single_use" not in seen:
         return None
-    if req < (1, 50):
-        raise PolicyError(f"{where}: max_count= or single_use before 1.50")
+    if req < (1, 51):
+        raise PolicyError(f"{where}: max_count= or single_use before 1.51")
     return "single_use" if "single_use" in seen else int(vals["max_count"])
 
 
@@ -1167,7 +1167,7 @@ def parse_lines(raw_lines, path):
     apv_issuers = []                               # v1.47 step 1: (url, audience, line)
     idp_lines = []                                 # v1.47 step 1: the lines naming approvers=idp:
     labels = []                                    # v1.46 step 1: (name, open, line); label k is bit k
-    caps = []                                      # v1.50 step 1: (line, "single_use" or N), a rule's cap
+    caps = []                                      # v1.51 step 1: (line, "single_use" or N), a rule's cap
     unknown_cap = None                             # ... and the `on unknown` line's (line, cap)
     lbls = {}                                      # ... a rule's line: (label= bits, holding= bits)
     if True:
@@ -1215,7 +1215,7 @@ def parse_lines(raw_lines, path):
                 for o in toks[3:]:
                     k = o.split("=", 1)[0] if "=" in o else o
                     v_ = o.split("=", 1)[1] if "=" in o else ""
-                    if o == "single_use":                                 # v1.50 step 1
+                    if o == "single_use":                                 # v1.51 step 1
                         k = "single_use"
                     ok = k not in seen_o and ((k == "escalate" and o == k) or (k == "single_use" and o == k) or
                          (k == "max_count" and not op and cap_ok(v_)) or
@@ -1315,8 +1315,8 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 50):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
-                    # v1.48 step 1: an mcp rule's arguments; v1.50 step 1: max_count=, single_use
+                if v > (1, 51):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                    # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -1451,12 +1451,12 @@ def parse_lines(raw_lines, path):
                 while len(toks) > 3:
                     o = toks[-1]
                     # escalate is a bare word: `escalate=...` is no option (the rule's own token)
-                    # v1.50 step 1: single_use is a bare word too, max_count= takes either verb
+                    # v1.51 step 1: single_use is a bare word too, max_count= takes either verb
                     k = o.split("=", 1)[0] if "=" in o else (o if o in ("escalate", "single_use") else "")
                     if k in ("escalate", "single_use") and o != k:
                         k = ""
-                    if k in ("max_count", "single_use") and req < (1, 50):
-                        k = ""                     # before 1.50 no option: a tool named single_use, as in 1.49
+                    if k in ("max_count", "single_use") and req < (1, 51):
+                        k = ""                     # before 1.51 no option: a tool named single_use, as in 1.50
                     if k not in ("mode", "approvers", "timeout", "scope", "notify", "until", "escalate",
                                  "max_count", "single_use"):
                         break
@@ -1804,7 +1804,7 @@ def parse_lines(raw_lines, path):
     parse_policy.subjects = subjects
     parse_policy.mcpres = mcpres
     parse_policy.labels = labels                             # v1.46 step 1
-    parse_policy.caps = caps                                 # v1.50 step 1
+    parse_policy.caps = caps                                 # v1.51 step 1
     parse_policy.unknown_cap = unknown_cap
     parse_policy.sticky = sum(1 << k for k, lb in enumerate(labels) if not lb[1])
     for r in rules:
@@ -3377,7 +3377,7 @@ def fuzz_label_policy(rng, path):
     and then a malformed label line or option (both parsers must refuse it)."""
     nl = rng.randint(1, 4)
     names = [rng.choice(["phi", "pci", "src", "pub", "x_1", "l"]) + str(k) for k in range(nl)]
-    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.51"])]
+    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.52"])]
     proxied = rng.random() < 0.4                    # request and mcp rules, under proxy inspect
     if proxied:
         lines.append("proxy inspect")
@@ -3473,7 +3473,7 @@ def fuzz_args_policy(rng, path):
     (when bad) malformed: a pointer, a literal, a matcher, drop or set on a
     rule other than allow, arguments on another method or before 1.48"""
     bad = rng.random() < 0.35
-    lines = [rng.choice(["require warden 1.48"] * 12 + ["require warden 1.47"] * bad + ["require warden 1.51"] * bad),
+    lines = [rng.choice(["require warden 1.48"] * 12 + ["require warden 1.47"] * bad + ["require warden 1.52"] * bad),
              "proxy inspect", "proxy ports 80 443 8443", "allow host t.example:443", "allow host u.example:8443"]
     urls = ["https://t.example/mcp", "https://u.example:8443/m"]
     for _ in range(rng.randint(1, 8)):
@@ -3516,19 +3516,19 @@ CAP_BAD = ["max_count=0", "max_count=01", "max_count=1000001", "max_count=", "ma
 
 
 def fuzz_cap_policy(rng, path):
-    """v1.50 step 1: a random policy of step_up and defer rules (and an `on
+    """v1.51 step 1: a random policy of step_up and defer rules (and an `on
     unknown` line) with max_count= and single_use, valid and (when bad)
     malformed: a value out of range, both on one line, one twice, a cap on a
     defer rule without escalate, on `on outside_plan` or an allow rule, before
-    1.50"""
+    1.51"""
     bad = rng.random() < 0.35
-    lines = [rng.choice(["require warden 1.50"] * 12 + ["require warden 1.49", "require warden 1.48"] * bad +
-                        ["require warden 1.51"] * bad),
+    lines = [rng.choice(["require warden 1.51"] * 12 + ["require warden 1.49", "require warden 1.48"] * bad +
+                        ["require warden 1.52"] * bad),
              "proxy inspect", "proxy ports 80 443", "allow host t.example:443"]
     if bad and rng.random() < 0.15:
-        lines.insert(0, "require warden 1.42")            # a cap's line before 1.50 is named
+        lines.insert(0, "require warden 1.42")            # a cap's line before 1.51 is named
         lines.append("step_up path /srv/x max_count=2")
-        lines.append("require warden 1.50")
+        lines.append("require warden 1.51")
     urls = ["https://t.example/mcp"]
     for _ in range(rng.randint(1, 6)):
         verb = rng.choice(["step_up", "step_up", "defer", "allow", "deny"])
@@ -3568,7 +3568,7 @@ def fuzz_cap_policy(rng, path):
 
 
 def check_caps(vdp, checker, policy, fails):
-    """v1.50 step 1: each line's cap as the procedure and the checker give it
+    """v1.51 step 1: each line's cap as the procedure and the checker give it
     (`approvers`), the same, and as the oracle read it"""
     want = [f"rule-cap {ln} {c}" for ln, c in parse_policy.caps]
     if parse_policy.unknown_cap:
@@ -3926,8 +3926,8 @@ def main():
                          "with random held sets, from a random stream of their own (needs --cert)")
     ap.add_argument("--fuzz-v148", type=int, default=0,
                     help="v1.48 step 1: random policies whose mcp rules name a call's arguments (needs --cert)")
-    ap.add_argument("--fuzz-v150", type=int, default=0,
-                    help="v1.50 step 1: random policies with max_count= and single_use (needs --cert)")
+    ap.add_argument("--fuzz-v151", type=int, default=0,
+                    help="v1.51 step 1: random policies with max_count= and single_use (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -4016,24 +4016,24 @@ def main():
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
-        # v1.50 step 1: policies with max_count= and single_use, from their own stream
+        # v1.51 step 1: policies with max_count= and single_use, from their own stream
         rng6 = random.Random(a.seed * 7919 + 150)
-        if a.fuzz_v150 and not a.cert:
-            ap.error("--fuzz-v150 needs --cert")
-        for k in range(a.fuzz_v150 if not fails else 0):
-            p = os.path.join(td, f"fuzz150_{k}.txt")
+        if a.fuzz_v151 and not a.cert:
+            ap.error("--fuzz-v151 needs --cert")
+        for k in range(a.fuzz_v151 if not fails else 0):
+            p = os.path.join(td, f"fuzz151_{k}.txt")
             fuzz_cap_policy(rng6, p)
             before = stats["policies"]
             fails += check_policy(a.vdp, p, rng6, a.queries, stats, a.verbose, a.cert)
             if not fails and stats["policies"] > before:
                 parse_policy(p)
                 check_caps(a.vdp, a.cert, p, fails)
-                stats["v150_policies"] = stats.get("v150_policies", 0) + 1
-                stats["v150_capped"] = stats.get("v150_capped", 0) + len(parse_policy.caps) + bool(parse_policy.unknown_cap)
+                stats["v151_policies"] = stats.get("v151_policies", 0) + 1
+                stats["v151_capped"] = stats.get("v151_capped", 0) + len(parse_policy.caps) + bool(parse_policy.unknown_cap)
             elif not fails:
-                stats["v150_rejected"] = stats.get("v150_rejected", 0) + 1
+                stats["v151_rejected"] = stats.get("v151_rejected", 0) + 1
             if fails and not a.verbose:
-                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_150_{k}.txt")
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_151_{k}.txt")
                 with open(p, encoding="latin-1") as src, open(keep, "w", encoding="latin-1") as dst:
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
@@ -4079,10 +4079,10 @@ def main():
               f"definition says; {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
               f"{g('v148_calls', 0)} calls with arguments decided alike, {g('v148_by_arg_satisfied', 0)} allowed and "
               f"{g('v148_by_arg_unsatisfied', 0)} refused by a rule naming arguments")
-    if a.fuzz_v150:
+    if a.fuzz_v151:
         g = stats.get
-        print(f"smt_crosscheck: v1.50 caps: {g('v150_policies', 0)} policies ({g('v150_rejected', 0)} rejected by "
-              f"all three parsers), {g('v150_capped', 0)} capped lines read alike by all three")
+        print(f"smt_crosscheck: v1.51 caps: {g('v151_policies', 0)} policies ({g('v151_rejected', 0)} rejected by "
+              f"all three parsers), {g('v151_capped', 0)} capped lines read alike by all three")
     for fl in fails[:40]:
         print("  DISAGREE", fl)
     print(f"smt_crosscheck: {'PASS' if not fails else 'FAIL'} "

@@ -1,0 +1,5 @@
+varek_audit: signing key: held in a key file
+varek_audit: crypto provider: default
+varek_audit: architecture: x86_64
+varek_audit: run started 2026-12-08T10:25:46+00:00 (policy '/etc/varek-llama-demo/demo.policy')
+varek_audit: PASS
