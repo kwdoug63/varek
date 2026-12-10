@@ -46,7 +46,9 @@ See `RELEASE-v1.51.0.md`.
 - Each use certified (D5): `cert_grant_use` and `cert_grant_count` on a
   call allowed under a capped line's grant; `vdpc_check_grant_use`, checked
   by the Warden on every such use; `use=K/M` in `vdp_cert_check POLICY
-  batch`.
+  batch`. A grant joined from two approvals of one text numbers its uses
+  across both, of the joined count (the checker accepts a count that is a
+  multiple of the text's own, within the cap).
 - The audit (D6): the caps read from the checker's `approvers` lines; a
   grant past its cap or with no count, a standing grant under `single_use`,
   a joined grant past the cap or under `single_use`, and a use whose number
@@ -69,8 +71,9 @@ See `RELEASE-v1.51.0.md`.
   ASan and UBSan, required to agree, every grant both accept within its
   line's cap.
 - The shared soak's run D under caps: its held reads under `single_use`,
-  its standing grant under `max_count=N`, and an expired standing grant
-  skipped.
+  its standing grant under `max_count=N`, an expired standing grant
+  skipped, and each turn a pair of held reads under `max_count=2` whose two
+  approvals of one text are joined, each use recounted by `soak_check`.
 
 ### Changed
 

@@ -28,7 +28,10 @@
 #      timeout (its marker never written): refused. From v1.51.0 under caps:
 #      the held read's line is single_use (each approval one call) and the
 #      standing grant's max_count=N (each use numbered, cert_grant_use), and
-#      an expired standing grant beside it is skipped (grant_skipped).
+#      an expired standing grant beside it is skipped (grant_skipped). Each
+#      turn the agent also reads a file a max_count=2 rule holds from two
+#      threads at once: two proposals of one text, approved, joined (one
+#      grant, its uses numbered across both approvals, of the joined count).
 #   E  (v1.46.0) data flow: each turn the agent reads a file a label=phi rule
 #      allows (the run holds phi from its first turn), then connects to a
 #      host an allow host rule naming no label allows: refused while phi is
@@ -322,7 +325,7 @@ chmod 644 "$OUT/c/narrow.txt"
 # its approver's key (pinned in the policy, of the group varek-soak-apv),
 # the standing grant it signs, and the files the agent reads
 mkdir -p "$AG/d"; chmod 755 "$AG/d"
-for f in held standing defer; do echo "run D's $f file" > "$AG/d/$f"; chmod 644 "$AG/d/$f"; done
+for f in held standing defer pair; do echo "run D's $f file" > "$AG/d/$f"; chmod 644 "$AG/d/$f"; done
 groupadd -f varek-soak-apv || { echo "soak.sh: could not make the group varek-soak-apv"; exit 1; }
 rm -f "$S/dkey" "$S/dkey.pub" "$S/d.marker"
 "$V14/tools/varek_keygen" "$S/dkey" > /dev/null || { echo "soak.sh: varek_keygen failed (run D's approver key)"; exit 1; }
@@ -338,6 +341,7 @@ NT=$(python3 -c "print(int($SECS / float('$INTERVAL')) + 10)")
     echo "allow path exact /etc/ld.so.cache readonly"
     echo "allow path exact $AG/agent_d.py readonly"
     echo "step_up path exact $AG/d/held mode=hold timeout=$HT single_use"
+    echo "step_up path exact $AG/d/pair mode=hold timeout=$HT max_count=2"
     echo "step_up path exact $AG/d/standing approvers=varek-soak-apv timeout=$HT max_count=$NT"
     echo "defer path exact $AG/d/defer until=$S/d.marker timeout=$DT scope=thread"
 } > "$POLD"
