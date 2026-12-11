@@ -65,7 +65,9 @@ jobs:
         run: |
           # a stalled mirror is retried, not waited on (a matrix cell once hung
           # 45 minutes in apt-get update and was cancelled before its test ran)
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+          # and over IPv4: the arm64 runners have no IPv6 route, and apt tried
+          # ports.ubuntu.com's IPv6 addresses and failed (Network is unreachable)
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
             | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y build-essential libseccomp-dev libssl-dev
@@ -125,7 +127,9 @@ jobs:
       - name: Install build dependencies
         timeout-minutes: 10
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+          # apt over IPv4: the arm64 runners have no IPv6 route, and apt tried
+          # ports.ubuntu.com's IPv6 addresses and failed (Network is unreachable)
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
             | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y build-essential libseccomp-dev libssl-dev
@@ -163,7 +167,9 @@ jobs:
         run: |
           # a stalled mirror is retried, not waited on (a matrix cell once hung
           # 45 minutes in apt-get update and was cancelled before its test ran)
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+          # and over IPv4: the arm64 runners have no IPv6 route, and apt tried
+          # ports.ubuntu.com's IPv6 addresses and failed (Network is unreachable)
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
             | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y build-essential libseccomp-dev libssl-dev
@@ -205,7 +211,9 @@ jobs:
         run: |
           # a stalled mirror is retried, not waited on (a matrix cell once hung
           # 45 minutes in apt-get update and was cancelled before its test ran)
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+          # and over IPv4: the arm64 runners have no IPv6 route, and apt tried
+          # ports.ubuntu.com's IPv6 addresses and failed (Network is unreachable)
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
             | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y build-essential libseccomp-dev libssl-dev
