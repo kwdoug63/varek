@@ -87,10 +87,11 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 48     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 51     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
                                    * approver-issuer, approvers=idp:GROUP, a grant's approver line;
-                                   * v1.48 step 1: an mcp rule's arg, only, record-args=hash */
+                                   * v1.48 step 1: an mcp rule's arg, only, record-args=hash;
+                                   * v1.51 step 1: max_count= and single_use on grantable lines */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -175,6 +176,8 @@ typedef struct {
     int           unk_scope;          /* ... scope= (0 thread, 1 run; default run) */
     char          unk_approvers[33];  /* ... approvers= */
     char          unk_idp[129];       /* ... v1.47 step 1: approvers=idp:GROUP */
+    uint32_t      unk_max_count;      /* ... v1.51 step 1: max_count= (0: none; 1 with single_use) */
+    int           unk_single_use;     /* ... v1.51 step 1: single_use */
     int           op_line;            /* v1.42 step 5b: `on outside_plan defer`'s line, 0: none */
     uint32_t      op_timeout;         /* ... its timeout=, 0: not set */
     int           op_scope;           /* ... scope= (0 thread, 1 run; default run) */
@@ -255,6 +258,8 @@ typedef struct {
     const char *su_notify;            /* v1.42: notify= ("" : none) */
     bool        defer;                /* v1.42 step 5: a defer rule (allow and step_up then false) */
     bool        su_escalate;          /* ... escalate */
+    uint32_t    su_max_count;         /* v1.51 step 1: max_count= (0: none; 1 with single_use) */
+    bool        su_single_use;        /* v1.51 step 1: single_use */
     const char *df_until;             /* ... until= ("" : none) */
     int         kind, match, line;
     const char *c;

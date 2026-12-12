@@ -6,7 +6,7 @@
 # What v1.32 adds, checked on any host; the suites run inside the container
 # itself by tests/container_sweep.sh (and CI's .github/workflows/container.yml):
 #   1. the version: the Warden reports 1.32.0, its run_start names it, and the
-#      grammar is the latest a release added (1.48: `require warden 1.49` refused, 1.31 loads) (D12);
+#      grammar is the latest a release added (1.51: `require warden 1.52` refused, 1.31 loads) (D12);
 #   2. `varek doctor` in a container (D11), here as one (VAREK_DOCTOR_CONTAINER):
 #      its container section, and the Warden's mounts made in a child;
 #   3. the preflight's share: `varek run` refused before the agent starts when
@@ -39,11 +39,12 @@ echo "== 1. the version =="
 check "the Warden reports 1.32.0 or later" sh -c "NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 '$VAREK' version | python3 -c 'import re,sys; m=re.search(r\"VAREK Warden  (\\d+)\\.(\\d+)\\.(\\d+)\", sys.stdin.read()); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 32, 0) else 1)'"
 # v1.43: the grammar is 1.43 (mcp gateway); v1.46 step 1: 1.46 (label,
 # label=, holding=); v1.47 step 1: 1.47 (trust approver-issuer,
-# approvers=idp:); v1.48 step 1: 1.48 (arg, only, record-args=); a release with no new policy line keeps it, so the next
+# approvers=idp:); v1.48 step 1: 1.48 (arg, only, record-args=); v1.51 step 1: 1.51
+# (max_count=, single_use); a release with no new policy line keeps it, so the next
 # is refused and an older one loads
-printf 'require warden 1.49\nallow path /usr/ readonly\n' > "$OUT/p144.txt"
+printf 'require warden 1.52\nallow path /usr/ readonly\n' > "$OUT/p144.txt"
 printf 'require warden 1.31\nallow path /usr/ readonly\n' > "$OUT/p131.txt"
-check "the grammar is 1.48: require warden 1.49 is refused" sh -c "! '$VDP' '$OUT/p144.txt' lint && '$VDP' '$OUT/p144.txt' lint 2>&1 | grep -q 'policy requires Warden 1.49; this is 1.48'"
+check "the grammar is 1.51: require warden 1.52 is refused" sh -c "! '$VDP' '$OUT/p144.txt' lint && '$VDP' '$OUT/p144.txt' lint 2>&1 | grep -q 'policy requires Warden 1.52; this is 1.51'"
 check "... and require warden 1.31 loads" "$VDP" "$OUT/p131.txt" lint
 # v1.32 second review: varek run's container check asks whether the Warden
 # will mount anything (vdp_check mounts), not only whether launches are decided

@@ -652,6 +652,8 @@ static int policy_load(const char *path, struct policy *p) {
             ci.lbl_gain != r->lbl_gain || ci.lbl_need != r->lbl_need ||
             /* v1.47 step 1: an identity provider's group among its approvers */
             strcmp(ci.su_idp, r->su_idp) ||
+            /* v1.51 step 1: the cap on its grants */
+            ci.su_max_count != r->su_max_count || ci.su_single_use != r->su_single_use ||
             /* v1.48 step 3: an mcp rule's arguments, matcher by matcher */
             !args_read_alike(r, &p->c, i)) {
             fprintf(stderr, "[warden] policy %s:%d: the decision procedure and the certificate "
@@ -673,7 +675,8 @@ static int policy_load(const char *path, struct policy *p) {
     /* v1.42 step 5: and the `on unknown` line */
     if (p->v.unk_line != p->c.unk_line || p->v.unk_timeout != p->c.unk_timeout ||
         p->v.unk_scope != (uint8_t)p->c.unk_scope || strcmp(p->v.unk_approvers, p->c.unk_approvers) ||
-        strcmp(p->v.unk_idp, p->c.unk_idp)) {
+        strcmp(p->v.unk_idp, p->c.unk_idp) ||
+        p->v.unk_max_count != p->c.unk_max_count || p->v.unk_single_use != (p->c.unk_single_use != 0)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read the "
                 "`on unknown` line differently; refusing to start\n", path);
         return -1;
@@ -709,6 +712,20 @@ static int policy_load(const char *path, struct policy *p) {
         strcmp(p->v.op_idp, p->c.op_idp)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read the "
                 "`on outside_plan` line differently; refusing to start\n", path);
+        return -1;
+    }
+    /* v1.51 step 1 (docs/security/v1.51-grant-count.md): a cap on a line's
+     * grants is read, but not enforced until step 2; a policy naming one
+     * fails closed here rather than run with a cap it would not apply */
+    for (size_t i = 0; i < p->v.n; i++)
+        if (p->v.rules[i].su_max_count) {
+            fprintf(stderr, "[warden] policy %s:%d: max_count= and single_use are not enforced by this Warden "
+                    "yet (v1.51 step 2); refusing to start\n", path, p->v.rules[i].line);
+            return -1;
+        }
+    if (p->v.unk_max_count) {
+        fprintf(stderr, "[warden] policy %s:%d: max_count= and single_use are not enforced by this Warden "
+                "yet (v1.51 step 2); refusing to start\n", path, p->v.unk_line);
         return -1;
     }
     /* v1.26: and the proxy directives */

@@ -1087,13 +1087,17 @@ static bool loopback_http_url_ok(const char *u, size_t max) {
 }
 
 /* v1.42: a step_up or defer rule's option (and the `on unknown` line's):
- * its kind, or -1 when tok is none (a rule's own token) */
-enum { SUO_MODE, SUO_APPROVERS, SUO_TIMEOUT, SUO_SCOPE, SUO_NOTIFY, SUO_UNTIL, SUO_ESCALATE, SUO_N };
+ * its kind, or -1 when tok is none (a rule's own token). v1.51 step 1
+ * (docs/security/v1.51-grant-count.md, D1): max_count=N and single_use, the
+ * cap on a grantable line's grants. */
+enum { SUO_MODE, SUO_APPROVERS, SUO_TIMEOUT, SUO_SCOPE, SUO_NOTIFY, SUO_UNTIL, SUO_ESCALATE, SUO_MAXCOUNT,
+       SUO_SINGLE, SUO_N };
 static int su_option_kind(const char *o) {
     return !strncmp(o, "mode=", 5) ? SUO_MODE : !strncmp(o, "approvers=", 10) ? SUO_APPROVERS :
            !strncmp(o, "timeout=", 8) ? SUO_TIMEOUT : !strncmp(o, "scope=", 6) ? SUO_SCOPE :
            !strncmp(o, "notify=", 7) ? SUO_NOTIFY : !strncmp(o, "until=", 6) ? SUO_UNTIL :
-           !strcmp(o, "escalate") ? SUO_ESCALATE : -1;
+           !strcmp(o, "escalate") ? SUO_ESCALATE : !strncmp(o, "max_count=", 10) ? SUO_MAXCOUNT :
+           !strcmp(o, "single_use") ? SUO_SINGLE : -1;
 }
 
 /* v1.42 step 5: a marker's path: absolute, 2 to VDP_DF_UNTIL_MAX bytes of
@@ -1157,22 +1161,25 @@ static const char *approvers_value(const char *v, char unix_g[33], char idp[VDP_
  * mode=, approvers=, timeout=, scope=, notify=), a defer rule (VDP_DEFER:
  * until=, approvers=, timeout=, scope=, escalate) or the `on unknown defer`
  * line (unknown: approvers=, timeout=, scope=, escalate) into r. NULL, or
- * why not. */
+ * why not. v1.51 step 1 (D1): each of them may also take max_count=N or
+ * single_use (not both; single_use is held as su_max_count 1 and
+ * su_single_use); the callers check the version, and where a cap is taken. */
 static const char *su_options(char *const *tok, int n, vdp_verb_t verb, vdp_rule_t *r, bool unknown) {
     bool seen[SUO_N] = { false };
     for (int i = 0; i < n; i++) {
         const char *o = tok[i];
         int k = su_option_kind(o);
         if (k < 0) return "an option the line does not take";
-        bool ok = verb == VDP_STEP_UP ? k <= SUO_NOTIFY
+        bool cap = k == SUO_MAXCOUNT || k == SUO_SINGLE;          /* v1.51 step 1 */
+        bool ok = cap || (verb == VDP_STEP_UP ? k <= SUO_NOTIFY
                 : unknown ? (k == SUO_APPROVERS || k == SUO_TIMEOUT || k == SUO_SCOPE || k == SUO_ESCALATE)
                           : (k == SUO_APPROVERS || k == SUO_TIMEOUT || k == SUO_SCOPE || k == SUO_UNTIL ||
-                             k == SUO_ESCALATE);
+                             k == SUO_ESCALATE));
         if (!ok) return verb == VDP_STEP_UP ? "until= and escalate are a defer rule's"
                                             : "mode= and notify= are a step_up rule's";
         if (seen[k]) return "an option given twice";
         seen[k] = true;
-        const char *v = k == SUO_ESCALATE ? "" : strchr(o, '=') + 1;
+        const char *v = k == SUO_ESCALATE || k == SUO_SINGLE ? "" : strchr(o, '=') + 1;
         if (k == SUO_MODE) {
             if (!strcmp(v, "grant")) r->su_mode = VDP_SU_GRANT;
             else if (!strcmp(v, "hold")) r->su_mode = VDP_SU_HOLD;
@@ -1200,10 +1207,27 @@ static const char *su_options(char *const *tok, int n, vdp_verb_t verb, vdp_rule
             if (!until_path_ok(v))
                 return "until= is an absolute path of at most 255 bytes of 0x21 to 0x7e, with no empty, . or .. part";
             memcpy(r->df_until, v, strlen(v) + 1);
+        } else if (k == SUO_MAXCOUNT) {                        /* v1.51 step 1 */
+            char *end = NULL;
+            errno = 0;
+            unsigned long c = v[0] >= '1' && v[0] <= '9' ? strtoul(v, &end, 10) : 0;
+            if (!end || *end || errno || c < 1 || c > VDP_MAX_COUNT_MAX) return "max_count= is 1 to 1000000";
+            r->su_max_count = (uint32_t)c;
+        } else if (k == SUO_SINGLE) {
+            r->su_single_use = true;
         } else {
             r->su_escalate = true;
         }
     }
+    if (seen[SUO_MAXCOUNT] && seen[SUO_SINGLE]) return "single_use is max_count=1 and more: give one of them";
+    if (r->su_single_use) r->su_max_count = 1;
+    return NULL;
+}
+
+/* v1.51 step 1 (D1): a line's cap needs `require warden 1.51`; NULL, or why not */
+static const char *cap_version(const vdp_rule_t *o, int req_maj, int req_min) {
+    if (o->su_max_count && !(req_maj > 1 || (req_maj == 1 && req_min >= 51)))
+        return "max_count= and single_use need `require warden 1.51` before them";
     return NULL;
 }
 
@@ -1864,8 +1888,11 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 why = "on unknown defer needs escalate: nothing but a person can resolve an UNKNOWN call";
             if (!why && o.su_idp[0] && !(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
                 why = "approvers=idp: needs `require warden 1.47` before it";
+            if (!why) why = cap_version(&o, req_maj, req_min);           /* v1.51 step 1 */
             if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
             p->unk_line = lineno;
+            p->unk_max_count = o.su_max_count;
+            p->unk_single_use = o.su_single_use;
             p->unk_timeout = o.su_timeout;
             p->unk_scope = o.su_scope;
             memcpy(p->unk_approvers, o.su_approvers, sizeof p->unk_approvers);
@@ -1893,6 +1920,9 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             if (!why && o.su_escalate)
                 why = "escalate is not taken here: an outside_plan call is resolved by a plan extension, "
                       "`varek plan extend`";
+            if (!why && o.su_max_count)                                  /* v1.51 step 1 */
+                why = "max_count= and single_use are not taken here: an outside_plan call is resolved by a plan "
+                      "extension, not a grant";
             if (!why && o.su_idp[0] && !(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
                 why = "approvers=idp: needs `require warden 1.47` before it";
             if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
@@ -2426,12 +2456,20 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 break;
             }
             if (r->verb == VDP_DEFER) { r->su_mode = VDP_SU_HOLD; r->su_scope = VDP_SCOPE_RUN; }
-            int k0 = 0;
-            while (nt - k0 > 3 && su_option_kind(tok[nt - 1 - k0]) >= 0) k0++;
+            /* v1.51 step 1: max_count= and single_use are options under
+             * `require warden 1.51` only; before it they end the scan, as
+             * every word but an option did, so a tool named single_use is the
+             * name it was in 1.50 */
+            bool caps = req_maj > 1 || (req_maj == 1 && req_min >= 51);
+            int k0 = 0, kk;
+            while (nt - k0 > 3 && (kk = su_option_kind(tok[nt - 1 - k0])) >= 0 &&
+                   (caps || (kk != SUO_MAXCOUNT && kk != SUO_SINGLE))) k0++;
             const char *why = su_options(tok + nt - k0, k0, r->verb, r, false);
             if (!why && r->verb == VDP_DEFER && !r->df_until[0]) why = "a defer rule needs until=FILE";
             if (!why && r->su_idp[0] && !(req_maj > 1 || (req_maj == 1 && req_min >= 47)))
                 why = "approvers=idp: needs `require warden 1.47` before it";
+            if (!why && r->verb == VDP_DEFER && r->su_max_count && !r->su_escalate)
+                why = "max_count= and single_use bound a line's grants: a defer rule takes grants only with escalate";
             if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
             nt -= k0;
         }

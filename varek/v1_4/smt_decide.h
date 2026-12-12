@@ -156,6 +156,7 @@ enum { VDP_SU_GRANT = 0, VDP_SU_HOLD = 1 };          /* su_mode */
 enum { VDP_SCOPE_THREAD = 0, VDP_SCOPE_RUN = 1 };    /* su_scope */
 #define VDP_SU_TIMEOUT_DEFAULT 300                   /* seconds */
 #define VDP_SU_TIMEOUT_MAX     3600
+#define VDP_MAX_COUNT_MAX      1000000  /* v1.51 step 1: max_count=N's N, a grant's own count range */
 #define VDP_SU_NOTIFY_MAX      512                   /* notify= URL, bytes */
 #define VDP_DF_UNTIL_MAX       255                   /* until= path, bytes (v1.42 step 5) */
 #define VDP_IDP_GROUP_MAX      128                   /* approvers=idp:GROUP, bytes (v1.47 step 1) */
@@ -234,6 +235,12 @@ typedef struct {
      * fields (scope default run; su_mode is hold: a deferral is held). Not
      * part of any decision. */
     bool           su_escalate;
+    /* v1.51 step 1 (docs/security/v1.51-grant-count.md, D1): a grantable
+     * line's cap on its grants: `max_count=N` (su_max_count N, 1 to
+     * VDP_MAX_COUNT_MAX) or `single_use` (su_single_use, and su_max_count 1);
+     * 0 and false: no cap. Not part of any decision. */
+    uint32_t       su_max_count;
+    bool           su_single_use;
     char           df_until[VDP_DF_UNTIL_MAX + 1];
     /* v1.46 step 1 (docs/security/v1.46-data-flow.md): the run's labels, as
      * bits of the policy's label table. lbl_gain: `label=NAME[,NAME...]`, the
@@ -469,6 +476,8 @@ typedef struct {
     uint8_t      unk_scope;
     char         unk_approvers[33];
     char         unk_idp[VDP_IDP_GROUP_MAX + 1];  /* v1.47 step 1: approvers=idp:GROUP */
+    uint32_t     unk_max_count;                    /* v1.51 step 1: max_count= (0: none; 1 with single_use) */
+    bool         unk_single_use;                   /* v1.51 step 1: single_use */
     /* v1.42 step 5b: `on outside_plan defer [timeout=N] [scope=thread|run]
      * [approvers=GROUP]` (op_line its line; 0: `on outside_plan deny`, the
      * default): under --hold-to-plan, a call the policy allows but no plan
@@ -1131,7 +1140,7 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 48     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 51     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1140,6 +1149,9 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
                                  * fails closed; v1.48 step 1: an mcp rule's arg matchers, only
                                  * and record-args=hash, which the Warden refuses at load until
                                  * v1.48 step 3 decides them, so a policy naming them fails
+                                 * closed; v1.51 step 1: max_count= and single_use on a
+                                 * grantable line, which the Warden refuses at load until
+                                 * v1.51 step 2 enforces them, so a policy naming them fails
                                  * closed) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the

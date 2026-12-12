@@ -199,7 +199,7 @@ refused "an http:// issuer" "${R}trust approver-issuer http://idp.example.com au
 refused "no audience" "${R}trust approver-issuer https://idp.example.com\n${L}"
 refused "jwks without its URL" "${R}trust approver-issuer https://idp.example.com audience x jwks\n${L}"
 refused "a token after them" "${R}trust approver-issuer https://idp.example.com audience x groups=g extra\n${L}"
-refused "require warden 1.49 (the grammar is 1.48)" "require warden 1.49\n${L}"
+refused "require warden 1.52 (the grammar is 1.51)" "require warden 1.52\n${L}"
 
 # grants: the approver line, read by both C parsers
 GP="${R}${I}${L}step_up path /srv/x/ approvers=ops,idp:leads\nstep_up path /srv/y/ approvers=ops\non unknown defer escalate approvers=idp:oncall\n"
