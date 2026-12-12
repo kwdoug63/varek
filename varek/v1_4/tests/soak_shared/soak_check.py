@@ -455,7 +455,7 @@ def check_d(a, say, problems, D):
     recs = load(os.path.join(W, "verdicts.log"))
     apv = load(os.path.join(W, "approvals.jsonl"))
     rs = next((r for r in recs if r.get("event") == "run_start"), {})
-    say(f"D (v1.42.0): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
+    say(f"D (v1.42.0, v1.51.0's caps): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records"
         + ("" if any(r.get("event") == "run_end" for r in recs) else " (no run_end)"))
     if not rs:
         problems.append("D: no run_start (see d/verdicts.log)")
@@ -463,18 +463,20 @@ def check_d(a, say, problems, D):
     if not any(r.get("event") == "run_end" for r in recs):
         problems.append("D: the stream has no run_end")
     try:
-        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 42):
-            problems.append(f"D: the Warden is {rs.get('warden')}, not 1.42 or later")
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 51):
+            problems.append(f"D: the Warden is {rs.get('warden')}, not 1.51 or later (its policy has caps)")
     except ValueError:
         problems.append(f"D: the Warden's version {rs.get('warden')!r}")
     turns = [r for r in agent if "task" in r]
     want = int(a.hours * 3600 / a.interval)
     held_ok = sum(1 for r in turns if r.get("held") is True)
     st_ok = sum(1 for r in turns if r.get("standing") is True)
+    pair_ok = sum(r.get("pair").count(True) for r in turns if isinstance(r.get("pair"), list))   # v1.51.0
     dturns = [r for r in turns if "defer" in r]
     d_ref = sum(1 for r in dturns if r.get("defer") == 13)
     say(f"  turns: {len(turns)} (about {want} expected); held reads approved {held_ok}/{len(turns)}, "
-        f"under the standing grant {st_ok}/{len(turns)}, deferred reads refused at the timeout {d_ref}/{len(dturns)}")
+        f"under the standing grant {st_ok}/{len(turns)}, deferred reads refused at the timeout {d_ref}/{len(dturns)}, "
+        f"paired reads approved {pair_ok}/{2 * len(turns)}")
     if len(turns) < 0.9 * want:
         problems.append(f"D: only {len(turns)} turns of about {want}")
     for r in [r for r in turns if not r.get("ok")][:10]:
@@ -492,7 +494,9 @@ def check_d(a, say, problems, D):
         if r.get("event") == "step_up_end":
             ends[r.get("ending")] = ends.get(r.get("ending"), 0) + 1
     grants = [r for r in recs if r.get("event") == "grant"]
-    runtime = [r for r in grants if not r.get("standing")]
+    pair_file = "/d/pair "                             # v1.51.0: the paired reads' grants, apart
+    pairs = [r for r in grants if not r.get("standing") and pair_file in r.get("text", "")]
+    runtime = [r for r in grants if not r.get("standing") and pair_file not in r.get("text", "")]
     standing = [r for r in grants if r.get("standing") is True]
     props = [r for r in recs if r.get("event") == "step_up"]
     dends = {}
@@ -500,14 +504,16 @@ def check_d(a, say, problems, D):
         if r.get("event") == "defer_end":
             dends[r.get("ending")] = dends.get(r.get("ending"), 0) + 1
     say(f"  records: {len(props)} proposals (held), endings {ends}, {len(runtime)} runtime grants, "
-        f"{len(standing)} standing; deferrals' endings {dends}")
+        f"{len(pairs)} paired grant records, {len(standing)} standing; deferrals' endings {dends}")
     approved = sum(1 for r in apv if str(r.get("answer", "")).startswith("approved"))
     say(f"  the approver: {approved} approvals" + (f", {sum(1 for r in apv if 'error' in r)} errors"
                                                    if any("error" in r for r in apv) else ""))
-    if ends.get("approved", 0) != held_ok or len(runtime) != held_ok or approved != held_ok:
-        problems.append(f"D: {held_ok} held reads approved, but {ends.get('approved', 0)} approved endings, "
-                        f"{len(runtime)} runtime grants and {approved} approvals")
-    if len(props) != ends.get("approved", 0) + ends.get("abandoned", 0) or ends.get("abandoned", 0) > 1 \
+    if ends.get("approved", 0) != held_ok + pair_ok or len(runtime) != held_ok or len(pairs) != pair_ok \
+            or approved != held_ok + pair_ok:
+        problems.append(f"D: {held_ok} held and {pair_ok} paired reads approved, but {ends.get('approved', 0)} "
+                        f"approved endings, {len(runtime)} runtime grants, {len(pairs)} paired grant records and "
+                        f"{approved} approvals")
+    if len(props) != ends.get("approved", 0) + ends.get("abandoned", 0) or ends.get("abandoned", 0) > 2 \
             or ends.get("denied") or ends.get("timeout"):
         problems.append(f"D: proposals {len(props)}, endings {ends}: a proposal not approved")
     if len(standing) != 1 or not standing[0].get("signed_by") or not standing[0].get("sig"):
@@ -517,6 +523,54 @@ def check_d(a, say, problems, D):
         say(f"  the standing grant {standing[0]['id'][:16]}, signed by {standing[0]['signed_by'].get('name')}: used {uses} times")
         if uses != st_ok:
             problems.append(f"D: the standing grant used {uses} times for {st_ok} reads")
+        # v1.51.0: under max_count=N each use numbered, 1 to its uses, of the grant's count
+        nums = [r.get("cert_grant_use") for r in recs
+                if r.get("cert_grant") == standing[0]["id"] and r.get("decision_final") == "ALLOW"]
+        cnts = {r.get("cert_grant_count") for r in recs
+                if r.get("cert_grant") == standing[0]["id"] and r.get("decision_final") == "ALLOW"}
+        say(f"  ... under max_count: its uses numbered 1 to {max(nums) if nums and all(type(n) is int for n in nums) else '?'}, "
+            f"of count {sorted(cnts, key=str)}")
+        if nums != list(range(1, len(nums) + 1)) or len(cnts) > 1:
+            problems.append(f"D: the standing grant's uses are not numbered 1 to {len(nums)} of one count "
+                            f"(first: {nums[:5]}, counts {sorted(cnts, key=str)})")
+    # v1.51.0: under single_use each runtime grant is count 1, allows one call and its text is approved once
+    rt_uses = {}
+    for r in recs:
+        if r.get("decision_final") == "ALLOW" and r.get("cert_grant") in {g["id"] for g in runtime}:
+            rt_uses[r["cert_grant"]] = rt_uses.get(r["cert_grant"], 0) + 1
+    bad = [g["id"][:16] for g in runtime if "\ncount 1\n" not in g.get("text", "")]
+    ids = [g["id"] for g in runtime]
+    say(f"  single_use: {len(runtime)} runtime grants, {len(set(ids))} texts, each used "
+        f"{sorted(set(rt_uses.values())) or [0]} time(s)")
+    if bad or len(set(ids)) != len(ids) or any(n != 1 for n in rt_uses.values()):
+        problems.append(f"D: under single_use, a runtime grant not count 1 ({bad[:3]}), a text approved twice "
+                        f"({len(ids) - len(set(ids))}) or a grant used other than once")
+    # v1.51.0: the paired reads under max_count=2: two proposals of one text approved are one grant, its
+    # counts joined. Recounted here in the stream's order, apart from the audit: each use of a paired grant is
+    # numbered one more than its uses before it, of the count its approvals so far join to (each count 1)
+    seen, used, wrong = {}, {}, []
+    for r in recs:
+        if r.get("event") == "grant" and r in pairs:
+            seen[r["id"]] = seen.get(r["id"], 0) + 1
+        elif r.get("decision_final") == "ALLOW" and r.get("cert_grant") in seen:
+            g = r["cert_grant"]
+            used[g] = used.get(g, 0) + 1
+            if (r.get("cert_grant_use"), r.get("cert_grant_count")) != (used[g], seen[g]):
+                wrong.append(f"{g[:16]} use {r.get('cert_grant_use')} of {r.get('cert_grant_count')}, "
+                             f"recounted {used[g]} of {seen[g]}")
+    joined = sum(1 for n in seen.values() if n == 2)
+    say(f"  paired: {len(pairs)} approvals, {len(seen)} grants ({joined} joined, two approvals of one text); "
+        f"{sum(used.values())} uses, {len(wrong)} numbered other than recounted")
+    if wrong or any(n > 2 for n in seen.values()) or sum(used.values()) != pair_ok:
+        problems.append(f"D: the paired reads' grants: {len(wrong)} uses numbered other than recounted "
+                        f"({wrong[:3]}), approvals per text {sorted(set(seen.values()))}, {sum(used.values())} "
+                        f"uses for {pair_ok} reads")
+    if len(turns) >= 10 and not joined:
+        problems.append("D: no paired read's two approvals were joined (two proposals of one text)")
+    skipped = [r for r in recs if r.get("event") == "grant_skipped"]
+    say(f"  the expired standing grant: {len(skipped)} grant_skipped record(s)")
+    if len(skipped) != 1 or skipped[0].get("file") != "expired.grant" or skipped[0].get("why") != "until passed":
+        problems.append(f"D: the expired standing grant is not skipped once (grant_skipped: {len(skipped)})")
     if dends.get("timeout", 0) != len(dturns) or set(dends) - {"timeout", "abandoned"} or dends.get("abandoned", 0) > 1:
         problems.append(f"D: {len(dturns)} deferred reads, but the deferrals' endings are {dends}")
     held_ref = sum(1 for r in recs if r.get("held") is True and r.get("decision_final") == "DENY")

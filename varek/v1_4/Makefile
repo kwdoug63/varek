@@ -59,7 +59,7 @@ FLOW_SRC  := $(V1_7_DIR)/plan_dataflow.c $(V1_7_DIR)/plan_dataflow_adapter.c \
 
 BINS := warden warden-proxy warden-secrets warden-notify target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 
-.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
+.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
 
 all: $(BINS)
 
@@ -697,6 +697,23 @@ fuzz-mcp-args-libfuzzer: tests/mcp_args_test.c mcp_args.c mcp_nfc.c mcp_json.c
 	clang -O1 -g -DMA_LIBFUZZER -fsanitize=fuzzer,address,undefined -o tests/mcp_args_fuzzer tests/mcp_args_test.c mcp_args.c mcp_nfc.c mcp_json.c
 	./tests/mcp_args_fuzzer -max_total_time=$(FUZZ_S) -max_len=4096
 
+# v1.51 (docs/security/v1.51-grant-count.md, ship gate): the two grant
+# parsers on mutated grant texts, under ASan and UBSan: both accept or both
+# refuse each, agree on its line, count and run, and a grant under a capped
+# line is within its cap (make fuzz-grant GF_N=5000000 for longer)
+GF_SRC := tests/grant_fuzz_test.c smt_decide.c shared_domains.c checker/vdp_checker.c varek_fips.c
+tests/grant_fuzz_test: $(GF_SRC) smt_decide.h checker/vdp_checker.h shared_domains.h varek_fips.h
+	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -I../../v1_6 -I../../v1_7 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $(GF_SRC) -lcrypto
+
+GF_N ?= 200000
+fuzz-grant: tests/grant_fuzz_test
+	./tests/grant_fuzz_test fuzz $(GF_N)
+
+# With a clang that has libFuzzer's runtime: coverage-guided, for FUZZ_S seconds
+fuzz-grant-libfuzzer: $(GF_SRC)
+	clang -O1 -g -DGF_LIBFUZZER -D_GNU_SOURCE -I../../v1_6 -I../../v1_7 -fsanitize=fuzzer,address,undefined -o tests/grant_fuzzer $(GF_SRC) -lcrypto
+	./tests/grant_fuzzer -max_total_time=$(FUZZ_S) -max_len=4096
+
 # v1.48 step 2: the NFC tables, written again from this Python's unicodedata
 nfc-tables:
 	python3 tools/gen_nfc_tables.py > mcp_nfc_tables.h
@@ -768,7 +785,7 @@ run-conformance: warden target_conformance
 	@sudo ./warden conformance_policy.txt -- $(abspath target_conformance)
 
 clean:
-	rm -f $(BINS) target_conformance bench.log tests/lifecycle_target tests/test_v193_lifecycle tests/v112_probe tests/v1121_probe tests/v1122_probe tests/v1123_probe tests/v1130_probe tests/v1140_probe tests/v1150_probe tests/v1160_probe tests/v1170_probe tests/v1180_probe tests/v1210_probe tests/v1210_bench warden_faultinject tests/test_v14_filter tests/test_v1240_resolve tests/test_v1250_shared tests/proxy_parse_test tests/proxy_parse_fuzzer tests/mcp_args_test tests/mcp_args_fuzzer tests/v1281_sub tests/v1290_open tests/v1290_lat tests/v1310_peek tests/v1300_oflags tests/test_node_json tests/proxy_ca_test varek-init varek-nri varek-admission varek-svid
+	rm -f $(BINS) target_conformance bench.log tests/lifecycle_target tests/test_v193_lifecycle tests/v112_probe tests/v1121_probe tests/v1122_probe tests/v1123_probe tests/v1130_probe tests/v1140_probe tests/v1150_probe tests/v1160_probe tests/v1170_probe tests/v1180_probe tests/v1210_probe tests/v1210_bench warden_faultinject tests/test_v14_filter tests/test_v1240_resolve tests/test_v1250_shared tests/proxy_parse_test tests/proxy_parse_fuzzer tests/mcp_args_test tests/mcp_args_fuzzer tests/grant_fuzz_test tests/grant_fuzzer tests/v1281_sub tests/v1290_open tests/v1290_lat tests/v1310_peek tests/v1300_oflags tests/test_node_json tests/proxy_ca_test varek-init varek-nri varek-admission varek-svid
 
 # v1.22: install the runtime and the `varek` command.
 #   sudo make install                  -> /opt/varek, plus /usr/local/bin/varek

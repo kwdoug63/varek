@@ -71,7 +71,9 @@
 #      single_use run; a grant_skipped record whose until had not passed at
 #      run_start, or after a decision; a call allowed under a skipped grant.
 #      The audit passes each run as recorded: two uses of a count 2 grant,
-#      two approvals joined within the cap, single_use, D9.
+#      two approvals joined within the cap, single_use, D9. (v1.51.0: a
+#      joined grant used to its joined count, its uses numbered across both
+#      approvals, and the audit passing it; numbered apart, refused.)
 #   5. The exports: OCSF's grant event carries the grant's count, its line's
 #      max_count and single_use, an allowed call's event grant_use and
 #      grant_count beside grant, and grant_skipped is an event of its own;
@@ -466,6 +468,37 @@ sforge "... the joined grant's second record forged to approve a third proposal,
   "import copy; g = $GJ[-1]; h = copy.deepcopy(g); h['proposal'] = '${PR[2]}'; recs.insert(recs.index(g) + 1, h)" \
   "joined, its count 3 past line $LQ's max_count 2"
 
+# v1.51.0: the joined grant used. One text approved for two proposals is one
+# grant (one id) of the two counts joined; its uses are numbered across both
+# approvals, of the joined count, and the Warden's count, the audit's recount
+# and the cap agree
+lstart "$W/r2.txt" "$W/q3" 60 "$W/data/r.csv" "$W/data/s.csv"
+mapfile -t PR < <(props 2)
+UN="$(date -u -d '+40 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+GT="$(printf '%s' "grant\nstep_up line $LQ\n$GR\nfor run=$RUN\ncount 1\nuntil $UN\n")"
+o1="$(apv "approve ${PR[0]}\n$GT")"; o2="$(apv "approve ${PR[1]}\n$GT")"
+for k in $(seq 1 40); do [ "$(grep -c "r.csv: ok" "$W/q3.out" 2>/dev/null)" -ge 2 ] && break; sleep 0.25; done
+sleep 1
+kill "$WPID" 2> /dev/null; wait "$WPID" 2> /dev/null
+nok="$(grep -c "r.csv: ok" "$W/q3.out")"
+grep -q '^approved' <<<"$o1" && grep -q '^approved' <<<"$o2" && [ "$nok" = 2 ] &&
+  pass "the joined grant (count 1, approved twice under max_count=2): its two counts used, two reads, no third" ||
+  flunk "joined, used: $o1 / $o2 / $nok reads"
+uses="$(python3 -c '
+import json, sys
+for l in open(sys.argv[1]):
+    if not l.startswith("{"): continue
+    r = json.loads(l)
+    if "cert_grant_use" in r: print(r["cert_grant_use"], r["cert_grant_count"])' "$W/q3.log" | tr '\n' ' ')"
+[ "$uses" = "1 2 2 2 " ] && pass "... the Warden numbers its uses across the grant: use 1 and use 2, of count 2" ||
+  flunk "the joined grant's uses as the Warden numbered them: $uses"
+audit_ok "$W/r2.txt" "$W/q3.log" && pass "... and the audit passes the run, its recount the Warden's" ||
+  flunk "audit q3: $(grep PROBLEM "$W/q3.log.audit" | head -3)"
+sforge "... the joined grant's second use numbered as the old Warden did, 1 of 1 (each approval counted apart)" \
+  "$W/q3.log" "$W/r2.txt" \
+  "u = [r for r in recs if isinstance(r, dict) and 'cert_grant_use' in r][-1]; u['cert_grant_use'] = 1; u['cert_grant_count'] = 1" \
+  "names its count as 1; the grant's is 2"
+
 lstart "$W/r1.txt" "$W/q1" 60 "$W/data/r.csv" "$W/data/s.csv"
 mapfile -t PR < <(props 2)
 o="$(apv pending)"
@@ -545,24 +578,30 @@ fi
 fi
 
 echo "== 4. step 3: a use's certificate (D5) =="
-printf 'require warden 1.51\nstep_up path /srv/data/ max_count=2\nstep_up path /srv/one/ single_use\nstep_up path /srv/free/\n' > "$T/c.pol"
+printf 'require warden 1.51\nstep_up path /srv/data/ max_count=2\nstep_up path /srv/one/ single_use\nstep_up path /srv/free/\nstep_up path /srv/three/ max_count=3\n' > "$T/c.pol"
 printf 'grant\nstep_up line 2\nallow path exact /srv/data/r.csv readonly\ncount 2\n' > "$T/c0.txt"
 printf 'grant\nstep_up line 3\nallow path exact /srv/one/x readonly\nfor run=0123456789abcdef0123456789abcdef\ncount 1\n' > "$T/c1.txt"
 printf 'grant\nstep_up line 4\nallow path exact /srv/free/y readonly\ncount 5\n' > "$T/c2.txt"
+printf 'grant\nstep_up line 5\nallow path exact /srv/three/z readonly\ncount 1\n' > "$T/c3.txt"
 hx() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
 o="$(printf 'path 0 %s\n' "$(hx /srv/data/r.csv)" | "$VDP" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt")"
 grep -q '"verdict":"SATISFIED","rule":0,"line":2.*"grant":0,"grant_rule":0' <<<"$o" &&
   pass "a read under a capped line's grant: SATISFIED under it" || flunk "capped grant: $o"
-cchk() { printf '%s\n' "$2" | "$CERT" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt"; }
+cchk() { printf '%s\n' "$2" | "$CERT" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt" "$T/c3.txt"; }
 cok()  { o="$(cchk "$1" "$2")"; grep -q '"check":"ok"' <<<"$o" && pass "checker accepts: $1" || flunk "checker accepts: $1: $o"; }
 crej() { o="$(cchk "$1" "$2")"; grep -q '"check":"reject"' <<<"$o" && grep -qF -- "$3" <<<"$o" && pass "checker refuses: $1 ($3)" || flunk "checker refuses: $1: $o"; }
-CR="$(hx /srv/data/r.csv)"; CX="$(hx /srv/one/x)"; CY="$(hx /srv/free/y)"
+CR="$(hx /srv/data/r.csv)"; CX="$(hx /srv/one/x)"; CY="$(hx /srv/free/y)"; CZ="$(hx /srv/three/z)"
 cok  "use 1 of 2 under max_count=2" "path 0 $CR 0 - grant=0:0:- use=1/2"
 cok  "use 2 of 2" "path 0 $CR 0 - grant=0:0:- use=2/2"
 crej "use 3 of 2" "path 0 $CR 0 - grant=0:0:- use=3/2" "the use's number is not 1 to the grant's count"
 crej "use 0 of 2" "path 0 $CR 0 - grant=0:0:- use=0/2" "the use's number is not 1 to the grant's count"
 crej "a count of 3 claimed for a grant of count 2" "path 0 $CR 0 - grant=0:0:- use=3/3" "the use's count is not the grant's"
 crej "a use under a capped line with no number" "path 0 $CR 0 - grant=0:0:-" "without its number and the grant's count"
+# v1.51.0: a text of count 1 approved for two (or three) proposals, joined: its uses numbered of the joined count
+cok  "a joined grant: use 2 of 2, the text's count 1 approved twice" "path 0 $CZ 3 - grant=3:0:- use=2/2"
+cok  "... use 3 of 3, approved three times, within max_count=3" "path 0 $CZ 3 - grant=3:0:- use=3/3"
+crej "... a joined count of 4, past max_count=3" "path 0 $CZ 3 - grant=3:0:- use=1/4" "the grant's count passes its line's cap"
+crej "... a count of 4 for a grant of count 2 under max_count=2 (joined, past the cap)" "path 0 $CR 0 - grant=0:0:- use=1/4" "the grant's count passes its line's cap"
 cok  "single_use: use 1 of 1" "path 0 $CX 1 - grant=1:0:- use=1/1"
 crej "... use 2 of 1" "path 0 $CX 1 - grant=1:0:- use=2/1" "the use's number is not 1 to the grant's count"
 cok  "an uncapped line: no number, as in 1.50" "path 0 $CY 2 - grant=2:0:-"

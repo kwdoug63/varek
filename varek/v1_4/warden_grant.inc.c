@@ -45,6 +45,8 @@ struct live_grant {
     bool         revoked;           /* v1.47 step 4 (D7): withdrawn; allows nothing more */
 };
 
+struct cap_tally { char id[65]; uint32_t total, used; };   /* v1.51 step 2 (D3 b): below, by cap_tally_find */
+
 struct proposal {
     char        id[17];
     char       *text;
@@ -203,6 +205,7 @@ static vdp_verdict_t grant_decide(const struct policy *p, const struct action *a
 }
 
 static const vdp_rule_t *grant_su(const struct live_grant *g);   /* v1.51 step 3: below */
+static struct cap_tally *cap_tally_find(const char *id);         /* v1.51.0: below */
 
 /* certify's check for an ALLOW under a grant: the certificate's second
  * half, recorded in a->gcert, and the checker's verdict on both halves. A
@@ -244,20 +247,25 @@ static bool grant_certify(const struct policy *p, struct action *a, int subj, in
     /* v1.51 step 3 (docs/security/v1.51-grant-count.md, D5): under a capped
      * line, the use's number (this use: one more than the uses counted) and
      * the grant's count, certified with the rest; none under another line,
-     * so such a record is as v1.50's */
+     * so such a record is as v1.50's. v1.51.0: a text approved for two
+     * proposals is one grant, its counts joined (D3 b): its uses are
+     * numbered across both approvals, of the joined count (the tally's),
+     * as the audit recounts them; a standing grant has no tally */
     bool capped = grant_su(g)->su_max_count != 0;
-    uint32_t use = g->used + 1;
+    struct cap_tally *t = capped ? cap_tally_find(g->id) : NULL;
+    uint32_t use = t ? t->used + 1 : g->used + 1, count = t ? t->total : g->v.count;
     if (capped && n < sizeof a->gcert)
-        snprintf(a->gcert + n, sizeof a->gcert - n, ",\"cert_grant_use\":%u,\"cert_grant_count\":%u", use, g->v.count);
+        snprintf(a->gcert + n, sizeof a->gcert - n, ",\"cert_grant_use\":%u,\"cert_grant_count\":%u", use, count);
     if (!vdpc_check_grant_lbl(&p->c, &g->c, subj, a->lbl_held, kind, s, strlen(s),
                               vdp_oflags_from_native((uint32_t)a->open_flags),
                               has_flags, su, &gc, a->check_why, sizeof a->check_why) ||
-        !vdpc_check_grant_use(&p->c, &g->c, capped, use, g->v.count, a->check_why, sizeof a->check_why)) {
+        !vdpc_check_grant_use(&p->c, &g->c, capped, use, count, a->check_why, sizeof a->check_why)) {
         for (char *q = a->check_why; *q; q++)
             if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '\'';
         return false;
     }
     g->used++;
+    if (t) t->used++;
     return true;
 }
 
@@ -1881,8 +1889,11 @@ static void signed_by_json(FILE *f, int ki, const char *sig);
  * proposals (v1.42 step 9: the audit joins their counts); under a capped line
  * the joined count stays within the cap, and under single_use a text is
  * approved once. A grant leaves g_live when it can allow nothing more
- * (grant_retire), so the tally is kept apart, for the run. */
-struct cap_tally { char id[65]; uint32_t total; };
+ * (grant_retire), so the tally is kept apart, for the run. v1.51.0 (D5): and
+ * the uses of the joined grant so far, so each use is numbered across all its
+ * approvals, of the joined count, as the audit recounts it (each approval is
+ * a live grant of its own, which counts only its own uses). */
+/* struct cap_tally: above, by struct live_grant (v1.51.0: grant_certify reads it) */
 static struct cap_tally *g_cap_tally;
 static size_t g_ncap_tally, g_cap_tally_max;
 
@@ -1921,6 +1932,7 @@ static int cap_tally_add(const vdp_rule_t *su, const char *id, uint32_t n) {
     t = &g_cap_tally[g_ncap_tally++];
     snprintf(t->id, sizeof t->id, "%s", id);
     t->total = n;
+    t->used = 0;
     return 0;
 }
 
