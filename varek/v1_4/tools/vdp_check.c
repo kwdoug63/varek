@@ -535,7 +535,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(argv[2], "lint")) {
-        int dead = 0, hostnever = 0;
+        int dead = 0, hostnever = 0, undecided = 0;     /* v1.51.1 (D1): undecided, counted */
         for (size_t i = 0; i < g_pol.n; i++) {
             char adv[512], hw[160];
             if (vdp_rule_advisory(&g_pol.rules[i], adv, sizeof adv))
@@ -543,6 +543,9 @@ int main(int argc, char **argv) {
             /* v1.27: an interpreter or shell allowed to launch, or a file both
              * launched and written */
             if (vdp_exec_advisory(&g_pol, i, adv, sizeof adv))
+                printf("%s:%d: note: %s\n", argv[1], g_pol.rules[i].line, adv);
+            /* v1.51.1 (D2): an argument an approval under a step_up rule can't bind */
+            for (int j = 0; vdp_step_up_unbound(&g_pol, i, j, adv, sizeof adv); j++)
                 printf("%s:%d: note: %s\n", argv[1], g_pol.rules[i].line, adv);
             /* v1.21: a host rule whose constant no connect can produce (a
              * non-canonical spelling, or a v1.24 host name without `require
@@ -571,6 +574,7 @@ int main(int argc, char **argv) {
             } else if (rr == VDP_REACH_UNKNOWN) {
                 printf("%s:%d: reachability not decided (%s)\n", argv[1], g_pol.rules[i].line,
                     vdp_reach_unknown_text());
+                undecided++;
             }
         }
         /* v1.31: a confined subject no rule is written for: every call it makes
@@ -733,11 +737,15 @@ int main(int argc, char **argv) {
          * of one decision (4,096 tokens x a 4,095-byte string). */
         printf("%s: glob tokens %zu of %d\n", argv[1], vdp_policy_glob_tokens(&g_pol),
                VDP_GLOB_MAX_TOTAL);
+        /* v1.51.1 (D1): the rules not decided, when there are any; the words
+         * before them as they were, so a match on " 0 can never fire" holds */
+        char und[48] = "";
+        if (undecided) snprintf(und, sizeof und, ", %d not decided", undecided);
         if (hostnever)
-            printf("%s: %zu rules, %d can never fire, %d host rules can never match a connect\n",
-                   argv[1], g_pol.n, dead, hostnever);
+            printf("%s: %zu rules, %d can never fire%s, %d host rules can never match a connect\n",
+                   argv[1], g_pol.n, dead, und, hostnever);
         else
-            printf("%s: %zu rules, %d can never fire\n", argv[1], g_pol.n, dead);
+            printf("%s: %zu rules, %d can never fire%s\n", argv[1], g_pol.n, dead, und);
         if (shared)
             printf("%s: %d wildcard host rules refused (shared domains)\n", argv[1], shared);
         return dead || hostnever || shared || noexpand || replaceable ? 1 : 0;

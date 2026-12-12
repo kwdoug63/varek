@@ -7,6 +7,37 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.51.1] - 2026-12-12 — Lint says what it could not decide, and which arguments an approval can't bind
+
+A patch release of v1.51.0. Lint's last line and the Warden's load summary
+count the rules whose reachability was not decided, which they had counted
+as rules that can fire; and on a `step_up` rule for a tool, lint and the
+Warden note each argument another rule for that tool decides on and the
+`step_up` rule doesn't name, which an approval under it can't bind. The
+Warden decides nothing differently: no policy line, rule, record, option or
+certificate changes, and the grammar stays 1.51. See `RELEASE-v1.51.1.md`.
+
+### Changed
+
+- `vdp_check POLICY lint`'s last line, and the Warden's load summary, add
+  the rules not decided: `N rules, D can never fire, U not decided`
+  (`docs/security/v1.51.1-lint.md`, D1). Unchanged when every rule is
+  decided; lint's exit status unchanged.
+- The Warden reports 1.51.1 (`VDP_WARDEN_PATCH 1`); the charts, the plan
+  adapter, funding.json and the RHEL 9 guide name 1.51.1.
+
+### Added
+
+- A note on a `step_up mcp ... tools/call` rule for each pointer another
+  mcp rule for the same tool decides on and it doesn't name, with that
+  rule's line and a matcher that holds on every value of the type it tests
+  (`vdp_step_up_unbound`, D2), from lint and at the Warden's start. Not a
+  warning: lint's exit status is unchanged.
+- Notes for policy writers, in the release notes: name on a `step_up` rule
+  every argument an approval must bind; a grant's `until` is absolute;
+  argument matchers compare an argument with a constant.
+- `make test-v1511` (`tests/test_v1511.sh`), in CI.
+
 ## [1.51.0] - 2026-12-10 — A cap on how often an approval may be used
 
 A grantable rule may bound the grants under it. `max_count=N` on a `step_up`
