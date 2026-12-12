@@ -2183,6 +2183,10 @@ def cmd_run(args):
         argv += ["--require-approved-plan"]
     if getattr(args, "grants", None):                                 # v1.42 step 6
         argv += ["--grants", os.path.abspath(args.grants)]
+    if getattr(args, "grants_strict", False):                         # v1.51 step 2 (D9)
+        if not getattr(args, "grants", None):
+            raise CliError("--grants-strict without --grants", fix="give the standing grants with --grants DIR")
+        argv += ["--grants-strict"]
     if getattr(args, "intent", None) and getattr(args, "intent_text", None) is not None:   # v1.42 step 7
         raise CliError("--intent and --intent-text together", fix="give the user's request one way")
     if getattr(args, "intent", None):
@@ -2530,7 +2534,9 @@ def cmd_pending(args):
         if p in defers:
             continue
         info(f"proposal {p['id']} (policy line {p['rule_line']}, ends in {p['expires_in']} s)"
-             + (f", approvers {p['approvers']}" if p.get("approvers") else ""))
+             + (f", approvers {p['approvers']}" if p.get("approvers") else "")
+             + (", single_use: one approval, one call" if p.get("single_use")             # v1.51 step 2
+                else f", max_count={p['max_count']}" if p.get("max_count") else ""))
         for ln in p["proposal"].splitlines():
             info(f"    {_shown(ln)}")
         ga = _grant_args(p["proposal"])                               # v1.48 step 5 (D6)
@@ -2635,6 +2641,24 @@ def cmd_approve(args, deny=False):
     if not deny and args.narrow:
         with open(args.narrow, encoding="utf-8") as fh:
             text = fh.read()
+        # v1.51 step 2 (D4): a narrowing within the line's cap, checked here so
+        # the approver sees why before anything is sent (the Warden checks it too)
+        prop = None
+        for line in (apv_ask(run, "pending") or "").splitlines():
+            if line.startswith("{"):
+                o = json.loads(line)
+                if o.get("id") == args.id and "proposal" in o:
+                    prop = o
+        cap = prop.get("max_count") if prop else None
+        if cap:
+            counts = [ln.split() for ln in text.splitlines() if ln.split()[:1] == ["count"]]
+            n = int(counts[0][1]) if len(counts) == 1 and len(counts[0]) == 2 and counts[0][1].isdigit() else None
+            if n is None:
+                raise CliError(f"the narrowed grant has no count, and policy line {prop['rule_line']} caps its "
+                               f"grants (max_count={cap})", fix="give it `count N` with N no more than the cap")
+            if n > cap:
+                raise CliError(f"the narrowed grant's count {n} is past policy line {prop['rule_line']}'s "
+                               f"max_count {cap}", fix=f"give it `count N` with N no more than {cap}")
     if not deny and getattr(args, "sign_key", None):
         # v1.42 step 6: sign the very text approved: the narrowed grant, or the proposal's own
         if text is None:
@@ -4420,7 +4444,10 @@ def build_parser():
                     help="v1.42: refuse the run unless the plan carries an approver's signature (PLAN.sig, "
                          "`varek plan approve`)")
     sp.add_argument("--grants", metavar="DIR",
-                    help="v1.42: standing grants (DIR/NAME.grant, each signed: NAME.grant.sig), checked at the start")
+                    help="v1.42: standing grants (DIR/NAME.grant, each signed: NAME.grant.sig), checked at the start; "
+                         "v1.51: one whose until has passed is skipped and recorded (grant_skipped)")
+    sp.add_argument("--grants-strict", action="store_true",
+                    help="v1.51: refuse the start when a standing grant's until has passed, as v1.50 did")
     sp.add_argument("--intent", metavar="FILE",
                     help="v1.42: the user's request, as the agent framework received it: recorded in run_start (its "
                          "SHA-256, and its text up to 4 KiB, or a file beside the log) and shown to approvers "

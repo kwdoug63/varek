@@ -1061,7 +1061,11 @@ refuse_start "a grant changed after it was signed" "$W/s6.txt" "the signature do
 sgrant b ops "grant\nstep_up line $SL\nallow path exact $W/data/r.csv readonly\nfor run=0123456789abcdef0123456789abcdef\ncount 1\n"
 refuse_start "a signed grant naming a run" "$W/s6.txt" "a standing grant names no run"
 sgrant b ops "grant\nstep_up line $SL\nallow path exact $W/data/r.csv readonly\ncount 1\nuntil $UP\n"
-refuse_start "a signed grant whose until has passed" "$W/s6.txt" "its until has passed"
+# v1.51 step 2 (D9): skipped unless --grants-strict (test_v1510.sh section 3)
+"$WARDEN" "$W/s6.txt" --grants "$W/g" --grants-strict -- /bin/true > "$W/rf.out" 2>&1
+grep -q "refusing to start" "$W/rf.out" && grep -qF "its until has passed" "$W/rf.out" &&
+  pass "refused at start: a signed grant whose until has passed (v1.51: with --grants-strict)" ||
+  flunk "refused at start: an expired grant with --grants-strict: $(grep warden "$W/rf.out" | tail -2)"
 sgrant b ops "$GT"; refuse_start "a signed grant under a rule that names no approvers=" "$W/s6n.txt" "names no approvers= group"
 rm -f "$W/g/b.grant" "$W/g/b.grant.sig"; rmdir "$W/g"; mv "$W/g1" "$W/g"
 "$WARDEN" "$W/s6.txt" --grants "$W/nogrants" -- /bin/true > "$W/rf.out" 2>&1

@@ -103,6 +103,19 @@ struct standing {
 static struct standing g_standing[GRANT_MAX];
 static size_t g_nstanding;
 
+/* v1.51 step 2 (docs/security/v1.51-grant-count.md, D9): a standing grant
+ * whose only fault is an until that has passed allows nothing, so it is
+ * skipped, not fatal, and recorded after run_start (grant_skipped).
+ * --grants-strict keeps v1.50's refusal of the start. */
+static bool g_grants_strict;
+struct skipped {
+    char id[65];
+    char file[NAME_MAX + 1];
+    char until[24];                 /* YYYY-MM-DDTHH:MM:SSZ */
+};
+static struct skipped g_skipped[GRANT_MAX];
+static size_t g_nskipped;
+
 /* a whole regular file (at most max bytes), malloc'd and NUL-terminated */
 static char *read_small(int dfd, const char *name, size_t max, size_t *n, char *why, size_t wn) {
     int fd = openat(dfd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -168,7 +181,7 @@ static int standing_load(const struct policy *p, const char *dir, const char *on
         struct live_grant *g = calloc(1, sizeof *g);
         vappr_sig_t sg;
         int ki = -1;
-        bool vok = false, cok = false;
+        bool vok = false, cok = false, expired = false;
         if (!text || !st) { }
         else if (!g) snprintf(why, sizeof why, "out of memory");
         else if (memchr(text, '\0', tl)) snprintf(why, sizeof why, "a NUL in the grant");
@@ -187,10 +200,31 @@ static int standing_load(const struct policy *p, const char *dir, const char *on
                 snprintf(why, sizeof why, "signed by a key of group %s, and its rule (line %d) is approved by group %s",
                          p->v.approvers[ki].group, g->v.su_line, grp);
             else if (g->v.run[0]) snprintf(why, sizeof why, "a standing grant names no run (for run=): it is for any run");
-            else if (g->v.until && (long long)now >= (long long)g->v.until) snprintf(why, sizeof why, "its until has passed");
+            else if (g->v.until && (long long)now >= (long long)g->v.until) {
+                if (g_grants_strict) snprintf(why, sizeof why, "its until has passed (--grants-strict)");
+                else expired = true;                            /* v1.51 step 2 (D9) */
+            }
         }
         unsigned char h[32];
         if (!why[0] && vfips_sha256(text, tl, h) != 0) snprintf(why, sizeof why, "no digest");
+        if (!why[0] && expired) {
+            /* v1.51 step 2 (D9): its only fault: skipped, and recorded after run_start */
+            struct skipped *k = &g_skipped[g_nskipped++];
+            for (int j = 0; j < 32; j++) snprintf(k->id + 2 * j, 3, "%02x", h[j]);
+            snprintf(k->file, sizeof k->file, "%s", names[i]);
+            struct tm tmu;
+            time_t ut = (time_t)g->v.until;
+            if (!gmtime_r(&ut, &tmu) || !strftime(k->until, sizeof k->until, "%Y-%m-%dT%H:%M:%SZ", &tmu))
+                snprintf(k->until, sizeof k->until, "?");
+            fprintf(stderr, "[warden] --grants %s: %s: its until (%s) has passed: skipped, recorded as grant_skipped "
+                    "(--grants-strict refuses the start instead)\n", dir, names[i], k->until);
+            vdp_grant_free(&g->v);
+            vdpc_grant_free(&g->c);
+            free(g);
+            free(text);
+            free(st);
+            continue;
+        }
         if (why[0]) {
             fprintf(stderr, "[warden] --grants %s: %s: %s; refusing to start\n", dir, names[i], why);
             if (vok) vdp_grant_free(&g->v);
@@ -226,6 +260,17 @@ static void signed_by_json(FILE *f, int ki, const char *sig) {
 
 /* After run_start: each standing grant live, and recorded */
 static void standing_start(void) {
+    /* v1.51 step 2 (D9): each standing grant skipped for its until, first */
+    for (size_t i = 0; i < g_nskipped; i++) {
+        FILE *f = rec_begin();
+        fprintf(f, "{\"event\":\"grant_skipped\",\"run\":\"%s\",\"grant\":\"%s\",\"file\":\"", g_run_id,
+                g_skipped[i].id);
+        json_escape(f, g_skipped[i].file);
+        fprintf(f, "\",\"why\":\"until passed\",\"until\":\"%s\",\"timestamp_ns\":%lld}\n", g_skipped[i].until,
+                gr_now_ns());
+        rec_end(NULL);
+    }
+    g_nskipped = 0;
     for (size_t i = 0; i < g_nstanding && g_nlive < GRANT_MAX; i++) {
         struct standing *s = &g_standing[i];
         g_live[g_nlive++] = s->g;

@@ -339,6 +339,8 @@ typedef struct {
     uint64_t     held;                /* v1.46 step 4: `holding NAME[,...]`, the labels it is approved under */
     char         apv_iss[256], apv_sub[256], apv_group[129]; /* v1.47 step 1: `approver idp:ISS#SUB group=G` */
     int          apv_line;            /* ... its line, 0: none */
+    uint32_t     count;               /* v1.51 step 2: `count N` (0: none, until alone) */
+    bool         run;                 /* ... `for run=` given */
 } vdpc_grant_t;
 int  vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_grant_t *g,
                      char *err, size_t errlen);

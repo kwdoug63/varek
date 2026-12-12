@@ -3954,6 +3954,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     bool seen_grant = false, seen_for = false, seen_count = false, seen_until = false, seen_holding = false;
     size_t pos = 0;
     int apv_ln = 0;                     /* v1.47 step 1: the approver line's, which is the last */
+    int count_ln = 0;                   /* v1.51 step 2: the count line's */
     while (rc == 0 && pos < len) {
         size_t end = pos;
         while (end < len && text[end] != '\n') end++;
@@ -4025,6 +4026,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
             if (!e || *e || errno || n < 1 || n > 1000000) { rc = perr(err, errlen, "grant", ln, "need: count N (1 to 1000000)"); break; }
             seen_count = true;
             g->count = (uint32_t)n;
+            count_ln = ln;
         } else if (!strcmp(tok[0], "until")) {
             if (seen_until) { rc = perr(err, errlen, "grant", ln, "`until` given twice"); break; }
             if (nt != 2 || grant_utc(tok[1], &g->until) < 0) {
@@ -4072,6 +4074,23 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
         else if (!want[0] || strcmp(want, g->apv_group))
             rc = perr(err, errlen, "grant", apv_ln, "the approver's group is not the idp: group of the line its "
                       "`step_up line` names");
+    }
+    /* v1.51 step 2 (docs/security/v1.51-grant-count.md, D2, D3): the cap of
+     * the line it falls under. A count within it (no grant with until alone);
+     * under single_use, a run named: a standing grant names none, and would
+     * allow a call in every run. */
+    if (rc == 0) {
+        uint32_t mc = g->su_unknown ? p->unk_max_count : p->rules[g->su_rule].su_max_count;
+        bool one = g->su_unknown ? p->unk_single_use : p->rules[g->su_rule].su_single_use;
+        if (mc && !seen_count)
+            rc = perr(err, errlen, "grant", ln, "no count under line %d, whose %s caps its grants: a grant under it "
+                      "says count N", g->su_line, one ? "single_use" : "max_count=");
+        else if (mc && g->count > mc)
+            rc = perr(err, errlen, "grant", count_ln, "count %u past the rule's max_count %u (line %d)", g->count, mc,
+                      g->su_line);
+        else if (one && !g->run[0])
+            rc = perr(err, errlen, "grant", ln, "line %d is single_use: a grant under it names its run (for run=), "
+                      "and a standing grant, for any run, is not taken", g->su_line);
     }
     if (rc == 0 && !(tmp = calloc(1, sizeof *tmp))) rc = perr(err, errlen, "grant", 0, "out of memory");
     if (rc == 0) {
