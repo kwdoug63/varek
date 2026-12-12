@@ -114,7 +114,9 @@ PRODUCT = "VAREK"
 APP_NAME = "VAREK"
 API_HEADERS = {"x-app-name": APP_NAME, "User-Agent": APP_NAME + " varek-secops"}
 RETRY_STATUS = (429, 500, 502, 503, 504)
-MAX_BODY = 900_000             # the limit is measured in the development instance (section 6)
+MAX_BODY = 900_000             # well inside Google's limit, measured in the development instance
+                               # (December 11, 2026, section 6): a 4.37 MB request and a 3.9 MB event
+                               # taken, a 4.3 MB event and a 9 MB request refused
 
 # OCSF class -> {activity_id: UDM event_type}; anything else is GENERIC_EVENT
 FILE_TYPES = {14: "FILE_OPEN", 1: "FILE_CREATION", 3: "FILE_MODIFICATION", 5: "FILE_MODIFICATION",
@@ -444,7 +446,10 @@ def _too_large(code, text):
         return True
     if code == 400:
         t = text.lower()
-        return "payload size exceeds" in t or "request payload size" in t or "too large" in t
+        # Google's development instance answers "request size exceeds 4MB limit"
+        # (measured December 11, 2026); the other wordings are kept
+        return ("request size exceeds" in t or "payload size exceeds" in t or "request payload size" in t
+                or "too large" in t)
     return False
 
 

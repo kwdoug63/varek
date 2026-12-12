@@ -266,7 +266,7 @@ The conformance page lists a minimum test per requirement. VAREK v1.41.0, and v1
 
    With AARM's conformance tests recorded above, this closes R4 but for a general MODIFY, and the DEFER parts of R1, R3, R5 and R6.
 2. **Recording the original request** (R2): `varek run --intent`, recorded in `run_start` and shown to approvers. Built in v1.42.0.
-3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Released in v1.46.0 (`docs/security/v1.46-data-flow.md`), with AARM's tests for both recorded above. This is not the roadmap's v1.11, the plan gate's bounded sequence fragment: that checks a plan's edges before the run, this every call during it.
+3. **Context across runtime calls** (R2, R3): labels on what the agent reads, and a rule that refuses or steps up a later send. Released in v1.46.0 (`docs/security/v1.46-data-flow.md`), with AARM's tests for both recorded above. This is not the roadmap's sequence fragment (research candidate), the plan gate's bounded sequence fragment: that checks a plan's edges before the run, this every call during it.
 4. **A general MODIFY,** for example narrowing an MCP call's arguments, kept to transformations the checker can verify. Built for v1.48.0 (`docs/security/v1.48-mcp-arguments.md`): `drop` and `set` on `tools/call` arguments, each narrowing checked by the checker and the audit. This closes R4.
 5. **SVID revocation checks** (R6).
 6. **Semantic drift** (R7), if wanted; it needs an embedding model in the decision path.

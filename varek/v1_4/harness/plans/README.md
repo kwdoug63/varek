@@ -1,11 +1,13 @@
 # The plan corpus (v1.35 step 8)
 
 Plans the v1.35 adapters generate from public example agents, decided by
-the Warden's plan gate, to measure v1.11's condition
+the Warden's plan gate, to measure the sequence fragment's condition
 (`docs/roadmap/v1.36-v1.37.md`): of plans generated from at least 20 agents
 across at least three frameworks, the share refused only because of steps
-UNKNOWN on the collection stratum, that is, plans v1.11 could let start.
-Counted per plan. v1.11 is built at 10% or more.
+UNKNOWN on the collection stratum, that is, plans the sequence fragment
+(research candidate; named v1.11 until December 11, 2026, and still so in
+the results' column) could let start. Counted per plan. The fragment is
+built at 10% or more.
 
 ## What is in it
 
@@ -57,14 +59,14 @@ for a server at an address it is the URL alone):
 None is on the collection stratum (an element of a payload crossing a
 boundary): a plan 1.35 step names one object, or a server's tools as a set
 the plan does not list, which a policy granting the server, or an adapter
-listing its tools, allows without v1.11. v1.11's fragment decides
+listing its tools, allows without the sequence fragment. The fragment decides
 predicates over the elements of a payload given at decision time, at most N
 long (`docs/verification/bounded-sequence-fragment.md`, section 2), and a
 plan step gives it none. **So with plan 1.35 the plan gate cannot meet
-v1.11's condition, whatever the corpus**: the two columns that would show
+the sequence fragment's condition, whatever the corpus**: the two columns that would show
 it are 0 by construction, not by measurement. The measurement says what
 the refusals are instead, and that the figure would need a plan format
-whose steps carry a payload's elements (or v1.11's need is shown elsewhere:
+whose steps carry a payload's elements (or the fragment's need is shown elsewhere:
 data-flow payloads, the v1.10 corpus).
 
 ## Reproducing it
@@ -92,5 +94,5 @@ The agents are published examples, not customer agents; the policies are
 written by the rule above, by SAI, not by the agents' operators. What is
 measured is what the adapters write from the frameworks' own examples and
 what a policy naming each object refuses of it. A larger corpus can change
-those figures, not v1.11's column: with plan 1.35 it is 0 by construction
+those figures, not the "v1.11 could let start" column: with plan 1.35 it is 0 by construction
 (above), so the condition is not yet judged on the deployed agents it names.
