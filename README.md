@@ -633,7 +633,7 @@ different risks at different points in the stack.
 - [x] **v1.41.0** — VAREK implements no cryptography of its own: every hash and signature through the host's OpenSSL 3 (SHA-384, ECDSA P-384), and a Defense build (`make DEFENSE=1`) that runs only with RHEL 9's FIPS 140-3 validated module, in FIPS mode ([release notes](./RELEASE-v1.41.0.md), [report](./docs/security/v1.41-cryptography.md))
 - [x] **v1.42.0** — Human approval and deferral: a call held until an approver answers (STEP UP) or until the context it needs arrives (DEFER), each with a timeout that refuses; approvals as grants the machine checks, signed where the policy pins keys, and recorded in the signed stream; AARM's conformance tests for R1 to R6 run in `mode=hold` ([release notes](./RELEASE-v1.42.0.md), [design](./docs/security/v1.42-step-up-defer.md), [AARM mapping](./docs/security/aarm-mapping.md))
 - [ ] **v1.43.0** (not released: its work ships in v1.46.0 as a preview, built against a stand-in; supported once the live run in a Palantir enrollment passes; planned November 27, 2026) — Palantir Ontology MCP, decided call by call: a policy written from the server's own tool list, a gateway mode that brings MCP decisions to the Defense build without TLS interception, the service user's token held by the run, and action tools held for an approver; tested against a stand-in and a live Palantir enrollment ([plan](./docs/security/v1.43-palantir-ontology-mcp.md))
-- [ ] **v1.44.0** (not released: its work ships in v1.46.0 as a preview; was v1.43.0; steps 1 and 2, the export and its YARA-L rules and dashboard, built against a stand-in, then checked in Google's development instance December 3 to 5 with synthetic events: the export, all five rules raising their detections live, and the dashboard exported and imported again; still to check, the size and rate limits) — Security operations, third part: Google Security Operations, with UDM events sent through the Chronicle API, YARA-L detection rules and a dashboard ([plan](./docs/security/v1.39-security-operations.md#6-google-security-operations-planned-v1440))
+- [ ] **v1.44.0** (not released: its work ships in v1.46.0 as a preview; was v1.43.0; steps 1 and 2, the export and its YARA-L rules and dashboard, built against a stand-in, then checked in Google's development instance December 3 to 5 with synthetic events: the export, all five rules raising their detections live, and the dashboard exported and imported again; the size and rate limits checked December 11, a refusal's wording now split on) — Security operations, third part: Google Security Operations, with UDM events sent through the Chronicle API, YARA-L detection rules and a dashboard ([plan](./docs/security/v1.39-security-operations.md#6-google-security-operations-planned-v1440))
 - [ ] **v1.45.0** (planned, not released as a number: its work will ship in the release current when its partners' tenants come; was v1.40.0, then v1.41.0, then v1.42.0, then v1.43.0, then v1.44.0) — Security operations, fourth part: CrowdStrike Falcon Foundry and Wiz, each waiting on its partner program's tenant ([plan](./docs/security/v1.39-security-operations.md))
 - [x] **v1.46.0** — Data flow across calls: a read, request or MCP call a rule labels (`label=phi`) gives the run that label, and rules that apply while it's held (`holding=phi`) refuse, step up or allow a later send; labels are sticky for egress by default, part of every decision and its certificate, and replayed by the audit; released only by an approver's grant. AARM's R2 and R3 at runtime, their tests run in `mode=hold` ([release notes](./RELEASE-v1.46.0.md), [design](./docs/security/v1.46-data-flow.md), [AARM mapping](./docs/security/aarm-mapping.md))
 - [x] **v1.47.0** (not released as a number: its work ships in v1.48.0) — Approvers from an identity provider, from Slack and Teams, and on Kubernetes: an approval is an OIDC ID token bound to its proposal by the nonce, verified as v1.28.1 verifies a user's token ([plan](./docs/security/v1.47-approver-identity.md))
@@ -641,7 +641,10 @@ different risks at different points in the stack.
 - [x] **v1.49.0** — Hardware-backed signing keys: the run's signing key in an HSM or smart card (PKCS#11) or a TPM 2.0, through OpenSSL's providers, never on disk; key rotation the audit follows; and a confidential-VM deployment profile ([release notes](./RELEASE-v1.49.0.md), [plan](./docs/security/v1.49-hardware-roots.md)). It also ships `varek demo secops|healthcare|defense|all` (proposed as v1.46.1, folded in): illustrative scenarios for three industries, each a scripted agent under its Core pack with SATISFIED, UNSATISFIED and UNKNOWN actions (and, in Security Operations, a call held for a person's approval), then the run audited from its saved evidence and three kinds of tampering caught
 - [x] **v1.50.0** — A tool-call gate for LangChain and LangGraph: the tool starts only on SATISFIED, UNSATISFIED and UNKNOWN returned to the model with the reason, the Warden still deciding at the kernel; and a local model demo on Mistral 7B ([release notes](./RELEASE-v1.50.0.md), [the gate](./varek/v1_4/integrations/langchain/README.md), [the demo](./examples/local-llama/README.md))
 - [~] **v1.10 program** — The UNKNOWN-shrinking program (below); shipped as v1.13.0, v1.14.0 and v1.15.0. Remaining: customer-derived corpus and measured baseline, a formally verified checker
-- [ ] **v1.11 (candidate)** — Bounded sequence fragment for cross-action data-flow; revisited after v1.35, once generated plans show how many steps it would clear ([plan](./docs/roadmap/v1.36-v1.37.md))
+
+#### Research candidates
+
+- [ ] **Sequence fragment (research candidate)** — Bounded sequence fragment for cross-action data-flow; revisited after v1.35, once generated plans show how many steps it would clear ([plan](./docs/roadmap/v1.36-v1.37.md))
 
 ### Language
 
@@ -652,7 +655,8 @@ different risks at different points in the stack.
 
 > **Partly shipped.** No v1.10 or v1.11 tag exists: the program's releases ship
 > as v1.13.0, v1.14.0 and v1.15.0 so version numbers keep increasing (marked below); the
-> rest is planned or candidate work. v1.12 (mediation correctness) shipped ahead
+> rest is planned work and one research candidate, the sequence fragment (once
+> numbered v1.11). v1.12 (mediation correctness) shipped ahead
 > of the program and does not touch it. Shipped behavior is in
 > [`CHANGELOG.md`](./CHANGELOG.md).
 
@@ -673,7 +677,7 @@ each with one named soundness obligation and the trusted code it introduces:
 - **v1.10 step 3 — bounded string fragment (headline).** Length-bounded
   path-prefix and host-allowlist predicates made provable instead of refused.
   *Shipped: prefix/equality in v1.13.0; suffix, contains and globs in v1.14.0.*
-- **v1.11 candidate — bounded sequence fragment.** Element-level reasoning for the
+- **The sequence fragment (research candidate).** Bounded, element-level reasoning for the
   cross-action data-flow subsystem, composed on the fragments above.
 
 Race-free network mediation (a supervisor-dials-and-injects path replacing the

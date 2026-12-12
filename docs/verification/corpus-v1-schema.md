@@ -113,12 +113,12 @@ reports are only valid between runs on the same corpus version.
 | bitvector-flags | syscall flag/argument bits                | bitvector (v1.10 step 2)|
 | string-path     | filesystem path under allowed prefix      | bounded string (step 3) |
 | string-host     | hostname/URL in allowlist                 | bounded string (step 3) |
-| collection      | element of a payload crossing a boundary  | arrays/seq (v1.11)      |
+| collection      | element of a payload crossing a boundary  | arrays/seq (candidate)  |
 | arithmetic      | integer bound on an argument              | already supported       |
 
 corpus-v1 must populate `bitvector-flags`, `string-path`, and `string-host` with
 real strength, since those gate steps 2 and 3. `collection` may be sparse until
-v1.11.
+the sequence fragment (research candidate).
 
 ---
 
