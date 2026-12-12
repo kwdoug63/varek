@@ -16,7 +16,7 @@
 # (warden-build.yml). After changing a pin here, recompile it:
 #   pip-compile --generate-hashes --no-emit-index-url --strip-extras \
 #     --output-file=requirements-frameworks-ci.txt requirements-frameworks-ci.in
-langgraph==1.2.20
+langgraph==1.2.25
 langgraph-prebuilt==1.1.3
 langchain-core==1.8.3
 # v1.50: LangChain 1.x create_agent and a local model, for the tool-call gate
