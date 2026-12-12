@@ -3,8 +3,8 @@
 #
 # soak.sh — the shared soak of v1.28.1, v1.29.0, v1.31.0 and, from v1.42.0,
 # its approvals, from v1.46.0, data flow, from v1.47.0, approvals from an
-# identity provider through the relay and, from v1.48.0, an MCP call's
-# arguments: seven runs of the Warden side by side for 24 hours, then
+# identity provider through the relay, from v1.48.0, an MCP call's
+# arguments and, from v1.51.0, caps on grants (run D): seven runs of the Warden side by side for 24 hours, then
 # soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
@@ -25,7 +25,13 @@
 #      holds (mode=hold) until soak_approver.py approves its runtime grant,
 #      and one a standing grant allows (signed by the run's approver key,
 #      --grants); every tenth turn a read a defer rule holds until its
-#      timeout (its marker never written): refused.
+#      timeout (its marker never written): refused. From v1.51.0 under caps:
+#      the held read's line is single_use (each approval one call) and the
+#      standing grant's max_count=N (each use numbered, cert_grant_use), and
+#      an expired standing grant beside it is skipped (grant_skipped). Each
+#      turn the agent also reads a file a max_count=2 rule holds from two
+#      threads at once: two proposals of one text, approved, joined (one
+#      grant, its uses numbered across both approvals, of the joined count).
 #   E  (v1.46.0) data flow: each turn the agent reads a file a label=phi rule
 #      allows (the run holds phi from its first turn), then connects to a
 #      host an allow host rule naming no label allows: refused while phi is
@@ -319,33 +325,40 @@ chmod 644 "$OUT/c/narrow.txt"
 # its approver's key (pinned in the policy, of the group varek-soak-apv),
 # the standing grant it signs, and the files the agent reads
 mkdir -p "$AG/d"; chmod 755 "$AG/d"
-for f in held standing defer; do echo "run D's $f file" > "$AG/d/$f"; chmod 644 "$AG/d/$f"; done
+for f in held standing defer pair; do echo "run D's $f file" > "$AG/d/$f"; chmod 644 "$AG/d/$f"; done
 groupadd -f varek-soak-apv || { echo "soak.sh: could not make the group varek-soak-apv"; exit 1; }
 rm -f "$S/dkey" "$S/dkey.pub" "$S/d.marker"
 "$V14/tools/varek_keygen" "$S/dkey" > /dev/null || { echo "soak.sh: varek_keygen failed (run D's approver key)"; exit 1; }
 HT=$(python3 -c "print(max(30, int(2 * float('$INTERVAL'))))")             # a held read: approved within it
 DT=$(python3 -c "print(max(2, min(20, int(float('$INTERVAL') / 3))))")      # the deferral's timeout
 POLD="$OUT/d/policy.txt"
+NT=$(python3 -c "print(int($SECS / float('$INTERVAL')) + 10)")
 {
-    echo "# the shared soak, run D (soak.sh): v1.42.0's approvals"
-    echo "require warden 1.42"
+    echo "# the shared soak, run D (soak.sh): v1.42.0's approvals, under v1.51.0's caps"
+    echo "require warden 1.51"
     echo "approver key=$(cat "$S/dkey.pub") group=varek-soak-apv name=soak-standing"
     for d in $SL; do echo "allow path $d readonly"; done
     echo "allow path exact /etc/ld.so.cache readonly"
     echo "allow path exact $AG/agent_d.py readonly"
-    echo "step_up path exact $AG/d/held mode=hold timeout=$HT"
-    echo "step_up path exact $AG/d/standing approvers=varek-soak-apv timeout=$HT"
+    echo "step_up path exact $AG/d/held mode=hold timeout=$HT single_use"
+    echo "step_up path exact $AG/d/pair mode=hold timeout=$HT max_count=2"
+    echo "step_up path exact $AG/d/standing approvers=varek-soak-apv timeout=$HT max_count=$NT"
     echo "defer path exact $AG/d/defer until=$S/d.marker timeout=$DT scope=thread"
 } > "$POLD"
 chmod 644 "$POLD"
 SDL=$(grep -n "^step_up path exact $AG/d/standing " "$POLD" | cut -d: -f1)
-NT=$(python3 -c "print(int($SECS / float('$INTERVAL')) + 10)")
 SU=$(date -u -d "+$((SECS + 3600)) seconds" +%Y-%m-%dT%H:%M:%SZ)
 printf 'grant\nstep_up line %s\nallow path exact %s readonly\ncount %s\nuntil %s\n' "$SDL" "$AG/d/standing" "$NT" "$SU" \
     > "$OUT/d/grants/standing.grant"
 "$V14/tools/varek_keygen" --sign grant "$S/dkey" "$OUT/d/grants/standing.grant" > /dev/null ||
     { echo "soak.sh: could not sign run D's standing grant"; exit 1; }
 chmod 644 "$OUT/d/grants/standing.grant" "$OUT/d/grants/standing.grant.sig"
+# v1.51.0 (D9): a standing grant whose until has passed, skipped at the start
+printf 'grant\nstep_up line %s\nallow path exact %s readonly\ncount 1\nuntil %s\n' "$SDL" "$AG/d/standing" \
+    "$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)" > "$OUT/d/grants/expired.grant"
+"$V14/tools/varek_keygen" --sign grant "$S/dkey" "$OUT/d/grants/expired.grant" > /dev/null ||
+    { echo "soak.sh: could not sign run D's expired grant"; exit 1; }
+chmod 644 "$OUT/d/grants/expired.grant" "$OUT/d/grants/expired.grant.sig"
 DOPTS=(--grants "$OUT/d/grants")
 [ -n "$KEY" ] && DOPTS+=(--sign-key "$KEY")
 "$V14/warden" "$POLD" "${DOPTS[@]}" --check-startup > "$OUT/d/check.out" 2>&1 ||

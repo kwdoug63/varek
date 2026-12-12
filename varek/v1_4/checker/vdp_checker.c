@@ -2837,7 +2837,13 @@ int vdpc_check_grant_use(const vdpc_policy_t *p, const vdpc_grant_t *g, int has_
         return 1;
     }
     if (!has_use) { snprintf(why, wn, "a use under a capped line without its number and the grant's count"); return 0; }
-    if (count != g->count) { snprintf(why, wn, "the use's count is not the grant's"); return 0; }
+    /* v1.51.0: one text approved for two proposals is one grant, its counts
+     * joined (D3 b), so the use's count is the text's times its approvals;
+     * how many there were is the stream's to say, and the audit recounts it */
+    if (!g->count || count % g->count) {
+        snprintf(why, wn, "the use's count is not the grant's, nor its approvals' joined");
+        return 0;
+    }
     if (!count || count > cap) { snprintf(why, wn, "the grant's count passes its line's cap"); return 0; }
     if (use < 1 || use > count) { snprintf(why, wn, "the use's number is not 1 to the grant's count"); return 0; }
     return 1;

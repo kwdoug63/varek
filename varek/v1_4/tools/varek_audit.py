@@ -959,7 +959,19 @@ class GrantsCheck:
     complete), and no other proposal has one: its rule's line, the host of
     the rule's URL and the URL's SHA-256, and an outcome the Warden writes
     (sent: a 2xx status, in 1 or 2 attempts; failed: why; abandoned). The
-    user's request (run_start's intent) is in no other record."""
+    user's request (run_start's intent) is in no other record.
+
+    v1.51 step 4 (docs/security/v1.51-grant-count.md, D6): a capped line's
+    grants, as the policy's approvers lines give its caps. A grant under a
+    capped line has a count within the cap (and so not until alone); under
+    single_use it names its run, so no standing grant is under it. One text
+    approved for two proposals is joined within the cap, and never under
+    single_use. Each use of a capped line's grant is numbered: its
+    cert_grant_use the use it is, recounted from the stream, and its
+    cert_grant_count the grant's count; a use under an uncapped line has
+    neither. D9: a standing grant skipped for its until (grant_skipped) is
+    recorded right after run_start, its until passed at run_start's time,
+    once; no grant record holds it, and no call is allowed under it."""
 
     def __init__(self, run, problems, rs=None, apv=None, nt=None, prules=None):
         self.run, self.problems = run, problems
@@ -990,15 +1002,21 @@ class GrantsCheck:
                         if r.get("step_up") and r["kind"] == "m" and "arg_ptrs" in r}
         self.nargprop = 0
         self.grants = {}                     # id -> {"index", "count", "until", "run", "used", "text"}
+        self.caps = self.apv.get("caps", {})  # v1.51 step 4 (D6): line -> N, or "single_use"
+        self.skipped = {}                    # v1.51 step 4 (D9): a grant_skipped record's grant id -> its file
+        self.rs_ts = (rs or {}).get("timestamp_ns")
+        self.decided = False                 # ... a decision record seen (grant_skipped comes before any)
         self.dir = None
         self.files = []
         self.nprop = self.nuse = 0
 
     def _parse(self, text):
-        g = {"count": 0, "until": 0, "run": ""}
+        g = {"count": 0, "until": 0, "run": "", "line": None}
         for ln in text.splitlines():
             w = ln.split()
-            if len(w) == 2 and w[0] == "count" and w[1].isdigit():
+            if len(w) == 3 and w[0] == "step_up" and w[1] == "line" and w[2].lstrip("-").isdigit():
+                g["line"] = int(w[2])                       # v1.51 step 4: the line it is under
+            elif len(w) == 2 and w[0] == "count" and w[1].isdigit():
                 g["count"] = int(w[1])
             elif len(w) == 2 and w[0] == "until":
                 try:
@@ -1204,6 +1222,7 @@ class GrantsCheck:
 
     def rec(self, r):
         p = self.problems
+        self.decided = True                  # v1.51 step 4 (D9)
         if "intent" in r:                    # v1.42 step 7
             p.append(f"seq {r.get('seq')}: a decision record holds the user's request (intent), which is run_start's alone")
         self._freeze_due()
@@ -1245,7 +1264,11 @@ class GrantsCheck:
             return
         g = self.grants.get(cg)
         if g is None:
-            p.append(f"seq {r.get('seq')}: allowed under grant {cg!r}, which no grant record before it holds")
+            if cg in self.skipped:                          # v1.51 step 4 (D9)
+                p.append(f"seq {r.get('seq')}: allowed under grant {cg[:16]}, which was skipped for its until "
+                         f"(grant_skipped)")
+            else:
+                p.append(f"seq {r.get('seq')}: allowed under grant {cg!r}, which no grant record before it holds")
             return
         if r.get("decision_final") != "ALLOW":
             return
@@ -1260,6 +1283,68 @@ class GrantsCheck:
             p.append(f"seq {r.get('seq')}: grant {cg[:16]} used after its time")
         if g["run"] and g["run"] != self.run:
             p.append(f"seq {r.get('seq')}: grant {cg[:16]} is for run {g['run']!r}, not this one")
+        self._use(r, cg, g)
+
+    def _use(self, r, cg, g):
+        """v1.51 step 4 (D6): a use's number, recounted from the stream, and
+        its grant's count, under a capped line; neither under one uncapped"""
+        p, seq = self.problems, r.get("seq")
+        k, m = r.get("cert_grant_use"), r.get("cert_grant_count")
+        if g.get("line") not in self.caps:
+            if "cert_grant_use" in r or "cert_grant_count" in r:
+                p.append(f"seq {seq}: a use of grant {cg[:16]} numbered, under line {g.get('line')}, which has no cap")
+            return
+        if type(k) is not int or type(m) is not int:
+            p.append(f"seq {seq}: a use of grant {cg[:16]}, under capped line {g['line']}, without its number and "
+                     f"its grant's count")
+            return
+        if k != g["used"]:
+            p.append(f"seq {seq}: a use of grant {cg[:16]} numbered {k}; recounted from the stream, it is use "
+                     f"{g['used']}")
+        if m != g["count"]:
+            p.append(f"seq {seq}: a use of grant {cg[:16]} names its count as {m}; the grant's is {g['count']}")
+
+    def _capped(self, gid, g, standing):
+        """v1.51 step 4 (D6): a grant under a capped line: a count within the
+        cap, and under single_use a run named (no standing grant)"""
+        p, cap = self.problems, self.caps.get(g["line"])
+        if cap is None:
+            return
+        n = 1 if cap == "single_use" else cap
+        what = "standing grant" if standing else "grant"
+        if not g["count"]:
+            p.append(f"{what} {gid[:16]}: no count, under line {g['line']}, whose {self._capname(cap)} caps its grants")
+        elif g["count"] > n:
+            p.append(f"{what} {gid[:16]}: count {g['count']}, past line {g['line']}'s max_count {n}")
+        if cap == "single_use" and (standing or not g["run"]):
+            p.append(f"{what} {gid[:16]}: under line {g['line']}, which is single_use, "
+                     + ("a standing grant" if standing else "naming no run"))
+
+    @staticmethod
+    def _capname(cap):
+        return "single_use" if cap == "single_use" else f"max_count={cap}"
+
+    def _skipped(self, e):
+        """v1.51 step 4 (D9): a standing grant skipped for its until"""
+        p, gid = self.problems, e.get("grant")
+        if not isinstance(gid, str) or not HEX64.fullmatch(gid) or not isinstance(e.get("file"), str) or \
+                e.get("why") != "until passed" or e.get("run") != self.run:
+            p.append(f"grant_skipped for {gid!r}: malformed (its grant, file, why or run)")
+            return
+        what = f"grant_skipped for {gid[:16]}"
+        if self.decided or gid in self.grants:
+            p.append(f"{what}: recorded after a decision or a grant record, not right after run_start")
+        if gid in self.skipped:
+            p.append(f"{what}: recorded twice")
+        self.skipped[gid] = e["file"]
+        try:
+            until = int(datetime.datetime.strptime(str(e.get("until")), "%Y-%m-%dT%H:%M:%SZ")
+                        .replace(tzinfo=datetime.timezone.utc).timestamp())
+        except ValueError:
+            p.append(f"{what}: its until is not a time")
+            return
+        if type(self.rs_ts) is not int or until * 1_000_000_000 > self.rs_ts:
+            p.append(f"{what}: its until ({e.get('until')}) had not passed at run_start")
 
     def _defer_rec(self, r):
         """v1.42 step 5: a decision record's deferral fields"""
@@ -1496,6 +1581,8 @@ class GrantsCheck:
                     p.append(f"grant {gid[:16]}: a standing grant, which approves no proposal, names one")
             elif prop not in self.props or self.props[prop]["ended"]:
                 p.append(f"grant {gid[:16]}: approves {prop!r}, which is not an open proposal")
+            if gid in self.skipped:                         # v1.51 step 4 (D9)
+                p.append(f"grant {gid[:16]}: recorded, after grant_skipped for it")
             if gid in self.grants:
                 old = self.grants[gid]
                 if standing or old["standing"] or prop is None or prop in old["props"]:
@@ -1505,6 +1592,13 @@ class GrantsCheck:
                 # one call made within a second propose the same grant): one grant, its counts summed
                 g2 = self._parse(text)
                 old["count"] = old["count"] + g2["count"] if old["count"] and g2 and g2["count"] else 0
+                cap = self.caps.get(old["line"])                # v1.51 step 4 (D6): joined within the cap
+                if cap == "single_use":
+                    p.append(f"grant {gid[:16]}: approved again for {prop}, joined, under line {old['line']}, which "
+                             f"is single_use (one approval, one call)")
+                elif cap is not None and (not old["count"] or old["count"] > cap):
+                    p.append(f"grant {gid[:16]}: approved again for {prop}, joined, its count {old['count']} past "
+                             f"line {old['line']}'s max_count {cap}")
                 old["props"].add(prop)
                 if not isinstance(e.get("approver_uid"), int):
                     p.append(f"grant {gid[:16]}: no approver")
@@ -1522,6 +1616,7 @@ class GrantsCheck:
                 p.append(f"grant {gid[:16]}: no approver")
             if standing or "signed_by" in e or "sig" in e:
                 self._signed(gid, text, e, standing, g)
+            self._capped(gid, g, standing)                     # v1.51 step 4 (D6)
             who = self._idp(gid, text, e, prop)                # v1.47 step 2
             g["idp"] = {prop: who} if who else {}
             if self.dir is None:
@@ -1534,6 +1629,8 @@ class GrantsCheck:
             self.grants[gid] = g
         elif ev == "grant_end":                             # v1.47 step 4 (D7)
             self._grant_end(e)
+        elif ev == "grant_skipped":                         # v1.51 step 4 (D9)
+            self._skipped(e)
         elif ev == "step_up_end":
             sid, end = e.get("id"), e.get("ending")
             pr = self.props.get(sid)

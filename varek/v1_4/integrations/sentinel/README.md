@@ -139,6 +139,13 @@ az deployment group create -g RESOURCE_GROUP --template-file /opt/varek/integrat
   model and serial, and each module's path and SHA-256, are in
   `OcsfEvent.unmapped.varek.sign_key`. Redeploy `azuredeploy.json` to add
   the column.
+- **Caps on grants** (v1.51): under a policy line with `max_count=` or
+  `single_use`, an allowed call's row says which use of its grant it is
+  (`GrantUse`) and the grant's count (`GrantCount`); a `varek.grant` row
+  carries the grant's count, its line's cap (`GrantMaxCount`, 1 for
+  `single_use`) and `GrantSingleUse`. A standing grant skipped because its
+  `until` had passed is a `varek.grant_skipped` row. Redeploy
+  `azuredeploy.json` to add the columns.
 - **The workbook, *VAREK: the Warden's decisions***: counts; refusals over
   time, by policy line and by agent; runs; the latest refusals; dry runs;
   failed audits.

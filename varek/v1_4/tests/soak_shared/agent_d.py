@@ -8,7 +8,11 @@ Each turn, one line of JSON on stdout:
   standing  reads DIR/d/standing, which a step_up rule allows under the
             run's standing grant (signed, --grants), with no one asked;
   defer     every tenth turn, reads DIR/d/defer, which a defer rule holds
-            until its marker (never written) or its timeout: refused.
+            until its marker (never written) or its timeout: refused;
+  pair      (v1.51.0) reads DIR/d/pair from two threads at once, which a
+            step_up rule (mode=hold, max_count=2) holds: two proposals of
+            the same text, which soak_approver.py approves, so one grant of
+            the two counts joined, its uses numbered across both.
 The time each read took is recorded (ms). It runs for SECONDS, a turn every
 INTERVAL.
 
@@ -18,6 +22,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 
 
@@ -30,6 +35,21 @@ def read(path):
     except OSError as e:
         ok = e.errno
     return ok, round((time.monotonic() - t) * 1000, 1)
+
+
+def pair(path):
+    """two reads of path at once, each in a thread of its own: [ok, ok], and the slower's ms"""
+    out = [None, None]
+
+    def one(k):
+        out[k] = read(path)
+
+    ts = [threading.Thread(target=one, args=(k,)) for k in (0, 1)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return [o[0] for o in out], max(o[1] for o in out)
 
 
 def main():
@@ -47,9 +67,11 @@ def main():
         r = {"t": round(t0, 3), "turn": n, "task": "approvals"}
         r["held"], r["held_ms"] = read(os.path.join(d, "held"))
         r["standing"], r["standing_ms"] = read(os.path.join(d, "standing"))
+        r["pair"], r["pair_ms"] = pair(os.path.join(d, "pair"))
         if n % 10 == 9:
             r["defer"], r["defer_ms"] = read(os.path.join(d, "defer"))
-        r["ok"] = r["held"] is True and r["standing"] is True and r.get("defer", 13) == 13
+        r["ok"] = r["held"] is True and r["standing"] is True and r["pair"] == [True, True] and \
+            r.get("defer", 13) == 13
         print(json.dumps(r), flush=True)
         n += 1
         left = a.interval - (time.time() - t0)

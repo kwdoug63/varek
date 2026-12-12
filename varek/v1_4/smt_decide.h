@@ -1179,8 +1179,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * decision path, made there and handed over, and a confidential-VM profile;
  * the grammar stays 1.48; v1.50.0: a tool-call gate for LangChain and
  * LangGraph, and a local model demo; the Warden's decisions and the grammar
- * stay as in 1.49.0) */
-#define VDP_WARDEN_REL_MINOR 50
+ * stay as in 1.49.0; v1.51.0: a cap on a line's grants, max_count= and
+ * single_use, each use certified, and an expired standing grant skipped, the
+ * grammar 1.51 with it) */
+#define VDP_WARDEN_REL_MINOR 51
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
