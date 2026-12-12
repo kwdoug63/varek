@@ -641,7 +641,10 @@ different risks at different points in the stack.
 - [x] **v1.49.0** — Hardware-backed signing keys: the run's signing key in an HSM or smart card (PKCS#11) or a TPM 2.0, through OpenSSL's providers, never on disk; key rotation the audit follows; and a confidential-VM deployment profile ([release notes](./RELEASE-v1.49.0.md), [plan](./docs/security/v1.49-hardware-roots.md)). It also ships `varek demo secops|healthcare|defense|all` (proposed as v1.46.1, folded in): illustrative scenarios for three industries, each a scripted agent under its Core pack with SATISFIED, UNSATISFIED and UNKNOWN actions (and, in Security Operations, a call held for a person's approval), then the run audited from its saved evidence and three kinds of tampering caught
 - [x] **v1.50.0** — A tool-call gate for LangChain and LangGraph: the tool starts only on SATISFIED, UNSATISFIED and UNKNOWN returned to the model with the reason, the Warden still deciding at the kernel; and a local model demo on Mistral 7B ([release notes](./RELEASE-v1.50.0.md), [the gate](./varek/v1_4/integrations/langchain/README.md), [the demo](./examples/local-llama/README.md))
 - [~] **v1.10 program** — The UNKNOWN-shrinking program (below); shipped as v1.13.0, v1.14.0 and v1.15.0. Remaining: customer-derived corpus and measured baseline, a formally verified checker
-- [ ] **v1.11 (candidate)** — Bounded sequence fragment for cross-action data-flow; revisited after v1.35, once generated plans show how many steps it would clear ([plan](./docs/roadmap/v1.36-v1.37.md))
+
+#### Research candidates
+
+- [ ] **Sequence fragment (research candidate)** — Bounded sequence fragment for cross-action data-flow; revisited after v1.35, once generated plans show how many steps it would clear ([plan](./docs/roadmap/v1.36-v1.37.md))
 
 ### Language
 
@@ -652,7 +655,8 @@ different risks at different points in the stack.
 
 > **Partly shipped.** No v1.10 or v1.11 tag exists: the program's releases ship
 > as v1.13.0, v1.14.0 and v1.15.0 so version numbers keep increasing (marked below); the
-> rest is planned or candidate work. v1.12 (mediation correctness) shipped ahead
+> rest is planned work and one research candidate, the sequence fragment (once
+> numbered v1.11). v1.12 (mediation correctness) shipped ahead
 > of the program and does not touch it. Shipped behavior is in
 > [`CHANGELOG.md`](./CHANGELOG.md).
 
@@ -673,7 +677,7 @@ each with one named soundness obligation and the trusted code it introduces:
 - **v1.10 step 3 — bounded string fragment (headline).** Length-bounded
   path-prefix and host-allowlist predicates made provable instead of refused.
   *Shipped: prefix/equality in v1.13.0; suffix, contains and globs in v1.14.0.*
-- **v1.11 candidate — bounded sequence fragment.** Element-level reasoning for the
+- **The sequence fragment (research candidate).** Bounded, element-level reasoning for the
   cross-action data-flow subsystem, composed on the fragments above.
 
 Race-free network mediation (a supervisor-dials-and-injects path replacing the
