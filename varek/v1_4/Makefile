@@ -379,7 +379,9 @@ test-v1500: warden tools/vdp_cert_check
 # Step 1: max_count= and single_use in the procedure, the checker and the
 # oracle (no root). Step 2: grants under a cap in both parsers; standing
 # grants, runtime approvals and an expired standing grant under a real
-# Warden (root)
+# Warden (root). Step 3: a use's certificate (cert_grant_use, the checker's
+# check). Step 4: the audit's checks of caps, joins, uses and grant_skipped,
+# with forged streams, and the OCSF, Sentinel and SecOps exports (root)
 test-v1510: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check tools/varek_keygen
 	@sudo ./tests/test_v1510.sh
 

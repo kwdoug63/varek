@@ -94,7 +94,16 @@ def test_the_template_table_rule_and_rows_agree():
     rs = sen.row(started)
     assert rs["SignKeyStore"] == "pkcs11" and rs["OcsfEvent"]["unmapped"]["varek"]["sign_key"]["token"]["label"] == "varek-node"
     assert "SignKeyStore" not in sen.row(DENIED)
-    for ev in (DENIED, labelled, approved, mcp, started, {"class_uid": 6002, "time": 1, "metadata": {},
+    used = {"class_uid": 1001, "time": 1, "metadata": {},                 # v1.51 step 4: a capped line's use
+            "unmapped": {"varek": {"decision_final": "ALLOW", "grant": "ab" * 32, "grant_use": 2, "grant_count": 3}}}
+    capped = {"class_uid": 6002, "time": 1, "metadata": {},               # ... and its grant
+              "unmapped": {"varek": {"event": "grant", "grant": "ab" * 32, "count": 1, "max_count": 1,
+                                     "single_use": True}}}
+    ur, cr = sen.row(used), sen.row(capped)
+    assert (ur["GrantUse"], ur["GrantCount"]) == (2, 3) and "GrantMaxCount" not in ur
+    assert (cr["GrantCount"], cr["GrantMaxCount"], cr["GrantSingleUse"]) == (1, 1, True) and "GrantUse" not in cr
+    assert not [k for k in sen.row(DENIED) if k.startswith("Grant")]
+    for ev in (DENIED, labelled, approved, mcp, started, used, capped, {"class_uid": 6002, "time": 1, "metadata": {},
                                             "unmapped": {"varek": {"event": "audit", "audit": {"passed": True}}}}):
         for k, v in sen.row(ev).items():
             assert k in tcols, k

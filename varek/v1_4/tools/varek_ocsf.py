@@ -136,11 +136,39 @@ O_CREAT = 0o100
 V142_EVENTS = ("step_up", "step_up_end", "grant", "defer", "defer_end", "run_frozen", "run_thawed",
                "plan_extended", "notify")
 V147_EVENTS = ("grant_end",)           # v1.47 step 6: a grant revoked (step 4, D7)
+V151_EVENTS = ("grant_skipped",)       # v1.51 step 4: a standing grant skipped for its until (D9)
 EGRESS = ("net.connect", "net.proxy", "net.request", "net.mcp")    # v1.46 step 6: sends
 
 
 class ExportError(Exception):
     pass
+
+
+def policy_caps(checker, policy):
+    """v1.51 step 4 (D6): each capped line's cap, as the checker reads the
+    policy (its approvers mode's rule-cap and unknown-cap lines): {LINE: N,
+    or "single_use"}; {} for a policy with none"""
+    q = subprocess.run([checker, policy, "approvers"], capture_output=True, text=True)
+    if q.returncode != 0:
+        raise ExportError(f"the checker cannot read the policy's caps: {q.stderr.strip()}")
+    caps = {}
+    for ln in q.stdout.splitlines():
+        f = ln.split()
+        if len(f) == 3 and f[0] in ("rule-cap", "unknown-cap") and f[1].isdigit():
+            caps[int(f[1])] = "single_use" if f[2] == "single_use" else int(f[2])
+    return caps
+
+
+def _grant_line_count(text):
+    """v1.51 step 4: a grant's text's step_up line and count (None where it names none)"""
+    line = count = None
+    for ln in str(text or "").splitlines():
+        w = ln.split()
+        if len(w) == 3 and w[0] == "step_up" and w[1] == "line" and w[2].lstrip("-").isdigit():
+            line = int(w[2])
+        elif len(w) == 2 and w[0] == "count" and w[1].isdigit():
+            count = int(w[1])
+    return line, count
 
 
 def _seg_part(t):
@@ -234,8 +262,9 @@ class Exporter:
     --verify all use it, so each writes the same events from the same
     stream."""
 
-    def __init__(self, policy_path, device):
+    def __init__(self, policy_path, device, caps=None):
         self.policy_path = policy_path
+        self.caps = caps or {}         # v1.51 step 4: a capped line's cap (policy_caps)
         with open(policy_path, "rb") as fh:
             data = fh.read()
         self.policy_sha = hashlib.sha256(data).hexdigest()
@@ -355,6 +384,9 @@ class Exporter:
                 v[k] = rec[k]
         if rec.get("cert_grant"):
             v["grant"] = rec["cert_grant"]
+            for k in ("use", "count"):                     # v1.51 step 4 (D6): this use, of the grant's count
+                if type(rec.get("cert_grant_" + k)) is int:
+                    v["grant_" + k] = rec["cert_grant_" + k]
             v.setdefault("certificate", {})["grant"] = {"id": rec.get("cert_grant"), "rule": rec.get("cert_grant_rule"),
                                                         "witness": rec.get("cert_grant_witness")}
         if rec.get("cert_defer") is True:
@@ -662,6 +694,11 @@ class Exporter:
                     v["step_up" if k == "proposal" else k] = rec[k]
             if rec.get("proposal"):
                 self.grant_prop[rid] = rec["proposal"]
+            gl, gc = _grant_line_count(rec.get("text"))
+            cap = self.caps.get(gl)
+            if cap is not None:                                        # v1.51 step 4 (D6): under a capped line
+                v.update({"count": gc, "max_count": 1 if cap == "single_use" else cap,
+                          "single_use": cap == "single_use"})
             if isinstance(rec.get("approver_idp"), dict):              # v1.47 step 6: the token's details
                 v["approver_idp"] = rec["approver_idp"]
                 v["approver_peer_uid"] = rec.get("approver_uid")
@@ -747,6 +784,12 @@ class Exporter:
             name = (actor or {}).get("name") or who
             ev["message"] = (f"grant {str(rid)[:16]} {rec.get('ending')} by {name}, after {rec.get('uses')} use(s)" +
                              (f": {v['object']}" if v.get("object") else ""))
+        elif what == "grant_skipped":                                 # v1.51 step 4 (D9)
+            v.update({k: rec.get(k) for k in ("grant", "file", "why", "until")})
+            v["standing"] = True
+            self._set(ev, 16, 1, rec.get("why"), 1)
+            ev["message"] = (f"a standing grant ({rec.get('file')}) skipped: its until ({rec.get('until')}) had "
+                             f"passed; it allows nothing")
         elif what == "run_frozen":
             hid = rec.get("step_up")                       # the hold's id: a proposal's, or a deferral's
             kind = "defer" if ("defer", hid) in self.calls and ("step_up", hid) not in self.calls else "step_up"
@@ -800,7 +843,7 @@ class Exporter:
             for k in ("sign_key", "key_handover"):                         # v1.49 step 5: where the key is held
                 if isinstance(rec.get(k), dict):
                     v[k] = rec[k]
-        elif ev_name in V142_EVENTS or ev_name in V147_EVENTS:             # v1.42 step 8; v1.47 step 6
+        elif ev_name in V142_EVENTS + V147_EVENTS + V151_EVENTS:          # v1.42 step 8; v1.47 step 6; v1.51 step 4
             out_ev = self._v142_event(rec, ev_name)
         elif ev_name == "label":                                           # v1.46 step 6
             out_ev = self._life(99, rec, "label")
@@ -1099,7 +1142,7 @@ def _batch(args, log):
         sys.stderr.write(text.replace(log, args.log))     # the file given, not the copy
         raise ExportError("the audit refuses this stream; no events are written")
     recs, _ = run_records(log, args.allow_incomplete)
-    ex = Exporter(args.policy, args.device)
+    ex = Exporter(args.policy, args.device, policy_caps(args.checker, args.policy))
     events = []
     for r in recs:
         events += ex.feed(r)
@@ -1197,7 +1240,7 @@ def cmd_follow(args):
                 if fmt is None:
                     fail(lineno, f"run_start's integrity format {rec.get('log')!r} is not one this exporter reads")
                 chained["head"], chained["fmt"] = fmt["iv"], fmt
-                ex = Exporter(args.policy, args.device)
+                ex = Exporter(args.policy, args.device, policy_caps(args.checker, args.policy))
             if "run" not in rec and rec.get("event") != "run_start":
                 continue                # step 9 (review): as batch mode does (a Warden before 1.35's
                                         # basic gate wrote its pathology report unprefixed)
@@ -1278,7 +1321,7 @@ def _verify(args, log):
         sys.stderr.write(text.replace(log, args.log))     # the file given, not the copy
         raise ExportError("the audit refuses the stream: its events cannot be the evidence of a run")
     recs, _ = run_records(log, args.allow_incomplete)
-    ex = Exporter(args.policy, device)
+    ex = Exporter(args.policy, device, policy_caps(args.checker, args.policy))
     want = []
     for r in recs:
         want += ex.feed(r)

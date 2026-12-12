@@ -58,8 +58,30 @@
 #      skips a grant past its line's cap, D4: defence in depth, as the parsers
 #      refuse one before it.)
 #
+# Step 4, the audit and the exports (D6, D9):
+#   3. The audit's own checks, on runs of section 3 and forgeries of them,
+#      each re-chained: a use numbered other than its recount, or with a
+#      count other than its grant's (the step 3 forgeries, which the audit
+#      now refuses before it asks the checker); a grant's count raised past
+#      the cap and re-signed with a pinned key, alone and with its use's count
+#      changed to match; a grant with until alone inserted under the capped
+#      line; the policy swapped for one with a higher cap; two uses of a
+#      count 2 grant both numbered 1; a joined grant's record forged to
+#      approve a third proposal past max_count=2; a merge forged into a
+#      single_use run; a grant_skipped record whose until had not passed at
+#      run_start, or after a decision; a call allowed under a skipped grant.
+#      The audit passes each run as recorded: two uses of a count 2 grant,
+#      two approvals joined within the cap, single_use, D9.
+#   5. The exports: OCSF's grant event carries the grant's count, its line's
+#      max_count and single_use, an allowed call's event grant_use and
+#      grant_count beside grant, and grant_skipped is an event of its own;
+#      Sentinel's GrantUse, GrantCount, GrantMaxCount and GrantSingleUse and
+#      SecOps' varek_grant_use, varek_grant_count, varek_max_count and
+#      varek_single_use carry them, and Splunk's event. A run under a policy
+#      with no cap (require warden 1.49) exports with none of them.
+#
 # Usage: sudo ./test_v1510.sh   (from varek/v1_4, after `make warden warden-proxy warden-secrets tools/vdp_check
-#                                tools/vdp_cert_check tools/varek_keygen`; section 3 is skipped without root)
+#                                tools/vdp_cert_check tools/varek_keygen`; sections 3 and 5 are skipped without root)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VDP="$HERE/tools/vdp_check"
@@ -296,18 +318,63 @@ check "step 3 (D5): the use's record carries cert_grant_use 1 and cert_grant_cou
   "[r for r in rs if r.get('cert_grant') == '$SGID' and r.get('cert_grant_use') == 1 and r.get('cert_grant_count') == 1 and r.get('check') == 'ok']"
 sforge() {   # sforge LABEL LOG POLICY PYTHON WORDS: the audit fails the forged stream for its reason
     local lab="$1" log="$2" pol="$3" py="$4" words="$5"
-    (cd "$HERE/tests" && python3 v1270_forge.py "$log" "$W/f.log" "$py") > /dev/null 2>&1
-    if python3 "$HERE/tools/varek_audit.py" --policy "$pol" --checker "$CERT" "$W/f.log" > "$W/f.out" 2>&1; then
+    rm -f "$W/f.log"
+    if ! (cd "$HERE/tests" && python3 v1270_forge.py "$log" "$W/f.log" "$py") > "$W/f.out" 2>&1; then
+        flunk "forged: $lab (the forgery failed: $(tail -1 "$W/f.out"))"
+    elif python3 "$HERE/tools/varek_audit.py" --policy "$pol" --checker "$CERT" "$W/f.log" > "$W/f.out" 2>&1; then
         flunk "forged: $lab (the audit passed it)"
     elif grep -qF -- "$words" "$W/f.out"; then pass "forged: $lab"
     else flunk "forged: $lab (not for its own reason: $(grep '^  PROBLEM' "$W/f.out" | head -2 | tr '\n' ' '))"; fi
 }
 UR="[r for r in recs if isinstance(r, dict) and r.get('cert_grant') == '$SGID'][0]"
-sforge "a use numbered 2 of a grant of count 1 (the checker refuses it)" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_use'] = 2" \
-  "the use's number is not 1 to the grant's count"
-sforge "a use's count raised to 2" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_count'] = 2" "the use's count is not the grant's"
+# (from step 4 the audit's own recount refuses these first, so the checker,
+# asked only of a stream whose grants hold, is not; section 4 asks it directly)
+sforge "a use numbered 2 of a grant of count 1" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_use'] = 2" \
+  "numbered 2; recounted from the stream, it is use 1"
+sforge "a use's count raised to 2" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_count'] = 2" "names its count as 2; the grant's is 1"
 sforge "a use under a capped line without its number" "$W/s1.log" "$W/m1.txt" "del $UR['cert_grant_use']; del $UR['cert_grant_count']" \
-  "without its number and the grant's count"
+  "without its number and its grant's count"
+
+# step 4 (D6): the audit's own checks of a capped line's grants and uses
+GREC="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant' and r.get('id') == '$SGID'][0]"
+mkdir -p "$W/fg"; chmod 755 "$W/fg"
+fgrant() {   # fgrant NAME TEXT: $W/fg/NAME.grant, signed with ops (a pinned key); FID its id
+    printf '%b' "$2" > "$W/fg/$1.grant"; rm -f "$W/fg/$1.grant.sig"
+    "$KG" --sign grant "$W/k/ops" "$W/fg/$1.grant" > /dev/null
+    FID="$(sha256sum "$W/fg/$1.grant" | cut -c1-64)"
+}
+retext() {   # retext NAME: python setting the grant record's text, id and signature to $W/fg/NAME.grant's, its uses to its id
+    echo "g = $GREC; g['text'] = open('$W/fg/$1.grant').read(); g['id'] = '$FID'; g['sig'] = [l.split()[1] for l in open('$W/fg/$1.grant.sig') if l.startswith('sig ')][0]; [r.__setitem__('cert_grant', '$FID') for r in recs if isinstance(r, dict) and r.get('cert_grant') == '$SGID']"
+}
+check "... (a standing grant's sig is its .sig file's sig line, as the forgeries below write it)" recs "$W/s1.log" \
+  "[r for r in rs if r.get('event') == 'grant' and r.get('id') == '$SGID'][0]['sig'] == [l.split()[1] for l in open('$W/g/a.grant.sig') if l.startswith('sig ')][0]"
+fgrant up "grant\nstep_up line $L1\n$GR\ncount 2\nuntil $U2\n"
+sforge "a grant's count raised past the cap, re-signed with a pinned approver key" "$W/s1.log" "$W/m1.txt" "$(retext up)" \
+  "count 2, past line $L1's max_count 1"
+sforge "... and its use's count changed to match it" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_count'] = 2; $(retext up)" \
+  "count 2, past line $L1's max_count 1"
+sigok() {   # no problem in the forged stream's audit but its cap's (any other printed)
+    ! grep "signature does not verify\|no signature\|not the SHA-256 of its text\|recounted from the stream\|names its count" "$W/f.out" | sed 's/^/        /' | grep .
+}
+check "... its signature and id hold, and its use matches it: refused for the cap alone" sigok
+fgrant uo "grant\nstep_up line $L1\nallow path exact $W/data/s.csv readonly\nuntil $U2\n"
+sforge "a standing grant with until alone inserted under the capped line" "$W/s1.log" "$W/m1.txt" \
+  "import copy; g = $GREC; h = copy.deepcopy(g); h.update(text=open('$W/fg/uo.grant').read(), id='$FID', file='uo.grant', sig=[l.split()[1] for l in open('$W/fg/uo.grant.sig') if l.startswith('sig ')][0]); recs.insert(recs.index(g) + 1, h)" \
+  "no count, under line $L1, whose max_count=1 caps its grants"
+check "... its signature and id hold: refused for the cap alone" sigok
+printf "${BASE}step_up path $W/data/ approvers=vk1510 timeout=30 max_count=3\n" > "$W/m3.txt"
+sforge "the policy swapped after the run for one with a higher cap" "$W/s1.log" "$W/m3.txt" "pass" "the policy file hashes to"
+printf "${BASE}step_up path $W/data/ approvers=vk1510 timeout=30 max_count=2\n" > "$W/m2.txt"
+gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 2\nuntil $U2\n"
+"$WARDEN" "$W/m2.txt" --grants "$W/g" -- /bin/bash "$W/bin/one.sh" "$W/data/r.csv" "$W/data/r.csv" "$W/data/r.csv" > "$W/s2.out" 2> "$W/s2.log"
+S2ID="$(sha256sum "$W/g/a.grant" | cut -c1-64)"
+[ "$(grep -c 'r.csv: ok' "$W/s2.out")" = 2 ] && audit_ok "$W/m2.txt" "$W/s2.log" &&
+  recs "$W/s2.log" "[r.get('cert_grant_use') for r in rs if r.get('cert_grant') == '$S2ID'] == [1, 2] and all(r.get('cert_grant_count') == 2 for r in rs if r.get('cert_grant') == '$S2ID')" &&
+  pass "a standing grant of count 2 under max_count=2: two uses, numbered 1 and 2 of 2, and the audit passes the run" ||
+  flunk "count 2: $(cat "$W/s2.out") / $(grep PROBLEM "$W/s2.log.audit" | head -2)"
+sforge "two uses of one grant both numbered 1 (each within the checker's arithmetic)" "$W/s2.log" "$W/m2.txt" \
+  "[r for r in recs if isinstance(r, dict) and r.get('cert_grant') == '$S2ID'][1]['cert_grant_use'] = 1" \
+  "numbered 1; recounted from the stream, it is use 2"
 
 # D9: an expired standing grant is skipped, not fatal
 gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 1\nuntil $U2\n"
@@ -321,6 +388,15 @@ grep -q "r.csv: ok" "$W/d9.out" && grep -q "s.csv: no" "$W/d9.out" &&
 check "... recorded after run_start as grant_skipped (its id, file, why, until), before any decision" recs "$W/d9.log" \
   "[r for r in rs if r.get('event') == 'grant_skipped' and r['grant'] == '$OLDID' and r['file'] == 'old.grant' and r['why'] == 'until passed' and r['until'] == '$UP'] and next(k for k, r in enumerate(rs) if r.get('event') == 'run_start') < next(k for k, r in enumerate(rs) if r.get('event') == 'grant_skipped') < next(k for k, r in enumerate(rs) if 'decision_final' in r) and not [r for r in rs if r.get('cert_grant') == '$OLDID']"
 audit_ok "$W/m1.txt" "$W/d9.log" && pass "... and the audit passes the run (step 4 checks the skip)" || flunk "audit d9: $(grep PROBLEM "$W/d9.log.audit" | head -2)"
+SK="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant_skipped'][0]"
+sforge "a grant_skipped record for a grant whose until had not passed at run_start" "$W/d9.log" "$W/m1.txt" "$SK['until'] = '$U2'" \
+  "its until ($U2) had not passed at run_start"
+sforge "a call recorded as allowed under a skipped grant" "$W/d9.log" "$W/m1.txt" \
+  "[r for r in recs if isinstance(r, dict) and r.get('cert_grant') and r.get('decision_final') == 'ALLOW'][0]['cert_grant'] = '$OLDID'" \
+  "which was skipped for its until (grant_skipped)"
+sforge "a grant_skipped record after a decision" "$W/d9.log" "$W/m1.txt" \
+  "s = $SK; recs.remove(s); recs.insert(recs.index([r for r in recs if isinstance(r, dict) and 'decision_final' in r][0]) + 1, s)" \
+  "not right after run_start"
 refuse_start "D9: with --grants-strict, an expired standing grant still refuses the start" "$W/m1.txt" "old.grant: its until has passed (--grants-strict)" --grants-strict
 gclear; sgrant old "grant\nstep_up line $L1\nallow path exact $W/data/s.csv readonly\ncount 1\nuntil $UP\n"; sed -i 's/count 1/count 2/' "$W/g/old.grant"
 refuse_start "D9: an expired grant that also fails its signature" "$W/m1.txt" "the signature does not verify"
@@ -383,6 +459,12 @@ grep -q '^approved' <<<"$o1" && grep -q '^approved' <<<"$o2" &&
   pass "one grant text approving two proposals: joined (count 2) under max_count=2; a third approval of it refused" ||
   flunk "joined: $o1 / $o2 / $o3"
 kill "$WPID" 2> /dev/null; wait "$WPID" 2> /dev/null
+audit_ok "$W/r2.txt" "$W/q2.log" && pass "... and the audit passes the run, the two approvals joined within the cap" ||
+  flunk "audit q2: $(grep PROBLEM "$W/q2.log.audit" | head -2)"
+GJ="[r for r in recs if isinstance(r, dict) and r.get('event') == 'grant']"
+sforge "... the joined grant's second record forged to approve a third proposal, past the cap" "$W/q2.log" "$W/r2.txt" \
+  "import copy; g = $GJ[-1]; h = copy.deepcopy(g); h['proposal'] = '${PR[2]}'; recs.insert(recs.index(g) + 1, h)" \
+  "joined, its count 3 past line $LQ's max_count 2"
 
 lstart "$W/r1.txt" "$W/q1" 60 "$W/data/r.csv" "$W/data/s.csv"
 mapfile -t PR < <(props 2)
@@ -395,6 +477,10 @@ grep -q '^approved' <<<"$o1" && grep -q "line $LQ is single_use, and this grant'
 sleep 1
 kill "$WPID" 2> /dev/null; wait "$WPID" 2> /dev/null
 [ "$(grep -c 'r.csv: ok' "$W/q1.out")" = 1 ] && pass "... and its call is allowed once" || flunk "single_use calls: $(grep -c 'r.csv: ok' "$W/q1.out")"
+audit_ok "$W/r1.txt" "$W/q1.log" && pass "... and the audit passes the run" || flunk "audit q1: $(grep PROBLEM "$W/q1.log.audit" | head -2)"
+sforge "a v1.42 step 9 merge forged into a single_use run (the grant's text approving the second proposal too)" "$W/q1.log" "$W/r1.txt" \
+  "import copy; g = $GJ[0]; h = copy.deepcopy(g); h['proposal'] = '${PR[1]}'; recs.insert(recs.index(g) + 1, h)" \
+  "joined, under line $LQ, which is single_use"
 
 # D7: an approval from an identity provider whose grant is past the cap,
 # refused after its token verifies (test_v1470's stand-in provider)
@@ -485,6 +571,60 @@ o="$(cchk x "path 0 $CY 2 - use=1/5")"
 grep -q '"check":"error","why":"bad use"' <<<"$o" && pass "use= without grant= is a bad input line" || flunk "use without grant: $o"
 o="$(cchk x "path 0 $CR 0 - grant=0:0:- use=1-2")"
 grep -q '"check":"error","why":"bad use"' <<<"$o" && pass "... and use= not K/M" || flunk "use not K/M: $o"
+
+echo "== 5. step 4: the exports (D6) =="
+if [ ! -s "${W:-/nonexistent}/s1.log" ]; then
+    skip "section 5 exports section 3's runs (root)"
+else
+ocsf() {   # ocsf POLICY LOG: LOG.ocsf, the run exported (its audit passed)
+    python3 "$HERE/tools/varek_ocsf.py" --log "$2" --policy "$1" --checker "$CERT" > "$2.ocsf" 2> "$2.ocsf.err"
+}
+evs() {   # evs LOG.ocsf PYTHON: exit 0 if PYTHON holds, with ev (each event), v (each one's unmapped.varek), sen, so, spl
+    python3 -c "
+import json, sys
+sys.path.insert(0, '$HERE/tools')
+import varek_secops as so, varek_sentinel as sen, varek_splunk as spl
+ev = [json.loads(l) for l in open(sys.argv[1])]
+v = [e['unmapped']['varek'] for e in ev]
+of = lambda name: [e for e in ev if e['unmapped']['varek'].get('event') == name]
+sys.exit(0 if $2 else 1)" "$1"
+}
+if ocsf "$W/m1.txt" "$W/s1.log"; then
+    check "OCSF, max_count=1: the grant event carries its count, its line's max_count and single_use (false)" evs "$W/s1.log.ocsf" \
+      "[x for x in v if x.get('event') == 'grant' and x['grant'] == '$SGID' and x['count'] == 1 and x['max_count'] == 1 and x['single_use'] is False]"
+    check "... the call allowed under it carries grant_use 1 and grant_count 1 beside grant" evs "$W/s1.log.ocsf" \
+      "[x for x in v if x.get('grant') == '$SGID' and x.get('grant_use') == 1 and x.get('grant_count') == 1 and x.get('decision_final') == 'ALLOW']"
+    check "... Sentinel: GrantUse, GrantCount on the call's row; GrantMaxCount, GrantSingleUse on the grant's" evs "$W/s1.log.ocsf" \
+      "[r for r in map(sen.row, ev) if r.get('GrantUse') == 1 and r.get('GrantCount') == 1] and [r for r in map(sen.row, of('grant')) if r['GrantMaxCount'] == 1 and r['GrantSingleUse'] is False and r['GrantCount'] == 1]"
+    check "... SecOps: varek_grant_use, varek_grant_count, varek_max_count, varek_single_use; Splunk's event carries them" evs "$W/s1.log.ocsf" \
+      "[a for a in (so.udm(e)['additional'] for e in ev) if a.get('varek_grant_use') == '1' and a.get('varek_grant_count') == '1'] and [a for a in (so.udm(e)['additional'] for e in of('grant')) if a['varek_max_count'] == '1' and a['varek_single_use'] == 'false'] and [h for h in map(spl.hec_event, ev) if h['event']['unmapped']['varek'].get('grant_use') == 1]"
+else
+    flunk "OCSF export of the max_count=1 run: $(tail -2 "$W/s1.log.ocsf.err")"
+fi
+if ocsf "$W/r1.txt" "$W/q1.log"; then
+    check "OCSF, single_use: the grant event's max_count 1 and single_use true; SecOps and Sentinel the same" evs "$W/q1.log.ocsf" \
+      "[x for x in v if x.get('event') == 'grant' and x['max_count'] == 1 and x['single_use'] is True and x['count'] == 1] and [r for r in map(sen.row, of('grant')) if r['GrantSingleUse'] is True] and [a for a in (so.udm(e)['additional'] for e in of('grant')) if a['varek_single_use'] == 'true']"
+else
+    flunk "OCSF export of the single_use run: $(tail -2 "$W/q1.log.ocsf.err")"
+fi
+if ocsf "$W/m1.txt" "$W/d9.log"; then
+    check "OCSF, D9: grant_skipped an event of its own (its grant, file, why and until), and in Sentinel and SecOps" evs "$W/d9.log.ocsf" \
+      "[x for x in v if x.get('event') == 'grant_skipped' and x['grant'] == '$OLDID' and x['file'] == 'old.grant' and x['why'] == 'until passed' and x['until'] == '$UP'] and [r for r in map(sen.row, of('grant_skipped')) if r['EventName'] == 'varek.grant_skipped'] and [a for a in (so.udm(e)['additional'] for e in of('grant_skipped')) if a['varek_event'] == 'grant_skipped']"
+else
+    flunk "OCSF export of the D9 run: $(tail -2 "$W/d9.log.ocsf.err")"
+fi
+# a policy with no cap (require warden 1.49): its run exports as before, no field of v1.51's in any event
+printf "$(sed 's/require warden 1.51/require warden 1.49/' <<<"$BASE")step_up path $W/data/ approvers=vk1510 timeout=30\n" > "$W/u.txt"
+gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 1\nuntil $U2\n"
+"$WARDEN" "$W/u.txt" --grants "$W/g" -- /bin/bash "$W/bin/one.sh" "$W/data/r.csv" > "$W/u.out" 2> "$W/u.log"
+UID1="$(sha256sum "$W/g/a.grant" | cut -c1-64)"; gclear
+if grep -q "r.csv: ok" "$W/u.out" && ocsf "$W/u.txt" "$W/u.log"; then
+    check "a run with no cap (a 1.49 policy): its use unnumbered, no v1.51 field in any OCSF, Sentinel or SecOps event" evs "$W/u.log.ocsf" \
+      "[x for x in v if x.get('grant') == '$UID1' and x.get('decision_final') == 'ALLOW'] and not [x for x in v if set(x) & {'grant_use', 'grant_count', 'max_count', 'single_use', 'count'}] and not [r for r in map(sen.row, ev) if [k for k in r if k.startswith('Grant')]] and not [a for a in (so.udm(e)['additional'] for e in ev) if set(a) & {'varek_grant_use', 'varek_grant_count', 'varek_max_count', 'varek_single_use'}]"
+else
+    flunk "the uncapped run: $(cat "$W/u.out") / $(tail -2 "$W/u.log.ocsf.err" 2> /dev/null)"
+fi
+fi
 
 echo
 [ "$fail" = 0 ] && echo "test_v1510: PASS ($n checks)" || echo "test_v1510: FAIL"
