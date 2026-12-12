@@ -50,7 +50,10 @@ Nothing to do. The images and charts are 1.51.1; a policy that ran under 1.51.0 
 ## Tested
 
 - **`make test-v1511`** (`tests/test_v1511.sh`, 25 checks, in CI): the version; the summary with every rule decided (1.51.0's line, byte for byte), with two undecided, and with a dead rule and an undecided one (exit 1, as before), in lint and in the Warden's load summary; the note for a string, an integer, `=true` and a `drop`, once a pointer, none for a pointer the rule names, for another tool or another method, a glob tool name against the rule written the same, an exact one against a glob that holds on it; the notes printed at load; the JSON analysis unchanged.
-- **Every older suite, `make crosscheck`, `make fuzz-grant` and `make test-cli`:** running; their results are added here before the tag.
+- **Every older suite** (44 with `test-v1511`): all pass, except two checks that need tools a full CI runner has: `test-v1180`'s CycloneDX schema validation (its validator, from `tools/requirements-test.txt`) and `test-v1350`'s langgraph check (an agent Python in a virtual environment of its own). Neither touches what this release changes, and CI runs both.
+- **`make crosscheck`:** PASS, 0 disagreements in each of its four passes (three fuzz seeds of over 500 policies each).
+- **`make fuzz-grant`:** 200,000 texts, 0 disagreements or cap faults.
+- **`make test-cli`:** 429 passed, 30 skipped.
 
 ## Known limits
 
