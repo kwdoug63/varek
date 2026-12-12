@@ -190,9 +190,11 @@ class Google:
     (the OAuth token endpoint, checking a key file's signed JWT) and POST
     .../events:import (answering with the next status in `answers`, then 200)"""
 
-    def __init__(self, answers=(), too_big=None, too_big_400=False, token_status=200):
+    def __init__(self, answers=(), too_big=None, too_big_400=False, token_status=200,
+                 too_big_text="Request payload size exceeds the limit: 4194304 bytes."):
         self.metadata, self.tokens, self.posts = [], [], []
         self.answers, self.too_big, self.too_big_400 = list(answers), too_big, too_big_400
+        self.too_big_text = too_big_text
         self.token_status, self.issued = token_status, 0
         outer = self
 
@@ -240,8 +242,7 @@ class Google:
                 if outer.too_big and n > outer.too_big:
                     if outer.too_big_400:
                         return self.reply(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT",
-                                                          "message": "Request payload size exceeds the limit: "
-                                                                     "4194304 bytes."}})
+                                                          "message": outer.too_big_text}})
                     return self.reply(413, {"error": {"code": 413, "message": "too large"}})
                 code = outer.answers.pop(0) if outer.answers else 200
                 if code == 200:
@@ -335,8 +336,12 @@ def test_busy_too_large_and_expired_are_mended_and_a_refusal_ends_the_export():
         assert r.returncode == 0 and len(g.posts) == 3, r.stderr
     finally:
         g.close()
-    for as_400 in (False, True):                       # 413, or Google's 400 "payload size exceeds"
-        g = Google(too_big=2, too_big_400=as_400)
+    # 413, a 400 "payload size exceeds", or the 400 the development instance gave (December 11, 2026)
+    for as_400, text in ((False, None), (True, "Request payload size exceeds the limit: 4194304 bytes."),
+                         (True, "request size exceeds 4MB limit, please follow best practices "
+                                "https://docs.cloud.google.com/chronicle/docs/reference/ingestion-methods"
+                                "#api_behavior_and_limitations")):
+        g = Google(too_big=2, too_big_400=as_400, **({"too_big_text": text} if text else {}))
         try:
             r = run(g, [], [DENIED] * 5)
             assert r.returncode == 0, r.stderr
