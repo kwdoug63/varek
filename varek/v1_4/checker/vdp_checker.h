@@ -359,6 +359,13 @@ int vdpc_check_grant(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, in
  * policy's half is checked as vdpc_check_lbl checks it (su carrying the
  * same set), and the grant's holding set must be exactly held.
  * vdpc_check_grant is this with held 0. */
+/* v1.51 step 3 (docs/security/v1.51-grant-count.md, D5): a use's number and
+ * the grant's count, as the record gives them (has_use: cert_grant_use and
+ * cert_grant_count given). Under a capped line they are required: count the
+ * grant's own, within the line's cap, and 1 <= use <= count; under an
+ * uncapped line they are absent. 1, or 0 with why. */
+int vdpc_check_grant_use(const vdpc_policy_t *p, const vdpc_grant_t *g, int has_use, uint32_t use, uint32_t count,
+                         char *why, size_t wn);
 int vdpc_check_grant_lbl(const vdpc_policy_t *p, const vdpc_grant_t *g, int subj, uint64_t held, int kind,
                          const char *s, size_t sl, uint32_t flags, bool has_flags,
                          const vdpc_cert_t *su, const vdpc_cert_t *gc, char *why, size_t whylen);

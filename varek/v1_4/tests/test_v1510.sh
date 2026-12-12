@@ -46,6 +46,18 @@
 #      a grant narrowed past the cap is refused once its token verifies (a
 #      token over the grant as approved), and one as proposed approved.
 #
+# Step 3, a use's certificate (D5):
+#   3. A use under a capped line's grant is recorded with cert_grant_use and
+#      cert_grant_count, checked; the audit refuses a stream whose use is
+#      numbered past the grant's count, whose count is raised, or which
+#      leaves them out, for the checker's reasons.
+#   4. The checker (vdp_cert_check batch, use=K/M): a use 1 to the grant's
+#      count, of the grant's own count, under a capped line; refused past
+#      the count, at 0, with another count, or left out; under an uncapped
+#      line none, as in 1.50, and one given refused. (The procedure also
+#      skips a grant past its line's cap, D4: defence in depth, as the parsers
+#      refuse one before it.)
+#
 # Usage: sudo ./test_v1510.sh   (from varek/v1_4, after `make warden warden-proxy warden-secrets tools/vdp_check
 #                                tools/vdp_cert_check tools/varek_keygen`; section 3 is skipped without root)
 set -u
@@ -280,6 +292,22 @@ SGID="$(sha256sum "$W/g/a.grant" | cut -c1-64)"
 check "... the first under the grant (cert_grant, checked), the second a proposal" recs "$W/s1.log" \
   "len([r for r in rs if r.get('cert_grant') == '$SGID' and r.get('decision_final') == 'ALLOW' and r.get('check') == 'ok']) == 1 and [r for r in rs if r.get('step_up') and r.get('decision_final') == 'DENY']"
 audit_ok "$W/m1.txt" "$W/s1.log" && pass "... and the audit passes the run" || flunk "audit s1: $(grep PROBLEM "$W/s1.log.audit" | head -2)"
+check "step 3 (D5): the use's record carries cert_grant_use 1 and cert_grant_count 1, checked" recs "$W/s1.log" \
+  "[r for r in rs if r.get('cert_grant') == '$SGID' and r.get('cert_grant_use') == 1 and r.get('cert_grant_count') == 1 and r.get('check') == 'ok']"
+sforge() {   # sforge LABEL LOG POLICY PYTHON WORDS: the audit fails the forged stream for its reason
+    local lab="$1" log="$2" pol="$3" py="$4" words="$5"
+    (cd "$HERE/tests" && python3 v1270_forge.py "$log" "$W/f.log" "$py") > /dev/null 2>&1
+    if python3 "$HERE/tools/varek_audit.py" --policy "$pol" --checker "$CERT" "$W/f.log" > "$W/f.out" 2>&1; then
+        flunk "forged: $lab (the audit passed it)"
+    elif grep -qF -- "$words" "$W/f.out"; then pass "forged: $lab"
+    else flunk "forged: $lab (not for its own reason: $(grep '^  PROBLEM' "$W/f.out" | head -2 | tr '\n' ' '))"; fi
+}
+UR="[r for r in recs if isinstance(r, dict) and r.get('cert_grant') == '$SGID'][0]"
+sforge "a use numbered 2 of a grant of count 1 (the checker refuses it)" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_use'] = 2" \
+  "the use's number is not 1 to the grant's count"
+sforge "a use's count raised to 2" "$W/s1.log" "$W/m1.txt" "$UR['cert_grant_count'] = 2" "the use's count is not the grant's"
+sforge "a use under a capped line without its number" "$W/s1.log" "$W/m1.txt" "del $UR['cert_grant_use']; del $UR['cert_grant_count']" \
+  "without its number and the grant's count"
 
 # D9: an expired standing grant is skipped, not fatal
 gclear; sgrant a "grant\nstep_up line $L1\n$GR\ncount 1\nuntil $U2\n"
@@ -429,6 +457,34 @@ print(out.decode().strip())' "$SOCK"
 fi
 
 fi
+
+echo "== 4. step 3: a use's certificate (D5) =="
+printf 'require warden 1.51\nstep_up path /srv/data/ max_count=2\nstep_up path /srv/one/ single_use\nstep_up path /srv/free/\n' > "$T/c.pol"
+printf 'grant\nstep_up line 2\nallow path exact /srv/data/r.csv readonly\ncount 2\n' > "$T/c0.txt"
+printf 'grant\nstep_up line 3\nallow path exact /srv/one/x readonly\nfor run=0123456789abcdef0123456789abcdef\ncount 1\n' > "$T/c1.txt"
+printf 'grant\nstep_up line 4\nallow path exact /srv/free/y readonly\ncount 5\n' > "$T/c2.txt"
+hx() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+o="$(printf 'path 0 %s\n' "$(hx /srv/data/r.csv)" | "$VDP" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt")"
+grep -q '"verdict":"SATISFIED","rule":0,"line":2.*"grant":0,"grant_rule":0' <<<"$o" &&
+  pass "a read under a capped line's grant: SATISFIED under it" || flunk "capped grant: $o"
+cchk() { printf '%s\n' "$2" | "$CERT" "$T/c.pol" batch "$T/c0.txt" "$T/c1.txt" "$T/c2.txt"; }
+cok()  { o="$(cchk "$1" "$2")"; grep -q '"check":"ok"' <<<"$o" && pass "checker accepts: $1" || flunk "checker accepts: $1: $o"; }
+crej() { o="$(cchk "$1" "$2")"; grep -q '"check":"reject"' <<<"$o" && grep -qF -- "$3" <<<"$o" && pass "checker refuses: $1 ($3)" || flunk "checker refuses: $1: $o"; }
+CR="$(hx /srv/data/r.csv)"; CX="$(hx /srv/one/x)"; CY="$(hx /srv/free/y)"
+cok  "use 1 of 2 under max_count=2" "path 0 $CR 0 - grant=0:0:- use=1/2"
+cok  "use 2 of 2" "path 0 $CR 0 - grant=0:0:- use=2/2"
+crej "use 3 of 2" "path 0 $CR 0 - grant=0:0:- use=3/2" "the use's number is not 1 to the grant's count"
+crej "use 0 of 2" "path 0 $CR 0 - grant=0:0:- use=0/2" "the use's number is not 1 to the grant's count"
+crej "a count of 3 claimed for a grant of count 2" "path 0 $CR 0 - grant=0:0:- use=3/3" "the use's count is not the grant's"
+crej "a use under a capped line with no number" "path 0 $CR 0 - grant=0:0:-" "without its number and the grant's count"
+cok  "single_use: use 1 of 1" "path 0 $CX 1 - grant=1:0:- use=1/1"
+crej "... use 2 of 1" "path 0 $CX 1 - grant=1:0:- use=2/1" "the use's number is not 1 to the grant's count"
+cok  "an uncapped line: no number, as in 1.50" "path 0 $CY 2 - grant=2:0:-"
+crej "... a number under it" "path 0 $CY 2 - grant=2:0:- use=1/5" "a use's number under a line with no cap"
+o="$(cchk x "path 0 $CY 2 - use=1/5")"
+grep -q '"check":"error","why":"bad use"' <<<"$o" && pass "use= without grant= is a bad input line" || flunk "use without grant: $o"
+o="$(cchk x "path 0 $CR 0 - grant=0:0:- use=1-2")"
+grep -q '"check":"error","why":"bad use"' <<<"$o" && pass "... and use= not K/M" || flunk "use not K/M: $o"
 
 echo
 [ "$fail" = 0 ] && echo "test_v1510: PASS ($n checks)" || echo "test_v1510: FAIL"
