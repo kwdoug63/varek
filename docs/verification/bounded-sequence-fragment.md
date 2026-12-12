@@ -1,6 +1,6 @@
 # Bounded Sequence Fragment — Decidability and Soundness Note
 
-Status: Draft for v1.11 (candidate)
+Status: Draft for the sequence fragment (research candidate; named v1.11 until December 11, 2026)
 Scope: The collection/sequence reasoning the verifier admits for cross-action data-flow policy decisions
 Audience: Third-party runtime security auditor; verifier engineering
 

@@ -224,7 +224,7 @@ would measure, which is the whole point of the number's credibility.
    on the bitvector stratum, soundness gate holds, ledger row emitted.
 3. **Bounded string fragment.** The headline. Expect the largest
    `delta_clear_rate`. Audit note (separate document) is the gating dependency.
-4. (v1.11 candidate) **Arrays/sequences** for cross-action data-flow, once
+4. (sequence fragment, research candidate) **Arrays/sequences** for cross-action data-flow, once
    strings land and the harness can attribute collection-stratum migrations.
 
 The harness makes step 1 a shippable milestone in its own right: a measured,
