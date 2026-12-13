@@ -2,5 +2,6 @@
 # code adapters): requirements-frameworks.txt, the file people install, with
 # every transitive dependency. requirements-frameworks-ci.txt is this file
 # compiled with every version and hash pinned (pip install --require-hashes);
-# Dependabot recompiles it.
+# recompile it after changing a pin (Dependabot changes only
+# requirements-frameworks.txt).
 -r requirements-frameworks.txt
