@@ -794,6 +794,7 @@ Since then, shipped (§2.33 to §2.43):
 - **v1.49.0** (December 3, 2026): signing keys held in a device, and confidential VMs.
 - **v1.50.0** (December 8, 2026): a tool-call gate for LangChain and LangGraph, and a local model demo.
 - **v1.51.0** (December 12, 2026): a cap on how often an approval may be used.
+- **v1.51.1** (December 13, 2026), a patch release after this edition: lint counts the rules it could not decide, and notes an argument an approval can't bind. Nothing the Warden decides changes.
 
 Next, stated as direction and not claimed as shipped:
 
@@ -886,6 +887,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | v1.49.0 (Dec 3, 2026) | Signing keys held in a token or a TPM, signed off the decision path, made in the device and handed over; a confidential-VM profile (SEV-SNP, TDX); `varek demo`. |
 | v1.50.0 (Dec 8, 2026) | A tool-call gate for LangChain and LangGraph: the tool starts only on SATISFIED, the verdict and reason returned to the model otherwise; a local model demo. |
 | **v1.51.0 (Dec 12, 2026)** | **A cap on a grantable rule's grants (`max_count=N`, `single_use`), enforced by both grant parsers; each use certified, checked and recounted; an expired standing grant skipped.** |
+| v1.51.1 (Dec 13, 2026) | Lint counts the rules it could not decide, and notes an argument an approval can't bind; nothing the Warden decides changes (a patch release after this edition). |
 | v1.11 (candidate) | Bounded sequence fragment for cross-action data flow. |
 
 ---
