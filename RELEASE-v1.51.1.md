@@ -42,6 +42,7 @@ policy.txt:6: note: an approval under this step_up rule can't bind /recipient, w
 - Lint's last line and the Warden's load summary gain `, U not decided` when U rules are not decided. A script that reads the line by its words before that is unaffected; one that matches the whole line exactly sees the addition only for a policy with undecided rules.
 - New notes on `step_up` rules for tools, from lint and at the Warden's start. They change nothing a run does.
 - `vdp_check POLICY analyze` (one JSON line a rule) is unchanged.
+- The release workflow's file-gathering step no longer fails, silently, when docker exits early on a closed pipe. This is why v1.51.0 has no GitHub Release page; its images and charts are on ghcr.io, signed, as usual.
 
 ### Upgrading
 

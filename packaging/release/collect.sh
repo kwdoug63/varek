@@ -46,7 +46,8 @@ if since 1.36.0; then sboms+=(sbom-node-amd64.cdx.json sbom-node-arm64.cdx.json)
 elif since 1.34.0; then sboms+=(sbom-node.cdx.json); fi
 if since 1.36.1; then charts+=(varek-crds); fi
 verify() { cosign verify --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" "$1" > /dev/null; }
-digest_of() { docker buildx imagetools inspect "$1" | awk '$1 == "Digest:" {print $2; exit}'; }
+# awk reads to the end: docker exits 255, silently, if its reader closes first
+digest_of() { docker buildx imagetools inspect "$1" | awk '$1 == "Digest:" && d == "" {d = $2} END {print d}'; }
 
 : > "$OUT/varek-$VERSION-artifacts.txt"
 for img in "${images[@]}"; do
