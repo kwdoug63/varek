@@ -190,9 +190,14 @@ jobs:
               "$RUNNER_TEMP"/release/* "$RUNNER_TEMP"/provenance/*
           else
             notes=(--generate-notes)
-            [ -f "RELEASE-v$VERSION.md" ] && notes=(--notes-file "RELEASE-v$VERSION.md")
+            if [ -f "RELEASE-v$VERSION.md" ]; then
+              # the title is "VAREK vX.Y.Z"; the notes' heading
+              # ("# VAREK vX.Y.Z — Subtitle") becomes the subtitle, the body's first line
+              sed '1s/^# VAREK v[^ ]* — \(.*\)$/## \1/' "RELEASE-v$VERSION.md" > "$RUNNER_TEMP/notes.md"
+              notes=(--notes-file "$RUNNER_TEMP/notes.md")
+            fi
             pre=(); case "$VERSION" in *-*) pre=(--prerelease) ;; esac
-            gh release create "v$VERSION" -R "$REPO" --verify-tag --title "VAREK $VERSION" \
+            gh release create "v$VERSION" -R "$REPO" --verify-tag --title "VAREK v$VERSION" \
               "${notes[@]}" "${pre[@]}" \
               "$RUNNER_TEMP"/release/* "$RUNNER_TEMP"/provenance/*
           fi
