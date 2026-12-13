@@ -38,6 +38,16 @@ certificate changes, and the grammar stays 1.51. See `RELEASE-v1.51.1.md`.
   argument matchers compare an argument with a constant.
 - `make test-v1511` (`tests/test_v1511.sh`), in CI.
 
+### Fixed
+
+- The release workflow's step that gathers a release's files
+  (`packaging/release/collect.sh`) could fail with exit code 255 and no message:
+  it stopped reading an image's digest before `docker buildx imagetools
+  inspect` had finished writing, and docker exits 255, silently, when its
+  reader closes first. It now reads to the end. v1.51.0's GitHub Release
+  was not created for this reason; its images and charts were published and
+  signed as usual.
+
 ## [1.51.0] - 2026-12-10 — A cap on how often an approval may be used
 
 A grantable rule may bound the grants under it. `max_count=N` on a `step_up`
