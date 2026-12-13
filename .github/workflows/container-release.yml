@@ -283,7 +283,7 @@ jobs:
           # attestations, if any, are listed as unknown/unknown)
           docker buildx imagetools inspect --raw "$NODE:$VERSION" > node-index.json
           python3 packaging/container/platforms.py node-index.json linux/amd64 linux/arm64
-          node="$NODE@$(docker buildx imagetools inspect "$NODE:$VERSION" | awk '$1 == "Digest:" {print $2; exit}')"
+          node="$NODE@$(docker buildx imagetools inspect "$NODE:$VERSION" | awk '$1 == "Digest:" && d == "" {d = $2} END {print d}')"
           [[ "$node" == "$NODE@sha256:"* ]] || { echo "no digest for $NODE:$VERSION"; exit 1; }
           { echo "NODE_DIGEST=$node"; echo "NODE_AMD64=$amd64"; echo "NODE_ARM64=$ARM64"; } >> "$GITHUB_ENV"
           echo "published $node as $VERSION ($amd64, $ARM64)"
