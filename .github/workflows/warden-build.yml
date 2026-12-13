@@ -71,7 +71,7 @@ jobs:
           python3 -m venv /var/tmp/varek-fw
           # requirements-frameworks.txt's pins with every transitive
           # dependency, each version and hash pinned (compiled from
-          # requirements-frameworks-ci.in; Dependabot recompiles it)
+          # requirements-frameworks-ci.in; recompiled by hand after a pin change)
           /var/tmp/varek-fw/bin/pip install -q --require-hashes -r varek/v1_4/adapters/requirements-frameworks-ci.txt
           /var/tmp/varek-fw/bin/pip check
           /var/tmp/varek-fw/bin/python -I -c 'import langgraph, langchain, langchain_ollama, langchain_anthropic, langchain_openai, langchain_aws, langchain_mcp_adapters, agents, openai, anthropic, mcp'
