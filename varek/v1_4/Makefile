@@ -765,7 +765,7 @@ crosscheck: tools/vdp_check tools/vdp_cert_check
 	@python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --queries 60 \
 	    policy.txt conformance_policy.txt policies/*.txt tests/*policy*.txt
 	@for seed in 1 2 3; do \
-	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --seed $$seed --queries 60 || exit 1; \
+	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --seed $$seed --queries 60 || exit 1; \
 	done
 
 # v1.29 (step 7): the baseline and every shipped profile, as varek run

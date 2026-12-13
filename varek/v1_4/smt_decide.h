@@ -1181,9 +1181,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * LangGraph, and a local model demo; the Warden's decisions and the grammar
  * stay as in 1.49.0; v1.51.0: a cap on a line's grants, max_count= and
  * single_use, each use certified, and an expired standing grant skipped, the
- * grammar 1.51 with it) */
-#define VDP_WARDEN_REL_MINOR 51
-#define VDP_WARDEN_PATCH 1      /* v1.27.1: the Warden's version beyond the grammar's
+ * grammar 1.51 with it; v1.52.0: lint and the load-time analysis decide
+ * whether a rule with arguments can fire, the grammar stays 1.51) */
+#define VDP_WARDEN_REL_MINOR 52
+#define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
                                  * for varek-crds; v1.36.3: the container a

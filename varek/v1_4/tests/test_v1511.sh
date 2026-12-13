@@ -4,7 +4,7 @@
 # test_v1511.sh — VAREK v1.51.1: lint says what it could not decide, and which
 # arguments an approval can't bind (docs/security/v1.51.1-lint.md).
 #
-#   1. the version: the Warden reports 1.51.1; the grammar stays 1.51;
+#   1. the version: the Warden reports 1.51.1 or later; the grammar stays 1.51;
 #   2. the summary (D1): a policy every rule of which is decided lints with
 #      1.51.0's last line, byte for byte; rules not decided are counted after
 #      the words before them ("N rules, D can never fire, U not decided"), in
@@ -39,7 +39,8 @@ load() { "$WARDEN" "$1" -- /bin/true 2>&1; }
 
 echo "== 1. the version =="
 v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>&1)"
-grep -q 'VAREK Warden  1\.51\.1 ' <<<"$v" && pass "the Warden reports 1.51.1" || flunk "version: $v"
+python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 51, 1) else 1)' "$v" &&
+  pass "the Warden reports 1.51.1 or later" || flunk "version: $v"
 printf 'require warden 1.52\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
 printf 'require warden 1.51\nallow path /usr/ readonly\n' > "$OUT/r151.txt"
 [ "$(rc "$OUT/r152.txt")" = 2 ] && [ "$(rc "$OUT/r151.txt")" = 0 ] &&
