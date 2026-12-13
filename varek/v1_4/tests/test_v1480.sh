@@ -99,8 +99,10 @@
 #      quotes) and an absent member; `varek pending` shows them decoded;
 #      approvals naming another pointer, or setting one, are refused; root
 #      approves, and the same call is allowed once under it while another
-#      value is refused and proposed with its own; an approver narrows that
-#      one to a list and a value in it is allowed; a value no literal can be,
+#      value is refused and proposed with its own; an approver's line that
+#      widens that one to a list is refused (from 1.53: an approval's allow
+#      line is the proposal's, v1.53 D4), and approved as proposed, its value
+#      is allowed once; a value no literal can be,
 #      and a call whose arguments are recorded by their digest, are refused
 #      with no proposal; notify='s post shows the arguments; the server gets
 #      exactly the approved calls. The audit passes the run (each proposal
@@ -228,7 +230,7 @@ refused "arg without a matcher" "${R}${P}${M} x arg /q\n" "need: arg POINTER MAT
 refused "only twice" "${R}${P}${M} x only only\n" "only given twice"
 refused "record-args=all" "${R}${P}${M} x record-args=all\n" "record-args=hash"
 refused "record-args= twice" "${R}${P}${M} x record-args=hash record-args=hash\n"
-refused "require warden 1.52 (the grammar is 1.51)" "require warden 1.52\n${P}" "requires Warden 1.52; this is 1.51"
+refused "require warden 1.54 (the grammar is 1.53)" "require warden 1.54\n${P}" "requires Warden 1.54; this is 1.53"
 printf "${R}${P}${M} search arg /q prefix \"a\"\n${M} search\n" > "$T/l.txt"
 o="$("$VDP" "$T/l.txt" lint 2>&1)"
 ! grep -q "not decided" <<<"$o" && grep -q "3 rules, 0 can never fire$" <<<"$o" &&
@@ -610,8 +612,8 @@ calls = [["close_a", "close-osdk-todo-task", A], ["WAIT", "approved_a", None],
          ["close_c", "close-osdk-todo-task", json.dumps({"task_id": "té"})],
          ["purge", "purge-osdk-todo-tasks", json.dumps({"before": "2026-01-01"})],
          ["WAIT", "approved_b", None],
-         ["close_t9", "close-osdk-todo-task", json.dumps({"task_id": "t9"})],
-         ["close_t9b", "close-osdk-todo-task", json.dumps({"task_id": "t9"})]]
+         ["close_t8", "close-osdk-todo-task", json.dumps({"task_id": "t8"})],
+         ["close_t8b", "close-osdk-todo-task", json.dumps({"task_id": "t8"})]]
 json.dump(calls, open(sys.argv[1], "w"))
 PY
     chmod 644 "$X/calls2.json"
@@ -678,13 +680,15 @@ print(p[0]["id"] if len(p) == 1 else "")' "$P3" 2>/dev/null)"
     [ -n "$ID3" ] && pass "... and proposed with its own value (arg /task_id =\"t8\")" || flunk "no proposal for t8: $P3"
     T3="$(python3 -c 'import json,sys; print([x for x in json.loads(sys.argv[1]) if x["id"] == sys.argv[2]][0]["proposal"])' "$P3" "$ID3" 2>/dev/null)"
     o="$(apvr "approve $ID3"$'\n'"$(sed '3s|arg /task_id ="t8"|arg /task_id in ["t8","t9"]|' <<<"$T3")")"
-    grep -q "^approved [0-9a-f]\{64\}$" <<<"$o" && pass "an approver narrows it to a list of values (in [\"t8\",\"t9\"]): approved" ||
-      flunk "approve narrowed: $o"
+    grep -q "refused: wider than the proposal: its allow line is not the proposal's" <<<"$o" &&
+      pass "an approver's line that widens it to a list (in [\"t8\",\"t9\"]) is refused (v1.53 D4)" || flunk "approve widened: $o"
+    o="$(apv "approve $ID3\nreason test_v1480")"
+    grep -q "^approved [0-9a-f]\{64\}$" <<<"$o" && pass "... and approved as proposed" || flunk "approve t8: $o"
     echo go >&7
     exec 7>&-
     wait "$WPID"
-    check "a value under the narrowed grant (t9): allowed" bsaid close_t9 "HTTP/1.1 200 OK"
-    check "... once" bsaid close_t9b "HTTP/1.1 403 Forbidden"
+    check "its value under its grant (t8): allowed" bsaid close_t8 "HTTP/1.1 200 OK"
+    check "... once" bsaid close_t8b "HTTP/1.1 403 Forbidden"
     brec() { python3 - "$T/b.log" "$1" <<'PY'
 import json, sys
 R = [json.loads(l[l.index("{"):]) for l in open(sys.argv[1], errors="replace") if l.startswith("{")]
@@ -699,7 +703,7 @@ PY
     check "the allowed calls name their grant (cert_grant), both halves checked" brec \
       "[r.get('cert_grant') is not None and r.get('check') == 'ok' for r in M if r['decision_final'] == 'ALLOW'] == [True, True]"
     check "the server got exactly the two approved calls, as sent" got \
-      "[r['arguments'] for r in C if r['name'] == 'close-osdk-todo-task'] == [{'task_id': 't7 \"x\"', 'note': 'n'}, {'task_id': 't9'}]"
+      "[r['arguments'] for r in C if r['name'] == 'close-osdk-todo-task'] == [{'task_id': 't7 \"x\"', 'note': 'n'}, {'task_id': 't8'}]"
     check "notify=: the post's line shows the arguments (Slack's escaping), its grant the exact proposal" python3 - "$NR" "$T/b.log" "$ID1" <<'PY'
 import json, sys
 posts = [json.loads(l) for l in open(sys.argv[1])]

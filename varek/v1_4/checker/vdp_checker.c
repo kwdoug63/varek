@@ -1081,6 +1081,11 @@ static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, i
         if (a_literal(m + 1, strlen(m + 1), g->val[0]) < 0) return fail(err, en, name, ln, "bad literal");
     } else if (!strcmp(m, "absent")) g->op = VDPC_ARG_ABSENT;
     else if (!strcmp(m, "drop")) g->op = VDPC_ARG_DROP;
+    else if (!strcmp(m, "bind")) {                  /* v1.53 step 1 (D1, D2) */
+        if (!ver_ge(req_maj, req_min, 1, 53)) return fail(err, en, name, ln, "bind before 1.53");
+        if (!r->step_up && !r->defer) return fail(err, en, name, ln, "bind on a rule other than step_up or defer");
+        g->op = VDPC_ARG_BIND;
+    }
     else if (!strcmp(m, "set")) {
         g->op = VDPC_ARG_SET;
         g->nval = 1;
@@ -1110,7 +1115,7 @@ static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, i
     } else return fail(err, en, name, ln, "unknown matcher");
     if ((g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) && !r->allow)
         return fail(err, en, name, ln, "drop or set on a rule other than allow");
-    if (g->op != VDPC_ARG_DROP && g->op != VDPC_ARG_SET) A->constrains = true;
+    if (g->op != VDPC_ARG_DROP && g->op != VDPC_ARG_SET && g->op != VDPC_ARG_BIND) A->constrains = true;
     A->n++;
     return 0;
 }
@@ -2399,7 +2404,7 @@ static bool a_canonical(const char *v, size_t vl) {
 /* does matcher g hold on a segment: state 0 absent, 1 present (not
  * written), 2 the value v (canonical, vl bytes)? */
 static bool a_holds(const vdpc_arg_t *g, int state, const char *v, size_t vl) {
-    if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) return true;
+    if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET || g->op == VDPC_ARG_BIND) return true;
     if (g->op == VDPC_ARG_ABSENT) return state == 0;
     if (state != 2) return false;
     if (g->op == VDPC_ARG_EQ || g->op == VDPC_ARG_IN) {
@@ -3054,7 +3059,7 @@ static bool grant_args_ok(const struct vdpc_args *A, const vdpc_rule_t *su) {
     if (A->hash || !su) return false;
     for (int k = 0; k < A->n; k++) {
         const vdpc_arg_t *g = &A->a[k];
-        if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) return false;
+        if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET || g->op == VDPC_ARG_BIND) return false;
         bool named = false;
         for (int j = 0; su->args && !named && j < su->args->n; j++) {
             const char *q = su->args->a[j].ptr;

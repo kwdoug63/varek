@@ -401,6 +401,30 @@ static int prop_find(const char *id) {
 }
 
 /* The text after its last line (until) is the same proposal again */
+/* v1.53 step 1 (docs/security/v1.53-bind.md, D4): the approved text's allow
+ * line is the proposal's, byte for byte, and its only one. A proposal is the
+ * narrowest grant for exactly one call (its object, and each value its
+ * step_up rule names or binds), so an approver narrows its count, time and
+ * scope, never its line: any other line allows another call, or none. */
+static bool prop_allow_same(const char *ptext, const char *gtext) {
+    const char *pl = NULL, *gl = NULL;
+    size_t pn = 0, gn = 0;
+    int pc = 0, gc = 0;
+    for (const char *q = ptext; *q; ) {
+        const char *e = strchr(q, '\n');
+        size_t l = e ? (size_t)(e - q) : strlen(q);
+        if (l >= 6 && !memcmp(q, "allow ", 6)) { pl = q; pn = l; pc++; }
+        q += l + (e ? 1 : 0);
+    }
+    for (const char *q = gtext; *q; ) {
+        const char *e = strchr(q, '\n');
+        size_t l = e ? (size_t)(e - q) : strlen(q);
+        if (l >= 6 && !memcmp(q, "allow ", 6)) { gl = q; gn = l; gc++; }
+        q += l + (e ? 1 : 0);
+    }
+    return pc == 1 && gc == 1 && pn == gn && !memcmp(pl, gl, pn);
+}
+
 static int prop_same(const char *text) {
     const char *u = strstr(text, "\nuntil ");
     size_t l = u ? (size_t)(u - text) : strlen(text);
@@ -2003,6 +2027,7 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
                      : strcmp(g->v.run, g_run_id) ? "it is not for this run (for run=)"
                      : pp->user[0] && strcmp(g->v.user, pp->user) ? "it is not for the proposal's user"
                      : pp->subagent[0] && strcmp(g->v.subagent, pp->subagent) ? "it is not for the proposal's sub-agent"
+                     : !prop_allow_same(pp->text, gtext) ? "its allow line is not the proposal's"   /* v1.53 (D4) */
                      : NULL;
     if (wide) {
         vdp_grant_free(&g->v);
