@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/spiffe/spire-api-sdk v1.16.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 )
 
 require (
