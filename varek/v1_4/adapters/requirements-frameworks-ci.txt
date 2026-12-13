@@ -336,13 +336,13 @@ charset-normalizer==3.5.2 \
     # via
     #   ibm-watsonx-orchestrate
     #   requests
-claude-agent-sdk==0.2.189 \
-    --hash=sha256:1d859a142ee6cd97aef972215ed7ab5c09f623018194a6577c7dafbbfa481216 \
-    --hash=sha256:3f52f027373b68080cdcb2f01da01835cf4967a4e9f1647fcd35fdbdfa785591 \
-    --hash=sha256:52787450048ce5eb950106e0566ed7c36544e6fc6c974f11d2c3c8c953612445 \
-    --hash=sha256:7e89e56f968a2f2b09e1a86cb66a937f004fc33948faad66425df847b07c5769 \
-    --hash=sha256:8ac25a2a7499955abb89e5efd7e06489fd3ea71f9b4854dcb719dacf5ddc17c6 \
-    --hash=sha256:b26a6a30a4e2cb025a6f5c95e1ce4469b38fcc51015c392f627bea7c948d67ad
+claude-agent-sdk==0.2.190 \
+    --hash=sha256:0d40e1bb81156e71863d0e1ac4ab430836d898948b7ec0e55875d9c6eede8a72 \
+    --hash=sha256:1e703ec21e9d2890115dc07a002daff5068800fa6a86582293497d2e02b501c4 \
+    --hash=sha256:6ae114d35232564380539dcea381abe961f6fac511564a334f50faa0987bcdb9 \
+    --hash=sha256:dcc13d12fa9e6eebe830bef1e880174933141cd878e0f7da5d260bb7eab8ef94 \
+    --hash=sha256:fa0a6c908f6874a0712070877d3a4ed35b9813448f1ef0e8d5c6657e9e8288e0 \
+    --hash=sha256:fc47be7d01732dbdd59cc97f9131c6fa211496e2038d6c8b6217fdc9cca48f7b
     # via -r requirements-frameworks.txt
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
@@ -663,9 +663,9 @@ langchain-ollama==1.2.0 \
     --hash=sha256:779e1d9c8c74a9bd870f3a464028e14fc29a8b3e54e0cdd14965c6e200009362 \
     --hash=sha256:c0618c6557dd80aeb3a061433a7cb28bd0f45e2762cb4c9793d9542c127874ea
     # via -r requirements-frameworks.txt
-langchain-openai==1.8.7 \
-    --hash=sha256:2aaf551f7372a7d17eabe0bcd41319e716085e6150a86bd5e01fc5f5d0ffbc27 \
-    --hash=sha256:9752a8045c27446676f5758e1e5d4b97f6602a88e1797e690c545d53cebbda49
+langchain-openai==1.8.8 \
+    --hash=sha256:543a892f7a78d70221acfca7f515482ac7ba1200366fb6f7da75814d272bbf68 \
+    --hash=sha256:718047382772547b45e240aa05300aabd4545f579559806f18fd2a8b1618c2e7
     # via -r requirements-frameworks.txt
 langchain-protocol==0.0.22 \
     --hash=sha256:61267bc9f478c9df35ccdafd9fdf556b2698435232d59def54b3809bb02585bb \
