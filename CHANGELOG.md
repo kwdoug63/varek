@@ -7,6 +7,43 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.52.0] - 2026-12-13 — Lint decides whether a rule with arguments can fire
+
+Lint and the Warden's load-time analysis decide, for each mcp rule whose
+`arg` matchers or `only` constrain, whether any call can reach it as the
+first matching rule: REACHABLE, with a call the rules' own evaluation
+checks first; DEAD, which fails lint like any dead rule; or not decided
+past a budget, with a reason. Rules without constraining arguments get the
+same answers as in 1.51.1. Nothing the Warden decides at a call changes,
+and the grammar stays 1.51. See `RELEASE-v1.52.0.md` and
+`docs/security/v1.52-arg-reachability.md`.
+
+### Changed
+
+- `vdp_check POLICY lint`, `analyze` and the Warden's load-time analysis
+  decide a rule whose arguments constrain (D1, D2), in place of leaving it
+  not decided ("the rule's arg matchers are not part of this analysis").
+  A dead one fails lint, exit 1, and is counted at the Warden's start (D6).
+- A REACHABLE answer's witness is a call's object, written with the
+  Warden's own functions and decided by the rules' own evaluation before it
+  is reported (D4).
+- The Warden reports 1.52.0 (`VDP_WARDEN_REL_MINOR 52`); the grammar stays
+  1.51. The charts, the images, the plan adapter, funding.json, the RHEL 9
+  guide and SECURITY.md's table name 1.52.
+
+### Added
+
+- Reasons a rule with arguments is not decided (D5): `argument_budget`
+  (2^18 picks a rule), `argument_alphabet`, `object_length`,
+  `witness_check`.
+- The cross-check (`tools/smt_crosscheck.py`) decides each such rule with
+  the reference solver, on calls, from its own reading of the policy (D7),
+  and a stream of policies whose rules for a tool share pointers,
+  `--fuzz-v152`, in `make crosscheck`.
+- `make test-v1520` (`tests/test_v1520.sh`), in CI.
+
+---
+
 ## [1.51.1] - 2026-12-12 — Lint says what it could not decide, and which arguments an approval can't bind
 
 A patch release of v1.51.0. Lint's last line and the Warden's load summary

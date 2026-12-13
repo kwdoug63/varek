@@ -2189,7 +2189,102 @@ def oracle_reach_rx(rx, rules, i, stats):
     return deriv
 
 
+# v1.52 step 2 (docs/security/v1.52-arg-reachability.md, D7): a rule whose
+# arguments constrain, decided by the reference solver on calls. Written from
+# the design (D1), apart from the procedure's search: the call is a base s and,
+# for each pointer the rules of the kind name and each of its ancestors, a
+# value: its type (absent, an object or an array, a string, an integer below
+# 2^53 in magnitude, another number, true, false, null), a string of bytes, an
+# integer, and another number's text; and whether the call has a top-level
+# member no pointer starts with. A value nests as JSON's do: a pointer with a
+# value has a container above it. A rule holds when its glob holds on s, each
+# of its matchers on its pointer's value, and, with `only`, the call has no
+# top-level member its pointers don't start with. Rule i is REACHABLE when the
+# solver finds a call on which it holds and no earlier rule of its kind does.
+
+T_ABS, T_CONT, T_STR, T_INT, T_NUM, T_TRUE, T_FALSE, T_NULL = range(8)
+INT_LIT = re.compile(r"0|-?[1-9][0-9]*")
+
+
+def args_universe(rules):
+    """every pointer the rules' arguments name, and each one's ancestors"""
+    U = set()
+    for r in rules:
+        for a in (r.get("args") or {"a": []})["a"]:
+            parts = a["ptr"][1:].split("/")
+            for k in range(1, len(parts) + 1):
+                U.add("/" + "/".join(parts[:k]))
+    return sorted(U)
+
+
+def oracle_reach_args(rx, rules, i, stats):
+    k = rules[i]["kind"]
+    rs = [j for j in range(i + 1) if rules[j]["kind"] == k]
+    if any(rules[j].get("mask") for j in rs):
+        raise RuntimeError("an mcp rule with a flag atom")
+    U = args_universe([rules[j] for j in rs])
+    s = smt.String("s", ctx=CTX)
+    T = {u: smt.Int("t" + u, ctx=CTX) for u in U}
+    S = {u: smt.String("s" + u, ctx=CTX) for u in U}
+    I = {u: smt.Int("i" + u, ctx=CTX) for u in U}
+    N = {u: smt.String("n" + u, ctx=CTX) for u in U}
+    E = smt.Bool("extra", ctx=CTX)
+    byte = smt.Star(smt.Range(chr(0), chr(255), ctx=CTX))
+    dom = [smt.InRe(s, smt.Star(_byte_re()))]
+    for u in U:
+        dom += [T[u] >= T_ABS, T[u] <= T_NULL, smt.InRe(S[u], byte),
+                I[u] >= -ARG_INT_MAX, I[u] <= ARG_INT_MAX]
+        up = u.rsplit("/", 1)[0]
+        if up:
+            dom.append(smt.Implies(T[u] != T_ABS, T[up] == T_CONT))
+    tops = [u for u in U if u.count("/") == 1]
+    memo = {}
+
+    def lit(u, v):
+        if v[:1] == '"':
+            return smt.And(T[u] == T_STR, S[u] == zstr(value_string(v)))
+        if v in ("true", "false", "null"):
+            return T[u] == {"true": T_TRUE, "false": T_FALSE, "null": T_NULL}[v]
+        if INT_LIT.fullmatch(v):
+            return smt.And(T[u] == T_INT, I[u] == int(v))
+        return smt.And(T[u] == T_NUM, N[u] == zstr(v))
+
+    def matcher(a):
+        u, op = a["ptr"], a["op"]
+        if op in ("drop", "set"):
+            return smt.BoolVal(True, ctx=CTX)
+        if op == "absent":
+            return T[u] == T_ABS
+        if op in ("eq", "in"):
+            return smt.Or(*[lit(u, v) for v in a["vals"]])
+        if op == "range":
+            return smt.And(T[u] == T_INT, I[u] >= a["lo"], I[u] <= a["hi"])
+        if op == "prefix":
+            return smt.And(T[u] == T_STR, smt.PrefixOf(zstr(a["vals"][0]), S[u]))
+        # a glob never holds on a string with NUL (prog_match)
+        return smt.And(T[u] == T_STR, smt.Not(smt.Contains(S[u], smt.StringVal("\\u{0}", ctx=CTX))),
+                       smt.InRe(S[u], rx_to_smt(rx, a["glob"], memo)))
+
+    def holds(r):
+        c = [smt.InRe(s, rx_to_smt(rx, r["lang"], memo))]
+        A = r.get("args")
+        if A:
+            c += [matcher(a) for a in A["a"]]
+            if A["only"]:
+                heads = {"/" + a["ptr"][1:].split("/")[0] for a in A["a"]}
+                c += [smt.Not(E)] + [T[u] == T_ABS for u in tops if u not in heads]
+        return smt.And(*c)
+
+    r, so = check(*dom, holds(rules[i]), *[smt.Not(holds(rules[j])) for j in rs[:-1]], timeout=20000)
+    stats["v152_solver"] = stats.get("v152_solver", 0) + 1
+    if r == smt.unknown:
+        raise RuntimeError(f"rule {i}: the solver's answer on the arguments is unknown")
+    return "REACHABLE" if r == smt.sat else "DEAD"
+
+
 def oracle_reach(rx, rules, i, stats):
+    if constrains(rules[i]):                    # v1.52 step 2: decided on calls
+        return oracle_reach_args(rx, rules, i, stats)
     # v1.48 step 1: a rule whose arguments constrain holds on no object
     # without arguments, so shadows nothing (moved to a kind of its own)
     rules = [dict(r, kind="!" + r["kind"]) if constrains(r) and j != i else r for j, r in enumerate(rules)]
@@ -3277,9 +3372,8 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
                 # Only a documented budget may give UNKNOWN; the answer is
                 # then conservative whatever the oracle would say.
                 why = res.get("why")
-                if why == "arguments" and constrains(rules[i]):         # v1.48 step 1
-                    stats["reach_unknown_arguments"] = stats.get("reach_unknown_arguments", 0) + 1
-                    continue
+                # v1.52: "arguments" (v1.48's, a rule whose arguments constrain
+                # not analysed) is no longer a reason; it fails below
                 if why in ("argument_budget", "argument_alphabet", "object_length") and constrains(rules[i]):
                     stats[f"v152_unknown_{why}"] = stats.get(f"v152_unknown_{why}", 0) + 1     # v1.52 D5
                     continue
@@ -3290,30 +3384,30 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
                     stats["reach_unknown"] += 1
                     stats[f"reach_unknown_{why}"] = stats.get(f"reach_unknown_{why}", 0) + 1
                 continue
-            if constrains(rules[i]):
-                # v1.52 step 1: a rule whose arguments constrain. Its witness
-                # must fall to it, decided on the object by the oracle's own
-                # reading (D4). Its DEAD answers wait for step 2's encoding of
-                # the arguments for the reference solver (D7).
-                if got == "DEAD":
-                    stats["v152_dead_unchecked"] = stats.get("v152_dead_unchecked", 0) + 1
-                    continue
-                w = bytes.fromhex(res["witness"]).decode("latin-1")
-                first = oracle_first_mcp(rx, rules, rules[i]["kind"], w, int(res["flags"], 16))
-                if first != i:
-                    fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} witness "
-                                 f"{w!r} does not make it fire first (oracle: {first})")
-                else:
-                    stats["v152_witnesses"] = stats.get("v152_witnesses", 0) + 1
-                continue
             if want is None:
                 try:
                     want = oracle_reach(rx, rules, i, stats)
                 except RuntimeError as e:
+                    if constrains(rules[i]) and "unknown" in str(e):
+                        stats["v152_solver_inconclusive"] = stats.get("v152_solver_inconclusive", 0) + 1
+                        break                   # counted, not a pass (D7)
                     fails.append(f"{policy}: rule {i} (line {rules[i]['line']}): {e}")
                     break
             if got != want:
                 fails.append(f"{policy}: rule {i} (line {rules[i]['line']}) reach{label} C={got} oracle={want}")
+                continue
+            if constrains(rules[i]):
+                # v1.52 step 2 (D7): the answer is the solver's; a witness
+                # falls to its rule, on the object, by the oracle's reading
+                stats["v152_" + got.lower()] = stats.get("v152_" + got.lower(), 0) + 1
+                if got == "REACHABLE":
+                    w = bytes.fromhex(res["witness"]).decode("latin-1")
+                    first = oracle_first_mcp(rx, rules, rules[i]["kind"], w, int(res["flags"], 16))
+                    if first != i:
+                        fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} witness "
+                                     f"{w!r} does not make it fire first (oracle: {first})")
+                    else:
+                        stats["v152_witnesses"] = stats.get("v152_witnesses", 0) + 1
                 continue
             if got == "REACHABLE":
                 w = bytes.fromhex(res["witness"]).decode("latin-1")
@@ -3529,6 +3623,51 @@ def fuzz_args_policy(rng, path):
         lines.append(" ".join(toks))
     if rng.random() < 0.5:
         lines.append("allow mcp " + rng.choice(urls) + " tools/call")
+    with open(path, "w", encoding="latin-1") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+V152_PTRS = ["/a", "/b", "/a/x", "/a/y", "/c", "/c/d/e"]
+V152_LITS = ['"x"', '"y"', '""', '"a/b"', "0", "1", "2", "-1", "true", "false", "null", "1.5"]
+V152_STRS = ['""', '"a"', '"x"', '"/s"', '"ab"']
+V152_GLOBS = ['"a*"', '"*"', '"?"', '"a**"', '"[a-c]*"', '"x?y"', '"**/b"', '"?*"', '"ab"']
+
+
+def fuzz_v152_policy(rng, path):
+    """v1.52 step 2 (D7): a random policy of mcp rules for a few tools whose
+    rules share pointers, with =, in, range, prefix, glob, absent, nested
+    pointers, only, drop and set: the cases the search must get right"""
+    lines = ["require warden 1.51", "proxy inspect", "allow host t.example:443"]
+    url = "https://t.example/mcp"
+    for _ in range(rng.randint(2, 10)):
+        verb = rng.choice(["allow", "allow", "deny", "deny", "step_up"])
+        toks = [verb, "mcp", url, "tools/call", rng.choice(["s", "s", "s", "w", "*", "s*"])]
+        ptrs = rng.sample(V152_PTRS, rng.choice([0, 1, 1, 2, 2, 3]))
+        for ptr in ptrs:
+            m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "glob", "absent"] +
+                           (["drop", "set"] if verb == "allow" else []))
+            if m == "eq":
+                toks += ["arg", ptr, "=" + rng.choice(V152_LITS)]
+            elif m == "in":
+                toks += ["arg", ptr, "in", "[" + ",".join(rng.sample(V152_LITS, rng.randint(1, 3))) + "]"]
+            elif m == "range":
+                lo = rng.randint(-3, 3)
+                toks += ["arg", ptr, "range", f"{lo}..{lo + rng.randint(0, 4)}"]
+            elif m == "prefix":
+                toks += ["arg", ptr, "prefix", rng.choice(V152_STRS)]
+            elif m == "glob":
+                toks += ["arg", ptr, "glob", rng.choice(V152_GLOBS)]
+            elif m == "set":
+                toks += ["arg", ptr, "set", rng.choice(V152_LITS)]
+            else:
+                toks += ["arg", ptr, m]
+        if rng.random() < 0.25:
+            toks.append("only")
+        if verb == "step_up":
+            toks.append("mode=hold")
+        lines.append(" ".join(toks))
+    if rng.random() < 0.3:
+        lines.append(f"allow mcp {url} tools/call *")
     with open(path, "w", encoding="latin-1") as fh:
         fh.write("\n".join(lines) + "\n")
 
@@ -3951,6 +4090,9 @@ def main():
                     help="v1.48 step 1: random policies whose mcp rules name a call's arguments (needs --cert)")
     ap.add_argument("--fuzz-v151", type=int, default=0,
                     help="v1.51 step 1: random policies with max_count= and single_use (needs --cert)")
+    ap.add_argument("--fuzz-v152", type=int, default=0,
+                    help="v1.52 step 2: random policies whose rules for a tool share pointers, each rule's "
+                         "reachability decided on calls by the reference solver (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -4039,6 +4181,25 @@ def main():
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
+        # v1.52 step 2: policies whose rules for a tool share pointers, from their own stream
+        rng7 = random.Random(a.seed * 7919 + 152)
+        if a.fuzz_v152 and not a.cert:
+            ap.error("--fuzz-v152 needs --cert")
+        for k in range(a.fuzz_v152 if not fails else 0):
+            p = os.path.join(td, f"fuzz152_{k}.txt")
+            fuzz_v152_policy(rng7, p)
+            before = stats["policies"]
+            fails += check_policy(a.vdp, p, rng7, a.queries, stats, a.verbose, a.cert)
+            if not fails and stats["policies"] > before:
+                stats["v152_policies"] = stats.get("v152_policies", 0) + 1
+            elif not fails:
+                stats["v152_rejected"] = stats.get("v152_rejected", 0) + 1
+            if fails and not a.verbose:
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_152_{k}.txt")
+                with open(p, encoding="latin-1") as src, open(keep, "w", encoding="latin-1") as dst:
+                    dst.write(src.read())
+                fails.append(f"(failing fuzz policy saved to {keep})")
+                break
         # v1.51 step 1: policies with max_count= and single_use, from their own stream
         rng6 = random.Random(a.seed * 7919 + 150)
         if a.fuzz_v151 and not a.cert:
@@ -4099,13 +4260,17 @@ def main():
               f"{g('v148_pointers', 0)} pointer sets and {g('v148_objects', 0)} objects the procedure and the "
               f"oracle build alike ({g('v148_checker_pointers', 0)} pointer sets the checker reads alike too); "
               f"{g('v148_narrowed', 0)} narrowings alike, {g('v148_narrow_checked', 0)} judged by the checker as the "
-              f"definition says; {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
-              f"since v1.52, {g('v152_witnesses', 0)} witnesses of rules whose arguments constrain that fall to "
-              f"their rule, {g('v152_dead_unchecked', 0)} DEAD answers for the solver's encoding of the "
-              f"arguments (step 2), {sum(v for k, v in stats.items() if k.startswith('v152_unknown_'))} not "
-              f"decided at a budget; "
+              f"definition says; "
               f"{g('v148_calls', 0)} calls with arguments decided alike, {g('v148_by_arg_satisfied', 0)} allowed and "
               f"{g('v148_by_arg_unsatisfied', 0)} refused by a rule naming arguments")
+    if any(k.startswith("v152_") for k in stats):
+        g = stats.get
+        print(f"smt_crosscheck: v1.52 arguments' reachability: {g('v152_policies', 0)} policies of the v1.52 "
+              f"stream ({g('v152_rejected', 0)} rejected); {g('v152_solver', 0)} rules whose arguments constrain "
+              f"decided by the solver on calls: {g('v152_reachable', 0)} REACHABLE and {g('v152_dead', 0)} DEAD "
+              f"alike, {g('v152_witnesses', 0)} witnesses falling to their rule; "
+              f"{sum(v for k, v in stats.items() if k.startswith('v152_unknown_'))} not decided at a budget; "
+              f"solver inconclusive {g('v152_solver_inconclusive', 0)}")
     if a.fuzz_v151:
         g = stats.get
         print(f"smt_crosscheck: v1.51 caps: {g('v151_policies', 0)} policies ({g('v151_rejected', 0)} rejected by "

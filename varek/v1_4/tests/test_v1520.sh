@@ -4,24 +4,31 @@
 # test_v1520.sh — VAREK v1.52.0: lint decides whether a rule with arguments
 # can fire (docs/security/v1.52-arg-reachability.md).
 #
-#   1. decided (D1, D2, D6): each of the design's examples is DEAD, with
+#   1. decided (D1, D2, D6): the Warden reports 1.52.0 and the grammar stays
+#      1.51 (D8); each of the design's examples is DEAD, with
 #      lint's warning and exit 1; a rule left a gap by earlier ones is
 #      REACHABLE, its witness in the gap; absent against a value, `in`
 #      against `=`, a glob against a prefix, nesting, `only` against `only`
 #      with and without room, `drop` and `set`, a string with NUL and one
-#      that starts with a control byte; a rule
-#      without arguments is decided as before (D3); the Warden counts a dead
-#      rule with arguments at load;
+#      that starts with a control byte; a rule without arguments is decided
+#      as before (D3); the Warden counts a dead rule with arguments at load;
 #   2. witnesses (D4): every REACHABLE witness of section 1, decided as an
 #      mcp query (`vdp_check POLICY batch`), falls to its rule;
 #   3. bounds (D5): a policy built to exhaust the search on 30 rules gives
 #      "the search over the arguments hit its budget" for each, counts them as
-#      not decided, and lints and loads within 30 seconds.
+#      not decided, and lints and loads within 30 seconds;
+#   4. unchanged (D3): on section 1's policies and 60 random ones mixing
+#      rules with and without arguments for the same tools, every rule
+#      without constraining arguments gets the same answer and witness as
+#      with the rules whose arguments constrain taken out (each made a
+#      comment, so the lines keep their numbers); the JSON analysis's keys
+#      are 1.51.1's.
 #
 #   test_v1520.sh VDP_CHECK WARDEN
 set -u
 VDP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 WARDEN="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(mktemp -d)"
 fail=0 n=0
 pass()  { printf '  PASS   %s\n' "$1"; n=$((n + 1)); }
@@ -57,6 +64,12 @@ expect() {
 }
 
 echo "== 1. decided =="
+v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>&1)"
+grep -q 'VAREK Warden  1\.52\.0 ' <<<"$v" && pass "the Warden reports 1.52.0" || flunk "version: $v"
+printf 'require warden 1.52\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
+[ "$("$VDP" "$OUT/r152.txt" lint > /dev/null 2>&1; echo $?)" = 2 ] && pass "the grammar stays 1.51: require warden 1.52 refused (D8)" ||
+  flunk "grammar: $("$VDP" "$OUT/r152.txt" lint 2>&1)"
+rm -f "$OUT/r152.txt"
 # the design's three examples
 pol why "deny mcp $U tools/call fs_write arg /path prefix \"/etc\"\nstep_up mcp $U tools/call fs_write arg /path prefix \"/etc/hosts\"\nallow mcp $U tools/call search arg /limit range 1..50\ndeny mcp $U tools/call search arg /limit range 10..20\nallow mcp $U tools/call opt arg /opts absent arg /opts/force =true\n"
 expect why 4 REACHABLE '/path="/etc"&+0'
@@ -153,6 +166,56 @@ o="$("$WARDEN" "$OUT/budget.txt" -- /bin/true 2>&1)"
 e=$(date +%s)
 grep -q "loaded policy .* with 93 rules (20 can never fire, 30 not decided)" <<<"$o" && [ $((e - s)) -le 30 ] &&
   pass "... the Warden loads it within 30 s ($((e - s)) s), its summary the same" || flunk "load ($((e - s)) s): $(grep loaded <<<"$o")"
+
+echo "== 4. unchanged =="
+python3 - "$OUT" <<'EOF'
+import random, sys
+out, U = sys.argv[1], "https://t.example/mcp"
+rng = random.Random(1520)
+ptrs = ["/a", "/b", "/a/x", "/c"]
+for k in range(60):
+    L = ["require warden 1.51", "proxy inspect", "allow host t.example:443"]
+    for _ in range(rng.randint(3, 12)):
+        verb = rng.choice(["allow", "deny", "step_up"])
+        t = [verb, "mcp", U, rng.choice(["tools/call", "tools/call", "tools/*", "*"])]
+        if t[3] == "tools/call":
+            t.append(rng.choice(["s", "w", "s*", "*", "?"]))
+            for p in rng.sample(ptrs, rng.choice([0, 0, 1, 2])):
+                t += ["arg", p] + rng.choice([["=1"], ["prefix", '"a"'], ["glob", '"a*"'], ["absent"], ["range", "0..3"]])
+            if len(t) > 5 and rng.random() < 0.2:
+                t.append("only")
+        if verb == "step_up":
+            t.append("mode=hold")
+        L.append(" ".join(t))
+    open(f"{out}/mix{k:02d}.txt", "w").write("\n".join(L) + "\n")
+EOF
+# an answer per line: its reach and its witness (or why), but for the lines given
+answers() {
+    python3 -c '
+import json, sys
+skip = set(int(x) for x in sys.argv[1].split())
+for l in sys.stdin:
+    d = json.loads(l)
+    if d["line"] not in skip: print(d["line"], d["reach"], d.get("witness", d.get("why", "")))' "$1"
+}
+bad=0 cmp=0
+for f in "$OUT"/*.txt; do
+    case "$f" in */budget.txt) continue ;; esac
+    # the lines of the rules whose arguments constrain (vdp_check's args reading)
+    cl="$("$VDP" "$f" args | awk -F'\t' '($1 == "args" && $3 == "only") || ($1 == "arg" && $4 != "drop" && $4 != "set") {print $2}' | sort -un | tr '\n' ' ')"
+    [ -n "$cl" ] || continue
+    awk -v cl=" $cl" 'index(cl, " " NR " ") {print "# taken out"; next} {print}' "$f" > "$f.d3"
+    got="$("$VDP" "$f" analyze | answers "$cl")"
+    want="$("$VDP" "$f.d3" analyze | answers "")"
+    cmp=$((cmp + 1))
+    [ "$got" = "$want" ] || { bad=$((bad + 1)); echo "    $(basename "$f"): $(diff <(echo "$want") <(echo "$got") | head -3 | tr '\n' ' ')"; }
+done
+[ "$bad" = 0 ] && [ "$cmp" -ge 50 ] &&
+  pass "on $cmp policies, every rule without constraining arguments: the same answer and witness as without the rules that have them" ||
+  flunk "D3: $bad of $cmp policies differ"
+keys="$(for f in "$OUT"/mix*.txt "$OUT/budget.txt"; do "$VDP" "$f" analyze; done |
+  python3 -c 'import json,sys; print(" ".join(sorted({k for l in sys.stdin for k in json.loads(l)})))')"
+[ "$keys" = "flags index kind line reach verb why witness" ] && pass "the JSON analysis's keys are 1.51.1's: $keys" || flunk "keys: $keys"
 
 echo
 [ "$fail" = 0 ] && echo "test_v1520: PASS ($n checks)" || echo "test_v1520: FAIL"
