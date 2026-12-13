@@ -5219,6 +5219,73 @@ size_t vdp_exec_advisory(const vdp_policy_t *p, size_t i, char *buf, size_t n) {
     return w;
 }
 
+/* v1.51.1 (docs/security/v1.51.1-lint.md, D2): a pointer another mcp rule for
+ * the same tool decides on, which step_up rule r doesn't name, so an approval
+ * under r can't bind it. Which type of value that rule tests, for the hint:
+ * 's' a string, 'i' an integer, 0 not known. */
+static char unbound_type(const vdp_arg_t *a) {
+    switch (a->op) {
+        case VDP_ARG_PREFIX: case VDP_ARG_GLOB: return 's';
+        case VDP_ARG_RANGE: return 'i';
+        case VDP_ARG_EQ: case VDP_ARG_IN: case VDP_ARG_SET: {
+            char t = 0;
+            for (int k = 0; k < a->nval; k++) {
+                char u = a->val[k][0] == '"' ? 's'
+                       : strspn(a->val[k], "-0123456789") == strlen(a->val[k]) ? 'i' : 'x';
+                if (t && u != t) return 0;
+                t = u;
+            }
+            return t == 'x' ? 0 : t;
+        }
+        default: return 0;
+    }
+}
+
+static bool glob_exact(const char *c) { return !strpbrk(c, "*?[\\"); }
+
+int vdp_step_up_unbound(const vdp_policy_t *p, size_t i, int j, char *buf, size_t n) {
+    if (n) buf[0] = '\0';
+    if (i >= p->n || !n) return 0;
+    const vdp_rule_t *r = &p->rules[i];
+    if (r->kind != VDP_KIND_MCP || r->verb != VDP_STEP_UP || !strstr(r->s.c, "#tools/call#")) return 0;
+    bool exact = glob_exact(r->s.c);
+    int seen = 0;
+    for (size_t q = 0; q < p->n; q++) {
+        const vdp_rule_t *o = &p->rules[q];
+        if (q == i || o->kind != VDP_KIND_MCP || o->subj != r->subj || !o->args) continue;
+        if (exact ? !str_holds(&o->s, r->s.c, r->s.len) : strcmp(o->s.c, r->s.c)) continue;
+        for (int k = 0; k < o->args->n; k++) {
+            const char *ptr = o->args->a[k].ptr;
+            bool named = false;
+            for (int m = 0; r->args && m < r->args->n && !named; m++) named = !strcmp(r->args->a[m].ptr, ptr);
+            if (named) continue;
+            /* once per pointer: the first rule that names it */
+            bool earlier = false;
+            for (size_t e = 0; e < q && !earlier; e++) {
+                const vdp_rule_t *x = &p->rules[e];
+                if (e == i || x->kind != VDP_KIND_MCP || x->subj != r->subj || !x->args) continue;
+                if (exact ? !str_holds(&x->s, r->s.c, r->s.len) : strcmp(x->s.c, r->s.c)) continue;
+                for (int m = 0; m < x->args->n && !earlier; m++) earlier = !strcmp(x->args->a[m].ptr, ptr);
+            }
+            for (int m = 0; m < k && !earlier; m++) earlier = !strcmp(o->args->a[m].ptr, ptr);
+            if (earlier) continue;
+            if (seen++ < j) continue;
+            char t = unbound_type(&o->args->a[k]);
+            char hint[VDP_ARG_PTR + 128] = "";
+            if (t == 's')
+                snprintf(hint, sizeof hint, " (as line %d matches it: arg %s prefix \"\" holds on any string)",
+                         o->line, ptr);
+            else if (t == 'i')
+                snprintf(hint, sizeof hint, " (as line %d matches it: arg %s range -%lld..%lld holds on any integer)",
+                         o->line, ptr, VDP_ARG_INT_MAX, VDP_ARG_INT_MAX);
+            snprintf(buf, n, "an approval under this step_up rule can't bind %s, which line %d decides on; "
+                     "to let it, name %s on this rule%s", ptr, o->line, ptr, hint);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Does path rule r allow some open that writes (an access mode of write or
  * read-write, O_TRUNC, or O_CREAT)? The flags a rule requires are its value;
  * the rest are free. Over-approximating is the safe direction: one more

@@ -802,7 +802,7 @@ static int policy_load(const char *path, struct policy *p) {
      * that can never fire is almost always a policy bug (typically a deny
      * shadowed by an earlier, broader allow), so it is reported. It does not
      * change any decision. */
-    size_t dead = 0;
+    size_t dead = 0, undecided = 0;     /* v1.51.1 (D1): undecided, counted */
     for (size_t i = 0; i < p->v.n; i++) {
         vdp_reach_t rr = vdp_rule_reachable(&p->v, i);
         const vdp_rule_t *r = &p->v.rules[i];
@@ -812,6 +812,10 @@ static int policy_load(const char *path, struct policy *p) {
         /* v1.27: an interpreter or shell allowed to launch, a file both
          * launched and written */
         if (vdp_exec_advisory(&p->v, i, adv, sizeof adv))
+            fprintf(stderr, "[warden] policy %s:%d: note: %s\n", path, r->line, adv);
+        /* v1.51.1 (docs/security/v1.51.1-lint.md, D2): an argument an approval
+         * under a step_up rule can't bind */
+        for (int j = 0; vdp_step_up_unbound(&p->v, i, j, adv, sizeof adv); j++)
             fprintf(stderr, "[warden] policy %s:%d: note: %s\n", path, r->line, adv);
         if (rr == VDP_DEAD) {
             dead++;
@@ -824,6 +828,7 @@ static int policy_load(const char *path, struct policy *p) {
             fprintf(stderr, "[warden] policy %s:%d: note: reachability not decided "
                     "(%s)\n", path, r->line,
                     vdp_reach_unknown_text());
+            undecided++;
         }
     }
     /* v1.27: exec rules without the opt-in decide only the agent's own launch */
@@ -873,8 +878,10 @@ static int policy_load(const char *path, struct policy *p) {
         return -1;
     }
 #endif
-    fprintf(stderr, "[warden] loaded policy %s v%s with %zu rules (%zu can never fire%s), "
-            "sha256 %s\n", p->name, p->version, p->v.n, dead,
+    char und[48] = "";      /* v1.51.1 (D1): the rules not decided, when there are any */
+    if (undecided) snprintf(und, sizeof und, ", %zu not decided", undecided);
+    fprintf(stderr, "[warden] loaded policy %s v%s with %zu rules (%zu can never fire%s%s), "
+            "sha256 %s\n", p->name, p->version, p->v.n, dead, und,
             hostnever ? "; some host rules can never match a connect, see the notes" : "",
             p->sha256);
     return 0;

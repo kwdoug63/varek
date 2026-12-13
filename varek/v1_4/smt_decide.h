@@ -1183,11 +1183,14 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * single_use, each use certified, and an expired standing grant skipped, the
  * grammar 1.51 with it) */
 #define VDP_WARDEN_REL_MINOR 51
-#define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
+#define VDP_WARDEN_PATCH 1      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
                                  * for varek-crds; v1.36.3: the container a
-                                 * connection names, confirmed) */
+                                 * connection names, confirmed; v1.51.1: lint and
+                                 * the load-time notes count the rules not
+                                 * decided, and note an argument an approval
+                                 * can't bind) */
 
 /* v1.27: a note on exec rule i, for lint and the Warden's load-time notes,
  * in buf (empty: none); returns its length. An allow exec rule naming a shell
@@ -1196,6 +1199,17 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * (the file could be changed after the Warden hashed it). Matcher rules are
  * checked per file when the Warden expands them at startup. */
 size_t vdp_exec_advisory(const vdp_policy_t *p, size_t i, char *buf, size_t n);
+
+/* v1.51.1 (docs/security/v1.51.1-lint.md, D2): the j-th note (from 0) on
+ * step_up rule i of kind mcp for a tools/call: a pointer another mcp rule of
+ * the same subject for the same tool decides on (when rule i's tool is
+ * exact, every rule whose glob holds on its base; when a glob, every rule
+ * written the same) and rule i doesn't name, so an approval under it can't
+ * bind it (v1.48 D6). One note per pointer, naming the first rule that names
+ * it, with a matcher that holds on every value of the type that rule tests.
+ * Writes the note to buf and returns 1, or returns 0 when there is no j-th.
+ * Not part of any decision. */
+int vdp_step_up_unbound(const vdp_policy_t *p, size_t i, int j, char *buf, size_t n);
 
 /* v1.27: is the basename of path a shell or general-purpose interpreter
  * (sh, bash, python3.12, node, ...), or the dynamic loader (ld-linux*,
