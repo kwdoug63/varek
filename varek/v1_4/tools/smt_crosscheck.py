@@ -1971,6 +1971,22 @@ def kline(kind):
     return b, (f" @{k}" if k else "")
 
 
+def oracle_first_mcp(rx, rules, kind, sval, fv):
+    """v1.48 step 1 (D8): the first mcp rule to hold on the object, on its
+    base (the solver's regex membership) and on its arguments (args_hold)"""
+    b = mcp_base_len(sval)
+    for i, r in enumerate(rules):
+        if r["kind"] != kind or not flags_hold(r, fv):
+            continue
+        if not sat(smt.InRe(zstr(sval[:b]), rx_to_smt(rx, r["lang"]))):
+            continue
+        A = r.get("args")
+        if A and not (not A["constrains"] if b == len(sval) else args_hold(rx, A, sval[b + 1:])):
+            continue
+        return i
+    return None
+
+
 def oracle_first(rx, rules, kind, sval, fval):
     """Index of the first rule that holds on the concrete action, None if no
     rule holds, or 'OUT' if the action is outside the fragment."""
@@ -1980,19 +1996,7 @@ def oracle_first(rx, rules, kind, sval, fval):
     if not sat(domain(s, f), *pin):
         return "OUT"
     if kbase(kind) == "mcp":
-        # v1.48 step 1 (D8): an mcp rule on the object's base (the solver's
-        # regex membership) and on its arguments (args_hold)
-        b = mcp_base_len(sval)
-        for i, r in enumerate(rules):
-            if r["kind"] != kind or not flags_hold(r, fv):
-                continue
-            if not sat(smt.InRe(zstr(sval[:b]), rx_to_smt(rx, r["lang"]))):
-                continue
-            A = r.get("args")
-            if A and not (not A["constrains"] if b == len(sval) else args_hold(rx, A, sval[b + 1:])):
-                continue
-            return i
-        return None
+        return oracle_first_mcp(rx, rules, kind, sval, fv)
     for i, r in enumerate(rules):
         if r["kind"] != kind:
             continue
@@ -3276,12 +3280,31 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
                 if why == "arguments" and constrains(rules[i]):         # v1.48 step 1
                     stats["reach_unknown_arguments"] = stats.get("reach_unknown_arguments", 0) + 1
                     continue
+                if why in ("argument_budget", "argument_alphabet", "object_length") and constrains(rules[i]):
+                    stats[f"v152_unknown_{why}"] = stats.get(f"v152_unknown_{why}", 0) + 1     # v1.52 D5
+                    continue
                 if why not in ("enumeration_bound", "state_budget", "witness_alphabet", "mcp_object"):
                     fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} UNKNOWN "
                                  f"without a budget reason ({why!r})")
                 else:
                     stats["reach_unknown"] += 1
                     stats[f"reach_unknown_{why}"] = stats.get(f"reach_unknown_{why}", 0) + 1
+                continue
+            if constrains(rules[i]):
+                # v1.52 step 1: a rule whose arguments constrain. Its witness
+                # must fall to it, decided on the object by the oracle's own
+                # reading (D4). Its DEAD answers wait for step 2's encoding of
+                # the arguments for the reference solver (D7).
+                if got == "DEAD":
+                    stats["v152_dead_unchecked"] = stats.get("v152_dead_unchecked", 0) + 1
+                    continue
+                w = bytes.fromhex(res["witness"]).decode("latin-1")
+                first = oracle_first_mcp(rx, rules, rules[i]["kind"], w, int(res["flags"], 16))
+                if first != i:
+                    fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} witness "
+                                 f"{w!r} does not make it fire first (oracle: {first})")
+                else:
+                    stats["v152_witnesses"] = stats.get("v152_witnesses", 0) + 1
                 continue
             if want is None:
                 try:
@@ -4077,6 +4100,10 @@ def main():
               f"oracle build alike ({g('v148_checker_pointers', 0)} pointer sets the checker reads alike too); "
               f"{g('v148_narrowed', 0)} narrowings alike, {g('v148_narrow_checked', 0)} judged by the checker as the "
               f"definition says; {g('reach_unknown_arguments', 0)} rules not analysed (their arguments constrain); "
+              f"since v1.52, {g('v152_witnesses', 0)} witnesses of rules whose arguments constrain that fall to "
+              f"their rule, {g('v152_dead_unchecked', 0)} DEAD answers for the solver's encoding of the "
+              f"arguments (step 2), {sum(v for k, v in stats.items() if k.startswith('v152_unknown_'))} not "
+              f"decided at a budget; "
               f"{g('v148_calls', 0)} calls with arguments decided alike, {g('v148_by_arg_satisfied', 0)} allowed and "
               f"{g('v148_by_arg_unsatisfied', 0)} refused by a rule naming arguments")
     if a.fuzz_v151:

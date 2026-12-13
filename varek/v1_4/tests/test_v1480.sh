@@ -19,7 +19,8 @@
 #      2^53, a value twice in a list, a bad range, an empty or malformed glob,
 #      drop or set on a rule other than allow, an unknown matcher). Before
 #      1.48 a tool named "only" or "arg" is a name, as it was. The grammar is
-#      1.48. lint names each rule whose arguments constrain as not analysed.
+#      1.48. lint names each rule whose arguments constrain as not analysed
+#      (until 1.52.0, which decides them: test_v1520.sh).
 #      Calls with arguments (D4's object) decided as the plan says by the
 #      procedure; the checker accepts each certificate and refuses claims the
 #      arguments or an earlier rule defeat; its matchers agree. (Step 5: a
@@ -230,8 +231,8 @@ refused "record-args= twice" "${R}${P}${M} x record-args=hash record-args=hash\n
 refused "require warden 1.52 (the grammar is 1.51)" "require warden 1.52\n${P}" "requires Warden 1.52; this is 1.51"
 printf "${R}${P}${M} search arg /q prefix \"a\"\n${M} search\n" > "$T/l.txt"
 o="$("$VDP" "$T/l.txt" lint 2>&1)"
-grep -q ":4: reachability not decided (the rule's arg matchers are not part of this analysis)" <<<"$o" &&
-  grep -q "0 can never fire" <<<"$o" && pass "lint: a rule whose arguments constrain is not analysed; the rule after it is" ||
+! grep -q "not decided" <<<"$o" && grep -q "3 rules, 0 can never fire$" <<<"$o" &&
+  pass "lint: a rule whose arguments constrain is decided (since 1.52.0), and the rule after it" ||
   flunk "lint: $o"
 
 # Decisions on D4's object: "<URL>#tools/call#<name>#" its segments, each

@@ -154,6 +154,8 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1510
       - name: v1.51.1 lint counts the rules it did not decide, and notes an argument an approval under a step_up rule can't bind (lint and the Warden's load summary and notes)
         run: sudo make -C varek/v1_4 test-v1511
+      - name: v1.52 lint decides whether a rule with arguments can fire (the design's cases DEAD or REACHABLE; each witness decided by its rule; the search's budget and the time to lint and load)
+        run: sudo make -C varek/v1_4 test-v1520
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)
