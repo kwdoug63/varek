@@ -153,7 +153,7 @@ jobs:
       - name: v1.51 a cap on a line's grants (max_count= and single_use in all three readings; grants under a cap in both parsers; standing grants, runtime approvals and an expired standing grant under a real Warden; each use certified; the audit's checks and forgeries; the exports)
         run: sudo make -C varek/v1_4 test-v1510
       - name: v1.51.1 lint counts the rules it did not decide, and notes an argument an approval under a step_up rule can't bind (lint and the Warden's load summary and notes)
-        run: make -C varek/v1_4 test-v1511
+        run: sudo make -C varek/v1_4 test-v1511
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)
