@@ -7,6 +7,49 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.53.0] - 2026-12-13 — An approval binds an argument its rule doesn't decide on
+
+A `step_up` or `defer` `tools/call` rule can name an argument an approval
+binds without deciding on it, `arg POINTER bind`: it holds on every value
+and on absence, so no decision changes, and the call's proposal names the
+value there. And an approval's allow line must be its proposal's, byte for
+byte, so an approver can't leave out or widen a value the proposal names.
+The grammar is 1.53. See `RELEASE-v1.53.0.md` and
+`docs/security/v1.53-bind.md`.
+
+### Added
+
+- `arg POINTER bind` (D1 to D3), on `step_up` and `defer` `tools/call`
+  rules under `require warden 1.53`; refused on `allow` and `deny` rules
+  and in a grant's rule, by both parsers. The pointer enters the call's
+  object and the proposal (`arg P =V` or `arg P absent`). It counts toward
+  a rule's 8 matchers.
+- The audit (`tools/varek_audit.py`) refuses, in a run of Warden 1.53 or
+  later, a grant whose allow line isn't its proposal's (D4, D8).
+- The cross-check reads `bind` from its own parser, its oracle and the
+  reference solver's encoding holding it on every value, and its
+  `--fuzz-v148` and `--fuzz-v152` streams write it on `step_up` and
+  `defer` rules (D8). `make fuzz-grant`'s policy has a rule that binds,
+  and a grant whose rule binds is refused by both grant parsers.
+- `make test-v1530` (`tests/test_v1530.sh`), in CI, with a live part
+  under a Warden. The shared soak's run G binds its deletion's reason.
+
+### Changed
+
+- The Warden refuses an approval whose allow line isn't byte for byte its
+  proposal's: `refused: wider than the proposal: its allow line is not the
+  proposal's` (D4). Every proposal, `path` and `host` ones too, under every
+  `require` version. A lower count or an earlier `until` is still accepted.
+- Lint's note for an argument an approval under a `step_up` rule can't bind
+  suggests `add arg P bind to this rule` under `require warden 1.53`, and is
+  1.51.1's text, byte for byte, below it; another rule's `bind` is not a
+  decision it names (D5).
+- The grammar is 1.53 (`VDP_WARDEN_MINOR 53`, `VDPC_GRAMMAR_MINOR 53`); the
+  Warden reports 1.53.0. The charts, the images, the plan adapter,
+  funding.json, the RHEL 9 guide and SECURITY.md's table name 1.53.
+
+---
+
 ## [1.52.0] - 2026-12-13 — Lint decides whether a rule with arguments can fire
 
 Lint and the Warden's load-time analysis decide, for each mcp rule whose

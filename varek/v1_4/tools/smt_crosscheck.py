@@ -689,7 +689,8 @@ def trust_parse(toks, issuers, spiffe, where):
 ARG_MAX, ARG_DEPTH, ARG_PTR, ARG_NIN, ARG_VAL = 8, 8, 256, 16, 128
 ARG_INT_MAX = (1 << 53) - 1             # below 2^53: 2^53 + 1 as written reads as 2^53
 ARG_NUM_RX = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
-ARG_OPS = ("eq", "in", "range", "prefix", "glob", "absent", "drop", "set")
+ARG_OPS = ("eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind")
+ARG_FREE = ("drop", "set", "bind")      # v1.53 (D3): the matchers that hold on every value
 
 
 def arg_ptr_ok(p):
@@ -844,6 +845,12 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         a["vals"] = [c]
     elif m in ("absent", "drop"):
         a["op"] = m
+    elif m == "bind":                    # v1.53 (D1, D2): what an approval binds, on step_up and defer only
+        if req < (1, 53):
+            raise PolicyError(f"{where}: bind needs require warden 1.53")
+        if verb not in ("step_up", "defer"):
+            raise PolicyError(f"{where}: bind on step_up and defer rules only")
+        a["op"] = m
     elif m in ("in", "range", "prefix", "glob", "set"):
         if k + 1 >= len(toks):
             raise PolicyError(f"{where}: {m} without a value")
@@ -876,7 +883,7 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         raise PolicyError(f"{where}: unknown matcher {m}")
     if a["op"] in ("drop", "set") and verb != "allow":
         raise PolicyError(f"{where}: drop and set on allow rules only")
-    if a["op"] not in ("drop", "set"):
+    if a["op"] not in ARG_FREE:
         args["constrains"] = True
     args["a"].append(a)
     return k, nt
@@ -949,7 +956,7 @@ def value_string(v):
 
 def arg_holds(rx, a, state, v):
     op = a["op"]
-    if op in ("drop", "set"):
+    if op in ARG_FREE:
         return True
     if op == "absent":
         return state == 0
@@ -2252,7 +2259,7 @@ def oracle_reach_args(rx, rules, i, stats):
 
     def matcher(a):
         u, op = a["ptr"], a["op"]
-        if op in ("drop", "set"):
+        if op in ARG_FREE:
             return smt.BoolVal(True, ctx=CTX)
         if op == "absent":
             return T[u] == T_ABS
@@ -3567,7 +3574,7 @@ def fuzz_arg_opt(rng, bad):
     lits, globs = ARG_LITS, ARG_GLOBS
     if bad and rng.random() < 0.3:
         lits, globs = ARG_LITS_BAD, ARG_GLOBS_BAD
-    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set"])
+    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind"])
     if m == "eq":
         mt = "=" + rng.choice(lits)
     elif m == "in":
@@ -3591,7 +3598,8 @@ def fuzz_args_policy(rng, path):
     (when bad) malformed: a pointer, a literal, a matcher, drop or set on a
     rule other than allow, arguments on another method or before 1.48"""
     bad = rng.random() < 0.35
-    lines = [rng.choice(["require warden 1.48"] * 12 + ["require warden 1.47"] * bad + ["require warden 1.54"] * bad),
+    lines = [rng.choice(["require warden 1.48"] * 6 + ["require warden 1.53"] * 6 +   # v1.53: bind
+                        ["require warden 1.47"] * bad + ["require warden 1.54"] * bad),
              "proxy inspect", "proxy ports 80 443 8443", "allow host t.example:443", "allow host u.example:8443"]
     urls = ["https://t.example/mcp", "https://u.example:8443/m"]
     for _ in range(rng.randint(1, 8)):
@@ -3614,8 +3622,15 @@ def fuzz_args_policy(rng, path):
         if bad and rng.random() < 0.2:
             opts.append(rng.choice(["arg", "arg /q", "arg /q =1 arg /q =2", "arg " + " ".join("/p%d =1 arg" % i for i in range(9)) + " /z =1"]))
         if not bad:
-            # drop and set on allow rules only
+            # drop and set on allow rules only; bind on step_up and defer, from 1.53 (v1.53)
             opts = [o for o in opts if verb == "allow" or not (o.endswith(" drop") or " set " in o)]
+            opts = [o for o in opts if not o.endswith(" bind") or
+                    (verb in ("step_up", "defer") and lines[0] == "require warden 1.53")]
+            if verb in ("step_up", "defer") and lines[0] == "require warden 1.53" and rng.random() < 0.5:
+                used = {o.split(" ")[1] for o in opts if o.startswith("arg ")}
+                free = [p for p in ARG_PTRS if p not in used]
+                if free and len(used) < ARG_MAX:
+                    opts.append("arg " + rng.choice(free) + " bind")
         if verb == "step_up":
             opts.append("mode=hold")
         elif verb == "defer":
@@ -3640,13 +3655,16 @@ def fuzz_v152_policy(rng, path):
     pointers, only, drop and set: the cases the search must get right"""
     lines = ["require warden 1.51", "proxy inspect", "allow host t.example:443"]
     url = "https://t.example/mcp"
+    binds = False
     for _ in range(rng.randint(2, 10)):
         verb = rng.choice(["allow", "allow", "deny", "deny", "step_up"])
         toks = [verb, "mcp", url, "tools/call", rng.choice(["s", "s", "s", "w", "*", "s*"])]
         ptrs = rng.sample(V152_PTRS, rng.choice([0, 1, 1, 2, 2, 3]))
         for ptr in ptrs:
             m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "glob", "absent"] +
-                           (["drop", "set"] if verb == "allow" else []))
+                           (["drop", "set"] if verb == "allow" else []) +
+                           (["bind", "bind"] if verb == "step_up" else []))     # v1.53 (D8)
+            binds = binds or m == "bind"
             if m == "eq":
                 toks += ["arg", ptr, "=" + rng.choice(V152_LITS)]
             elif m == "in":
@@ -3667,6 +3685,8 @@ def fuzz_v152_policy(rng, path):
         if verb == "step_up":
             toks.append("mode=hold")
         lines.append(" ".join(toks))
+    if binds:
+        lines[0] = "require warden 1.53"
     if rng.random() < 0.3:
         lines.append(f"allow mcp {url} tools/call *")
     with open(path, "w", encoding="latin-1") as fh:
@@ -3772,7 +3792,7 @@ def gen_args_object(rx, rules, kind, rng):
     for p in ptrs:
         st = rng.choice([0, 1, 2, 2, 2, 2])
         v = rng.choice(pool)
-        ms = [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["ptr"] == p and a["op"] not in ("drop", "set")]
+        ms = [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["ptr"] == p and a["op"] not in ARG_FREE]
         if ms and rng.random() < 0.7:
             # a value one of the rules' matchers on p takes
             a = rng.choice(ms)

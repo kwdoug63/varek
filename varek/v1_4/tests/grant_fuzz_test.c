@@ -9,6 +9,9 @@
  * a grant only when both read it); when both accept it, they agree on its
  * line, its count and whether it names a run; and a grant under a capped
  * line has a count of 1 to the cap, and under single_use names its run.
+ * v1.53 (docs/security/v1.53-bind.md, D8): a step_up mcp rule that binds
+ * /to, and texts whose rule names it, by value or with bind; a grant whose
+ * rule binds is refused by both (a grant names the values it allows).
  *
  *   grant_fuzz_test fuzz N     N mutated texts from the corpus (make fuzz-grant)
  *   (built with -DGF_LIBFUZZER: libFuzzer's entry point, make fuzz-grant-libfuzzer)
@@ -22,15 +25,19 @@
 #include "../checker/vdp_checker.h"
 
 /* lines 2 to 7: a capped step_up rule, a single_use one, an uncapped one, a
- * defer rule with escalate and a cap, and the on unknown line with one */
+ * defer rule with escalate and a cap, and the on unknown line with one;
+ * line 10 (v1.53): a step_up mcp rule deciding on /n and binding /to */
 static const char POLICY[] =
-    "require warden 1.51\n"
+    "require warden 1.53\n"
     "step_up path /srv/a/ max_count=2\n"
     "step_up path /srv/b/ single_use\n"
     "step_up host 10.0.0.1:443\n"
     "defer path /srv/d/ until=/run/varek/ok escalate max_count=3\n"
     "allow exec /usr/bin/true\n"
-    "on unknown defer escalate max_count=1\n";
+    "on unknown defer escalate max_count=1\n"
+    "proxy inspect\n"
+    "allow host t.example:443\n"
+    "step_up mcp https://t.example/mcp tools/call send arg /n range 1..9 arg /to bind\n";
 
 static vdp_policy_t VP;
 static vdpc_policy_t CP;
@@ -45,15 +52,49 @@ static const char *CORPUS[] = {
     "grant\nstep_up line 5\nallow path exact /srv/d/z\ncount 3\n",
     "grant\nstep_up line 7\nallow exec /usr/bin/env\ncount 1\n",
     "grant\n# a comment\nstep_up line 2\nallow path /srv/a/q/ readonly\nallow path exact /srv/a/r\ncount 1\n",
+    "grant\nstep_up line 10\nallow mcp https://t.example/mcp tools/call send arg /n =3 arg /to =\"a\"\ncount 1\n",
+    "grant\nstep_up line 10\nallow mcp https://t.example/mcp tools/call send arg /n =3 arg /to absent\n" RUN "count 1\n",
 };
 
-static const char PIECES[][44] = {
+/* v1.53: texts both parsers refuse (a grant's rule binds nothing) */
+static const char *REFUSED[] = {
+    "grant\nstep_up line 10\nallow mcp https://t.example/mcp tools/call send arg /n =3 arg /to bind\ncount 1\n",
+    "grant\nstep_up line 10\nallow mcp https://t.example/mcp tools/call send arg /to bind\ncount 1\n",
+};
+
+static const char PIECES[][56] = {
     "count ", "count 1\n", "count 2\n", "count 3\n", "count 0\n", "count 1000001\n", "count 02\n",
     "until 2030-01-01T00:00:00Z\n", "until 1999-01-01T00:00:00Z\n", RUN, "for user=alice\n", "for run=\n",
     "step_up line 2\n", "step_up line 3\n", "step_up line 4\n", "step_up line 7\n", "step_up line -1\n",
     "allow path exact /srv/b/y readonly\n", "allow host 10.0.0.1:443\n", "single_use", "max_count=1",
     "\n", " ", "#", "\r", "0", "1", "9", "grant\n", "holding phi\n",
+    "step_up line 10\n", "allow mcp https://t.example/mcp tools/call send", " arg /to bind", " arg /n bind",
+    " arg /to =\"b\"", " arg /n =3", " arg /to absent", " only", " arg /x =1",
 };
+
+/* v1.53: whether an allow line of d holds an `arg P bind` */
+static int binds(const uint8_t *d, size_t n) {
+    for (size_t i = 0; i < n; ) {
+        size_t e = i;
+        while (e < n && d[e] != '\n') e++;
+        if (e - i > 6 && !memcmp(d + i, "allow ", 6)) {
+            /* the tokens, split at spaces, as the grant's rule is */
+            const char *t[64];
+            size_t tl[64], nt = 0;
+            for (size_t k = i; k < e && nt < 64; ) {
+                while (k < e && d[k] == ' ') k++;
+                size_t b = k;
+                while (k < e && d[k] != ' ') k++;
+                if (k > b) { t[nt] = (const char *)d + b; tl[nt++] = k - b; }
+            }
+            for (size_t k = 0; k + 2 < nt; k++)
+                if (tl[k] == 3 && !memcmp(t[k], "arg", 3) && tl[k + 2] == 4 && !memcmp(t[k + 2], "bind", 4))
+                    return 1;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
 
 static int fail(const char *what, const uint8_t *d, size_t n) {
     fprintf(stderr, "grant_fuzz_test: %s, for the text:\n", what);
@@ -91,6 +132,8 @@ static int check(const uint8_t *d, size_t n, long *accepted) {
             rc = fail("accepted under a capped line with no count, or one past the cap", d, n);
         else if (one && (cap != 1 || !vg.run[0]))
             rc = fail("accepted under a single_use line without its run, or with a cap other than 1", d, n);
+        else if (binds(d, n))
+            rc = fail("accepted a grant whose rule binds (v1.53: a grant names values)", d, n);
     }
     if (va) vdp_grant_free(&vg);
     if (ca) vdpc_grant_free(&cg);
@@ -147,6 +190,14 @@ static int fuzz(long iters) {
                 sizeof CORPUS / sizeof CORPUS[0]);
         free(buf);
         return 1;
+    }
+    for (size_t i = 0; i < sizeof REFUSED / sizeof REFUSED[0]; i++) {  /* v1.53: each refused, by both */
+        long a = 0;
+        if (check((const uint8_t *)REFUSED[i], strlen(REFUSED[i]), &a) < 0 || a) {
+            fprintf(stderr, "grant_fuzz_test: a text whose rule binds is not refused by both: %s", REFUSED[i]);
+            free(buf);
+            return 1;
+        }
     }
     accepted = 0;
     for (long it = 0; it < iters && errors < 5; it++) {

@@ -54,7 +54,8 @@
 #      call its rule narrows (status set to "closed", the note dropped);
 #      every tenth turn it deletes the task, a call a step_up rule holds
 #      (mode=hold) until soak_approver.py approves the grant it proposes,
-#      which names that task's id.
+#      which names that task's id, and (v1.53.0) the deletion's reason, an
+#      argument the rule binds without deciding on it (arg /reason bind).
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -480,7 +481,7 @@ UG="https://omcp.example.com:$PG/mcp/app1"
 POLG="$OUT/g/policy.txt"
 {
     echo "# the shared soak, run G (soak.sh): v1.48.0's MCP arguments, decided, narrowed and approved"
-    echo "require warden 1.48"
+    echo "require warden 1.53"
     echo "proxy on"
     echo "proxy ports 80 $PG"
     echo "credential tok from file:$S/g-tok"
@@ -490,7 +491,7 @@ POLG="$OUT/g/policy.txt"
     echo "allow mcp $UG notifications/initialized credential=tok"
     echo "allow mcp $UG tools/call create-osdk-todo-task arg /project_id in [\"p1\",\"p2\"] arg /title prefix \"ok-\" only credential=tok"
     echo "allow mcp $UG tools/call modify-osdk-todo-task-status arg /task_id prefix \"t\" arg /status set \"closed\" arg /note drop credential=tok"
-    echo "step_up mcp $UG tools/call delete-osdk-todo-task arg /task_id prefix \"t\" only credential=tok mode=hold timeout=$HT"
+    echo "step_up mcp $UG tools/call delete-osdk-todo-task arg /task_id prefix \"t\" arg /reason bind only credential=tok mode=hold timeout=$HT"
     for d in $SL; do echo "allow path $d readonly"; done
     echo "allow path exact /etc/ld.so.cache readonly"
     echo "allow path exact $AG/agent_g.py readonly"
