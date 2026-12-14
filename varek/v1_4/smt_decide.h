@@ -1043,6 +1043,15 @@ vdp_reach_t vdp_rule_reachable_witness(const vdp_policy_t *p, size_t i,
                                        char *wit, size_t wcap, size_t *wlen,
                                        uint32_t *wflags);
 
+/* v1.53 (D9, docs/security/v1.53-bind.md): the covering lines of rule i (a
+ * DEAD rule): the earlier rules of its kind and subject, among those its own
+ * query takes, that are the first to hold on at least one action rule i
+ * holds on. Their indices go to out (at most cap; ascending); returns how
+ * many there are. *undecided: a query was not decided (past a budget), so
+ * there may be others. On a rule that is not DEAD the list means the same
+ * and may be empty. */
+int vdp_rule_decided_by(const vdp_policy_t *p, size_t i, size_t *out, size_t cap, bool *undecided);
+
 /* Testing only: decide every reachability query with the automaton search,
  * also for kinds the trie method covers (the cross-check runs both). */
 extern bool vdp_reach_force_automaton;

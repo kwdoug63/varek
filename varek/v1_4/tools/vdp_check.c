@@ -5,14 +5,17 @@
 // harness (tools/verdict_harness.py), and by operators to lint a policy.
 //
 //   vdp_check <policy> lint
-//       Human-readable: parse errors, and every rule that can never fire.
-//       Exit 0 if the policy parses and no rule is DEAD, 1 if some rule is
+//       Human-readable: parse errors, and every rule that can never fire,
+//       each (v1.53, D9) with a second line naming the earlier lines that
+//       decide its actions first. Exit 0 if the policy parses and no rule is DEAD, 1 if some rule is
 //       DEAD, 2 on a parse error.
 //   vdp_check <policy> analyze [automaton]
 //       One JSON line per rule: {"index","line","kind","verb","reach"}, plus
 //       for a REACHABLE rule a witness: "witness" (hex string) and "flags"
 //       (the rule is the first to hold on that pair), and for UNKNOWN the
-//       budget that was hit ("why"). With `automaton`, every path and exec
+//       budget that was hit ("why"); v1.53 (D9): for a DEAD rule, the lines
+//       that decide its actions first ("decided_by", ascending) and whether
+//       every query for them was decided ("decided_by_complete"). With `automaton`, every path and exec
 //       rule is decided by the automaton search (testing: the cross-check
 //       runs both methods on the same policies).
 //   vdp_check <policy> labels
@@ -190,6 +193,16 @@ static int do_batch(void) {
     free(line);
     fflush(stdout);
     return 0;
+}
+
+/* v1.53 (D9): the covering lines of DEAD rule i, as lint's second line
+ * (after "decided first by ") or as analyze's list. Returns the count;
+ * *und: a query not decided. */
+static size_t covering(size_t i, int *lines, bool *und) {
+    static size_t idx[VDP_MAX_RULES];
+    int n = vdp_rule_decided_by(&g_pol, i, idx, VDP_MAX_RULES, und);
+    for (int k = 0; k < n && k < VDP_MAX_RULES; k++) lines[k] = g_pol.rules[idx[k]].line;
+    return (size_t)n;
 }
 
 static const char *reach_name(vdp_reach_t r) {
@@ -529,6 +542,14 @@ int main(int argc, char **argv) {
                 printf("\",\"flags\":\"0x%x\"", wf);
             } else if (rr == VDP_REACH_UNKNOWN) {
                 printf(",\"why\":\"%s\"", vdp_reach_unknown_reason());
+            } else {
+                /* v1.53 (D9) */
+                static int lines[VDP_MAX_RULES];
+                bool und = false;
+                size_t n = covering(i, lines, &und);
+                printf(",\"decided_by\":[");
+                for (size_t k = 0; k < n; k++) printf("%s%d", k ? "," : "", lines[k]);
+                printf("],\"decided_by_complete\":%s", und ? "false" : "true");
             }
             printf("}\n");
         }
@@ -570,6 +591,19 @@ int main(int argc, char **argv) {
                        "by an earlier rule, or it matches no string within the length bound)\n",
                        argv[1], r->line, vdp_verb_name(r->verb),
                        vdp_kind_name(r->kind), vdp_matcher_prefix(r), r->s.c);
+                /* v1.53 (D9): the earlier lines that decide its actions first */
+                static int lines[VDP_MAX_RULES];
+                bool und = false;
+                size_t n = covering(i, lines, &und);
+                printf("%s:%d: ", argv[1], r->line);
+                if (n) {
+                    printf("decided first by line%s ", n > 1 ? "s" : "");
+                    for (size_t k = 0; k < n; k++) printf("%s%d", k ? ", " : "", lines[k]);
+                    printf("%s\n", und ? " (and perhaps others: not decided)" : "");
+                } else if (und)
+                    printf("the lines that decide it first are not decided\n");
+                else
+                    printf("decided first by no line: it matches no action within the length bound\n");
                 dead++;
             } else if (rr == VDP_REACH_UNKNOWN) {
                 printf("%s:%d: reachability not decided (%s)\n", argv[1], g_pol.rules[i].line,

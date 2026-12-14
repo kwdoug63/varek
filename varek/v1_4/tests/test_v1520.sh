@@ -22,7 +22,8 @@
 #      without constraining arguments gets the same answer and witness as
 #      with the rules whose arguments constrain taken out (each made a
 #      comment, so the lines keep their numbers); the JSON analysis's keys
-#      are 1.51.1's.
+#      are 1.51.1's, and (v1.53, D9, additive) a DEAD rule's decided_by and
+#      decided_by_complete.
 #
 #   test_v1520.sh VDP_CHECK WARDEN
 set -u
@@ -216,7 +217,8 @@ done
   flunk "D3: $bad of $cmp policies differ"
 keys="$(for f in "$OUT"/mix*.txt "$OUT/budget.txt"; do "$VDP" "$f" analyze; done |
   python3 -c 'import json,sys; print(" ".join(sorted({k for l in sys.stdin for k in json.loads(l)})))')"
-[ "$keys" = "flags index kind line reach verb why witness" ] && pass "the JSON analysis's keys are 1.51.1's: $keys" || flunk "keys: $keys"
+[ "$keys" = "decided_by decided_by_complete flags index kind line reach verb why witness" ] &&
+  pass "the JSON analysis's keys are 1.51.1's and v1.53's decided_by, decided_by_complete (D9): $keys" || flunk "keys: $keys"
 
 echo
 [ "$fail" = 0 ] && echo "test_v1520: PASS ($n checks)" || echo "test_v1520: FAIL"
