@@ -2,7 +2,7 @@
 
 # VAREK — Technical Specification
 
-**Version 1.52.0** (December 13, 2026). Supersedes the v1.49.0 edition. Corrections made to earlier editions are folded into the text and listed in Appendix B.
+**Version 1.52.0** (December 13, 2026). Supersedes the v1.51.0 edition. Corrections made to earlier editions are folded into the text and listed in Appendix B.
 
 *Deterministic runtime verification of autonomous AI agents using formal methods.*
 
@@ -629,7 +629,7 @@ Since v1.48 (§2.40), a rule that names a call's arguments could match calls tha
 
 From v1.52.0, lint and the Warden's load-time analysis decide each `mcp ... tools/call` rule whose arguments constrain. The SMT decision procedure searches the calls, a base and an arguments object, for one on which the rule is the first to hold: each earlier rule with arguments must fail on it through one of its matchers, its `only` or its glob. It checks every pick argument by argument (strings by the automata VAREK already uses for globs, integers by intervals, the other types as a finite set, with JSON's nesting) and backtracks when a pick can't hold. The answer is REACHABLE, with the call written as the Warden writes a call's object and decided by the rules' own evaluation before it is reported; DEAD, which fails lint like any dead rule and is warned of at the Warden's start; or not decided past a budget (2^18 picks a rule), with its reason. Nothing the Warden decides at a call changes, and the grammar stays 1.51.
 
-**Measured.** `make test-v1520`: 46 checks, every witness run through `vdp_check batch` and falling to its rule. `make crosscheck`: 0 disagreements; in its three fuzz seeds the reference solver decided 4,017 rules with arguments (2,870 REACHABLE, 1,144 DEAD), read alike by lint. Against v1.51.1, 2,822 rules without arguments in 851 random policies were read the same way. A policy built to exhaust the budget on 30 rules lints, and the Warden loads it, in about 2 seconds.
+**Measured.** `make test-v1520`: 46 checks, every witness run through `vdp_check batch` and falling to its rule. `make crosscheck`: 0 disagreements; in its three fuzz seeds, the reference solver decided 2,870 rules with arguments REACHABLE and 1,144 DEAD, read alike by lint, and left 3 of 4,017 inconclusive. Against v1.51.1, 2,822 rules without arguments in 851 random policies were read the same way. A policy built to exhaust the budget on 30 rules lints, and the Warden loads it, in about 2 seconds.
 
 **Scope.** Lint sees the policy, not the grants an approver may add at run time. The warning doesn't yet name the rules that cover a dead rule. Labels are decided over the held sets as in v1.46, an over-approximation for REACHABLE.
 
@@ -720,7 +720,7 @@ The testing posture mirrors the runtime posture: where a guarantee cannot be est
 - v1.49.0: `make test-v1490`, 136 checks in CI; `make latency-v1490` with a key file, a token and a TPM; on three confidential VMs, the shared 24-hour soak with a token's key and `varek demo all` beside it (§2.41). Each VM failed one suite once, each a fault in the test, fixed and passing when run again.
 - v1.50.0: `make test-v1500`, 47 checks in CI on x86-64 and arm64 with the local model demo end to end; `tests/test_varek_langchain_gate.py`, 25 tests; the demo on Mistral 7B, its injected commands refused with the gate and without it (§2.42). No soak: the Warden's decisions are those of v1.49.0.
 - v1.51.0 and v1.51.1: `make test-v1510`, 125 checks, the audit refusing 14 forged streams; `make fuzz-grant`, 200,000 grant texts with 0 disagreements; the shared 24-hour soak on a Google Cloud VM, December 11 to 12, 2026, `soak_check: PASS`; `make test-v1511`, 25 checks (§2.43).
-- v1.52.0: `make test-v1520`, 46 checks in CI; `make crosscheck`, 0 disagreements, 4,017 rules with arguments decided by the reference solver and read alike by lint (§2.44).
+- v1.52.0: `make test-v1520`, 46 checks in CI; `make crosscheck`, 0 disagreements, 4,014 rules with arguments decided by the reference solver and read alike by lint (§2.44).
 - VAREK Enterprise is Red Hat certified on Red Hat Enterprise Linux 9 (certification 744537, December 2026) and listed in the Red Hat Ecosystem Catalog. Red Hat and Red Hat Enterprise Linux are trademarks of Red Hat, LLC.
 - From v1.18.0 each release's own code was reviewed independently before tagging, and the findings fixed in the release are listed in its notes. The v1.24.0, v1.25.0, v1.26.0 and v1.26.1 reviews were each done by four AI review agents, the v1.27.0 review by five (three of them stopped partway by a safety classifier), the v1.27.1 and v1.28.0 reviews by three each, and the v1.28.1 review by five, separate from the session that wrote the code, each required to reproduce every finding; they are not a human or third-party review. v1.29.0 has had a correctness review (the code read, GCC's static analyzer, the suite under ASan and UBSan) by the session that wrote it; its adversarial review by AI review agents is pending. The v1.31.0 review was done by six AI review agents, one per area (confined subjects, MCP calls over HTTP, MCP tokens, the grammar in the three parsers, the audit and the OCSF export, and the Agent Baseline mapping against the code); every finding was reproduced and fixed with checks, and is listed in `RELEASE-v1.31.0.md`. The v1.32.0 review was done by six AI review agents, one per area (the Warden's changes, the image and its confinement, the CI and release workflows, the container checks in the tools, the tests and the container sweep, and the documentation against the code); every finding was checked against the code before it was fixed, and is listed in `RELEASE-v1.32.0.md`. The v1.34.0 review was done by seven AI review agents, each on one part (the node agent, in two parts; the strict JSON reader, the OCI filter and the launcher; the Go plugin, policy sync and webhook; the chart, images and workflows; the tools and tests; the documentation against the code); each finding was read in the code before it was fixed, and is listed in `RELEASE-v1.34.0.md`. The v1.35.0 review was done by six AI review agents, each on one part (the Warden's plan gate and hold; `varek plan generate` and the adapters; the audit and the exports; the node agent and the cluster; the corpus and the soak's harness; the docs); none found a way for a plan to widen what the policy allows, and its findings are fixed or stated as limits in `RELEASE-v1.35.0.md`. The v1.36.0 review was done by six AI review agents, each on one part (the node agent's C code; the one-pass audit and the exports; the cluster's Go code; the Helm chart and its RBAC; CI and the test scripts; the docs against the code); every finding was checked against the code, and those that held were fixed or are stated as limits in `RELEASE-v1.36.0.md`. The macOS work was reviewed by three AI review agents on October 19, 2026, on 1.33.0's code (the arm64 Warden; the VM path; the tests, CI, tools and documentation); its findings are fixed or stated as known limits in `RELEASE-v1.37.0.md` and `docs/security/v1.30-macos.md`. Releases from v1.38.0 to v1.52.0 were not reviewed by a human or a third party, or by a separate review pass: each was tested as its notes state. A human or third-party review has not been done.
 
@@ -766,7 +766,7 @@ A narrated demo walks through the stack end to end: authorization on a compliant
 - `docs/security/v1.47-approver-identity.md` — the design for approvers from an identity provider and the approval relay.
 - `docs/security/v1.48-mcp-arguments.md` — the design for deciding and narrowing an MCP call's arguments.
 - `docs/security/v1.49-hardware-roots.md` — the design for signing keys held in a device; `docs/install/confidential-vm.md`, the confidential-VM profile.
-- `integrations/langchain/` — the tool-call gate for LangChain and LangGraph (`varek_gate.py`, `varek_langchain.py`), and `examples/local-llama/`, the local model demo.
+- `varek/v1_4/integrations/langchain/` — the tool-call gate for LangChain and LangGraph (`varek_gate.py`, `varek_langchain.py`), and `examples/local-llama/`, the local model demo.
 - `docs/security/v1.51-grant-count.md` — the design for a cap on a grant's uses; `docs/security/v1.51.1-lint.md`, lint's count of rules not decided.
 - `docs/security/v1.52-arg-reachability.md` — the design for deciding whether a rule with arguments can fire.
 - `docs/security/node-agent-privilege.md` — why the node agent is privileged, and a plan, not yet built, to reduce what it holds.
@@ -804,6 +804,7 @@ Since then, shipped (§2.33 to §2.44):
 - **v1.50.0** (December 8, 2026): a tool-call gate for LangChain and LangGraph, and a local model demo.
 - **v1.51.0 and v1.51.1** (December 10 and 12, 2026): a cap on how often an approval may be used.
 - **v1.52.0** (December 13, 2026): lint decides whether a rule with arguments can fire.
+- **v1.53.0** (December 2026), after this edition: an approval binds an argument its rule doesn't decide on (`arg POINTER bind`), the proposal naming its value and the grant allowing that value alone, with no decision changed; and an approval's allow line must be its proposal's.
 
 Next, stated as direction and not claimed as shipped:
 
@@ -898,6 +899,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | v1.51.0 (Dec 10, 2026) | A cap on a grant's uses: `max_count=N` and `single_use`, enforced by both grant parsers, each use certified; expired standing grants skipped. |
 | v1.51.1 (Dec 12, 2026) | Lint counts the rules it could not decide, and notes arguments a `step_up` rule leaves unbound. |
 | **v1.52.0 (Dec 13, 2026)** | **Lint and the load-time analysis decide whether each rule with arguments can fire: REACHABLE with a witness call, DEAD, or not decided past a budget.** |
+| v1.53.0 (Dec 2026) | An approval binds an argument its rule doesn't decide on, with no decision changed; an approval's allow line must be its proposal's (after this edition). |
 | v1.11 (candidate) | Bounded sequence fragment for cross-action data flow. |
 
 ---
