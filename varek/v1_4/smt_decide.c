@@ -4270,8 +4270,19 @@ static unsigned char fresh_byte(const struct dset *D, const char *pre, size_t pl
     return 0;
 }
 
+/* v1.53 (D9, docs/security/v1.53-bind.md): the covering lines of a DEAD
+ * rule. With g_also set, a query on rule j asks for an action on which rule
+ * j is the first to hold that also the rule g_also holds on (its qmode
+ * variant g_also_var): rule j and g_also both positive, and the earlier rules
+ * taken are those that take part whenever g_also does (as its own query
+ * took them). NULL: every query as before. */
+static __thread const vdp_rule_t *g_also;
+static __thread int g_also_var;
+/* the rule whose earlier rules a query takes */
+static const vdp_rule_t *flt_rule(const vdp_rule_t *ri) { return g_also ? g_also : ri; }
+
 /* Exists f ⊆ KNOWN: B_i(f) and no j in J has B_j(f)?  1 yes (f in *fout),
- * 0 no, -1 bound. */
+ * 0 no, -1 bound. (D9: and B of g_also.) */
 static int bv_first_possible(const vdp_policy_t *p, size_t i, const int *J, size_t nj,
                              uint32_t *fout) {
     const vdp_bv_atom_t *bi = &p->rules[i].b;
@@ -4285,11 +4296,13 @@ static int bv_first_possible(const vdp_policy_t *p, size_t i, const int *J, size
         if (!bi->neg && !bj->neg && (bi->value & ov) != (bj->value & ov)) continue;
         free_bits |= bi->neg ? bj->mask : bj->mask & ~bi->mask;
     }
+    if (g_also) free_bits |= bi->neg ? g_also->b.mask : g_also->b.mask & ~bi->mask;
     if (popcount32(free_bits) > VDP_MAX_ENUM_BITS) return -1;
     uint32_t sub = 0;
     for (;;) {
         uint32_t f = base | sub;
         bool ok = (f & K_O_ACCMODE) != K_O_ACCMODE && bv_holds(bi, f);    /* in the fragment, and B_i */
+        if (ok && g_also && !bv_holds(&g_also->b, f)) ok = false;
         for (size_t k = 0; k < nj && ok; k++)
             if (bv_holds(&p->rules[J[k]].b, f)) ok = false;
         if (ok) { *fout = f; return 1; }
@@ -4360,8 +4373,8 @@ static vdp_reach_t reach_trie(const vdp_policy_t *p, size_t i, char *wit, size_t
     vdp_kind_t kind = ri->kind;
 
     struct dset D = {0};
-    for (size_t j = 0; j <= i; j++) {
-        const vdp_rule_t *r = &p->rules[j];
+    for (size_t j = 0; j <= i + (g_also != NULL); j++) {
+        const vdp_rule_t *r = j <= i ? &p->rules[j] : g_also;
         if (r->kind != kind || r->subj != ri->subj) continue;
         if (dset_add(&D, r->s.c, r->s.len) < 0) { dset_free(&D); return VDP_REACH_UNKNOWN; }
         if (r->s.op == VDP_STR_HOST && r->s.portless) {
@@ -4395,6 +4408,22 @@ static vdp_reach_t reach_trie(const vdp_policy_t *p, size_t i, char *wit, size_t
         rc_oom |= dset_add(&W, t, D.len[k] + 1);
         free(t);
     }
+    /* D9: a host glob (?* and a suffix) with a second rule: their strings
+     * together are a constant and then the glob's own text (its '?' and '*'
+     * are in no other host constant) */
+    for (int q = 0; g_also && q < 2 && !rc_oom; q++) {
+        const vdp_rule_t *g = q ? g_also : ri;
+        if (g->s.op != VDP_STR_GLOB) continue;
+        for (size_t k = 0; k < D.n && !rc_oom; k++) {
+            if (D.len[k] + g->s.len > VDP_STR_MAX) continue;
+            char *t = malloc(D.len[k] + g->s.len + 1);
+            if (!t) { rc_oom = -1; break; }
+            memcpy(t, D.v[k], D.len[k]);
+            memcpy(t + D.len[k], g->s.c, g->s.len);
+            rc_oom |= dset_add(&W, t, D.len[k] + g->s.len);
+            free(t);
+        }
+    }
     if (rc_oom) { dset_free(&D); dset_free(&W); return VDP_REACH_UNKNOWN; }
 
     vdp_reach_t res = VDP_DEAD;
@@ -4404,10 +4433,11 @@ static vdp_reach_t reach_trie(const vdp_policy_t *p, size_t i, char *wit, size_t
         const char *s = W.v[w];
         size_t sl = W.len[w];
         if (sl > VDP_STR_MAX || !str_holds(&ri->s, s, sl)) continue;
+        if (g_also && !str_holds(&g_also->s, s, sl)) continue;
         size_t nj = 0;
         for (size_t j = 0; j < i; j++) {
             const vdp_rule_t *r = &p->rules[j];
-            if (r->kind == kind && r->subj == ri->subj && shadows(p, r, ri) && str_holds(&r->s, s, sl)) J[nj++] = (int)j;
+            if (r->kind == kind && r->subj == ri->subj && shadows(p, r, flt_rule(ri)) && str_holds(&r->s, s, sl)) J[nj++] = (int)j;
         }
         uint32_t f = 0;
         int b = bv_first_possible(p, i, J, nj, &f);
@@ -4605,14 +4635,21 @@ static size_t tup_hash(const int *t, size_t m) {
     return (size_t)h;
 }
 
-/* Product search. comp[0] is rule i's automaton; comp[1..m-1] are others.
- * inter == false: accept when comp[0] accepts and no other does (rule i
- *                 fires first); others that reach the empty set drop out.
- * inter == true:  m == 2, accept when both accept (the languages meet).
+/* Product search. comp[0..npos) must all accept; comp[npos..m) must not
+ * (others that reach the empty set drop out). prod_search: comp[0] is rule
+ * i's automaton; inter == false: accept when comp[0] accepts and no other
+ * does (rule i fires first); inter == true: m == 2, accept when both accept
+ * (the languages meet). v1.53 (D9): npos 2, rule j's and the dead rule's.
  * Returns 1 (witness written), 0 (no string of length <= VDP_STR_MAX), or -1
  * (budget). */
+static int prod_search_n(struct ldfa **comp, size_t m, size_t npos, const unsigned char *rep,
+                         size_t ncls, char *wit, size_t wcap, size_t *wlen);
 static int prod_search(struct ldfa **comp, size_t m, bool inter, const unsigned char *rep,
                        size_t ncls, char *wit, size_t wcap, size_t *wlen) {
+    return prod_search_n(comp, m, inter ? m : 1, rep, ncls, wit, wcap, wlen);
+}
+static int prod_search_n(struct ldfa **comp, size_t m, size_t npos, const unsigned char *rep,
+                         size_t ncls, char *wit, size_t wcap, size_t *wlen) {
     size_t cap = 256, n = 0;
     int *tup = malloc(cap * m * sizeof *tup);
     int *par = malloc(cap * sizeof *par);
@@ -4622,7 +4659,7 @@ static int prod_search(struct ldfa **comp, size_t m, bool inter, const unsigned 
     int *ht = malloc(htcap * sizeof *ht);
     int *cur = malloc(m * sizeof *cur);
     int res = -1;
-    if (m == 1 && !inter) {
+    if (m == 1 && npos == 1) {
         char buf[VDP_STR_MAX + 1];
         size_t len = 0;
         res = prog_shortest(comp[0]->pg, buf, &len);
@@ -4635,7 +4672,7 @@ static int prod_search(struct ldfa **comp, size_t m, bool inter, const unsigned 
     /* start tuple */
     for (size_t k = 0; k < m; k++) {
         uint8_t f = comp[k]->fl[0];
-        if (k == 0 || inter) {
+        if (k < npos) {
             if (f & LF_EMPTY) { res = 0; goto done; }
             cur[k] = 0;
         } else {
@@ -4653,7 +4690,7 @@ static int prod_search(struct ldfa **comp, size_t m, bool inter, const unsigned 
         const int *t = tup + head * m;
         bool acc = comp[0]->fl[t[0]] & LF_ACC;
         for (size_t k = 1; k < m && acc; k++) {
-            if (inter) acc = comp[k]->fl[t[k]] & LF_ACC;
+            if (k < npos) acc = comp[k]->fl[t[k]] & LF_ACC;
             else if (t[k] >= 0 && (comp[k]->fl[t[k]] & LF_ACC)) acc = false;
         }
         if (acc) {
@@ -4677,7 +4714,7 @@ static int prod_search(struct ldfa **comp, size_t m, bool inter, const unsigned 
                 if (nx < 0) { res = -1; goto done; }
                 tt = tup + head * m;
                 uint8_t f = comp[k]->fl[nx];
-                if (k == 0 || inter) { if (f & LF_EMPTY) dead = true; cur[k] = nx; }
+                if (k < npos) { if (f & LF_EMPTY) dead = true; cur[k] = nx; }
                 else if (f & LF_UNIV) dead = true;
                 else cur[k] = (f & LF_EMPTY) ? -1 : nx;
             }
@@ -4753,12 +4790,17 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
     /* Candidates: rule i, then earlier same-kind rules whose flag atom can hold
      * together with B_i (a deny rule without a query twice: A, then B). */
     int cand[RA_MAX], cvar[RA_MAX];
-    size_t nc = 0;
+    size_t nc = 0, npos = 1;
     cvar[nc] = variant;
     cand[nc++] = (int)i;
+    if (g_also) {                       /* D9: the second rule that must hold */
+        cvar[nc] = g_also_var;
+        cand[nc++] = (int)(g_also - p->rules);
+        npos = 2;
+    }
     for (size_t j = 0; j < i; j++) {
         const vdp_rule_t *r = &p->rules[j];
-        if (r->kind != kind || r->subj != ri->subj || !shadows(p, r, ri)) continue;
+        if (r->kind != kind || r->subj != ri->subj || !shadows(p, r, flt_rule(ri))) continue;
         uint32_t ov = bi->mask & r->b.mask;
         /* (v1.46 step 5: a negated atom may hold with anything; each candidate is decided exactly below) */
         if (!bi->neg && !r->b.neg && (bi->value & ov) != (r->b.value & ov)) continue;
@@ -4809,7 +4851,7 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
      * (a contains rule does not), so it would only multiply the product. */
     int J[RA_MAX];
     size_t nj = 0;
-    for (size_t k = 1; k < nc; k++) {
+    for (size_t k = npos; k < nc; k++) {
         struct ldfa *two[2] = { &L[0], &L[k] };
         int r = prod_search(two, 2, true, rep, ncls, NULL, 0, NULL);
         if (r != 0) J[nj++] = (int)k;       /* budget: keep it (conservative) */
@@ -4818,7 +4860,7 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
     /* S_always: B_j holds whenever B_i does. */
     struct ldfa *comp[RA_MAX];
     size_t m = 0;
-    comp[m++] = &L[0];
+    for (size_t k = 0; k < npos; k++) comp[m++] = &L[k];
     /* v1.46 step 5: with a negated atom on either side neither shortcut holds: B_i's own bits are
      * enumerated (each f filtered by B_i), and B_j is never taken to hold whenever B_i does */
     uint32_t free_bits = bi->neg ? bi->mask : 0;
@@ -4827,11 +4869,13 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
         if (!bi->neg && !bj->neg && (bj->mask & ~bi->mask) == 0) comp[m++] = &L[J[x]];
         else free_bits |= bi->neg ? bj->mask : bj->mask & ~bi->mask;
     }
+    if (g_also) free_bits |= bi->neg ? g_also->b.mask : g_also->b.mask & ~bi->mask;
     char wb[VDP_STR_MAX + 1];
     size_t wl = 0;
-    int r = prod_search(comp, m, false, rep, ncls, wb, sizeof wb, &wl);
+    int r = prod_search_n(comp, m, npos, rep, ncls, wb, sizeof wb, &wl);
     if (r == 0) { res = VDP_DEAD; goto out; }
     if (r < 0) goto out;
+    if (free_bits == 0 && g_also && !bv_holds(&g_also->b, bi->value)) { res = VDP_DEAD; goto out; }
     if (free_bits == 0) {
         res = VDP_REACHABLE;
         put_witness(wit, wcap, wlen, wb, wl);
@@ -4848,7 +4892,7 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
     uint32_t sub = 0;
     for (;;) {
         uint32_t f = (bi->neg ? 0 : bi->value) | sub;
-        if ((f & K_O_ACCMODE) != K_O_ACCMODE && bv_holds(bi, f)) {
+        if ((f & K_O_ACCMODE) != K_O_ACCMODE && bv_holds(bi, f) && (!g_also || bv_holds(&g_also->b, f))) {
             uint64_t s[4] = { 0, 0, 0, 0 };
             for (size_t x = 0; x < nj; x++)
                 if (bv_holds(&p->rules[cand[J[x]]].b, f)) s[x >> 6] |= 1ull << (x & 63);
@@ -4884,10 +4928,10 @@ static vdp_reach_t reach_automaton_v(const vdp_policy_t *p, size_t i, int varian
         }
         if (!minimal) continue;
         m = 0;
-        comp[m++] = &L[0];
+        for (size_t k = 0; k < npos; k++) comp[m++] = &L[k];
         for (size_t x = 0; x < nj; x++)
             if ((sets[q][x >> 6] >> (x & 63)) & 1) comp[m++] = &L[J[x]];
-        r = prod_search(comp, m, false, rep, ncls, wb, sizeof wb, &wl);
+        r = prod_search_n(comp, m, npos, rep, ncls, wb, sizeof wb, &wl);
         if (r == 1) {
             res = VDP_REACHABLE;
             put_witness(wit, wcap, wlen, wb, wl);
@@ -4907,8 +4951,30 @@ out:
     return res;
 }
 
+static vdp_reach_t reach_automaton_1(const vdp_policy_t *p, size_t i, char *wit, size_t wcap,
+                                     size_t *wlen, uint32_t *wflags);
+/* D9: g_also's qmode variants in turn (as rule i's below): the action is one
+ * of either */
 static vdp_reach_t reach_automaton(const vdp_policy_t *p, size_t i, char *wit, size_t wcap,
                                    size_t *wlen, uint32_t *wflags) {
+    if (!g_also || g_also->s.qmode != VDP_Q_DENY) {
+        g_also_var = 0;
+        return reach_automaton_1(p, i, wit, wcap, wlen, wflags);
+    }
+    g_also_var = 0;
+    vdp_reach_t a = reach_automaton_1(p, i, wit, wcap, wlen, wflags);
+    if (a == VDP_REACHABLE) return a;
+    const char *why = g_reach_why;
+    g_also_var = 1;
+    vdp_reach_t b = reach_automaton_1(p, i, wit, wcap, wlen, wflags);
+    g_also_var = 0;
+    if (b == VDP_REACHABLE || (a == VDP_DEAD && b == VDP_DEAD)) return b;
+    if (a == VDP_REACH_UNKNOWN) g_reach_why = why;
+    return VDP_REACH_UNKNOWN;
+}
+
+static vdp_reach_t reach_automaton_1(const vdp_policy_t *p, size_t i, char *wit, size_t wcap,
+                                     size_t *wlen, uint32_t *wflags) {
     if (p->rules[i].s.qmode != VDP_Q_DENY) return reach_automaton_v(p, i, 0, wit, wcap, wlen, wflags);
     vdp_reach_t a = reach_automaton_v(p, i, 0, wit, wcap, wlen, wflags);
     if (a == VDP_REACHABLE) return a;
@@ -4967,6 +5033,7 @@ struct anode {
     bool head;
     bool force_abs;              /* rule i's `only`, a top-level member it doesn't name */
     const vdp_arg_t *pos;        /* rule i's constraining matcher here */
+    const vdp_arg_t *pos2;       /* v1.53 (D9): g_also's too (set only with pos; an =/in one is pos) */
     const vdp_arg_t **neg;       /* matchers picked to fail here */
     int nneg, capneg;
     int npres;                   /* > 0: present (an `only` picked to fail) */
@@ -4982,7 +5049,8 @@ struct asearch {
     const vdp_policy_t *p;
     const vdp_rule_t *ri;
     size_t i;
-    bool only;                   /* rule i's `only` */
+    bool only;                   /* rule i's `only` (D9: or g_also's) */
+    size_t npos;                 /* L[0..npos) must hold: rule i's, and (D9) g_also's */
     bool any_only;               /* an earlier rule's `only`, failed by one more member */
     struct anode *nd;
     size_t nn;
@@ -5029,6 +5097,37 @@ static bool neg_has_lit(const struct anode *n, const char *v) {
     return false;
 }
 
+/* D9: does positive matcher g (NULL: none) hold on literal v, or on decoded
+ * string d? */
+static bool lit_holds(const vdp_arg_t *g, const char *v) {
+    if (!g) return true;
+    struct aseg *sg = malloc(sizeof *sg);
+    if (!sg) return false;
+    sg->state = 2;
+    snprintf(sg->val, sizeof sg->val, "%s", v);
+    sg->vl = (int)strlen(sg->val);
+    bool r = arg_matches(g, sg);
+    free(sg);
+    return r;
+}
+static bool dstr_holds(const vdp_arg_t *g, const char *d, size_t dl) {
+    if (!g) return true;
+    if (g->op == VDP_ARG_PREFIX) {
+        size_t pl = strlen(g->val[0]);
+        return dl >= pl && !memcmp(d, g->val[0], pl);
+    }
+    if (g->op == VDP_ARG_GLOB) return g->prog && prog_match(g->prog, d, dl);
+    if (g->op == VDP_ARG_EQ || g->op == VDP_ARG_IN) {
+        for (int q = 0; q < g->nval; q++) {
+            if (g->val[q][0] != '"') continue;
+            char e[VDP_STR_MAX + 1];
+            int el = json_str_decode(g->val[q], strlen(g->val[q]), e, sizeof e);
+            if (el >= 0 && (size_t)el == dl && !memcmp(e, d, dl)) return true;
+        }
+    }
+    return false;
+}
+
 static bool int_excluded(const struct anode *n, long long x) {
     char v[32];
     snprintf(v, sizeof v, "%lld", x);
@@ -5044,7 +5143,7 @@ static unsigned long long llabs_u(long long x) { return x < 0 ? (unsigned long l
 
 /* an integer the node can hold (the smallest in magnitude found), or false */
 static bool int_find(const struct anode *n, long long *out) {
-    const vdp_arg_t *ps = n->pos;
+    const vdp_arg_t *ps = n->pos, *p2 = n->pos2;
     bool have = false;
     long long best = 0;
 #define TRY(c) do { long long c_ = (c); \
@@ -5052,10 +5151,12 @@ static bool int_find(const struct anode *n, long long *out) {
     if (ps && (ps->op == VDP_ARG_EQ || ps->op == VDP_ARG_IN)) {
         for (int k = 0; k < ps->nval; k++) {
             long long x;
-            if (lit_class(ps->val[k], &x) == AC_INT) TRY(x);
+            if (lit_class(ps->val[k], &x) == AC_INT && lit_holds(p2, ps->val[k])) TRY(x);
         }
-    } else if (!ps || ps->op == VDP_ARG_RANGE) {
+    } else if ((!ps || ps->op == VDP_ARG_RANGE) && (!p2 || p2->op == VDP_ARG_RANGE)) {
         long long lo = ps ? ps->lo : -VDP_ARG_INT_MAX, hi = ps ? ps->hi : VDP_ARG_INT_MAX;
+        if (p2) { if (p2->lo > lo) lo = p2->lo; if (p2->hi < hi) hi = p2->hi; }
+        if (lo > hi) { *out = 0; return false; }
         /* the least value of each maximal run [lo, hi] less the excluded
          * intervals is lo or one past an excluded one's end */
 #define IN(c) ((c) >= lo && (c) <= hi)
@@ -5176,19 +5277,25 @@ static void node_str_set(struct anode *n, const char *d, size_t dl) {
 
 /* AC_STR: 1 (a string, kept), 0 (none), -1 (budget or memory) */
 static int str_find(struct anode *n) {
-    const vdp_arg_t *ps = n->pos;
+    const vdp_arg_t *ps = n->pos, *p2 = n->pos2;
     if (ps && (ps->op == VDP_ARG_EQ || ps->op == VDP_ARG_IN)) {
         for (int k = 0; k < ps->nval; k++) {
             if (ps->val[k][0] != '"') continue;
             char d[VDP_STR_MAX + 1];
             int dl = json_str_decode(ps->val[k], strlen(ps->val[k]), d, sizeof d);
-            if (dl >= 0 && !str_excluded(n, d, (size_t)dl)) { node_str_set(n, d, (size_t)dl); return 1; }
+            if (dl >= 0 && !str_excluded(n, d, (size_t)dl) && dstr_holds(p2, d, (size_t)dl)) {
+                node_str_set(n, d, (size_t)dl);
+                return 1;
+            }
         }
         return 0;
     }
     if (ps && ps->op != VDP_ARG_PREFIX && ps->op != VDP_ARG_GLOB) return 0;
     if (ps && ps->op == VDP_ARG_GLOB && !ps->prog) return 0;
-    size_t cap = 2 + (size_t)n->nneg * VDP_ARG_NIN;
+    if (p2 && p2->op != VDP_ARG_PREFIX && p2->op != VDP_ARG_GLOB) return 0;
+    if (p2 && p2->op == VDP_ARG_GLOB && !p2->prog) return 0;
+    size_t npos = p2 ? 2 : 1;
+    size_t cap = 3 + (size_t)n->nneg * VDP_ARG_NIN;
     struct vdp_prog **own = calloc(cap, sizeof *own), **pg = calloc(cap, sizeof *pg);
     struct ldfa *L = calloc(cap, sizeof *L);
     struct ldfa **comp = calloc(cap, sizeof *comp);
@@ -5200,6 +5307,8 @@ static int str_find(struct anode *n) {
         const char *c = ps ? ps->val[0] : "";
         if (!(own[no++] = pg[m++] = prog_bytes(c, strlen(c), true))) goto out;
     }
+    if (p2 && p2->op == VDP_ARG_GLOB) pg[m++] = p2->prog;
+    else if (p2 && !(own[no++] = pg[m++] = prog_bytes(p2->val[0], strlen(p2->val[0]), true))) goto out;
     for (int k = 0; k < n->nneg; k++) {
         const vdp_arg_t *g = n->neg[k];
         if (g->op == VDP_ARG_GLOB) { if (g->prog) pg[m++] = g->prog; }
@@ -5239,7 +5348,7 @@ static int str_find(struct anode *n) {
             ln = true;
             comp[1] = &LN;
         }
-        int r = prod_search(comp, m == 1 ? 2 : m, false, rep, ncls, wb, sizeof wb, &wl);
+        int r = prod_search_n(comp, m == 1 ? 2 : m, npos, rep, ncls, wb, sizeof wb, &wl);
         if (ln) { ld_free(&LN); prog_free(none); }
         if (r == 1) { node_str_set(n, wb, wl); res = 1; goto free_ld; }
         res = r;
@@ -5247,9 +5356,15 @@ static int str_find(struct anode *n) {
          * no NUL) only if it starts the string. So with rule i's prefix P (or
          * none: P empty), P and then NULs holds unless a prefix picked to
          * fail starts P; the NULs' count avoids the literals. */
-        if (ps && ps->op == VDP_ARG_GLOB) goto free_ld;
+        if ((ps && ps->op == VDP_ARG_GLOB) || (p2 && p2->op == VDP_ARG_GLOB)) goto free_ld;
         const char *P = ps ? ps->val[0] : "";
         size_t pl = strlen(P);
+        if (p2) {                           /* D9: both prefixes: the longer, if the shorter starts it */
+            const char *Q = p2->val[0];
+            size_t ql = strlen(Q);
+            if (ql > pl) { const char *t = P; P = Q; Q = t; size_t tl = pl; pl = ql; ql = tl; }
+            if (memcmp(P, Q, ql)) goto free_ld;
+        }
         for (int k = 0; k < n->nneg; k++) {
             const vdp_arg_t *g = n->neg[k];
             if (g->op == VDP_ARG_PREFIX && strlen(g->val[0]) <= pl && !memcmp(P, g->val[0], strlen(g->val[0])))
@@ -5273,16 +5388,16 @@ out:
  * doesn't. 0, or -1 (budget) */
 static int anode_eval(struct anode *n) {
     unsigned m = 0;
-    const vdp_arg_t *ps = n->pos;
+    const vdp_arg_t *ps = n->pos, *p2 = n->pos2;
     bool negabs = false;
     for (int k = 0; k < n->nneg; k++) if (n->neg[k]->op == VDP_ARG_ABSENT) negabs = true;
-    if ((!ps || ps->op == VDP_ARG_ABSENT) && !negabs && !n->npres) m |= AC_ABS;
-    if (n->force_abs || (ps && ps->op == VDP_ARG_ABSENT)) { n->mask = m; return 0; }
+    if ((!ps || ps->op == VDP_ARG_ABSENT) && (!p2 || p2->op == VDP_ARG_ABSENT) && !negabs && !n->npres) m |= AC_ABS;
+    if (n->force_abs || (ps && ps->op == VDP_ARG_ABSENT) || (p2 && p2->op == VDP_ARG_ABSENT)) { n->mask = m; return 0; }
     if (!ps) m |= AC_CONT;
     static const char *const kw[3] = { "true", "false", "null" };
     static const unsigned kc[3] = { AC_TRUE, AC_FALSE, AC_NULL };
     for (int t = 0; t < 3; t++)
-        if ((!ps || arg_has_lit(ps, kw[t])) && !neg_has_lit(n, kw[t])) m |= kc[t];
+        if ((!ps || arg_has_lit(ps, kw[t])) && (!p2 || arg_has_lit(p2, kw[t])) && !neg_has_lit(n, kw[t])) m |= kc[t];
     if (!ps) {
         for (int k = 0; k < 4096; k++) {
             snprintf(n->num, sizeof n->num, "%d.5", k);
@@ -5291,7 +5406,7 @@ static int anode_eval(struct anode *n) {
     } else if (ps->op == VDP_ARG_EQ || ps->op == VDP_ARG_IN) {
         for (int k = 0; k < ps->nval; k++) {
             long long x;
-            if (lit_class(ps->val[k], &x) == AC_NUM && !neg_has_lit(n, ps->val[k])) {
+            if (lit_class(ps->val[k], &x) == AC_NUM && !neg_has_lit(n, ps->val[k]) && (!p2 || arg_has_lit(p2, ps->val[k]))) {
                 snprintf(n->num, sizeof n->num, "%s", ps->val[k]);
                 m |= AC_NUM;
                 break;
@@ -5388,7 +5503,7 @@ static int a_base(struct asearch *S) {
     size_t m = 0;
     for (size_t k = 0; k < S->nfixed; k++) comp[m++] = &S->L[k];
     for (size_t k = 0; k < S->nr; k++) comp[m++] = &S->L[S->nfixed + (size_t)S->R[k]];
-    return prod_search(comp, m, false, S->rep, S->ncls, S->bw, sizeof S->bw, &S->bwl);
+    return prod_search_n(comp, m, S->npos, S->rep, S->ncls, S->bw, sizeof S->bw, &S->bwl);
 }
 
 /* D4: the call found, written as the Warden writes it and decided by the
@@ -5450,9 +5565,13 @@ static int a_leaf(struct asearch *S, char *wit, size_t wcap, size_t *wlen) {
     for (size_t j = 0; j <= S->i; j++) {
         const vdp_rule_t *r = &S->p->rules[j];
         if (r->kind != VDP_KIND_MCP || r->subj != S->ri->subj) continue;
-        if (j != S->i && !shadows_lbl(S->p, r, S->ri)) continue;
+        if (j != S->i && !shadows_lbl(S->p, r, flt_rule(S->ri))) continue;
         if (!rule_s_holds(r, obj, (size_t)ol)) continue;
-        if (j == S->i) { put_witness(wit, wcap, wlen, obj, (size_t)ol); res = 1; S->why = NULL; }
+        if (j == S->i && (!g_also || rule_s_holds(g_also, obj, (size_t)ol))) {
+            put_witness(wit, wcap, wlen, obj, (size_t)ol);
+            res = 1;
+            S->why = NULL;
+        }
         break;
     }
 out:
@@ -5538,10 +5657,12 @@ static vdp_reach_t reach_args(const vdp_policy_t *p, size_t i, char *wit, size_t
     struct asearch *S = calloc(1, sizeof *S);
     if (!S) { g_reach_why = "arguments"; return VDP_REACH_UNKNOWN; }
     vdp_reach_t res = VDP_REACH_UNKNOWN;
+    const vdp_rule_t *ra = g_also;         /* D9: a second rule that must hold */
     S->p = p;
     S->ri = ri;
     S->i = i;
-    S->only = ri->args->only;
+    S->only = (ri->args && ri->args->only) || (ra && ra->args && ra->args->only);
+    S->npos = ra ? 2 : 1;
     S->why = "argument_budget";
     g_work = 0;
     S->nd = calloc(ARG_NODES_MAX, sizeof *S->nd);
@@ -5554,9 +5675,14 @@ static vdp_reach_t reach_args(const vdp_policy_t *p, size_t i, char *wit, size_t
     size_t nc = 0;
     cr[nc] = ri;
     cidx[nc++] = (int)i;
+    if (ra) {
+        if (ra->kind != VDP_KIND_MCP || ra->b.mask || ra->b.neg) { S->why = "arguments"; goto out; }
+        cr[nc] = ra;
+        cidx[nc++] = (int)(ra - p->rules);
+    }
     for (size_t j = 0; j < i; j++) {
         const vdp_rule_t *r = &p->rules[j];
-        if (r->kind != VDP_KIND_MCP || r->subj != ri->subj || !shadows_lbl(p, r, ri)) continue;
+        if (r->kind != VDP_KIND_MCP || r->subj != ri->subj || !shadows_lbl(p, r, flt_rule(ri))) continue;
         if (r->b.mask || r->b.neg) { S->why = "arguments"; goto out; }
         cr[nc] = r;
         cidx[nc++] = (int)j;
@@ -5585,9 +5711,9 @@ static vdp_reach_t reach_args(const vdp_policy_t *p, size_t i, char *wit, size_t
     for (; nlc < nc; nlc++) if (ld_init(&Lc[nlc], pg[nlc], ncls) < 0) { nlc++; S->why = "state_budget"; goto free_lc; }
     {
         size_t order[RA_MAX + 1], no = 0;
-        order[no++] = 0;
+        for (size_t k = 0; k < S->npos; k++) order[no++] = k;
         for (int pass = 0; pass < 2; pass++)
-            for (size_t k = 1; k < nc; k++) {
+            for (size_t k = S->npos; k < nc; k++) {
                 bool cons = cr[k]->args && cr[k]->args->constrains;
                 if (cons != (pass == 1)) continue;
                 struct ldfa *two[2] = { &Lc[0], &Lc[k] };
@@ -5598,7 +5724,7 @@ static vdp_reach_t reach_args(const vdp_policy_t *p, size_t i, char *wit, size_t
         for (size_t q = 0; q < no; q++) {
             S->L[q] = Lc[order[q]];
             memset(&Lc[order[q]], 0, sizeof Lc[order[q]]);
-            bool cons = q && cr[order[q]]->args && cr[order[q]]->args->constrains;
+            bool cons = q >= S->npos && cr[order[q]]->args && cr[order[q]]->args->constrains;
             if (!cons) S->nfixed = q + 1;
             else S->aidx[S->na++] = cidx[order[q]];
         }
@@ -5619,14 +5745,16 @@ free_lc:
     /* a rule whose glob holds on every base of rule i's can't be avoided
      * there: L_i less L_j is empty */
     for (size_t k = 0; k < S->na; k++) {
-        struct ldfa *two[2] = { &S->L[0], &S->L[S->nfixed + k] };
-        int r = prod_search(two, 2, false, S->rep, S->ncls, NULL, 0, NULL);
+        struct ldfa *cm[3] = { &S->L[0], &S->L[1], &S->L[S->nfixed + k] };
+        if (S->npos == 1) cm[1] = cm[2];
+        int r = prod_search_n(cm, S->npos + 1, S->npos, S->rep, S->ncls, NULL, 0, NULL);
         S->covers[k] = r == 0;
     }
 
     /* the nodes: rule i's pointers, those of each rule that must fail, and
      * the top-level member of each */
-    if (a_add_rule(S, ri->args) < 0) goto out;
+    if (ri->args && a_add_rule(S, ri->args) < 0) goto out;
+    if (ra && ra->args && a_add_rule(S, ra->args) < 0) goto out;
     for (size_t k = 0; k < S->na; k++) {
         const vdp_args_t *A = p->rules[S->aidx[k]].args;
         if (A->only && !S->only) { S->any_only = true; continue; }   /* one more member fails it */
@@ -5641,7 +5769,9 @@ free_lc:
                 best = strlen(S->nd[q].ptr);
                 n->parent = (int)q;
             }
-        if (n->head && S->only && !has_head(ri->args, n->ptr)) n->force_abs = true;
+        if (n->head && ((ri->args && ri->args->only && !has_head(ri->args, n->ptr)) ||
+                        (ra && ra->args && ra->args->only && !has_head(ra->args, n->ptr))))
+            n->force_abs = true;
     }
     /* deeper pointers first: a descendant's pointer is longer */
     for (size_t k = 0; k < S->nn; k++) S->ord[k] = k;
@@ -5649,9 +5779,21 @@ free_lc:
         for (size_t b = a; b > 0 && strlen(S->nd[S->ord[b - 1]].ptr) < strlen(S->nd[S->ord[b]].ptr); b--) {
             size_t t = S->ord[b]; S->ord[b] = S->ord[b - 1]; S->ord[b - 1] = t;
         }
-    for (int q = 0; q < ri->args->n; q++) {
+    for (int q = 0; ri->args && q < ri->args->n; q++) {
         const vdp_arg_t *g = &ri->args->a[q];
         if (!arg_free(g->op)) S->nd[a_node(S, g->ptr)].pos = g;
+    }
+    for (int q = 0; ra && ra->args && q < ra->args->n; q++) {
+        const vdp_arg_t *g = &ra->args->a[q];
+        if (arg_free(g->op)) continue;
+        struct anode *n = &S->nd[a_node(S, g->ptr)];
+        if (!n->pos) n->pos = g;
+        else {
+            n->pos2 = g;
+            bool l1 = n->pos->op == VDP_ARG_EQ || n->pos->op == VDP_ARG_IN;
+            bool l2 = g->op == VDP_ARG_EQ || g->op == VDP_ARG_IN;
+            if (l2 && !l1) { n->pos2 = n->pos; n->pos = g; }
+        }
     }
     for (size_t k = 0; k < S->nn; k++)
         if (anode_eval(&S->nd[k]) < 0) { S->why = "state_budget"; goto out; }
@@ -5720,6 +5862,64 @@ vdp_reach_t vdp_rule_reachable_witness(const vdp_policy_t *p, size_t i,
 
 vdp_reach_t vdp_rule_reachable(const vdp_policy_t *p, size_t i) {
     return vdp_rule_reachable_witness(p, i, NULL, 0, NULL, NULL);
+}
+
+/* v1.53 (D9): is there an action on which rule j is the first to hold (of
+ * the rules that take part whenever rule i does) and rule i holds too? */
+static vdp_reach_t first_with(const vdp_policy_t *p, size_t j, size_t i) {
+    const vdp_rule_t *ri = &p->rules[i];
+    vdp_reach_t rr;
+    g_also = ri;
+    g_also_var = 0;
+    if (ri->args && ri->args->constrains) {
+        /* decided on calls, as rule i's own query (D2 of v1.52) */
+        rr = reach_args(p, j, NULL, 0, NULL);
+    } else {
+        vdp_kind_t kind = ri->kind;
+        bool automaton = false;
+        if (kind != VDP_KIND_HOST) {
+            automaton = vdp_reach_force_automaton;
+            for (size_t k = 0; k <= i && !automaton; k++) {
+                const vdp_rule_t *r = &p->rules[k];
+                if (r->kind == kind && r->subj == ri->subj &&
+                    (r->s.op == VDP_STR_SUFFIX || r->s.op == VDP_STR_CONTAINS || r->s.op == VDP_STR_GLOB))
+                    automaton = true;
+            }
+        }
+        char w[VDP_STR_MAX + 1];
+        size_t wl = 0;
+        uint32_t f = 0;
+        rr = automaton ? reach_automaton(p, j, w, sizeof w, &wl, &f) : reach_trie(p, j, w, sizeof w, &wl, &f);
+        if (rr == VDP_REACHABLE && kind == VDP_KIND_MCP && mcp_base_len(w, wl) != wl) {
+            g_reach_why = "mcp_object";
+            rr = VDP_REACH_UNKNOWN;
+        }
+    }
+    g_also = NULL;
+    g_also_var = 0;
+    return rr;
+}
+
+int vdp_rule_decided_by(const vdp_policy_t *p, size_t i, size_t *out, size_t cap, bool *undecided) {
+    size_t n = 0;
+    bool und = false;
+    if (i >= p->n) { if (undecided) *undecided = true; return 0; }
+    const vdp_rule_t *ri = &p->rules[i];
+    bool cons = ri->args && ri->args->constrains;
+    for (size_t j = 0; j < i; j++) {
+        const vdp_rule_t *r = &p->rules[j];
+        if (r->kind != ri->kind || r->subj != ri->subj) continue;
+        /* the rules rule i's own query took (shadows(): one whose arguments
+         * constrain is left out for a rule without; reach_args takes them) */
+        if (!(cons ? shadows_lbl(p, r, ri) : shadows(p, r, ri))) continue;
+        g_reach_why = "";
+        vdp_reach_t q = first_with(p, j, i);
+        if (q == VDP_REACHABLE) { if (n < cap) out[n] = j; n++; }
+        else if (q == VDP_REACH_UNKNOWN) und = true;
+    }
+    g_reach_why = "";
+    if (undecided) *undecided = und;
+    return (int)n;
 }
 
 /* ------------------------------------------------------------------------ */

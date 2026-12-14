@@ -31,6 +31,14 @@ The grammar is 1.53. See `RELEASE-v1.53.0.md` and
   `--fuzz-v148` and `--fuzz-v152` streams write it on `step_up` and
   `defer` rules (D8). `make fuzz-grant`'s policy has a rule that binds,
   and a grant whose rule binds is refused by both grant parsers.
+- Lint names the lines that cover a rule that can never fire (D9): after
+  each such warning, unchanged, a second line `decided first by lines 4, 5`
+  (`(and perhaps others: not decided)` past a search's budget), and
+  `vdp_check POLICY analyze` gives a DEAD rule `decided_by` and
+  `decided_by_complete`. Each line is the earlier rule's own reachability
+  question with the dead rule's atom and matchers added, in the same
+  searches; the cross-check asks the reference solver the same. The
+  summary, the exit status and the Warden's load messages are unchanged.
 - `make test-v1530` (`tests/test_v1530.sh`), in CI, with a live part
   under a Warden. The shared soak's run G binds its deletion's reason.
 

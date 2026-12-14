@@ -2125,12 +2125,14 @@ def str_atom_bytes(r, bs):
 LEGACY_OPS = ("prefix", "eq", "host")
 
 
-def oracle_reach_bytes(rules, i):
+def oracle_reach_bytes(rules, i, also=None):
     k = rules[i]["kind"]
     rs = [r for r in rules[:i + 1] if r["kind"] == k]
-    bs = ByteStr(rs)
+    bs = ByteStr(rs + ([rules[also]] if also is not None else []))
     f = smt.BitVec("f", 32, ctx=CTX)
     here = smt.And(str_atom_bytes(rules[i], bs), bv_atom(rules[i], f))
+    if also is not None:
+        here = smt.And(here, str_atom_bytes(rules[also], bs), bv_atom(rules[also], f))
     before = [smt.Not(smt.And(str_atom_bytes(r, bs), bv_atom(r, f)))
               for r in rules[:i] if r["kind"] == k]
     return "REACHABLE" if sat(bs.domain(), fdomain(f), here, *before) else "DEAD"
@@ -2150,10 +2152,12 @@ def oracle_reach_bytes(rules, i):
 # The procedure's answer must equal (2), and must agree with (1) whenever (1)
 # is conclusive.
 
-def flag_signatures(rules, i, earlier):
+def flag_signatures(rules, i, earlier, also=None):
     f = smt.BitVec("f", 32, ctx=CTX)
     so = smt.Solver(ctx=CTX)
     so.add(fdomain(f), bv_atom(rules[i], f))
+    if also is not None:
+        so.add(bv_atom(rules[also], f))
     atoms = [bv_atom(rules[j], f) for j in earlier]
     out = []
     while so.check() == smt.sat:
@@ -2166,14 +2170,15 @@ def flag_signatures(rules, i, earlier):
     return out
 
 
-def oracle_reach_rx(rx, rules, i, stats):
+def oracle_reach_rx(rx, rules, i, stats, also=None):
     k = rules[i]["kind"]
     earlier = [j for j in range(i) if rules[j]["kind"] == k]
+    pos = [rules[i]["lang"]] + ([rules[also]["lang"]] if also is not None else [])
     # (2) derivatives, per flag signature
     deriv = "DEAD"
-    for sig, fv in flag_signatures(rules, i, earlier):
+    for sig, fv in flag_signatures(rules, i, earlier, also):
         shadow = [rules[j]["lang"] for j, on in zip(earlier, sig) if on]
-        q = rx.conj(rules[i]["lang"], *[rx.neg(x) for x in shadow])
+        q = rx.conj(*pos, *[rx.neg(x) for x in shadow])
         if rx.shortest(q, L) is not None:
             deriv = "REACHABLE"
             break
@@ -2181,6 +2186,8 @@ def oracle_reach_rx(rx, rules, i, stats):
     s, f = smt.String("s", ctx=CTX), smt.BitVec("f", 32, ctx=CTX)
     memo = {}
     here = smt.And(smt.InRe(s, rx_to_smt(rx, rules[i]["lang"], memo)), bv_atom(rules[i], f))
+    if also is not None:
+        here = smt.And(here, smt.InRe(s, rx_to_smt(rx, rules[also]["lang"], memo)), bv_atom(rules[also], f))
     before = [smt.Not(smt.And(smt.InRe(s, rx_to_smt(rx, rules[j]["lang"], memo)), bv_atom(rules[j], f)))
               for j in earlier]
     r, so = check(smt.InRe(s, smt.Star(_byte_re())), fdomain(f), here, *before, timeout=10000)
@@ -2225,12 +2232,12 @@ def args_universe(rules):
     return sorted(U)
 
 
-def oracle_reach_args(rx, rules, i, stats):
+def oracle_reach_args(rx, rules, i, stats, also=None):
     k = rules[i]["kind"]
     rs = [j for j in range(i + 1) if rules[j]["kind"] == k]
     if any(rules[j].get("mask") for j in rs):
         raise RuntimeError("an mcp rule with a flag atom")
-    U = args_universe([rules[j] for j in rs])
+    U = args_universe([rules[j] for j in rs] + ([rules[also]] if also is not None else []))
     s = smt.String("s", ctx=CTX)
     T = {u: smt.Int("t" + u, ctx=CTX) for u in U}
     S = {u: smt.String("s" + u, ctx=CTX) for u in U}
@@ -2283,24 +2290,42 @@ def oracle_reach_args(rx, rules, i, stats):
                 c += [smt.Not(E)] + [T[u] == T_ABS for u in tops if u not in heads]
         return smt.And(*c)
 
-    r, so = check(*dom, holds(rules[i]), *[smt.Not(holds(rules[j])) for j in rs[:-1]], timeout=20000)
-    stats["v152_solver"] = stats.get("v152_solver", 0) + 1
+    pos = [holds(rules[i])] + ([holds(rules[also])] if also is not None else [])
+    r, so = check(*dom, *pos, *[smt.Not(holds(rules[j])) for j in rs[:-1]], timeout=20000)
+    if also is None:                            # a rule's own answer (D9's questions are counted apart)
+        stats["v152_solver"] = stats.get("v152_solver", 0) + 1
     if r == smt.unknown:
         raise RuntimeError(f"rule {i}: the solver's answer on the arguments is unknown")
     return "REACHABLE" if r == smt.sat else "DEAD"
 
 
-def oracle_reach(rx, rules, i, stats):
-    if constrains(rules[i]):                    # v1.52 step 2: decided on calls
-        return oracle_reach_args(rx, rules, i, stats)
+def oracle_reach(rx, rules, i, stats, also=None):
+    """also (v1.53 D9): a later rule that must hold too"""
+    if constrains(rules[i]) or (also is not None and constrains(rules[also])):
+        return oracle_reach_args(rx, rules, i, stats, also)      # v1.52 step 2: decided on calls
     # v1.48 step 1: a rule whose arguments constrain holds on no object
     # without arguments, so shadows nothing (moved to a kind of its own)
     rules = [dict(r, kind="!" + r["kind"]) if constrains(r) and j != i else r for j, r in enumerate(rules)]
     k = rules[i]["kind"]
-    if all(r["op"] in LEGACY_OPS for r in rules[:i + 1] if r["kind"] == k):
-        return oracle_reach_bytes(rules, i)
+    if all(r["op"] in LEGACY_OPS for r in rules[:i + 1] + ([rules[also]] if also is not None else [])
+           if r["kind"] == k):
+        return oracle_reach_bytes(rules, i, also)
     stats["reach_regex"] += 1
-    return oracle_reach_rx(rx, rules, i, stats)
+    return oracle_reach_rx(rx, rules, i, stats, also)
+
+
+def oracle_decided_by(rx, rules, i, stats):
+    """v1.53 (D9): the earlier rules of DEAD rule i's kind that are the first
+    to hold on some action rule i holds on (a rule whose arguments constrain
+    takes no part for one without, as in oracle_reach)"""
+    k = rules[i]["kind"]
+    out = []
+    for j in range(i):
+        if rules[j]["kind"] != k or (constrains(rules[j]) and not constrains(rules[i])):
+            continue
+        if oracle_reach(rx, rules, j, stats, also=i) == "REACHABLE":
+            out.append(j)
+    return out
 
 
 # ------------------------------------------------------------ procedure IO --
@@ -3404,6 +3429,25 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
             if got != want:
                 fails.append(f"{policy}: rule {i} (line {rules[i]['line']}) reach{label} C={got} oracle={want}")
                 continue
+            if got == "DEAD":
+                # v1.53 (D9): the covering lines, by the reference solver
+                try:
+                    dw = [rules[j]["line"] for j in oracle_decided_by(rx, rules, i, stats)]
+                except RuntimeError as e:
+                    stats["v153_decided_by_inconclusive"] = stats.get("v153_decided_by_inconclusive", 0) + 1
+                    dw = None
+                dg = res.get("decided_by")
+                if dg is None:
+                    fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} DEAD without decided_by")
+                elif dw is not None:
+                    full = res.get("decided_by_complete")
+                    if (dg != dw) if full else not set(dg) <= set(dw):
+                        fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} decided_by "
+                                     f"C={dg} (complete={full}) oracle={dw}")
+                    else:
+                        stats["v153_decided_by"] = stats.get("v153_decided_by", 0) + 1
+                        if not full:
+                            stats["v153_decided_by_partial"] = stats.get("v153_decided_by_partial", 0) + 1
             if constrains(rules[i]):
                 # v1.52 step 2 (D7): the answer is the solver's; a witness
                 # falls to its rule, on the object, by the oracle's reading
@@ -4292,6 +4336,11 @@ def main():
               f"alike, {g('v152_witnesses', 0)} witnesses falling to their rule; "
               f"{sum(v for k, v in stats.items() if k.startswith('v152_unknown_'))} not decided at a budget; "
               f"solver inconclusive {g('v152_solver_inconclusive', 0)}")
+    if any(k.startswith("v153_") for k in stats):
+        g = stats.get
+        print(f"smt_crosscheck: v1.53 covering lines: {g('v153_decided_by', 0)} DEAD rules' decided_by agree "
+              f"with the solver ({g('v153_decided_by_partial', 0)} of them marked not complete, a subset); "
+              f"solver inconclusive {g('v153_decided_by_inconclusive', 0)}")
     if a.fuzz_v151:
         g = stats.get
         print(f"smt_crosscheck: v1.51 caps: {g('v151_policies', 0)} policies ({g('v151_rejected', 0)} rejected by "

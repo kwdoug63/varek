@@ -28,7 +28,15 @@
 #      leaves out what its proposal binds (the call within the grant);
 #   4. lint (D5): v1.51.1's note isn't printed for a bound pointer; under
 #      1.53 its hint says to bind, under 1.51 it is 1.51.1's byte for byte;
-#      neither changes the summary or the exit status.
+#      neither changes the summary or the exit status;
+#   6. the covering lines (D9): after each DEAD warning, which stays byte for
+#      byte, lint names the earlier lines that decide the rule's actions
+#      first: on v1.52's examples, by the trie and the automaton searches,
+#      on flags and on a host wildcard; two lines when two cover it; not a line that overlaps it
+#      only where a still-earlier line decides; "(and perhaps others: not
+#      decided)" past the budget; none, with the reason, for a rule that
+#      holds on nothing; analyze's decided_by and decided_by_complete, on
+#      DEAD rules only; the Warden's load summary unchanged.
 #
 #   test_v1530.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -303,6 +311,93 @@ grep -qF "l4.txt:5: note: an approval under this step_up rule can't bind /recipi
   ! grep -q "l4.txt:5: note:.*line 4" <<<"$o" &&
   pass "another rule's bind is not a decision: the note names the rule that decides (line 6), not the one that binds" ||
   flunk "bind elsewhere: $o"
+
+echo "== 6. the covering lines (D9) =="
+# cover NAME LINE WANT: lint's second line for DEAD rule LINE, after "NAME.txt:LINE: "
+cover() {
+    local o; o="$("$VDP" "$OUT/$1.txt" lint 2>&1)"
+    if [ "$(grep -c "^$OUT/$1.txt:$2: " <<<"$o")" = 2 ] &&
+       grep -A1 "^$OUT/$1.txt:$2: .* can never fire (every action it matches is decided by an earlier rule, or it matches no string within the length bound)$" <<<"$o" |
+         tail -1 | grep -qxF "$OUT/$1.txt:$2: $3"; then
+        pass "$1: line $2: $3"
+    else
+        flunk "$1: line $2: want '$3', got: $(grep "^$OUT/$1.txt:$2: " <<<"$o")"
+    fi
+}
+H2="require warden 1.51\n$H"
+# v1.52's examples (test_v1520.sh)
+printf "$H2""deny mcp $U tools/call fs_write arg /path prefix \"/etc\"\nstep_up mcp $U tools/call fs_write arg /path prefix \"/etc/hosts\"\nallow mcp $U tools/call search arg /limit range 1..50\ndeny mcp $U tools/call search arg /limit range 10..20\nallow mcp $U tools/call opt arg /opts absent arg /opts/force =true\n" > "$OUT/why.txt"
+cover why 5 "decided first by line 4"
+cover why 7 "decided first by line 6"
+cover why 8 "decided first by no line: it matches no action within the length bound"
+printf "$H2""deny mcp $U tools/call s arg /x absent\nallow mcp $U tools/call s arg /x absent\n" > "$OUT/abs.txt"
+cover abs 5 "decided first by line 4"
+printf "$H2""deny mcp $U tools/call w arg /p prefix \"/srv\"\nallow mcp $U tools/call w arg /p glob \"/srv/**\"\n" > "$OUT/glob.txt"
+cover glob 5 "decided first by line 4"
+printf "$H2""deny mcp $U tools/call s arg /a =1 only\nallow mcp $U tools/call s arg /a =1 only\n" > "$OUT/only.txt"
+cover only 5 "decided first by line 4"
+printf "$H2""allow mcp $U tools/call s arg /x drop arg /y set 1\nallow mcp $U tools/call s arg /x =1\n" > "$OUT/drop.txt"
+cover drop 5 "decided first by line 4"
+printf "$H2""deny mcp $U tools/call s arg /x prefix \"\"\nallow mcp $U tools/call s\ndeny mcp $U tools/call t\nallow mcp $U tools/call t arg /x =1\n" > "$OUT/d3.txt"
+cover d3 7 "decided first by line 6"
+printf "$H2""deny mcp $U tools/call s arg /a/b =1\nallow mcp $U tools/call s arg /a =3 arg /a/b =1\n" > "$OUT/nest.txt"
+cover nest 5 "decided first by no line: it matches no action within the length bound"
+# two lines cover it: arguments, and paths by flags
+printf "$H2""allow mcp $U tools/call s arg /n range 1..10\ndeny mcp $U tools/call s arg /n range 11..50\nstep_up mcp $U tools/call s arg /n range 5..40\n" > "$OUT/cov.txt"
+cover cov 6 "decided first by lines 4, 5"
+printf "$H2""deny mcp $U tools/call s arg /m =\"a\"\ndeny mcp $U tools/call s arg /m =\"b\"\nallow mcp $U tools/call s arg /m in [\"a\",\"b\"]\n" > "$OUT/in.txt"
+cover in 6 "decided first by lines 4, 5"
+printf "allow path /data/ readonly\ndeny path /data/\nallow path /data/f\n" > "$OUT/flags.txt"
+cover flags 3 "decided first by lines 1, 2"
+# a line that overlaps it only where a still-earlier line decides: not named
+printf "$H2""allow mcp $U tools/call s arg /n range 1..10\ndeny mcp $U tools/call s arg /n range 1..10\ndeny mcp $U tools/call s arg /n range 11..50\nstep_up mcp $U tools/call s arg /n range 5..40\n" > "$OUT/still.txt"
+cover still 5 "decided first by line 4"
+cover still 7 "decided first by lines 4, 6"
+printf "allow path /usr/ readonly\nallow path /usr/lib/ readonly\ndeny path /usr/lib/x readonly\n" > "$OUT/trie.txt"
+cover trie 3 "decided first by line 1"
+printf "deny path glob /tmp/*.sh\nallow path glob /tmp/**\nallow path glob /tmp/a*.sh readonly\n" > "$OUT/auto.txt"
+cover auto 3 "decided first by line 1"
+# hosts (the trie, with a wildcard): a name's port and a wildcard's suffix
+# meet on the strings reachability reads, so line 1 is named too
+printf "require warden 1.25\nallow host example.com\ndeny host *.example.com\ndeny host *.a.example.com:80\n" > "$OUT/host.txt"
+cover host 4 "decided first by lines 2, 3"
+# past the budget (test_v1520.sh's construction): a rule DEAD under a line
+# without arguments, after a line the same as it whose search hits the budget
+python3 - "$OUT/budget.txt" "$U" <<'EOF'
+import itertools, sys
+out, U = sys.argv[1], sys.argv[2]
+L = ["require warden 1.51\nproxy inspect\nallow host t.example:443\n"]
+for k in range(30):
+    L.append(f'deny mcp {U} tools/call s arg /x glob "v{k}*" arg /y prefix "v{k}"\n')
+for c in itertools.product([0, 1], repeat=5):
+    L.append(f"deny mcp {U} tools/call s " + " ".join(f"arg /p{k} ={v}" for k, v in enumerate(c)) + "\n")
+B = f'allow mcp {U} tools/call s arg /x glob "v*" arg /y glob "v*" ' + " ".join(f"arg /p{k} range 0..1" for k in range(5)) + "\n"
+open(out, "w").write("".join(L + [B, f"deny mcp {U} tools/call s\n", B]))
+EOF
+o="$("$VDP" "$OUT/budget.txt" lint 2>&1)"
+grep -q "budget.txt:68: decided first by lines 4, 5, .*, 65 (and perhaps others: not decided)$" <<<"$o" &&
+  grep -q "budget.txt:66: reachability not decided (the search over the arguments hit its budget)" <<<"$o" &&
+  [ "$(tail -1 <<<"$o")" = "$OUT/budget.txt: 66 rules, 21 can never fire, 1 not decided" ] &&
+  pass "past the budget: '(and perhaps others: not decided)'; the summary counts as before" ||
+  flunk "budget: $(grep 'budget.txt:6[68]' <<<"$o")"
+# analyze: decided_by on DEAD rules only, as line numbers
+keys() {
+    "$VDP" "$OUT/$1.txt" analyze | python3 -c '
+import json, sys
+for l in sys.stdin:
+    d = json.loads(l)
+    if d["line"] == int(sys.argv[1]) or ("decided_by" in d and d["reach"] != "DEAD"):
+        print(d["reach"], d.get("decided_by"), d.get("decided_by_complete"))' "$2"
+}
+[ "$(keys cov 6)" = "DEAD [4, 5] True" ] && [ "$(keys still 7)" = "DEAD [4, 6] True" ] &&
+  [ "$(keys why 8)" = "DEAD [] True" ] && [ "$(keys why 4)" = "REACHABLE None None" ] &&
+  [ "$(keys budget 68 | cut -c1-14)" = "DEAD [4, 5, 6," ] && [ "$(keys budget 68 | awk '{print $NF}')" = False ] &&
+  [ "$(keys budget 66)" = "UNKNOWN None None" ] &&
+  pass "analyze: decided_by (lines) and decided_by_complete on DEAD rules only" ||
+  flunk "analyze: $(keys cov 6) / $(keys why 8) / $(keys budget 68 | tail -c 40)"
+o="$("$WARDEN" "$OUT/cov.txt" -- /bin/true 2>&1)"
+grep -q "loaded policy .* with 4 rules (1 can never fire)" <<<"$o" && ! grep -q "decided first" <<<"$o" &&
+  pass "the Warden's load messages unchanged" || flunk "load: $(grep -i 'loaded\|decided' <<<"$o")"
 
 echo
 [ "$fail" = 0 ] && echo "test_v1530: PASS ($n checks)" || echo "test_v1530: FAIL"
