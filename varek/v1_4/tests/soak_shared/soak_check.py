@@ -65,7 +65,8 @@ side:
      "closed", no note), each with the SHA-256 its mcp_body record names,
      each with the credential the gateway put in; each refused create
      refused on its arguments; one proposal a deletion, naming that task's
-     id (D6), approved, and the deletion allowed under its grant; the audit
+     id (D6) and (v1.53.0) the reason its rule binds, approved, the server
+     getting that reason, and the deletion allowed under its grant; the audit
      passes (each object, narrowing and proposal checked again).
 
 It also reports the time each task took, the Warden's time per decision for
@@ -778,8 +779,8 @@ def check_g(a, say, problems, D):
     if not any(r.get("event") == "run_end" for r in recs):
         problems.append("G: the stream has no run_end")
     try:
-        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 48):
-            problems.append(f"G: the Warden is {rs.get('warden')}, not 1.48 or later")
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 53):
+            problems.append(f"G: the Warden is {rs.get('warden')}, not 1.53 or later (its policy binds)")
     except ValueError:
         problems.append(f"G: the Warden's version {rs.get('warden')!r}")
     start = next((r for r in agent if r.get("start")), {})
@@ -847,11 +848,15 @@ def check_g(a, say, problems, D):
             or set(ends) - {"approved", "abandoned"} or ends.get("abandoned", 0) > 1:
         problems.append(f"G: {ok_dels} deletions approved, but {len(props)} proposals, endings {ends}, {len(grants)} "
                         f"grants, {approved} approvals, {len(under)} allowed under a grant")
-    want_tids = [r.get("task_id") for r in aturns]
-    named = [re.search(r'arg /task_id ="([^"]*)" only', str(r.get("proposal"))) for r in props]
-    if [m.group(1) if m else None for m in named] != want_tids[:len(props)]:
-        problems.append(f"G: the proposals do not name their deletions' tasks (D6): "
-                        f"{[m.group(1) if m else None for m in named][:3]} for {want_tids[:3]}")
+    # v1.53.0: and the reason the rule binds (arg /reason bind), the turn's
+    want_tids = [(r.get("task_id"), f"turn-{r.get('turn')}") for r in aturns]
+    named = [re.search(r'arg /task_id ="([^"]*)" arg /reason ="([^"]*)" only', str(r.get("proposal"))) for r in props]
+    if [m.groups() if m else None for m in named] != want_tids[:len(props)]:
+        problems.append(f"G: the proposals do not name their deletions' tasks and reasons (D6, v1.53 D3): "
+                        f"{[m.groups() if m else None for m in named][:3]} for {want_tids[:3]}")
+    if [(r.get("arguments") or {}).get("reason") for r in dels] != [w[1] for w in want_tids[:len(dels)]]:
+        problems.append(f"G: the server's deletions are not the approved ones with their reasons: "
+                        f"{[(r.get('arguments') or {}) for r in dels][:3]}")
     for k in ("create", "refused", "narrowed", "approved"):
         xs = [r[k + "_ms"] for r in turns if isinstance(r.get(k + "_ms"), (int, float))]
         if xs:

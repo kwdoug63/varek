@@ -15,8 +15,10 @@ refusal ends one). After initialize, each turn, one line of JSON on stdout:
             and a note: 200, the rule setting status to "closed" and
             dropping the note on the way (D5);
   approved  every tenth turn, delete-osdk-todo-task on the turn's task,
-            which a step_up rule holds (mode=hold) until soak_approver.py
-            approves the grant it proposes, naming that task_id (D6): 200.
+            with the reason "turn-N", which a step_up rule holds
+            (mode=hold) until soak_approver.py approves the grant it
+            proposes, naming that task_id (D6) and (v1.53.0) the reason,
+            which the rule binds: 200.
 The time each call took is recorded (ms). It runs for SECONDS, a turn every
 INTERVAL.
 
@@ -114,7 +116,8 @@ def main():
             r["narrowed"], r["narrowed_ms"], _ = call("modify-osdk-todo-task-status",
                                                       {"task_id": tid, "status": "open", "note": f"turn {n}"})
             if n % 10 == 9:
-                r["approved"], r["approved_ms"], _ = call("delete-osdk-todo-task", {"task_id": tid}, a.hold + 30)
+                r["approved"], r["approved_ms"], _ = call("delete-osdk-todo-task", {"task_id": tid, "reason": f"turn-{n}"},
+                                                                 a.hold + 30)
         r["ok"] = r["create"] == 200 and bool(tid) and r["refused"] == 403 and r.get("narrowed") == 200 and \
             r.get("approved", 200) == 200
         print(json.dumps(r), flush=True)

@@ -796,6 +796,7 @@ Since then, shipped (§2.33 to §2.43):
 - **v1.51.0** (December 12, 2026): a cap on how often an approval may be used.
 - **v1.51.1** (December 13, 2026), a patch release after this edition: lint counts the rules it could not decide, and notes an argument an approval can't bind. Nothing the Warden decides changes.
 - **v1.52.0** (December 2026), after this edition: lint decides whether a rule with arguments can fire, REACHABLE with a call the rules' own evaluation checks, DEAD, or not decided past a budget, cross-checked against the reference solver on calls. Nothing the Warden decides at a call changes.
+- **v1.53.0** (December 2026), after this edition: an approval binds an argument its rule doesn't decide on (`arg POINTER bind`), the proposal naming its value and the grant allowing that value alone, with no decision changed; and an approval's allow line must be its proposal's.
 
 Next, stated as direction and not claimed as shipped:
 
@@ -890,6 +891,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | **v1.51.0 (Dec 12, 2026)** | **A cap on a grantable rule's grants (`max_count=N`, `single_use`), enforced by both grant parsers; each use certified, checked and recounted; an expired standing grant skipped.** |
 | v1.51.1 (Dec 13, 2026) | Lint counts the rules it could not decide, and notes an argument an approval can't bind; nothing the Warden decides changes (a patch release after this edition). |
 | v1.52.0 (Dec 2026) | Lint decides whether a rule with arguments can fire, with a checked call or DEAD, cross-checked against the reference solver; nothing the Warden decides at a call changes (after this edition). |
+| v1.53.0 (Dec 2026) | An approval binds an argument its rule doesn't decide on, with no decision changed; an approval's allow line must be its proposal's (after this edition). |
 | v1.11 (candidate) | Bounded sequence fragment for cross-action data flow. |
 
 ---

@@ -23,6 +23,9 @@
 #      the bound value refused with no proposal; the server gets exactly the
 #      approved calls. D4 for a path is test_v1420.sh's, for an argument a
 #      rule decides on test_v1480.sh's, joined approvals test_v1510.sh's;
+#   5. the audit (D8, D4): it passes the live run, and fails it with a
+#      proposal's bound pointer left out, and with a grant whose allow line
+#      leaves out what its proposal binds (the call within the grant);
 #   4. lint (D5): v1.51.1's note isn't printed for a bound pointer; under
 #      1.53 its hint says to bind, under 1.51 it is 1.51.1's byte for byte;
 #      neither changes the summary or the exit status.
@@ -244,6 +247,39 @@ C = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 C = [r for r in C if r.get("method") == "tools/call"]
 sys.exit(0 if [r["arguments"]["to"] for r in C] == ["a@x.example", "b@x.example"] else 1)
 PY
+
+    echo "== 5. the audit (D4, D8) =="
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$LP" --checker "$CERT" "$OUT/b.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" &&
+      pass "the audit passes the run: each proposal names its bound values, each grant has its proposal's allow line" ||
+      flunk "audit: $(grep -E 'PROBLEM|FAIL' <<<"$o" | head -4)"
+    # bforge LABEL PYTHON WORDS: the audit fails the forged stream, for its own reason
+    bforge() {
+        (cd "$HERE/tests" && python3 v1270_forge.py "$OUT/b.log" "$OUT/fb.log" "$2") > /dev/null 2>&1
+        if python3 "$HERE/tools/varek_audit.py" --policy "$LP" --checker "$CERT" "$OUT/fb.log" > "$OUT/fb.out" 2>&1; then
+            flunk "forged: $1 (the audit passed it)"
+        elif grep -qF -- "$3" "$OUT/fb.out"; then pass "forged: $1"
+        else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$OUT/fb.out" | head -2 | tr '\n' ' '))"; fi
+    }
+    SU="[r for r in recs if isinstance(r, dict) and r.get('event') == 'step_up' and 'a@x.example' in r.get('proposal', '')][0]"
+    bforge "a proposal with its bound pointer left out" \
+      "$SU['proposal'] = $SU['proposal'].replace(' arg /to =\"a@x.example\"', '')" \
+      "step_up $ID1: its grant does not name the call's arguments"
+    # the first grant's text without its bound pointer, its id (the text's
+    # SHA-256) changed in the records that name it: the call under it is
+    # within it, so the D4 check alone refuses it
+    bforge "a grant whose allow line leaves out the bound pointer its proposal names (D4)" "
+import hashlib
+g = [r for r in recs if isinstance(r, dict) and r.get('event') == 'grant'][0]
+old = g['id']
+g['text'] = g['text'].replace(' arg /to =\"a@x.example\"', '')
+g['id'] = hashlib.sha256(g['text'].encode()).hexdigest()
+for r in recs:
+    if isinstance(r, dict):
+        for k in ('grant', 'cert_grant'):
+            if r.get(k) == old:
+                r[k] = g['id']" \
+      "approves $ID1, and its allow line is not the proposal's"
 fi
 
 echo "== 4. lint =="
