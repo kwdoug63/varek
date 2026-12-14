@@ -278,6 +278,8 @@ typedef enum {
     VDP_ARG_ABSENT,      /* absent */
     VDP_ARG_DROP,        /* drop: MODIFY, the member removed (D5; allow rules only) */
     VDP_ARG_SET,         /* set LITERAL: MODIFY, the member set to it (D5; allow rules only) */
+    VDP_ARG_BIND,        /* v1.53 (docs/security/v1.53-bind.md, D1): bind: holds on every value and on
+                          * absence, and names the pointer so an approval binds it (step_up, defer) */
 } vdp_arg_op_t;
 typedef struct {
     vdp_arg_op_t      op;
@@ -292,7 +294,7 @@ struct vdp_args {
     vdp_arg_t  a[VDP_ARG_MAX];
     bool       only;       /* D3: no top-level member beyond the first tokens the rule names */
     bool       hash;       /* D7: record-args=hash */
-    bool       constrains; /* a matcher (not drop or set) or `only`: the rule holds on some arguments only */
+    bool       constrains; /* a matcher (not drop, set or bind) or `only`: the rule holds on some arguments only */
 };
 typedef struct vdp_args vdp_args_t;
 
@@ -509,6 +511,7 @@ typedef struct {
     vdp_label_t   labels[VDP_MAX_LABELS];
     size_t        nlabels;
     uint64_t      sticky;
+    int           req_maj, req_min;  /* v1.53: the highest `require warden` (0.0: none), for lint's hints */
 } vdp_policy_t;
 
 #define VDP_MAX_HELD_DEFAULT    8
@@ -1140,7 +1143,7 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 51     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 53     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1152,7 +1155,8 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
                                  * closed; v1.51 step 1: max_count= and single_use on a
                                  * grantable line, which the Warden refuses at load until
                                  * v1.51 step 2 enforces them, so a policy naming them fails
-                                 * closed) */
+                                 * closed; v1.53 step 1: an mcp rule's arg POINTER bind, on
+                                 * step_up and defer rules) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
@@ -1182,8 +1186,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * stay as in 1.49.0; v1.51.0: a cap on a line's grants, max_count= and
  * single_use, each use certified, and an expired standing grant skipped, the
  * grammar 1.51 with it; v1.52.0: lint and the load-time analysis decide
- * whether a rule with arguments can fire, the grammar stays 1.51) */
-#define VDP_WARDEN_REL_MINOR 52
+ * whether a rule with arguments can fire, the grammar stays 1.51; v1.53.0: an
+ * approval binds an argument its rule doesn't decide on (arg P bind), and an
+ * approval's allow line is the proposal's, the grammar 1.53 with it) */
+#define VDP_WARDEN_REL_MINOR 53
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test

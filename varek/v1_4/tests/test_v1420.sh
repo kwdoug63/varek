@@ -30,7 +30,8 @@
 #   5. A read the step_up rule refuses proposes the narrowest grant, which
 #      the approvers' socket lists only to who may answer it. The agent's own
 #      user, another user (no approvers=), and grants wider than the proposal
-#      (count, time, run, another step_up rule) are refused; root approves,
+#      (count, time, run, another step_up rule, and from 1.53 another allow
+#      line) are refused; root approves,
 #      the next read is allowed with both halves checked, exactly once; a
 #      denial and a late answer; the records; the audit passes, and refuses
 #      each forgery for its own reason (the text edited, the grant or a
@@ -521,6 +522,10 @@ o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 9\nallow path $W/data/r.csv\nfor
 grep -q "not for this run" <<<"$o" && pass "... another run's" || flunk "another run: $o"
 o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 10\nallow host api.example.test:443\nfor run=$RUN\ncount 1\nuntil $U\n")"
 grep -q "another step_up rule" <<<"$o" && pass "... one under another step_up rule" || flunk "another rule: $o"
+o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 9\nallow path $W/data/\nfor run=$RUN\ncount 1\nuntil $U\n")"
+grep -q "its allow line is not the proposal's" <<<"$o" &&
+  pass "... and, from 1.53 (v1.53 D4), one whose count and time are no wider but whose allow line is another (the directory)" ||
+  flunk "another allow line: $o"
 o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 9\ndeny path $W/data/r.csv\nfor run=$RUN\ncount 1\n")"
 grep -q "refused" <<<"$o" && pass "... a grant the procedure does not read (a deny rule)" || flunk "deny rule in a grant: $o"
 o="$(apv 0 0 "approve $ID1\nreason test_v1420")"

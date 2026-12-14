@@ -87,11 +87,12 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 51     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 53     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
                                    * approver-issuer, approvers=idp:GROUP, a grant's approver line;
                                    * v1.48 step 1: an mcp rule's arg, only, record-args=hash;
-                                   * v1.51 step 1: max_count= and single_use on grantable lines */
+                                   * v1.51 step 1: max_count= and single_use on grantable lines;
+                                   * v1.53 step 1: arg POINTER bind on step_up and defer rules */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -288,7 +289,7 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *out);
  * matchers, `only` and `record-args=hash`; 0 if the rule names none; -1 if
  * there is no rule i. vdpc_rule_arg: matcher k (0 to n - 1). */
 enum { VDPC_ARG_EQ = 1, VDPC_ARG_IN, VDPC_ARG_RANGE, VDPC_ARG_PREFIX, VDPC_ARG_GLOB, VDPC_ARG_ABSENT,
-       VDPC_ARG_DROP, VDPC_ARG_SET };
+       VDPC_ARG_DROP, VDPC_ARG_SET, VDPC_ARG_BIND };
 typedef struct {
     int         op;                   /* VDPC_ARG_* */
     const char *ptr;                  /* the pointer, as written */

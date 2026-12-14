@@ -433,7 +433,7 @@ args_ok:;
     }
     /* v1.48 step 1: each mcp rule's arguments, as `vdp_check POLICY args` prints them */
     if (!strcmp(argv[2], "args")) {
-        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set" };
+        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind" };
         for (size_t i = 0; i < pol.n; i++) {
             int na;
             bool only, hash;

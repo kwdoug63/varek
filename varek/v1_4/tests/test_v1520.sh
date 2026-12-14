@@ -65,9 +65,10 @@ expect() {
 
 echo "== 1. decided =="
 v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>&1)"
-grep -q 'VAREK Warden  1\.52\.0 ' <<<"$v" && pass "the Warden reports 1.52.0" || flunk "version: $v"
-printf 'require warden 1.52\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
-[ "$("$VDP" "$OUT/r152.txt" lint > /dev/null 2>&1; echo $?)" = 2 ] && pass "the grammar stays 1.51: require warden 1.52 refused (D8)" ||
+python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 52, 0) else 1)' "$v" &&
+  pass "the Warden reports 1.52.0 or later" || flunk "version: $v"
+printf 'require warden 1.54\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
+[ "$("$VDP" "$OUT/r152.txt" lint > /dev/null 2>&1; echo $?)" = 2 ] && pass "1.52 added no grammar (D8; 1.53 does): require warden 1.54 refused" ||
   flunk "grammar: $("$VDP" "$OUT/r152.txt" lint 2>&1)"
 rm -f "$OUT/r152.txt"
 # the design's three examples
@@ -202,7 +203,7 @@ bad=0 cmp=0
 for f in "$OUT"/*.txt; do
     case "$f" in */budget.txt) continue ;; esac
     # the lines of the rules whose arguments constrain (vdp_check's args reading)
-    cl="$("$VDP" "$f" args | awk -F'\t' '($1 == "args" && $3 == "only") || ($1 == "arg" && $4 != "drop" && $4 != "set") {print $2}' | sort -un | tr '\n' ' ')"
+    cl="$("$VDP" "$f" args | awk -F'\t' '($1 == "args" && $3 == "only") || ($1 == "arg" && $4 != "drop" && $4 != "set" && $4 != "bind") {print $2}' | sort -un | tr '\n' ' ')"
     [ -n "$cl" ] || continue
     awk -v cl=" $cl" 'index(cl, " " NR " ") {print "# taken out"; next} {print}' "$f" > "$f.d3"
     got="$("$VDP" "$f" analyze | answers "$cl")"

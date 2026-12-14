@@ -41,7 +41,8 @@
 #      cap; an approval narrowed past it is refused, with the cap in the
 #      answer, and varek approve refuses it itself; one grant text approving
 #      two proposals is joined under max_count=2 and a third approval of it
-#      refused; under single_use a second approval of one text is refused,
+#      refused (v1.53: the proposals are held reads of one file, so one
+#      text, with the proposals' own allow line, approves each, D4); under single_use a second approval of one text is refused,
 #      and its call is allowed once. D7: an identity provider's approval of
 #      a grant narrowed past the cap is refused once its token verifies (a
 #      token over the grant as approved), and one as proposed approved.
@@ -73,7 +74,9 @@
 #      The audit passes each run as recorded: two uses of a count 2 grant,
 #      two approvals joined within the cap, single_use, D9. (v1.51.0: a
 #      joined grant used to its joined count, its uses numbered across both
-#      approvals, and the audit passing it; numbered apart, refused.)
+#      approvals, and the audit passing it; numbered apart, refused. v1.53:
+#      held reads, the first released at the first approval as use 1 of 1,
+#      the second, joined, as use 2 of 2.)
 #   5. The exports: OCSF's grant event carries the grant's count, its line's
 #      max_count and single_use, an allowed call's event grant_use and
 #      grant_count beside grant, and grant_skipped is an event of its own;
@@ -181,7 +184,7 @@ refused "on unknown, max_count=0" "${R}on unknown defer escalate max_count=0\n"
 refused "on unknown, both" "${R}on unknown defer escalate max_count=1 single_use\n"
 refused "a cap on a step_up rule with a name, before 1.51 (no option: one token too many)" \
   "require warden 1.48\n${P}${S} send max_count=2\n"
-refused "require warden 1.52 (the grammar is 1.51)" "require warden 1.52\n${P}" "requires Warden 1.52; this is 1.51"
+refused "require warden 1.54 (the grammar is 1.53)" "require warden 1.54\n${P}" "requires Warden 1.54; this is 1.53"
 
 # the Warden: caps are enforced from step 2, so it loads a policy naming
 # them (its two readings of each cap compared first)
@@ -262,6 +265,13 @@ for i in $(seq 1 "$n"); do
   for f in "$@"; do if read -r l < "$f"; then echo "$i $f: ok"; else echo "$i $f: no"; fi; done
   sleep 0.25
 done
+AG
+# v1.53 (D4): readers of one file at once, each read held (mode=hold) until
+# decided, so one call has several open proposals (a joined grant's case)
+cat > "$W/bin/par.sh" <<'AG'
+n="$1"; f="$2"
+for i in $(seq 1 "$n"); do ( if read -r l < "$f"; then echo "$i $f: ok"; else echo "$i $f: no"; fi ) & sleep 0.3; done
+wait
 AG
 cat > "$W/bin/apv.py" <<'PY'
 import socket, sys
@@ -423,6 +433,25 @@ lstart() {   # lstart POLICY OUT N FILES...: loop.sh under the Warden, in the ba
     RUN="$(basename "$SOCK" .sock)"
 }
 apv() { python3 -I "$W/bin/apv.py" "$SOCK" "$(printf '%b' "$1")"; }
+lstartp() {  # lstartp POLICY OUT N FILE: par.sh under the Warden (N held reads of FILE); SOCK and RUN
+    local pol="$1" out="$2"; shift 2
+    "$WARDEN" "$pol" -- /bin/bash "$W/bin/par.sh" "$@" > "$out.out" 2> "$out.log" &
+    WPID=$!
+    SOCK=""; local k
+    for k in $(seq 1 40); do
+        SOCK="$(grep -o '/run/varek-approve/[0-9a-f]*\.sock' "$out.log" 2>/dev/null | head -1)"
+        [ -n "$SOCK" ] && [ -S "$SOCK" ] && break
+        sleep 0.25
+    done
+    RUN="$(basename "$SOCK" .sock)"
+}
+pline() {   # the open proposals' allow line (v1.53 D4: an approval keeps it)
+    apv pending | python3 -c '
+import json, sys
+ps = [json.loads(l) for l in sys.stdin if l.startswith("{")]
+ls = {x for p in ps if "proposal" in p for x in p["proposal"].split("\n") if x.startswith("allow ")}
+print(ls.pop() if len(ls) == 1 else "")'
+}
 props() {   # props N: wait up to 10 s for N open proposals; their ids, one a line, by object
     local k
     for k in $(seq 1 40); do
@@ -438,14 +467,15 @@ for p in sorted(ps, key=lambda p: p["proposal"]): print(p["id"])' 2>/dev/null)"
 }
 LQ=$((HB))                                      # the step_up rule's line: no approver line in these
 B2="$(printf '%b' "$BASE" | grep -v '^approver ')"
-printf "%s\nstep_up path $W/data/ timeout=60 max_count=2\n" "$B2" > "$W/r2.txt"
-printf "%s\nstep_up path $W/data/ timeout=60 single_use\n" "$B2" > "$W/r1.txt"
+printf "%s\nstep_up path $W/data/ timeout=60 max_count=2 mode=hold\n" "$B2" > "$W/r2.txt"
+printf "%s\nstep_up path $W/data/ timeout=60 single_use mode=hold\n" "$B2" > "$W/r1.txt"
 LQ=$(( $(wc -l < "$W/r2.txt") ))
 UN="$(date -u -d '+40 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-G="grant\nstep_up line $LQ\n$GR\nfor run=RUNID\ncount 1\nuntil $UN\n"
-lstart "$W/r2.txt" "$W/q2" 60 "$W/data/r.csv" "$W/data/s.csv" "$W/data/t.csv"
+lstartp "$W/r2.txt" "$W/q2" 3 "$W/data/r.csv"
 mapfile -t PR < <(props 3)
-[ "${#PR[@]}" = 3 ] && pass "max_count=2: three reads refused, three proposals open" || flunk "proposals: ${PR[*]} / $(tail -3 "$W/q2.log")"
+[ "${#PR[@]}" = 3 ] && pass "max_count=2: three reads of one file held, three proposals open" || flunk "proposals: ${PR[*]} / $(tail -3 "$W/q2.log")"
+GL="$(pline)"
+G="grant\nstep_up line $LQ\n$GL\nfor run=RUNID\ncount 1\nuntil $UN\n"
 o="$(apv pending)"
 grep -q '"max_count":2' <<<"$o" && ! grep -q '"single_use"' <<<"$o" && pass "... pending shows each one's cap (max_count 2)" || flunk "pending: $o"
 GT="${G//RUNID/$RUN}"
@@ -472,10 +502,10 @@ sforge "... the joined grant's second record forged to approve a third proposal,
 # grant (one id) of the two counts joined; its uses are numbered across both
 # approvals, of the joined count, and the Warden's count, the audit's recount
 # and the cap agree
-lstart "$W/r2.txt" "$W/q3" 60 "$W/data/r.csv" "$W/data/s.csv"
+lstartp "$W/r2.txt" "$W/q3" 2 "$W/data/r.csv"
 mapfile -t PR < <(props 2)
 UN="$(date -u -d '+40 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-GT="$(printf '%s' "grant\nstep_up line $LQ\n$GR\nfor run=$RUN\ncount 1\nuntil $UN\n")"
+GT="$(printf '%s' "grant\nstep_up line $LQ\n$(pline)\nfor run=$RUN\ncount 1\nuntil $UN\n")"
 o1="$(apv "approve ${PR[0]}\n$GT")"; o2="$(apv "approve ${PR[1]}\n$GT")"
 for k in $(seq 1 40); do [ "$(grep -c "r.csv: ok" "$W/q3.out" 2>/dev/null)" -ge 2 ] && break; sleep 0.25; done
 sleep 1
@@ -490,7 +520,9 @@ for l in open(sys.argv[1]):
     if not l.startswith("{"): continue
     r = json.loads(l)
     if "cert_grant_use" in r: print(r["cert_grant_use"], r["cert_grant_count"])' "$W/q3.log" | tr '\n' ' ')"
-[ "$uses" = "1 2 2 2 " ] && pass "... the Warden numbers its uses across the grant: use 1 and use 2, of count 2" ||
+# (v1.53: held reads of one file, each released at its own approval: use 1
+# of the count then, 1, and use 2 of the count the second approval joined, 2)
+[ "$uses" = "1 1 2 2 " ] && pass "... the Warden numbers its uses across the grant: use 1 of 1, then, joined, use 2 of 2" ||
   flunk "the joined grant's uses as the Warden numbered them: $uses"
 audit_ok "$W/r2.txt" "$W/q3.log" && pass "... and the audit passes the run, its recount the Warden's" ||
   flunk "audit q3: $(grep PROBLEM "$W/q3.log.audit" | head -3)"
@@ -499,10 +531,12 @@ sforge "... the joined grant's second use numbered as the old Warden did, 1 of 1
   "u = [r for r in recs if isinstance(r, dict) and 'cert_grant_use' in r][-1]; u['cert_grant_use'] = 1; u['cert_grant_count'] = 1" \
   "names its count as 1; the grant's is 2"
 
-lstart "$W/r1.txt" "$W/q1" 60 "$W/data/r.csv" "$W/data/s.csv"
+lstartp "$W/r1.txt" "$W/q1" 2 "$W/data/r.csv"
 mapfile -t PR < <(props 2)
 o="$(apv pending)"
 grep -q '"max_count":1,"single_use":true' <<<"$o" && pass "single_use: pending shows it" || flunk "pending: $o"
+UN="$(date -u -d '+40 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+G="grant\nstep_up line $LQ\n$(pline)\nfor run=RUNID\ncount 1\nuntil $UN\n"
 GT="${G//RUNID/$RUN}"
 o1="$(apv "approve ${PR[0]}\n$GT")"; o2="$(apv "approve ${PR[1]}\n$GT")"
 grep -q '^approved' <<<"$o1" && grep -q "line $LQ is single_use, and this grant's text was approved already this run" <<<"$o2" &&

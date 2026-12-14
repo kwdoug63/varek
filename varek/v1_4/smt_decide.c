@@ -1570,6 +1570,11 @@ static bool arg_int(const char *t, size_t tl, long long *v) {
     return true;
 }
 
+/* a matcher that holds on every value and on absence, and so constrains
+ * nothing: drop and set (v1.48 D5, which narrow an allowed call) and, from
+ * v1.53, bind (which names a pointer for an approval to bind) */
+static bool arg_free(vdp_arg_op_t op) { return op == VDP_ARG_DROP || op == VDP_ARG_SET || op == VDP_ARG_BIND; }
+
 /* v1.48 step 1 (docs/security/v1.48-mcp-arguments.md): one of an mcp rule's
  * argument options at tok[*ip]: `arg POINTER MATCHER` (its tokens consumed,
  * *ip left on the last), `only` or `record-args=hash`. 0, or -1 with why. */
@@ -1613,6 +1618,13 @@ static int mcp_arg_opt(vdp_rule_t *r, char **tok, int nt, int *ip, const char *m
         lw = arg_literal(m + 1, g->val[0], sizeof g->val[0]);
     } else if (!strcmp(m, "absent")) g->op = VDP_ARG_ABSENT;
     else if (!strcmp(m, "drop")) g->op = VDP_ARG_DROP;
+    else if (!strcmp(m, "bind")) {
+        /* v1.53 (D1, D2): binds without deciding, where an approval is proposed */
+        if (!(req_maj > 1 || (req_maj == 1 && req_min >= 53))) AFAIL("%s bind: bind needs `require warden 1.53` before it", ptr);
+        if (r->verb != VDP_STEP_UP && r->verb != VDP_DEFER)
+            AFAIL("%s bind: bind names what an approval binds: on step_up and defer rules only (D2)", ptr);
+        g->op = VDP_ARG_BIND;
+    }
     else if (!strcmp(m, "in") || !strcmp(m, "range") || !strcmp(m, "prefix") || !strcmp(m, "glob") ||
              !strcmp(m, "set")) {
         if (*ip + 1 >= nt) AFAIL("need: arg POINTER %s VALUE", m);
@@ -1671,12 +1683,12 @@ static int mcp_arg_opt(vdp_rule_t *r, char **tok, int nt, int *ip, const char *m
             g->nval = 1;
             lw = arg_literal(v, g->val[0], sizeof g->val[0]);
         }
-    } else AFAIL("'%s': a matcher is =LITERAL, in [...], range LO..HI, prefix \"S\", glob \"P\", absent, drop or "
-                 "set LITERAL", m);
+    } else AFAIL("'%s': a matcher is =LITERAL, in [...], range LO..HI, prefix \"S\", glob \"P\", absent, drop, "
+                 "set LITERAL or bind", m);
     if (lw) AFAIL("%s %s: %s", ptr, m, lw);
     if ((g->op == VDP_ARG_DROP || g->op == VDP_ARG_SET) && r->verb != VDP_ALLOW)
         AFAIL("%s: drop and set narrow an allowed call: on allow rules only (D5)", ptr);
-    if (g->op != VDP_ARG_DROP && g->op != VDP_ARG_SET) A->constrains = true;
+    if (!arg_free(g->op)) A->constrains = true;
     A->n++;
     return 0;
 #undef AFAIL
@@ -2037,6 +2049,8 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 break;
             }
             if (maj > req_maj || (maj == req_maj && mn > req_min)) { req_maj = maj; req_min = mn; }
+            p->req_maj = req_maj;
+            p->req_min = req_min;
             continue;
         }
         /* v1.26: the egress proxy. `proxy on` (SNI mode); `proxy ports P...`
@@ -3300,7 +3314,7 @@ static bool canon_int(const char *v, int vl, long long *x) {
 
 static bool arg_matches(const vdp_arg_t *g, const struct aseg *sg) {
     switch (g->op) {
-        case VDP_ARG_DROP: case VDP_ARG_SET: return true;
+        case VDP_ARG_DROP: case VDP_ARG_SET: case VDP_ARG_BIND: return true;
         case VDP_ARG_ABSENT: return sg->state == 0;
         default: break;
     }
@@ -3539,8 +3553,10 @@ int vdp_mcp_grant_args(const vdp_rule_t *su, const char *obj, char *out, size_t 
     if (!su || su->kind != VDP_KIND_MCP || !su->args) return 0;
     const vdp_args_t *A = su->args;
     size_t sl = strlen(obj), bl = mcp_base_len(obj, sl), o = 0;
+    bool binds = false;                          /* v1.53 (D3): a rule that binds never proposes binding nothing */
+    for (int k = 0; k < A->n; k++) binds |= A->a[k].op == VDP_ARG_BIND;
     if (bl == sl) {
-        if (!A->constrains) return 0;            /* v1.31's object: the rule holds on its base alone */
+        if (!A->constrains && !binds) return 0;  /* v1.31's object: the rule holds on its base alone */
         *why = "the call's object carries no arguments";
         return -1;
     }
@@ -3883,6 +3899,8 @@ static const char *grant_args_bad(const vdp_args_t *A, const vdp_rule_t *su, con
         const vdp_arg_t *g = &A->a[k];
         if (g->op == VDP_ARG_DROP || g->op == VDP_ARG_SET)
             return "a grant's rule drops and sets nothing (drop, set: a grant allows a call as it is)";
+        if (g->op == VDP_ARG_BIND)               /* v1.53 (D2): a grant names values; binding is its step_up rule's */
+            return "a grant's rule binds nothing (bind: a grant names the values its step_up rule binds)";
         bool named = false;
         for (int j = 0; su->args && !named && j < su->args->n; j++) {
             const char *q = su->args->a[j].ptr;
@@ -5465,7 +5483,7 @@ static int a_dfs(struct asearch *S, size_t k, char *wit, size_t wcap, size_t *wl
      * pointer, operation and values), so no pick is needed */
     for (int q = 0; q < A->n; q++) {
         const vdp_arg_t *g = &A->a[q];
-        if (g->op == VDP_ARG_DROP || g->op == VDP_ARG_SET) continue;
+        if (arg_free(g->op)) continue;
         const struct anode *n = &S->nd[a_node(S, g->ptr)];
         for (int x = 0; x < n->nneg; x++) {
             const vdp_arg_t *h = n->neg[x];
@@ -5478,7 +5496,7 @@ static int a_dfs(struct asearch *S, size_t k, char *wit, size_t wcap, size_t *wl
     /* one of its matchers doesn't hold */
     for (int q = 0; q < A->n; q++) {
         const vdp_arg_t *g = &A->a[q];
-        if (g->op == VDP_ARG_DROP || g->op == VDP_ARG_SET) continue;
+        if (arg_free(g->op)) continue;
         struct anode *n = &S->nd[a_node(S, g->ptr)];
         unsigned old = n->mask;
         if (a_push_neg(n, g) < 0) { S->why = "argument_budget"; return -1; }
@@ -5633,7 +5651,7 @@ free_lc:
         }
     for (int q = 0; q < ri->args->n; q++) {
         const vdp_arg_t *g = &ri->args->a[q];
-        if (g->op != VDP_ARG_DROP && g->op != VDP_ARG_SET) S->nd[a_node(S, g->ptr)].pos = g;
+        if (!arg_free(g->op)) S->nd[a_node(S, g->ptr)].pos = g;
     }
     for (size_t k = 0; k < S->nn; k++)
         if (anode_eval(&S->nd[k]) < 0) { S->why = "state_budget"; goto out; }
@@ -6028,6 +6046,7 @@ int vdp_step_up_unbound(const vdp_policy_t *p, size_t i, int j, char *buf, size_
         if (exact ? !str_holds(&o->s, r->s.c, r->s.len) : strcmp(o->s.c, r->s.c)) continue;
         for (int k = 0; k < o->args->n; k++) {
             const char *ptr = o->args->a[k].ptr;
+            if (o->args->a[k].op == VDP_ARG_BIND) continue;     /* v1.53: bound, not decided on */
             bool named = false;
             for (int m = 0; r->args && m < r->args->n && !named; m++) named = !strcmp(r->args->a[m].ptr, ptr);
             if (named) continue;
@@ -6037,11 +6056,19 @@ int vdp_step_up_unbound(const vdp_policy_t *p, size_t i, int j, char *buf, size_
                 const vdp_rule_t *x = &p->rules[e];
                 if (e == i || x->kind != VDP_KIND_MCP || x->subj != r->subj || !x->args) continue;
                 if (exact ? !str_holds(&x->s, r->s.c, r->s.len) : strcmp(x->s.c, r->s.c)) continue;
-                for (int m = 0; m < x->args->n && !earlier; m++) earlier = !strcmp(x->args->a[m].ptr, ptr);
+                for (int m = 0; m < x->args->n && !earlier; m++)
+                    earlier = x->args->a[m].op != VDP_ARG_BIND && !strcmp(x->args->a[m].ptr, ptr);
             }
             for (int m = 0; m < k && !earlier; m++) earlier = !strcmp(o->args->a[m].ptr, ptr);
             if (earlier) continue;
             if (seen++ < j) continue;
+            /* v1.53 (D5): where the policy may write bind, the note says to bind it */
+            if (p->req_maj > 1 || (p->req_maj == 1 && p->req_min >= 53)) {
+                snprintf(buf, n, "an approval under this step_up rule can't bind %s, which line %d decides on; "
+                         "to let it, add arg %s bind to this rule (it binds the value without deciding on it)",
+                         ptr, o->line, ptr);
+                return 1;
+            }
             char t = unbound_type(&o->args->a[k]);
             char hint[VDP_ARG_PTR + 128] = "";
             if (t == 's')

@@ -407,7 +407,7 @@ int main(int argc, char **argv) {
      * POINTER OP [VALUE...]`, tab-separated (a value: canonical JSON for eq,
      * in and set; LO..HI; a prefix's or glob's string as decoded) */
     if (!strcmp(argv[2], "args")) {
-        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set" };
+        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind" };
         for (size_t i = 0; i < g_pol.n; i++) {
             const vdp_rule_t *r = &g_pol.rules[i];
             if (!r->args) continue;
