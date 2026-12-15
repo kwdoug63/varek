@@ -56,6 +56,10 @@ The grant names the time the call carried, as it names any value, and keeps the 
 
 Policies that ran under 1.53.0 run the same, and decide the same. To compare arguments or bound a time, add the matchers and raise the policy's `require warden` to 1.54. A run that uses them needs the 1.54 audit, which reads `@now` and the copied time matchers. The images and charts are 1.54.0.
 
+### Also in this release
+
+- **How to run the FIPS-mode acceptance yourself:** [`docs/install/fips-acceptance.md`](./docs/install/fips-acceptance.md) covers getting a RHEL 9 host in FIPS mode, the packages, `make fips-acceptance`, what it checks and the evidence it keeps. It is VAREK's own acceptance of the Defense build on a host in FIPS mode, using RHEL's certified OpenSSL FIPS provider, for a lab, an assessor or a customer to review; it is not a FIPS 140 validation of VAREK.
+
 ## Tested
 
 - **`make test-v1540`** (`tests/test_v1540.sh`, 113 checks, in CI):

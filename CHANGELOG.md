@@ -57,6 +57,11 @@ read the same time. The grammar is 1.54. See `RELEASE-v1.54.0.md` and
 - `make test-v1540` (`tests/test_v1540.sh`), in CI, with a live part under
   a Warden. The shared soak's run G bounds its creates' due dates within
   30 days of now and compares a status with its prior one (D10).
+- `docs/install/fips-acceptance.md`: how to run `make fips-acceptance` on a
+  host you control (a RHEL 9 host in FIPS mode, the packages, what it checks,
+  the evidence), and what it is: VAREK's own acceptance on a certified
+  module, not a FIPS 140 validation of VAREK. Linked from the RHEL 9 guide
+  and the v1.41 design.
 
 ### Changed
 
