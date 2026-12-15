@@ -85,4 +85,5 @@ Policies that ran under 1.53.0 run the same, and decide the same. To compare arg
 - **No arithmetic,** such as `arg /end le /start + 1d`.
 - **8 matchers a rule** and **64 pointers a policy**, the new ones included.
 - **Lint decides little about rules with the new matchers.** It answers "not decided" with a reason.
+- **A rule behind an earlier rule that compares, for the same tool, is not decided either,** though it has no new matcher itself. The design's step 3, a witness that passes the earlier rule with a value it reads left absent, is left to a later release.
 - **Lint doesn't see grants.**
