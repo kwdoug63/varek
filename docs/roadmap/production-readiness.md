@@ -52,7 +52,7 @@ plan has been marked done that does not.
 | R4 | Not started | Upgrade steps are in each release's notes; no test with pods running |
 | R5 | Partly | `SECURITY.md` (November 4): scope by component, severity, response times, the supported versions and the advisory process. Next: the runbook and the limits page |
 | R6 | Planned | v1.37, in the first pilot's order |
-| R7 | Not timed | The charts install on EKS and OpenShift; both images, and the `varek` chart, are Red Hat certified (1.36.1 and 1.36.2); VAREK Enterprise's RHEL 9 certification is in testing |
+| R7 | Not timed | The charts install on EKS and OpenShift; both images, and the `varek` chart, are Red Hat certified (1.36.1 and 1.36.2); VAREK Enterprise is Red Hat certified on RHEL 9 (December 2026) |
 | R8 | Not recorded here | Kept outside the repository, as section 5 says |
 | R9 | Step 1 of 3 | `docs/security/node-agent-privilege.md` (October 30). Next: the named set of capabilities, with the step 12 items |
 
