@@ -689,7 +689,8 @@ def trust_parse(toks, issuers, spiffe, where):
 ARG_MAX, ARG_DEPTH, ARG_PTR, ARG_NIN, ARG_VAL = 8, 8, 256, 16, 128
 ARG_INT_MAX = (1 << 53) - 1             # below 2^53: 2^53 + 1 as written reads as 2^53
 ARG_NUM_RX = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
-ARG_OPS = ("eq", "in", "range", "prefix", "glob", "absent", "drop", "set")
+ARG_OPS = ("eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind")
+ARG_FREE = ("drop", "set", "bind")      # v1.53 (D3): the matchers that hold on every value
 
 
 def arg_ptr_ok(p):
@@ -844,6 +845,12 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         a["vals"] = [c]
     elif m in ("absent", "drop"):
         a["op"] = m
+    elif m == "bind":                    # v1.53 (D1, D2): what an approval binds, on step_up and defer only
+        if req < (1, 53):
+            raise PolicyError(f"{where}: bind needs require warden 1.53")
+        if verb not in ("step_up", "defer"):
+            raise PolicyError(f"{where}: bind on step_up and defer rules only")
+        a["op"] = m
     elif m in ("in", "range", "prefix", "glob", "set"):
         if k + 1 >= len(toks):
             raise PolicyError(f"{where}: {m} without a value")
@@ -876,7 +883,7 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         raise PolicyError(f"{where}: unknown matcher {m}")
     if a["op"] in ("drop", "set") and verb != "allow":
         raise PolicyError(f"{where}: drop and set on allow rules only")
-    if a["op"] not in ("drop", "set"):
+    if a["op"] not in ARG_FREE:
         args["constrains"] = True
     args["a"].append(a)
     return k, nt
@@ -949,7 +956,7 @@ def value_string(v):
 
 def arg_holds(rx, a, state, v):
     op = a["op"]
-    if op in ("drop", "set"):
+    if op in ARG_FREE:
         return True
     if op == "absent":
         return state == 0
@@ -1315,8 +1322,11 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 51):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
-                    # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use
+                if v > (1, 54):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                    # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use;
+                    # v1.53 step 1: arg POINTER bind (step 2 reads it; until then a policy naming it differs);
+                    # v1.54 step 1: arg P OP Q, before, after, within (step 2 reads them; until then a
+                    # policy naming them differs, and the fuzzers here write none)
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -2117,12 +2127,14 @@ def str_atom_bytes(r, bs):
 LEGACY_OPS = ("prefix", "eq", "host")
 
 
-def oracle_reach_bytes(rules, i):
+def oracle_reach_bytes(rules, i, also=None):
     k = rules[i]["kind"]
     rs = [r for r in rules[:i + 1] if r["kind"] == k]
-    bs = ByteStr(rs)
+    bs = ByteStr(rs + ([rules[also]] if also is not None else []))
     f = smt.BitVec("f", 32, ctx=CTX)
     here = smt.And(str_atom_bytes(rules[i], bs), bv_atom(rules[i], f))
+    if also is not None:
+        here = smt.And(here, str_atom_bytes(rules[also], bs), bv_atom(rules[also], f))
     before = [smt.Not(smt.And(str_atom_bytes(r, bs), bv_atom(r, f)))
               for r in rules[:i] if r["kind"] == k]
     return "REACHABLE" if sat(bs.domain(), fdomain(f), here, *before) else "DEAD"
@@ -2142,10 +2154,12 @@ def oracle_reach_bytes(rules, i):
 # The procedure's answer must equal (2), and must agree with (1) whenever (1)
 # is conclusive.
 
-def flag_signatures(rules, i, earlier):
+def flag_signatures(rules, i, earlier, also=None):
     f = smt.BitVec("f", 32, ctx=CTX)
     so = smt.Solver(ctx=CTX)
     so.add(fdomain(f), bv_atom(rules[i], f))
+    if also is not None:
+        so.add(bv_atom(rules[also], f))
     atoms = [bv_atom(rules[j], f) for j in earlier]
     out = []
     while so.check() == smt.sat:
@@ -2158,14 +2172,15 @@ def flag_signatures(rules, i, earlier):
     return out
 
 
-def oracle_reach_rx(rx, rules, i, stats):
+def oracle_reach_rx(rx, rules, i, stats, also=None):
     k = rules[i]["kind"]
     earlier = [j for j in range(i) if rules[j]["kind"] == k]
+    pos = [rules[i]["lang"]] + ([rules[also]["lang"]] if also is not None else [])
     # (2) derivatives, per flag signature
     deriv = "DEAD"
-    for sig, fv in flag_signatures(rules, i, earlier):
+    for sig, fv in flag_signatures(rules, i, earlier, also):
         shadow = [rules[j]["lang"] for j, on in zip(earlier, sig) if on]
-        q = rx.conj(rules[i]["lang"], *[rx.neg(x) for x in shadow])
+        q = rx.conj(*pos, *[rx.neg(x) for x in shadow])
         if rx.shortest(q, L) is not None:
             deriv = "REACHABLE"
             break
@@ -2173,6 +2188,8 @@ def oracle_reach_rx(rx, rules, i, stats):
     s, f = smt.String("s", ctx=CTX), smt.BitVec("f", 32, ctx=CTX)
     memo = {}
     here = smt.And(smt.InRe(s, rx_to_smt(rx, rules[i]["lang"], memo)), bv_atom(rules[i], f))
+    if also is not None:
+        here = smt.And(here, smt.InRe(s, rx_to_smt(rx, rules[also]["lang"], memo)), bv_atom(rules[also], f))
     before = [smt.Not(smt.And(smt.InRe(s, rx_to_smt(rx, rules[j]["lang"], memo)), bv_atom(rules[j], f)))
               for j in earlier]
     r, so = check(smt.InRe(s, smt.Star(_byte_re())), fdomain(f), here, *before, timeout=10000)
@@ -2217,12 +2234,12 @@ def args_universe(rules):
     return sorted(U)
 
 
-def oracle_reach_args(rx, rules, i, stats):
+def oracle_reach_args(rx, rules, i, stats, also=None):
     k = rules[i]["kind"]
     rs = [j for j in range(i + 1) if rules[j]["kind"] == k]
     if any(rules[j].get("mask") for j in rs):
         raise RuntimeError("an mcp rule with a flag atom")
-    U = args_universe([rules[j] for j in rs])
+    U = args_universe([rules[j] for j in rs] + ([rules[also]] if also is not None else []))
     s = smt.String("s", ctx=CTX)
     T = {u: smt.Int("t" + u, ctx=CTX) for u in U}
     S = {u: smt.String("s" + u, ctx=CTX) for u in U}
@@ -2251,7 +2268,7 @@ def oracle_reach_args(rx, rules, i, stats):
 
     def matcher(a):
         u, op = a["ptr"], a["op"]
-        if op in ("drop", "set"):
+        if op in ARG_FREE:
             return smt.BoolVal(True, ctx=CTX)
         if op == "absent":
             return T[u] == T_ABS
@@ -2275,24 +2292,42 @@ def oracle_reach_args(rx, rules, i, stats):
                 c += [smt.Not(E)] + [T[u] == T_ABS for u in tops if u not in heads]
         return smt.And(*c)
 
-    r, so = check(*dom, holds(rules[i]), *[smt.Not(holds(rules[j])) for j in rs[:-1]], timeout=20000)
-    stats["v152_solver"] = stats.get("v152_solver", 0) + 1
+    pos = [holds(rules[i])] + ([holds(rules[also])] if also is not None else [])
+    r, so = check(*dom, *pos, *[smt.Not(holds(rules[j])) for j in rs[:-1]], timeout=20000)
+    if also is None:                            # a rule's own answer (D9's questions are counted apart)
+        stats["v152_solver"] = stats.get("v152_solver", 0) + 1
     if r == smt.unknown:
         raise RuntimeError(f"rule {i}: the solver's answer on the arguments is unknown")
     return "REACHABLE" if r == smt.sat else "DEAD"
 
 
-def oracle_reach(rx, rules, i, stats):
-    if constrains(rules[i]):                    # v1.52 step 2: decided on calls
-        return oracle_reach_args(rx, rules, i, stats)
+def oracle_reach(rx, rules, i, stats, also=None):
+    """also (v1.53 D9): a later rule that must hold too"""
+    if constrains(rules[i]) or (also is not None and constrains(rules[also])):
+        return oracle_reach_args(rx, rules, i, stats, also)      # v1.52 step 2: decided on calls
     # v1.48 step 1: a rule whose arguments constrain holds on no object
     # without arguments, so shadows nothing (moved to a kind of its own)
     rules = [dict(r, kind="!" + r["kind"]) if constrains(r) and j != i else r for j, r in enumerate(rules)]
     k = rules[i]["kind"]
-    if all(r["op"] in LEGACY_OPS for r in rules[:i + 1] if r["kind"] == k):
-        return oracle_reach_bytes(rules, i)
+    if all(r["op"] in LEGACY_OPS for r in rules[:i + 1] + ([rules[also]] if also is not None else [])
+           if r["kind"] == k):
+        return oracle_reach_bytes(rules, i, also)
     stats["reach_regex"] += 1
-    return oracle_reach_rx(rx, rules, i, stats)
+    return oracle_reach_rx(rx, rules, i, stats, also)
+
+
+def oracle_decided_by(rx, rules, i, stats):
+    """v1.53 (D9): the earlier rules of DEAD rule i's kind that are the first
+    to hold on some action rule i holds on (a rule whose arguments constrain
+    takes no part for one without, as in oracle_reach)"""
+    k = rules[i]["kind"]
+    out = []
+    for j in range(i):
+        if rules[j]["kind"] != k or (constrains(rules[j]) and not constrains(rules[i])):
+            continue
+        if oracle_reach(rx, rules, j, stats, also=i) == "REACHABLE":
+            out.append(j)
+    return out
 
 
 # ------------------------------------------------------------ procedure IO --
@@ -3396,6 +3431,25 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
             if got != want:
                 fails.append(f"{policy}: rule {i} (line {rules[i]['line']}) reach{label} C={got} oracle={want}")
                 continue
+            if got == "DEAD":
+                # v1.53 (D9): the covering lines, by the reference solver
+                try:
+                    dw = [rules[j]["line"] for j in oracle_decided_by(rx, rules, i, stats)]
+                except RuntimeError as e:
+                    stats["v153_decided_by_inconclusive"] = stats.get("v153_decided_by_inconclusive", 0) + 1
+                    dw = None
+                dg = res.get("decided_by")
+                if dg is None:
+                    fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} DEAD without decided_by")
+                elif dw is not None:
+                    full = res.get("decided_by_complete")
+                    if (dg != dw) if full else not set(dg) <= set(dw):
+                        fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} decided_by "
+                                     f"C={dg} (complete={full}) oracle={dw}")
+                    else:
+                        stats["v153_decided_by"] = stats.get("v153_decided_by", 0) + 1
+                        if not full:
+                            stats["v153_decided_by_partial"] = stats.get("v153_decided_by_partial", 0) + 1
             if constrains(rules[i]):
                 # v1.52 step 2 (D7): the answer is the solver's; a witness
                 # falls to its rule, on the object, by the oracle's reading
@@ -3494,7 +3548,7 @@ def fuzz_label_policy(rng, path):
     and then a malformed label line or option (both parsers must refuse it)."""
     nl = rng.randint(1, 4)
     names = [rng.choice(["phi", "pci", "src", "pub", "x_1", "l"]) + str(k) for k in range(nl)]
-    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.52"])]
+    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.55"])]
     proxied = rng.random() < 0.4                    # request and mcp rules, under proxy inspect
     if proxied:
         lines.append("proxy inspect")
@@ -3566,7 +3620,7 @@ def fuzz_arg_opt(rng, bad):
     lits, globs = ARG_LITS, ARG_GLOBS
     if bad and rng.random() < 0.3:
         lits, globs = ARG_LITS_BAD, ARG_GLOBS_BAD
-    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set"])
+    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind"])
     if m == "eq":
         mt = "=" + rng.choice(lits)
     elif m == "in":
@@ -3590,7 +3644,8 @@ def fuzz_args_policy(rng, path):
     (when bad) malformed: a pointer, a literal, a matcher, drop or set on a
     rule other than allow, arguments on another method or before 1.48"""
     bad = rng.random() < 0.35
-    lines = [rng.choice(["require warden 1.48"] * 12 + ["require warden 1.47"] * bad + ["require warden 1.52"] * bad),
+    lines = [rng.choice(["require warden 1.48"] * 6 + ["require warden 1.53"] * 6 +   # v1.53: bind
+                        ["require warden 1.47"] * bad + ["require warden 1.55"] * bad),
              "proxy inspect", "proxy ports 80 443 8443", "allow host t.example:443", "allow host u.example:8443"]
     urls = ["https://t.example/mcp", "https://u.example:8443/m"]
     for _ in range(rng.randint(1, 8)):
@@ -3613,8 +3668,15 @@ def fuzz_args_policy(rng, path):
         if bad and rng.random() < 0.2:
             opts.append(rng.choice(["arg", "arg /q", "arg /q =1 arg /q =2", "arg " + " ".join("/p%d =1 arg" % i for i in range(9)) + " /z =1"]))
         if not bad:
-            # drop and set on allow rules only
+            # drop and set on allow rules only; bind on step_up and defer, from 1.53 (v1.53)
             opts = [o for o in opts if verb == "allow" or not (o.endswith(" drop") or " set " in o)]
+            opts = [o for o in opts if not o.endswith(" bind") or
+                    (verb in ("step_up", "defer") and lines[0] == "require warden 1.53")]
+            if verb in ("step_up", "defer") and lines[0] == "require warden 1.53" and rng.random() < 0.5:
+                used = {o.split(" ")[1] for o in opts if o.startswith("arg ")}
+                free = [p for p in ARG_PTRS if p not in used]
+                if free and len(used) < ARG_MAX:
+                    opts.append("arg " + rng.choice(free) + " bind")
         if verb == "step_up":
             opts.append("mode=hold")
         elif verb == "defer":
@@ -3639,13 +3701,16 @@ def fuzz_v152_policy(rng, path):
     pointers, only, drop and set: the cases the search must get right"""
     lines = ["require warden 1.51", "proxy inspect", "allow host t.example:443"]
     url = "https://t.example/mcp"
+    binds = False
     for _ in range(rng.randint(2, 10)):
         verb = rng.choice(["allow", "allow", "deny", "deny", "step_up"])
         toks = [verb, "mcp", url, "tools/call", rng.choice(["s", "s", "s", "w", "*", "s*"])]
         ptrs = rng.sample(V152_PTRS, rng.choice([0, 1, 1, 2, 2, 3]))
         for ptr in ptrs:
             m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "glob", "absent"] +
-                           (["drop", "set"] if verb == "allow" else []))
+                           (["drop", "set"] if verb == "allow" else []) +
+                           (["bind", "bind"] if verb == "step_up" else []))     # v1.53 (D8)
+            binds = binds or m == "bind"
             if m == "eq":
                 toks += ["arg", ptr, "=" + rng.choice(V152_LITS)]
             elif m == "in":
@@ -3666,6 +3731,8 @@ def fuzz_v152_policy(rng, path):
         if verb == "step_up":
             toks.append("mode=hold")
         lines.append(" ".join(toks))
+    if binds:
+        lines[0] = "require warden 1.53"
     if rng.random() < 0.3:
         lines.append(f"allow mcp {url} tools/call *")
     with open(path, "w", encoding="latin-1") as fh:
@@ -3685,7 +3752,7 @@ def fuzz_cap_policy(rng, path):
     1.51"""
     bad = rng.random() < 0.35
     lines = [rng.choice(["require warden 1.51"] * 12 + ["require warden 1.49", "require warden 1.48"] * bad +
-                        ["require warden 1.52"] * bad),
+                        ["require warden 1.55"] * bad),
              "proxy inspect", "proxy ports 80 443", "allow host t.example:443"]
     if bad and rng.random() < 0.15:
         lines.insert(0, "require warden 1.42")            # a cap's line before 1.51 is named
@@ -3771,7 +3838,7 @@ def gen_args_object(rx, rules, kind, rng):
     for p in ptrs:
         st = rng.choice([0, 1, 2, 2, 2, 2])
         v = rng.choice(pool)
-        ms = [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["ptr"] == p and a["op"] not in ("drop", "set")]
+        ms = [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["ptr"] == p and a["op"] not in ARG_FREE]
         if ms and rng.random() < 0.7:
             # a value one of the rules' matchers on p takes
             a = rng.choice(ms)
@@ -4271,6 +4338,11 @@ def main():
               f"alike, {g('v152_witnesses', 0)} witnesses falling to their rule; "
               f"{sum(v for k, v in stats.items() if k.startswith('v152_unknown_'))} not decided at a budget; "
               f"solver inconclusive {g('v152_solver_inconclusive', 0)}")
+    if any(k.startswith("v153_") for k in stats):
+        g = stats.get
+        print(f"smt_crosscheck: v1.53 covering lines: {g('v153_decided_by', 0)} DEAD rules' decided_by agree "
+              f"with the solver ({g('v153_decided_by_partial', 0)} of them marked not complete, a subset); "
+              f"solver inconclusive {g('v153_decided_by_inconclusive', 0)}")
     if a.fuzz_v151:
         g = stats.get
         print(f"smt_crosscheck: v1.51 caps: {g('v151_policies', 0)} policies ({g('v151_rejected', 0)} rejected by "

@@ -908,6 +908,18 @@ def proposal_args_line(obj, ptrs, only):
     return " ".join([f"allow mcp {url} {method} {name}"] + words)
 
 
+def allow_line_same(ptext, gtext):
+    """v1.53 (D4): an approved text's allow line is its proposal's. Each text
+    has exactly one line (split at newlines alone) that starts "allow ",
+    and the two are the same, byte for byte. Written from the design, not
+    from the Warden's prop_allow_same."""
+    def one(t):
+        a = [l for l in t.split("\n") if l.startswith("allow ")] if isinstance(t, str) else []
+        return a[0] if len(a) == 1 else None
+    a = one(ptext)
+    return a is not None and a == one(gtext)
+
+
 class GrantsCheck:
     """v1.42 step 2 (docs/security/v1.42-step-up-defer.md): runtime grants.
     A refusal by a step_up rule names its proposal ("step_up"), recorded by
@@ -971,7 +983,12 @@ class GrantsCheck:
     cert_grant_count the grant's count; a use under an uncapped line has
     neither. D9: a standing grant skipped for its until (grant_skipped) is
     recorded right after run_start, its until passed at run_start's time,
-    once; no grant record holds it, and no call is allowed under it."""
+    once; no grant record holds it, and no call is allowed under it.
+
+    v1.53 (docs/security/v1.53-bind.md, D4): in a run of Warden 1.53 or
+    later, a grant that approves a proposal (joined or not) has the
+    proposal's allow line, byte for byte, so it binds every value the
+    proposal names, a bound one included."""
 
     def __init__(self, run, problems, rs=None, apv=None, nt=None, prules=None):
         self.run, self.problems = run, problems
@@ -983,6 +1000,7 @@ class GrantsCheck:
                     not re.fullmatch(r"[0-9a-f]{64}", ntr["helper_sha256"]):
                 problems.append("the policy has notify= rules, and run_start names no warden-notify that posted for them")
         self.apv = apv if apv is not None else {"keys": {}, "rules": {}, "unknown": 0}
+        self.d4 = _version_at_least((rs or {}).get("warden"), (1, 53))   # v1.53 (D4)
         self.jtis = set()                    # v1.47 step 2: (issuer, jti or the token's SHA-256) approved with
         sr = (rs or {}).get("scope_run")
         self.can_freeze = isinstance(sr, dict) and sr.get("freeze") is True
@@ -1581,6 +1599,9 @@ class GrantsCheck:
                     p.append(f"grant {gid[:16]}: a standing grant, which approves no proposal, names one")
             elif prop not in self.props or self.props[prop]["ended"]:
                 p.append(f"grant {gid[:16]}: approves {prop!r}, which is not an open proposal")
+            elif self.d4 and not allow_line_same(self.props[prop]["text"], text):
+                p.append(f"grant {gid[:16]}: approves {prop}, and its allow line is not the proposal's "
+                         f"(v1.53 D4: wider than the proposal)")
             if gid in self.skipped:                         # v1.51 step 4 (D9)
                 p.append(f"grant {gid[:16]}: recorded, after grant_skipped for it")
             if gid in self.grants:

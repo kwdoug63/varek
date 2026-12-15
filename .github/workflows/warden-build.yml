@@ -44,7 +44,9 @@ jobs:
         run: |
           # a stalled mirror is retried, not waited on (a matrix cell once hung
           # 45 minutes in apt-get update and was cancelled before its test ran)
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+          # apt over IPv4: the arm64 runners have no IPv6 route, and apt tried
+          # ports.ubuntu.com's IPv6 addresses and failed (Network is unreachable)
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
             | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y build-essential libseccomp-dev libssl-dev
@@ -156,6 +158,10 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1511
       - name: v1.52 lint decides whether a rule with arguments can fire (the design's cases DEAD or REACHABLE; each witness decided by its rule; the search's budget and the time to lint and load)
         run: sudo make -C varek/v1_4 test-v1520
+      - name: v1.53 an approval binds an argument its rule doesn't decide on (arg P bind in both parsers; decisions unchanged; proposals and grants; an approval's allow line the proposal's, live under a Warden; lint's note)
+        run: sudo make -C varek/v1_4 test-v1530
+      - name: v1.54 one argument compared with another, and with the time (arg P OP Q, before, after, within in both parsers; the procedure against the checker; @now and the record's time, a held call decided again at its release, live under a Warden; proposals and grants; lint not decided)
+        run: sudo make -C varek/v1_4 test-v1540
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)

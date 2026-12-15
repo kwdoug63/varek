@@ -408,16 +408,18 @@ args_ok:;
                     continue;
                 needed = true;
                 hash = hash || hs;
-                for (int k = 0; k < na; k++) {
+                for (int kk = 0; kk < 2 * na; kk++) {
                     vdpc_arg_info_t a;
-                    vdpc_rule_arg(&pol, i, k, &a);
-                    const char *sl = strchr(a.ptr + 1, '/');
-                    size_t lens[2] = { strlen(a.ptr), sl ? (size_t)(sl - a.ptr) : strlen(a.ptr) };
+                    vdpc_rule_arg(&pol, i, kk / 2, &a);
+                    if (kk % 2 && a.op != VDPC_ARG_CMP) continue;   /* v1.54: a comparison's second pointer */
+                    const char *pt = kk % 2 ? a.ptr2 : a.ptr;
+                    const char *sl = strchr(pt + 1, '/');
+                    size_t lens[2] = { strlen(pt), sl ? (size_t)(sl - pt) : strlen(pt) };
                     for (int w = 0; w < 2; w++) {
                         bool have = false;
                         for (size_t q = 0; q < np && !have; q++)
-                            have = strlen(ptrs[q]) == lens[w] && !strncmp(ptrs[q], a.ptr, lens[w]);
-                        if (!have && np < 512) { memcpy(ptrs[np], a.ptr, lens[w]); ptrs[np][lens[w]] = '\0'; np++; }
+                            have = strlen(ptrs[q]) == lens[w] && !strncmp(ptrs[q], pt, lens[w]);
+                        if (!have && np < 512) { memcpy(ptrs[np], pt, lens[w]); ptrs[np][lens[w]] = '\0'; np++; }
                     }
                 }
             }
@@ -433,7 +435,10 @@ args_ok:;
     }
     /* v1.48 step 1: each mcp rule's arguments, as `vdp_check POLICY args` prints them */
     if (!strcmp(argv[2], "args")) {
-        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set" };
+        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind",
+                                               "cmp", "time" };
+        static const char *const cmp_ops[] = { "?", "eq", "ne", "lt", "le", "gt", "ge" };
+        static const char *const t_ops[] = { "?", "before", "after", "within" };
         for (size_t i = 0; i < pol.n; i++) {
             int na;
             bool only, hash;
@@ -446,6 +451,19 @@ args_ok:;
                 vdpc_rule_arg(&pol, i, k, &a);
                 printf("arg\t%d\t%s\t%s", ri.line, a.ptr, arg_ops[a.op]);
                 if (a.op == VDPC_ARG_RANGE) printf("\t%lld..%lld", a.lo, a.hi);
+                else if (a.op == VDPC_ARG_CMP) printf("\t%s\t%s", cmp_ops[a.cop], a.ptr2);     /* v1.54 */
+                else if (a.op == VDPC_ARG_TIME) {
+                    char b[2][32];
+                    for (int w = 0; w < 2; w++) {
+                        long long o = w ? a.hi : a.lo, m = o < 0 ? -o : o;
+                        char u = m % 86400 == 0 ? 'd' : m % 3600 == 0 ? 'h' : m % 60 == 0 ? 'm' : 's';
+                        long long d = u == 'd' ? 86400 : u == 'h' ? 3600 : u == 'm' ? 60 : 1;
+                        if (!o) snprintf(b[w], sizeof b[w], "now");
+                        else snprintf(b[w], sizeof b[w], "now%c%lld%c", o < 0 ? '-' : '+', m / d, u);
+                    }
+                    if (a.tk == 3) printf("\twithin %s..%s", b[0], b[1]);
+                    else printf("\t%s %s", t_ops[a.tk], b[0]);
+                }
                 else for (int q = 0; q < a.nval; q++) printf("\t%s", a.val[q]);
                 printf("\n");
             }

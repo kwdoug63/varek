@@ -278,21 +278,36 @@ typedef enum {
     VDP_ARG_ABSENT,      /* absent */
     VDP_ARG_DROP,        /* drop: MODIFY, the member removed (D5; allow rules only) */
     VDP_ARG_SET,         /* set LITERAL: MODIFY, the member set to it (D5; allow rules only) */
+    VDP_ARG_BIND,        /* v1.53 (docs/security/v1.53-bind.md, D1): bind: holds on every value and on
+                          * absence, and names the pointer so an approval binds it (step_up, defer) */
+    VDP_ARG_CMP,         /* v1.54 (docs/security/v1.54-arg-compare.md, D1, D2): OP POINTER, comparing
+                          * with a second argument (cop, ptr2) */
+    VDP_ARG_TIME,        /* v1.54 (D3, D4): before T, after T, within T1..T2: an RFC 3339 time against
+                          * the Warden's clock (@now), T = now+lo (within: now+lo..now+hi), seconds */
 } vdp_arg_op_t;
+/* v1.54 (D1): a comparison's operator; (D3) a time matcher's form */
+enum { VDP_CMP_EQ = 1, VDP_CMP_NE, VDP_CMP_LT, VDP_CMP_LE, VDP_CMP_GT, VDP_CMP_GE };
+enum { VDP_TIME_BEFORE = 1, VDP_TIME_AFTER, VDP_TIME_WITHIN };
+#define VDP_TIME_OFF_MAX (3650LL * 86400)   /* D3: |N| at most 3,650 days */
 typedef struct {
     vdp_arg_op_t      op;
     char              ptr[VDP_ARG_PTR + 1];
     int               nval;                              /* EQ, SET: 1; IN: 1 to VDP_ARG_NIN */
     char              val[VDP_ARG_NIN][VDP_ARG_VAL + 1];  /* canonical JSON; PREFIX, GLOB: the decoded string */
-    long long         lo, hi;                            /* RANGE */
+    long long         lo, hi;                            /* RANGE; TIME: the offsets from now, in seconds */
     struct vdp_prog  *prog;                              /* GLOB: compiled at load */
+    int               cop;                               /* CMP: VDP_CMP_* */
+    char              ptr2[VDP_ARG_PTR + 1];             /* CMP: the pointer compared with (read, not named) */
+    int               tk;                                /* TIME: VDP_TIME_* */
 } vdp_arg_t;
 struct vdp_args {
     int        n;
     vdp_arg_t  a[VDP_ARG_MAX];
     bool       only;       /* D3: no top-level member beyond the first tokens the rule names */
     bool       hash;       /* D7: record-args=hash */
-    bool       constrains; /* a matcher (not drop or set) or `only`: the rule holds on some arguments only */
+    bool       constrains; /* a matcher (not drop, set or bind) or `only`: the rule holds on some arguments only */
+    bool       cmp;        /* v1.54: a comparison of two arguments (VDP_ARG_CMP) */
+    bool       now;        /* v1.54: a time matcher (VDP_ARG_TIME): the call's object carries @now (D4) */
 };
 typedef struct vdp_args vdp_args_t;
 
@@ -509,6 +524,7 @@ typedef struct {
     vdp_label_t   labels[VDP_MAX_LABELS];
     size_t        nlabels;
     uint64_t      sticky;
+    int           req_maj, req_min;  /* v1.53: the highest `require warden` (0.0: none), for lint's hints */
 } vdp_policy_t;
 
 #define VDP_MAX_HELD_DEFAULT    8
@@ -859,6 +875,23 @@ int vdp_mcp_narrow(const vdp_policy_t *p, size_t i, const char *obj, char *out, 
  * not one a literal can be, or out is too small. */
 int vdp_mcp_grant_args(const vdp_rule_t *su, const char *obj, char *out, size_t outn, const char **why);
 
+/* v1.54 (docs/security/v1.54-arg-compare.md, D4): does an mcp rule of
+ * subject subj whose glob holds on base use the time (a time matcher)? Its
+ * call's object then carries the Warden's clock as a last segment,
+ * "@now=SECONDS" (vdp_mcp_args_object takes it as the pointer "@now", state
+ * 2, a canonical integer of 0 or more), and only then. */
+bool vdp_mcp_needs_now(const vdp_policy_t *p, int subj, const char *base);
+/* v1.54 (D3): an RFC 3339 date-time, s[0, sl), as D3 takes it:
+ * YYYY-MM-DDTHH:MM:SS, a fraction of 1 to 9 digits or none, then Z or +HH:MM
+ * or -HH:MM; uppercase T and Z; years 1970 to 9999; real days; no :60.
+ * true with the instant: *sec since 1970 (UTC; below 0 for an offset that
+ * moves 1970-01-01 back) and *ns its fraction in nanoseconds. */
+bool vdp_time_parse(const char *s, size_t sl, long long *sec, long *ns);
+/* v1.54 (D3, D6): a time matcher written as a rule writes it, "before now+7d",
+ * "within now-1h..now" (each offset in the largest of d, h, m, s that it is
+ * a whole number of), to out. The length, or -1. */
+int vdp_arg_time_text(const vdp_arg_t *g, char *out, size_t outn);
+
 /* v1.31: the canonical form of an MCP server's URL: "https://" or "http://",
  * a host name (lowercase, as in host rules; no address, no wildcard), ':' and
  * the port (443 or 80 by default), and the path ("/" when none); no query,
@@ -1040,6 +1073,15 @@ vdp_reach_t vdp_rule_reachable_witness(const vdp_policy_t *p, size_t i,
                                        char *wit, size_t wcap, size_t *wlen,
                                        uint32_t *wflags);
 
+/* v1.53 (D9, docs/security/v1.53-bind.md): the covering lines of rule i (a
+ * DEAD rule): the earlier rules of its kind and subject, among those its own
+ * query takes, that are the first to hold on at least one action rule i
+ * holds on. Their indices go to out (at most cap; ascending); returns how
+ * many there are. *undecided: a query was not decided (past a budget), so
+ * there may be others. On a rule that is not DEAD the list means the same
+ * and may be empty. */
+int vdp_rule_decided_by(const vdp_policy_t *p, size_t i, size_t *out, size_t cap, bool *undecided);
+
 /* Testing only: decide every reachability query with the automaton search,
  * also for kinds the trie method covers (the cross-check runs both). */
 extern bool vdp_reach_force_automaton;
@@ -1048,7 +1090,11 @@ extern bool vdp_reach_force_automaton;
  * "enumeration_bound" (more than VDP_MAX_ENUM_BITS free flag bits),
  * "state_budget" (the automaton search's state or work budget), or
  * "witness_alphabet" (the trie method found a constant prefix followed by all
- * 255 byte values, so its witness set may be incomplete); "" if it did not. */
+ * 255 byte values, so its witness set may be incomplete); v1.54 (D7):
+ * "compares_time", "compares_arguments" (the rule's own time or comparison
+ * matchers, left out of the search, may never hold together) or
+ * "earlier_compares" (an earlier rule that compares was left out, so it may
+ * decide first); "" if it did not. */
 const char *vdp_reach_unknown_reason(void);
 
 /* The same, as text for a load-time note. */
@@ -1140,7 +1186,7 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 51     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 54     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1152,7 +1198,9 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
                                  * closed; v1.51 step 1: max_count= and single_use on a
                                  * grantable line, which the Warden refuses at load until
                                  * v1.51 step 2 enforces them, so a policy naming them fails
-                                 * closed) */
+                                 * closed; v1.53 step 1: an mcp rule's arg POINTER bind, on
+                                 * step_up and defer rules; v1.54 step 1: arg P OP Q and the
+                                 * time matchers before, after and within) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
@@ -1182,8 +1230,12 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * stay as in 1.49.0; v1.51.0: a cap on a line's grants, max_count= and
  * single_use, each use certified, and an expired standing grant skipped, the
  * grammar 1.51 with it; v1.52.0: lint and the load-time analysis decide
- * whether a rule with arguments can fire, the grammar stays 1.51) */
-#define VDP_WARDEN_REL_MINOR 52
+ * whether a rule with arguments can fire, the grammar stays 1.51; v1.53.0: an
+ * approval binds an argument its rule doesn't decide on (arg P bind), and an
+ * approval's allow line is the proposal's, the grammar 1.53 with it; v1.54.0:
+ * one argument compared with another (arg P OP Q) and times against the
+ * clock (before, after, within), the grammar 1.54 with it) */
+#define VDP_WARDEN_REL_MINOR 54
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test

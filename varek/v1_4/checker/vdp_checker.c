@@ -850,9 +850,12 @@ typedef struct {
     char      ptr[A_PTR + 1];
     int       nval;
     char      val[A_NIN][A_VAL + 1];
-    long long lo, hi;
+    long long lo, hi;                 /* RANGE; TIME (v1.54): the offsets from now, seconds */
     gtok_t   *g;                      /* GLOB: its tokens */
     size_t    ng;
+    int       cop;                    /* CMP (v1.54): 1 eq .. 6 ge */
+    char      ptr2[A_PTR + 1];        /* CMP: the pointer compared with */
+    int       tk;                     /* TIME: 1 before, 2 after, 3 within */
 } vdpc_arg_t;
 
 struct vdpc_args {
@@ -861,6 +864,7 @@ struct vdpc_args {
     bool       only;                  /* D3 */
     bool       hash;                  /* D7: record-args=hash */
     bool       constrains;            /* a matcher other than drop and set, or only */
+    bool       now;                   /* v1.54 (D4): a time matcher: the object carries @now */
 };
 
 /* RFC 6901's pointer, bounded: '/' and 1 to 8 tokens; a token is 1 or more
@@ -1038,6 +1042,37 @@ static const char *a_in_list(const char *v, vdpc_arg_t *g) {
     return NULL;
 }
 
+/* v1.54 (D3): a time bound: "now", or "now" '+' or '-' a whole number (no
+ * leading zero, at most 7 digits) and s, m, h or d; at most 3650 days */
+static bool t_bound(const char *t, size_t n, long long *off) {
+    if (n == 3 && !memcmp(t, "now", 3)) { *off = 0; return true; }
+    if (n < 6 || n > 12 || memcmp(t, "now", 3) || (t[3] != '+' && t[3] != '-')) return false;
+    if (t[4] == '0' && n > 6) return false;
+    long long v = 0;
+    for (size_t i = 4; i + 1 < n; i++) {
+        if (!isdigit((unsigned char)t[i])) return false;
+        v = v * 10 + (t[i] - '0');
+    }
+    long long unit;
+    switch (t[n - 1]) {
+        case 's': unit = 1; break;
+        case 'm': unit = 60; break;
+        case 'h': unit = 3600; break;
+        case 'd': unit = 86400; break;
+        default: return false;
+    }
+    if (v * unit > 3650LL * 86400) return false;
+    *off = t[3] == '-' ? -(v * unit) : v * unit;
+    return true;
+}
+
+/* v1.54 (D5): pointer a is b, or one is under the other */
+static bool a_overlap(const char *a, const char *b) {
+    size_t i = 0;
+    while (a[i] && a[i] == b[i]) i++;
+    return (!a[i] && (!b[i] || b[i] == '/')) || (!b[i] && a[i] == '/');
+}
+
 /* One of an mcp rule's argument options at tok[*k] (`arg POINTER MATCHER`,
  * `only`, `record-args=hash`), *k left on its last token */
 static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, int req_maj, int req_min,
@@ -1062,14 +1097,23 @@ static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, i
     const char *ptr = tok[*k + 1], *m = tok[*k + 2];
     *k += 2;
     if (!a_ptr_ok(ptr)) return fail(err, en, name, ln, "bad pointer");
+    static const char *const cmpw[] = { "eq", "ne", "lt", "le", "gt", "ge" };
+    int cw = 0, tw = !strcmp(m, "before") ? 1 : !strcmp(m, "after") ? 2 : !strcmp(m, "within") ? 3 : 0;
+    for (int q = 0; q < 6; q++) if (!strcmp(m, cmpw[q])) cw = q + 1;
     for (int q = 0; q < A->n; q++)
-        if (!strcmp(A->a[q].ptr, ptr)) return fail(err, en, name, ln, "a pointer twice");
+        if (!strcmp(A->a[q].ptr, ptr)) {
+            /* v1.54 (D6): one =LITERAL and one time matcher may share a pointer */
+            int other = 0;
+            for (int x = 0; x < A->n; x++) other += x != q && !strcmp(A->a[x].ptr, ptr);
+            if (other || !((tw && A->a[q].op == VDPC_ARG_EQ) || (m[0] == '=' && A->a[q].op == VDPC_ARG_TIME)))
+                return fail(err, en, name, ln, "a pointer twice");
+        }
     if (A->n == A_MAX) return fail(err, en, name, ln, "more than 8 arg matchers");
     vdpc_arg_t *g = &A->a[A->n];
     memset(g, 0, sizeof *g);
     memcpy(g->ptr, ptr, strlen(ptr) + 1);
     bool valued = !strcmp(m, "in") || !strcmp(m, "range") || !strcmp(m, "prefix") || !strcmp(m, "glob") ||
-                  !strcmp(m, "set");
+                  !strcmp(m, "set") || cw || tw;
     const char *v = NULL;
     if (valued) {
         if (*k + 1 >= nt) return fail(err, en, name, ln, "a matcher without its value");
@@ -1081,6 +1125,28 @@ static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, i
         if (a_literal(m + 1, strlen(m + 1), g->val[0]) < 0) return fail(err, en, name, ln, "bad literal");
     } else if (!strcmp(m, "absent")) g->op = VDPC_ARG_ABSENT;
     else if (!strcmp(m, "drop")) g->op = VDPC_ARG_DROP;
+    else if (!strcmp(m, "bind")) {                  /* v1.53 step 1 (D1, D2) */
+        if (!ver_ge(req_maj, req_min, 1, 53)) return fail(err, en, name, ln, "bind before 1.53");
+        if (!r->step_up && !r->defer) return fail(err, en, name, ln, "bind on a rule other than step_up or defer");
+        g->op = VDPC_ARG_BIND;
+    }
+    else if (cw) {                                   /* v1.54 step 1 (D1, D2) */
+        if (!ver_ge(req_maj, req_min, 1, 54)) return fail(err, en, name, ln, "a comparison before 1.54");
+        if (!a_ptr_ok(v) || !strcmp(v, ptr)) return fail(err, en, name, ln, "a comparison's second pointer");
+        g->op = VDPC_ARG_CMP;
+        g->cop = cw;
+        memcpy(g->ptr2, v, strlen(v) + 1);
+    } else if (tw) {                                 /* v1.54 step 1 (D3) */
+        if (!ver_ge(req_maj, req_min, 1, 54)) return fail(err, en, name, ln, "a time matcher before 1.54");
+        g->op = VDPC_ARG_TIME;
+        g->tk = tw;
+        const char *dd = tw == 3 ? strstr(v, "..") : NULL;
+        if (tw == 3 ? !dd || !t_bound(v, (size_t)(dd - v), &g->lo) || !t_bound(dd + 2, strlen(dd + 2), &g->hi) ||
+                      g->lo > g->hi
+                    : !t_bound(v, strlen(v), &g->lo))
+            return fail(err, en, name, ln, "bad time bound");
+        A->now = true;
+    }
     else if (!strcmp(m, "set")) {
         g->op = VDPC_ARG_SET;
         g->nval = 1;
@@ -1110,7 +1176,16 @@ static int parse_mcp_arg(const char *name, int ln, char **tok, int nt, int *k, i
     } else return fail(err, en, name, ln, "unknown matcher");
     if ((g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) && !r->allow)
         return fail(err, en, name, ln, "drop or set on a rule other than allow");
-    if (g->op != VDPC_ARG_DROP && g->op != VDPC_ARG_SET) A->constrains = true;
+    /* v1.54 (D5): no drop or set of what a comparison or a time matcher reads */
+    for (int q = 0; q < A->n; q++) {
+        const vdpc_arg_t *x = &A->a[q], *c = g;
+        if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) { const vdpc_arg_t *t = x; x = c; c = t; }
+        if ((x->op != VDPC_ARG_DROP && x->op != VDPC_ARG_SET) || (c->op != VDPC_ARG_CMP && c->op != VDPC_ARG_TIME))
+            continue;
+        if (a_overlap(x->ptr, c->ptr) || (c->op == VDPC_ARG_CMP && a_overlap(x->ptr, c->ptr2)))
+            return fail(err, en, name, ln, "a drop or set of what a comparison reads");
+    }
+    if (g->op != VDPC_ARG_DROP && g->op != VDPC_ARG_SET && g->op != VDPC_ARG_BIND) A->constrains = true;
     A->n++;
     return 0;
 }
@@ -2399,7 +2474,7 @@ static bool a_canonical(const char *v, size_t vl) {
 /* does matcher g hold on a segment: state 0 absent, 1 present (not
  * written), 2 the value v (canonical, vl bytes)? */
 static bool a_holds(const vdpc_arg_t *g, int state, const char *v, size_t vl) {
-    if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) return true;
+    if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET || g->op == VDPC_ARG_BIND) return true;
     if (g->op == VDPC_ARG_ABSENT) return state == 0;
     if (state != 2) return false;
     if (g->op == VDPC_ARG_EQ || g->op == VDPC_ARG_IN) {
@@ -2427,6 +2502,105 @@ static bool a_holds(const vdpc_arg_t *g, int state, const char *v, size_t vl) {
     return ok;
 }
 
+/* v1.54 (docs/security/v1.54-arg-compare.md, D3): an RFC 3339 time, the
+ * checker's own reading: YYYY-MM-DDTHH:MM:SS, an optional '.' and 1 to 9
+ * digits, then Z or an offset +HH:MM / -HH:MM; years 1970 to 9999, a real
+ * day, no second 60. *sec: UTC seconds since 1970; *ns: the fraction. */
+static bool t_parse(const char *d, size_t n, long long *sec, long *ns) {
+    int f[6] = { 0 };
+    static const int at[6] = { 0, 5, 8, 11, 14, 17 }, len[6] = { 4, 2, 2, 2, 2, 2 };
+    if (n < 20 || d[4] != '-' || d[7] != '-' || d[10] != 'T' || d[13] != ':' || d[16] != ':') return false;
+    for (int q = 0; q < 6; q++)
+        for (int x = 0; x < len[q]; x++) {
+            char c = d[at[q] + x];
+            if (c < '0' || c > '9') return false;
+            f[q] = f[q] * 10 + (c - '0');
+        }
+    int y = f[0], mo = f[1], dd = f[2];
+    int mdays = mo == 2 ? ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0 ? 29 : 28)
+              : (mo == 4 || mo == 6 || mo == 9 || mo == 11) ? 30 : 31;
+    if (y < 1970 || mo < 1 || mo > 12 || dd < 1 || dd > mdays || f[3] > 23 || f[4] > 59 || f[5] > 59) return false;
+    size_t i = 19;
+    long frac = 0;
+    int nd = 0;
+    if (d[i] == '.') {
+        for (i++; i < n && d[i] >= '0' && d[i] <= '9'; i++) {
+            if (++nd > 9) return false;
+            frac = frac * 10 + (d[i] - '0');
+        }
+        if (!nd) return false;
+        while (nd++ < 9) frac *= 10;
+    }
+    long long off = 0;
+    if (n - i == 1 && d[i] == 'Z') { }
+    else if (n - i == 6 && (d[i] == '+' || d[i] == '-') && d[i + 3] == ':' && isdigit((unsigned char)d[i + 1]) &&
+             isdigit((unsigned char)d[i + 2]) && isdigit((unsigned char)d[i + 4]) && isdigit((unsigned char)d[i + 5])) {
+        int oh = (d[i + 1] - '0') * 10 + (d[i + 2] - '0'), om = (d[i + 4] - '0') * 10 + (d[i + 5] - '0');
+        if (oh > 23 || om > 59) return false;
+        off = (oh * 60LL + om) * 60 * (d[i] == '-' ? -1 : 1);
+    } else return false;
+    /* days from 1970-01-01: whole years, then this year's months */
+    long long days = 0;
+    for (int yy = 1970; yy < y; yy++) days += (yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0 ? 366 : 365;
+    static const int cum[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    days += cum[mo - 1] + (mo > 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) + dd - 1;
+    *sec = days * 86400 + f[3] * 3600LL + f[4] * 60LL + f[5] - off;
+    *ns = frac;
+    return true;
+}
+
+/* a canonical integer (D4): "0" or -?[1-9][0-9]*, below 2^53 */
+static bool a_canon_int(const char *v, size_t vl, long long *x) {
+    if (vl == 0 || (v[0] == '-' && (vl < 2 || v[1] == '0')) || (v[0] == '0' && vl > 1)) return false;
+    return a_range_int(v, vl, x);
+}
+
+/* a canonical value as a time: a string whose text is one */
+static bool a_time(const char *v, size_t vl, long long *sec, long *ns) {
+    if (vl < 2 || v[0] != '"') return false;
+    char d[64];
+    int dl = vl < sizeof d + 2 ? a_canon_str(v, vl, d, sizeof d) : -1;
+    return dl > 0 && t_parse(d, (size_t)dl, sec, ns);
+}
+
+/* v1.54 (D2, D3): does comparison or time matcher g hold, its pointer's
+ * segment (st, v, vl) and the second's (st2, v2, v2l), or the object's
+ * @now (have_now, now)? */
+static bool a_cmp_holds(const vdpc_arg_t *g, int st, const char *v, size_t vl, int st2, const char *v2, size_t v2l,
+                        bool have_now, long long now) {
+    if (st != 2) return false;
+    if (g->op == VDPC_ARG_TIME) {
+        long long ts;
+        long tn;
+        if (!have_now || !a_time(v, vl, &ts, &tn)) return false;
+        /* t against B = now + off: -1 before, 0 at, 1 after (t = ts + tn ns) */
+        long long b1 = now + g->lo, b2 = now + g->hi;
+        int c1 = ts < b1 ? -1 : ts > b1 ? 1 : tn ? 1 : 0;
+        int c2 = ts < b2 ? -1 : ts > b2 ? 1 : tn ? 1 : 0;
+        if (g->tk == 1) return c1 < 0;
+        if (g->tk == 2) return c1 > 0;
+        return c1 >= 0 && c2 <= 0;
+    }
+    if (st2 != 2) return false;
+    int c;
+    long long x, y, xs, ys;
+    long xn, yn;
+    if (a_canon_int(v, vl, &x) && a_canon_int(v2, v2l, &y)) c = x < y ? -1 : x > y;
+    else if (a_time(v, vl, &xs, &xn) && a_time(v2, v2l, &ys, &yn))
+        c = xs < ys ? -1 : xs > ys ? 1 : xn < yn ? -1 : xn > yn;
+    else if (g->cop <= 2) c = vl == v2l && !memcmp(v, v2, vl) ? 0 : 1;
+    else return false;
+    switch (g->cop) {
+        case 1: return c == 0;
+        case 2: return c != 0;
+        case 3: return c < 0;
+        case 4: return c <= 0;
+        case 5: return c > 0;
+        case 6: return c >= 0;
+    }
+    return false;
+}
+
 /* the length of a pointer's first token, with its '/' */
 static size_t a_head(const char *p) {
     size_t i = 1;
@@ -2444,6 +2618,13 @@ static bool args_hold(const struct vdpc_args *A, const char *t, size_t tl) {
     char *val = malloc(tl + 1);
     if (!val) return false;
     bool found[A_MAX] = { false }, ok = true;
+    /* v1.54: the values a comparison or a time matcher reads, kept: [k][0]
+     * its pointer's, [k][1] the second pointer's; and @now */
+    char *cv[A_MAX][2] = { { NULL } };
+    int cst[A_MAX][2], cvl[A_MAX][2];
+    bool have_now = false;
+    long long now = 0;
+    for (int k = 0; k < A_MAX; k++) cst[k][0] = cst[k][1] = -1, cvl[k][0] = cvl[k][1] = 0;
     size_t i = 0;
     while (ok) {
         if (i >= tl) { ok = false; break; }
@@ -2461,6 +2642,16 @@ static bool args_hold(const struct vdpc_args *A, const char *t, size_t tl) {
         size_t e = i;
         while (e < tl && t[e] != '&') e++;
         if (e == tl) { ok = false; break; }
+        if (e - i > 5 && !memcmp(t + i, "@now=", 5)) {         /* v1.54 (D4): the Warden's clock, last */
+            long long x;
+            if (have_now || !a_canon_int(t + i + 5, e - i - 5, &x) || x < 0) { ok = false; break; }
+            have_now = true;
+            now = x;
+            memcpy(prev, "@now", 5);
+            i = e + 1;
+            continue;
+        }
+        if (have_now) { ok = false; break; }                      /* nothing after @now but +N */
         size_t eq = i;
         while (eq < e && t[eq] != '=') eq++;
         int state;
@@ -2481,18 +2672,35 @@ static bool args_hold(const struct vdpc_args *A, const char *t, size_t tl) {
         bool named = false;
         size_t h = a_head(ptr);
         for (int k = 0; k < A->n; k++) {
-            if (!strcmp(A->a[k].ptr, ptr)) {
+            const vdpc_arg_t *g = &A->a[k];
+            if (!strcmp(g->ptr, ptr)) {
                 found[k] = true;
-                if (!a_holds(&A->a[k], state, val, (size_t)vl)) ok = false;
+                if (g->op != VDPC_ARG_CMP && g->op != VDPC_ARG_TIME && !a_holds(g, state, val, (size_t)vl)) ok = false;
             }
-            if (a_head(A->a[k].ptr) == h && !strncmp(A->a[k].ptr, ptr, h)) named = true;
+            if (a_head(g->ptr) == h && !strncmp(g->ptr, ptr, h)) named = true;
+            if (g->op == VDPC_ARG_CMP && a_head(g->ptr2) == h && !strncmp(g->ptr2, ptr, h)) named = true;
+            for (int w = 0; w < 2; w++)
+                if ((g->op == VDPC_ARG_CMP || (g->op == VDPC_ARG_TIME && !w)) && !strcmp(w ? g->ptr2 : g->ptr, ptr)) {
+                    cst[k][w] = state;
+                    cvl[k][w] = vl;
+                    if (state == 2 && !(cv[k][w] = malloc((size_t)vl + 1))) ok = false;
+                    else if (state == 2) memcpy(cv[k][w], val, (size_t)vl);
+                }
         }
         if (A->only && !named && state != 0) ok = false;
         i = e + 1;
     }
     free(val);
-    for (int k = 0; ok && k < A->n; k++)
+    for (int k = 0; ok && k < A->n; k++) {
+        const vdpc_arg_t *g = &A->a[k];
         if (!found[k]) ok = false;
+        else if (g->op == VDPC_ARG_CMP && cst[k][1] < 0) ok = false;        /* the second pointer's segment */
+        else if ((g->op == VDPC_ARG_CMP || g->op == VDPC_ARG_TIME) &&
+                 !a_cmp_holds(g, cst[k][0], cv[k][0], (size_t)cvl[k][0], cst[k][1], cv[k][1], (size_t)cvl[k][1],
+                              have_now, now))
+            ok = false;
+    }
+    for (int k = 0; k < A_MAX; k++) { free(cv[k][0]); free(cv[k][1]); }
     return ok;
 }
 
@@ -2536,6 +2744,9 @@ int vdpc_rule_arg(const vdpc_policy_t *p, size_t i, int k, vdpc_arg_info_t *o) {
     for (int q = 0; q < g->nval; q++) o->val[q] = g->val[q];
     o->lo = g->lo;
     o->hi = g->hi;
+    o->cop = g->cop;                                  /* v1.54 */
+    o->ptr2 = g->ptr2;
+    o->tk = g->tk;
     return 0;
 }
 
@@ -2598,13 +2809,16 @@ static long a_segments(const char *t, size_t tl, struct a_seg *out, size_t max, 
         struct a_seg *g = &out[n];
         g->state = eq < e ? 2 : pend < e ? 1 : 0;
         g->val = NULL;
-        if (a_unesc(t + i, pend - i, g->ptr, sizeof g->ptr) < 0 || !a_ptr_ok(g->ptr) ||
+        if (a_unesc(t + i, pend - i, g->ptr, sizeof g->ptr) < 0 ||
+            !(a_ptr_ok(g->ptr) || (!strcmp(g->ptr, "@now") && g->state == 2)) ||   /* v1.54 (D4): @now */
             (n && strcmp(out[n - 1].ptr, g->ptr) >= 0))           /* in order, each once */
             return -1;
         if (g->state == 2) {
             g->val = malloc(e - eq + 1);
             int vl = g->val ? a_unesc(t + eq + 1, e - eq - 1, g->val, e - eq + 1) : -1;
-            if (vl < 1 || !a_canonical(g->val, (size_t)vl)) { n++; return -1; }
+            long long x;
+            if (vl < 1 || !a_canonical(g->val, (size_t)vl) ||
+                (g->ptr[0] == '@' && (!a_canon_int(g->val, (size_t)vl, &x) || x < 0))) { n++; return -1; }
         }
         n++;
         i = e + 1;
@@ -2782,6 +2996,22 @@ static int check_call(const vdpc_policy_t *p, int subj, int kind, const char *s,
     if (subj < 0 || (size_t)subj > p->nsubjects) return reject(why, wn, "no such subject");
     if (sl > VDPC_MAX_S) return reject(why, wn, "string over the length bound");
     if (memchr(s, '\0', sl)) return reject(why, wn, "NUL byte in the string");
+    if (kind == VDPC_MCP) {
+        /* v1.54 (docs/security/v1.54-arg-compare.md, D4, D9): the object
+         * carries @now exactly when a rule of the policy for its tool and
+         * subject compares with the time */
+        size_t b = obj_base(s, sl);
+        bool need = false, have = false;
+        for (size_t j = 0; j < p->n && !need && b < sl; j++) {
+            const vdpc_rule_t *e = &p->rules[j];
+            need = e->kind == VDPC_MCP && e->subj == subj && e->args && e->args->now && str_holds(e, s, b);
+        }
+        for (size_t i = b + 1; i + 5 <= sl && !have; i++)
+            have = (i == b + 1 || s[i - 1] == '&') && !memcmp(s + i, "@now=", 5);
+        if (need != have)
+            return reject(why, wn, need ? "the object lacks @now, which a rule for its tool compares with"
+                                        : "the object carries @now, which no rule for its tool compares with");
+    }
     if (kind != VDPC_PATH) { *f = 0; *has_flags = true; }
     else if (*has_flags) {
         if (*f & ~known_bits()) return reject(why, wn, "flag bits outside open(2)");
@@ -3050,20 +3280,47 @@ void vdpc_grant_free(vdpc_grant_t *g) {
  * set or record-args=, and each pointer is one its step_up rule su names or
  * the first token of one (what a call that rule decides carries). Under the
  * `on unknown` line (su NULL) it names none. */
+/* v1.54 (D6): x and y the same time matcher, on the same pointer? */
+static bool t_same(const vdpc_arg_t *x, const vdpc_arg_t *y) {
+    return x->op == VDPC_ARG_TIME && y->op == VDPC_ARG_TIME && x->tk == y->tk && x->lo == y->lo && x->hi == y->hi &&
+           !strcmp(x->ptr, y->ptr);
+}
+
+/* v1.54 (D6): does a grant's A (NULL: no arguments) keep every time
+ * matcher of step_up rule su? */
+static bool grant_keeps_time(const struct vdpc_args *A, const vdpc_rule_t *su) {
+    for (int j = 0; su && su->args && j < su->args->n; j++) {
+        if (su->args->a[j].op != VDPC_ARG_TIME) continue;
+        bool kept = false;
+        for (int k = 0; A && k < A->n && !kept; k++) kept = t_same(&A->a[k], &su->args->a[j]);
+        if (!kept) return false;
+    }
+    return true;
+}
+
 static bool grant_args_ok(const struct vdpc_args *A, const vdpc_rule_t *su) {
     if (A->hash || !su) return false;
     for (int k = 0; k < A->n; k++) {
         const vdpc_arg_t *g = &A->a[k];
-        if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET) return false;
-        bool named = false;
-        for (int j = 0; su->args && !named && j < su->args->n; j++) {
-            const char *q = su->args->a[j].ptr;
-            size_t h = a_head(q);
-            named = !strcmp(q, g->ptr) || (strlen(g->ptr) == h && !memcmp(q, g->ptr, h));
+        if (g->op == VDPC_ARG_DROP || g->op == VDPC_ARG_SET || g->op == VDPC_ARG_BIND) return false;
+        if (g->op == VDPC_ARG_CMP) return false;                     /* v1.54 (D6): both values named instead */
+        if (g->op == VDPC_ARG_TIME) {                                /* v1.54 (D6): its step_up rule's own */
+            bool su_has = false;
+            for (int j = 0; su->args && j < su->args->n && !su_has; j++) su_has = t_same(g, &su->args->a[j]);
+            if (!su_has) return false;
         }
+        bool named = false;
+        for (int j = 0; su->args && !named && j < su->args->n; j++)
+            for (int w = 0; w < 2 && !named; w++) {
+                const vdpc_arg_t *x = &su->args->a[j];
+                if (w && x->op != VDPC_ARG_CMP) continue;
+                const char *q = w ? x->ptr2 : x->ptr;           /* v1.54 (D6): a comparison names both */
+                size_t h = a_head(q);
+                named = !strcmp(q, g->ptr) || (strlen(g->ptr) == h && !memcmp(q, g->ptr, h));
+            }
         if (!named) return false;
     }
-    return true;
+    return grant_keeps_time(A, su);
 }
 
 /* A scope word: 1 to max bytes of 0x21 to 0x7e. */
@@ -3255,6 +3512,8 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
         else if (r->args && !grant_args_ok(r->args, su))   /* v1.48 step 5 (D6) */
             rc = fail(err, en, "grant", r->line - hdr, "a grant's arguments: drop, set or record-args=, a pointer "
                       "its step_up rule names not (nor the first token of one), or under the `on unknown` line");
+        else if (!r->args && !grant_keeps_time(NULL, su))      /* v1.54 (D6) */
+            rc = fail(err, en, "grant", r->line - hdr, "a grant without its step_up rule's time matchers");
         else if (r->wild)
             rc = fail(err, en, "grant", r->line - hdr, "a grant's rule with a wildcard host");
     }

@@ -30,7 +30,8 @@
 #   5. A read the step_up rule refuses proposes the narrowest grant, which
 #      the approvers' socket lists only to who may answer it. The agent's own
 #      user, another user (no approvers=), and grants wider than the proposal
-#      (count, time, run, another step_up rule) are refused; root approves,
+#      (count, time, run, another step_up rule, and from 1.53 another allow
+#      line) are refused; root approves,
 #      the next read is allowed with both halves checked, exactly once; a
 #      denial and a late answer; the records; the audit passes, and refuses
 #      each forgery for its own reason (the text edited, the grant or a
@@ -167,7 +168,9 @@
 #      approved again within a second; a grant record repeated refused). The
 #      audit refuses a grant without its approver, an ALLOW under a grant
 #      without its certificate, a grant used after its time, and a grant
-#      widened to carry a call outside its step_up rule.
+#      widened to carry a call outside its step_up rule (from 1.53, refused
+#      as wider than its proposal, v1.53 D4; with its proposal widened too,
+#      by the call's certificate).
 #  15. AARM's conformance tests for R1 to R6 (aarm.dev/conformance), in
 #      mode=hold, each check named by its requirement: one run with the
 #      five decisions but MODIFY (an allow, a deny, a step_up held and
@@ -521,6 +524,10 @@ o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 9\nallow path $W/data/r.csv\nfor
 grep -q "not for this run" <<<"$o" && pass "... another run's" || flunk "another run: $o"
 o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 10\nallow host api.example.test:443\nfor run=$RUN\ncount 1\nuntil $U\n")"
 grep -q "another step_up rule" <<<"$o" && pass "... one under another step_up rule" || flunk "another rule: $o"
+o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 9\nallow path $W/data/\nfor run=$RUN\ncount 1\nuntil $U\n")"
+grep -q "its allow line is not the proposal's" <<<"$o" &&
+  pass "... and, from 1.53 (v1.53 D4), one whose count and time are no wider but whose allow line is another (the directory)" ||
+  flunk "another allow line: $o"
 o="$(apv 0 0 "approve $ID1\ngrant\nstep_up line 9\ndeny path $W/data/r.csv\nfor run=$RUN\ncount 1\n")"
 grep -q "refused" <<<"$o" && pass "... a grant the procedure does not read (a deny rule)" || flunk "deny rule in a grant: $o"
 o="$(apv 0 0 "approve $ID1\nreason test_v1420")"
@@ -1655,9 +1662,12 @@ sforge "a grant used after its time" "$W/h1.log" "$W/h1.txt" "import re, datetim
 u = re.search(r'until (\S+)', $HG['text']).group(1)
 t = int(datetime.datetime.strptime(u, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc).timestamp())
 $HA['timestamp_ns'] = (t + 1) * 10**9" "used after its time"
-# an approver may widen a grant's object (not its count, time or scope), but no
-# grant carries a call outside its step_up rule: widened, the read moved out
-sforge "a grant widened past its step_up rule (its id made again), a read outside the rule allowed under it" "$W/h1.log" "$W/h1.txt" "import hashlib
+# no grant carries a call outside its step_up rule: widened, the read moved
+# out. From 1.53 (v1.53 D4) a grant's allow line is its proposal's, so the
+# audit refuses the widened grant first; with its proposal widened too (the
+# audit doesn't derive a path proposal from its call), the certificate is
+# what refuses it
+WG="import hashlib
 g = $HG; old = g['id']
 g['text'] = g['text'].replace('allow path exact $W/data/r.csv', 'allow path $W/')
 new = hashlib.sha256(g['text'].encode()).hexdigest(); g['id'] = new
@@ -1665,7 +1675,12 @@ for r in recs:
     if isinstance(r, dict):
         for k in ('grant', 'cert_grant'):
             if r.get(k) == old: r[k] = new
-X = $HA; X['resolved'] = '$W/bin/free.txt'" "certificate for '$W/bin/free.txt' refused"
+X = $HA; X['resolved'] = '$W/bin/free.txt'"
+sforge "a grant widened past its proposal (its id made again), a read outside the rule allowed under it (v1.53 D4)" \
+  "$W/h1.log" "$W/h1.txt" "$WG" "its allow line is not the proposal's"
+sforge "... and its proposal widened with it: refused by the read's certificate, outside the step_up rule" "$W/h1.log" "$W/h1.txt" "$WG
+P = [r for r in recs if isinstance(r, dict) and r.get('event') == 'step_up' and r.get('id') == g['proposal']][0]
+P['proposal'] = P['proposal'].replace('allow path exact $W/data/r.csv', 'allow path $W/')" "certificate for '$W/bin/free.txt' refused"
 fi
 
 # ---- v1.42 step 9: AARM's conformance tests for R1 to R6 (aarm.dev/conformance,

@@ -352,6 +352,8 @@ echo "== 3. a second container under the same node agent =="
 bundle two "$B/s/a.sock" /probe 1
 run two
 check "it ran, decided the same" said two "read_denied: EACCES"
+# (it failed in CI, December 11, 2026, with nothing kept to say why)
+grep -qx "read_denied: EACCES" "$B/two.out" || diag two a
 check "its own stream" sh -c "[ -s '$(stream a two)' ] && [ '$(stream a two)' != '$S1' ]"
 
 echo "== 4. refused at the start, the container ended =="
@@ -966,6 +968,8 @@ else
     lbundle c1a "$B/s/c1.sock" "$B/f/cfile.json" - "/varek/init -- /probe env VAREK_CRED_GH" "env=VAREK_CRED_GH=$PH"; in_pod c1a; run c1a
     check "refused: credentials under one policy file (no VarekCredential list beside it)" sh -c \
         "! grep -q '^env:' '$B/c1a.out' && grep -q 'this node agent has one policy' '$(stream c1 c1a)'"
+    # (it failed in CI, December 11, 2026, with nothing kept to say why)
+    { ! grep -q '^env:' "$B/c1a.out" && grep -q 'this node agent has one policy' "$(stream c1 c1a)"; } 2>/dev/null || diag c1a c1
 fi
 
 echo "== 11. sub-agents and confined MCP servers under the node agent (v1.36 step 5, D3 and D4) =="
