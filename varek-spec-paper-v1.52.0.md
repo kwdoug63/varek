@@ -802,7 +802,7 @@ Since then, shipped (§2.33 to §2.44):
 - **v1.48.0** (December 2, 2026): an MCP call's arguments, and approvers from an identity provider (v1.47's work).
 - **v1.49.0** (December 3, 2026): signing keys held in a device, and confidential VMs.
 - **v1.50.0** (December 8, 2026): a tool-call gate for LangChain and LangGraph, and a local model demo.
-- **v1.51.0 and v1.51.1** (December 10 and 12, 2026): a cap on how often an approval may be used.
+- **v1.51.0 and v1.51.1** (both December 12, 2026): a cap on how often an approval may be used.
 - **v1.52.0** (December 13, 2026): lint decides whether a rule with arguments can fire.
 - **v1.53.0** (December 2026), after this edition: an approval binds an argument its rule doesn't decide on (`arg POINTER bind`), the proposal naming its value and the grant allowing that value alone, with no decision changed; and an approval's allow line must be its proposal's.
 
@@ -896,7 +896,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | v1.48.0 (Dec 2, 2026) | An MCP call's arguments decided by JSON pointer, narrowed (MODIFY: drop, set) and named in approvals; one canonical object, certified and checked. |
 | v1.49.0 (Dec 3, 2026) | Signing keys held in a token or a TPM, signed off the decision path, made in the device and handed over; a confidential-VM profile (SEV-SNP, TDX); `varek demo`. |
 | v1.50.0 (Dec 8, 2026) | A tool-call gate for LangChain and LangGraph: the tool starts only on SATISFIED, decided by the Warden as a plan; a local model demo on Mistral 7B. |
-| v1.51.0 (Dec 10, 2026) | A cap on a grant's uses: `max_count=N` and `single_use`, enforced by both grant parsers, each use certified; expired standing grants skipped. |
+| v1.51.0 (Dec 12, 2026) | A cap on a grant's uses: `max_count=N` and `single_use`, enforced by both grant parsers, each use certified; expired standing grants skipped. |
 | v1.51.1 (Dec 12, 2026) | Lint counts the rules it could not decide, and notes arguments a `step_up` rule leaves unbound. |
 | **v1.52.0 (Dec 13, 2026)** | **Lint and the load-time analysis decide whether each rule with arguments can fire: REACHABLE with a witness call, DEAD, or not decided past a budget.** |
 | v1.53.0 (Dec 2026) | An approval binds an argument its rule doesn't decide on, with no decision changed; an approval's allow line must be its proposal's (after this edition). |
