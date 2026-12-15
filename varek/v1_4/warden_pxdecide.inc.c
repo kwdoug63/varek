@@ -1106,11 +1106,12 @@ static uint32_t rl_mods(const struct policy *p, int i, struct wp_mcpverdict *v) 
  * whether one of those rules says record-args=hash; -1: it cannot be written
  * (why): the call is refused (mcp_arguments) */
 static int px_mcp_args_object(const struct policy *p, int subj, const struct wp_mcpreq *m, const char *base,
-                              char *out, size_t outn, bool *hash, char *why, size_t wn) {
+                              char *out, size_t outn, bool *hash, long long *now_ns, char *why, size_t wn) {
     const char *ptrs[WP_ARGP_MAX];
     static char implied[WP_ARGP_MAX][VDP_ARG_PTR + 1];
     bool needed = false;
     *hash = false;
+    *now_ns = 0;
     int n = vdp_mcp_pointers(&p->v, subj, base, ptrs, WP_ARGP_MAX, implied, WP_ARGP_MAX, &needed);
     if (n < 0) { snprintf(why, wn, "its rules name more than %d argument pointers", WP_ARGP_MAX); return -1; }
     if (!needed) return 0;
@@ -1124,7 +1125,7 @@ static int px_mcp_args_object(const struct policy *p, int subj, const struct wp_
         return -1;
     }
     if (m->argk == MA_ARGS_OTHER) { snprintf(why, wn, "its arguments are not a JSON object"); return -1; }
-    vdp_mcp_seg_t seg[WP_ARGP_MAX];
+    vdp_mcp_seg_t seg[WP_ARGP_MAX + 1];
     static char vals[WP_ARGP_MAX][VDP_STR_MAX + 1];
     uint32_t present_heads = 0;
     for (int k = 0; k < n; k++) {
@@ -1150,6 +1151,20 @@ static int px_mcp_args_object(const struct policy *p, int subj, const struct wp_
     }
     uint32_t top = m->argk == MA_ARGS_OBJECT ? m->argtop : 0;
     if (present_heads > top) { snprintf(why, wn, "the proxy's report of its arguments is inconsistent"); return -1; }
+    /* v1.54 (docs/security/v1.54-arg-compare.md, D4): the clock, read once
+     * for this decision, as the object's last segment when a rule for the
+     * tool compares with the time; the same reading is the record's time */
+    static char nowv[24];
+    if (vdp_mcp_needs_now(&p->v, subj, base)) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        *now_ns = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+        snprintf(nowv, sizeof nowv, "%lld", (long long)ts.tv_sec);
+        seg[n].ptr = "@now";
+        seg[n].state = 2;
+        seg[n].val = nowv;
+        n++;
+    }
     if (vdp_mcp_args_object(base, seg, (size_t)n, top - present_heads, out, outn) < 0) {
         snprintf(why, wn, "its arguments' object is over %d bytes", VDP_STR_MAX);
         return -1;
@@ -1187,7 +1202,8 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     bool args_hash = false;
     int args_obj = 0;
     if (a->resolved[0] && !strcmp(m->method, "tools/call")) {
-        args_obj = px_mcp_args_object(p, a->subject, m, a->resolved, aobj, sizeof aobj, &args_hash, awhy, sizeof awhy);
+        args_obj = px_mcp_args_object(p, a->subject, m, a->resolved, aobj, sizeof aobj, &args_hash, &a->now_ns, awhy,
+                                      sizeof awhy);
         if (args_obj == 1) snprintf(a->resolved, sizeof a->resolved, "%s", aobj);
         a->args_hashed = args_obj == 1 && args_hash;        /* v1.48 step 5: no proposal names them */
     }

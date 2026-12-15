@@ -87,12 +87,13 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 53     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 54     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
                                    * approver-issuer, approvers=idp:GROUP, a grant's approver line;
                                    * v1.48 step 1: an mcp rule's arg, only, record-args=hash;
                                    * v1.51 step 1: max_count= and single_use on grantable lines;
-                                   * v1.53 step 1: arg POINTER bind on step_up and defer rules */
+                                   * v1.53 step 1: arg POINTER bind on step_up and defer rules;
+                                   * v1.54 step 1: arg P OP Q, and before, after, within */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -289,13 +290,17 @@ int vdpc_rule_info(const vdpc_policy_t *p, size_t i, vdpc_rule_info_t *out);
  * matchers, `only` and `record-args=hash`; 0 if the rule names none; -1 if
  * there is no rule i. vdpc_rule_arg: matcher k (0 to n - 1). */
 enum { VDPC_ARG_EQ = 1, VDPC_ARG_IN, VDPC_ARG_RANGE, VDPC_ARG_PREFIX, VDPC_ARG_GLOB, VDPC_ARG_ABSENT,
-       VDPC_ARG_DROP, VDPC_ARG_SET, VDPC_ARG_BIND };
+       VDPC_ARG_DROP, VDPC_ARG_SET, VDPC_ARG_BIND,
+       VDPC_ARG_CMP, VDPC_ARG_TIME };   /* v1.54 (docs/security/v1.54-arg-compare.md, D1, D3) */
 typedef struct {
     int         op;                   /* VDPC_ARG_* */
     const char *ptr;                  /* the pointer, as written */
     int         nval;                 /* EQ, SET: 1; IN: 1 to 16; PREFIX, GLOB: 1; else 0 */
     const char *val[16];              /* EQ, IN, SET: canonical JSON; PREFIX, GLOB: the decoded string */
-    long long   lo, hi;               /* RANGE */
+    long long   lo, hi;               /* RANGE; TIME: the bounds' offsets from now, in seconds */
+    int         cop;                  /* CMP: 1 eq, 2 ne, 3 lt, 4 le, 5 gt, 6 ge */
+    const char *ptr2;                 /* CMP: the pointer compared with */
+    int         tk;                   /* TIME: 1 before, 2 after, 3 within */
 } vdpc_arg_info_t;
 int vdpc_rule_args(const vdpc_policy_t *p, size_t i, int *n, bool *only, bool *hash);
 int vdpc_rule_arg(const vdpc_policy_t *p, size_t i, int k, vdpc_arg_info_t *out);
