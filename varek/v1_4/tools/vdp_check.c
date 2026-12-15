@@ -279,7 +279,7 @@ int main(int argc, char **argv) {
      * decided on, for the cross-check. `pointers`: each stdin line is
      * "HEX(base) [@SUBJ]"; the answer is "-" when no rule names arguments
      * for that base, else "needed" and the pointers vdp_mcp_pointers gives,
-     * tab-separated. `object`: each line is "HEX(base) EXTRA [HEX(ptr):STATE[:HEX(value)]...]";
+     * tab-separated; v1.54 (D4): then "@now" when vdp_mcp_needs_now. `object`: each line is "HEX(base) EXTRA [HEX(ptr):STATE[:HEX(value)]...]";
      * the answer is vdp_mcp_args_object's object in hex, or "error". */
     /* v1.48 step 2: a value as the proxy reports it (mcp_args.h), "s HEX"
      * (a string's decoded bytes, in NFC) or "l HEX" (a number, true, false
@@ -388,7 +388,7 @@ int main(int argc, char **argv) {
                 if (n < 0) { printf("error\n"); continue; }
                 printf("%s", needed ? "needed" : "-");
                 for (int k = 0; k < n; k++) printf("\t%s", pp[k]);
-                printf("\n");
+                printf(vdp_mcp_needs_now(&g_pol, subj, buf) ? "\t@now\n" : "\n");
                 continue;
             }
             char *ex = strtok_r(NULL, " ", &save);

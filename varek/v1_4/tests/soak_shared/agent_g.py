@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """agent_g.py — run G's agent in the shared soak (v1.48.0): an MCP call's
-arguments, decided, narrowed and approved.
+arguments, decided, narrowed and approved; (v1.54.0) compared with each
+other and with the time.
 
 An MCP client configured with an `mcp gateway`'s address: plain HTTP to
 http://omcp.example.com/mcp/app1 (the Warden's gateway), the credential's
 placeholder as its bearer token, each call on its own connection (a
 refusal ends one). After initialize, each turn, one line of JSON on stdout:
   create    tools/call create-osdk-todo-task with arguments a rule allows
-            (project_id p1, a title starting "ok-", nothing else: `only`):
-            200, and the task it made (its task_id) is the turn's;
-  refused   the same tool with a project_id no rule allows (p9): 403;
-  narrowed  modify-osdk-todo-task-status on the turn's task, status "open"
-            and a note: 200, the rule setting status to "closed" and
-            dropping the note on the way (D5);
+            (project_id p1, a title starting "ok-", and (v1.54.0) a due
+            date a day from this agent's clock, inside the rule's `within
+            now..now+30d`; nothing else: `only`): 200, and the task it made
+            (its task_id) is the turn's;
+  refused   the same tool with arguments the rule refuses, in turn: a
+            project_id no rule allows (p9), and (v1.54.0) a due date 31
+            days on, past the bound, and one an hour ago, before it: 403;
+            refused_why names which;
+  narrowed  modify-osdk-todo-task-status on the turn's task, status
+            "closed", its prior_status "open" and a note: 200, the rule's
+            comparison (v1.54.0, `arg /status ne /prior_status`) holding,
+            and the rule dropping the note on the way (D5);
+  unchanged (v1.54.0) the same with status and prior_status both "open":
+            403, the comparison not holding;
   approved  every tenth turn, delete-osdk-todo-task on the turn's task,
             with the reason "turn-N", which a step_up rule holds
             (mode=hold) until soak_approver.py approves the grant it
@@ -30,6 +39,13 @@ import os
 import socket
 import sys
 import time
+
+DAY = 86400
+
+
+def due(offset):
+    """a due date offset seconds from this agent's clock, in RFC 3339"""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + offset))
 
 H = "omcp.example.com"
 PATH = "/mcp/app1"
@@ -103,7 +119,8 @@ def main():
     while time.time() < end:
         t0 = time.time()
         r = {"t": round(t0, 3), "turn": n, "task": "mcp_arguments"}
-        st, r["create_ms"], body = call("create-osdk-todo-task", {"project_id": "p1", "title": f"ok-turn-{n}"})
+        st, r["create_ms"], body = call("create-osdk-todo-task", {"project_id": "p1", "title": f"ok-turn-{n}",
+                                                                   "due": due(DAY)})
         r["create"] = st
         tid = None
         try:
@@ -111,15 +128,23 @@ def main():
         except (ValueError, KeyError, IndexError, TypeError):
             pass
         r["task_id"] = tid
-        r["refused"], r["refused_ms"], _ = call("create-osdk-todo-task", {"project_id": "p9", "title": "ok-x"})
+        r["refused_why"] = ("project", "due_late", "due_past")[n % 3]
+        bad = {"project": {"project_id": "p9", "title": "ok-x", "due": due(DAY)},
+               "due_late": {"project_id": "p1", "title": "ok-x", "due": due(31 * DAY)},
+               "due_past": {"project_id": "p1", "title": "ok-x", "due": due(-3600)}}[r["refused_why"]]
+        r["refused_due"] = bad["due"]
+        r["refused"], r["refused_ms"], _ = call("create-osdk-todo-task", bad)
         if tid:
             r["narrowed"], r["narrowed_ms"], _ = call("modify-osdk-todo-task-status",
-                                                      {"task_id": tid, "status": "open", "note": f"turn {n}"})
+                                                      {"task_id": tid, "status": "closed", "prior_status": "open",
+                                                       "note": f"turn {n}"})
+            r["unchanged"], r["unchanged_ms"], _ = call("modify-osdk-todo-task-status",
+                                                        {"task_id": tid, "status": "open", "prior_status": "open"})
             if n % 10 == 9:
                 r["approved"], r["approved_ms"], _ = call("delete-osdk-todo-task", {"task_id": tid, "reason": f"turn-{n}"},
                                                                  a.hold + 30)
         r["ok"] = r["create"] == 200 and bool(tid) and r["refused"] == 403 and r.get("narrowed") == 200 and \
-            r.get("approved", 200) == 200
+            r.get("unchanged") == 403 and r.get("approved", 200) == 200
         print(json.dumps(r), flush=True)
         n += 1
         left = a.interval - (time.time() - t0)

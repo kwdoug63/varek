@@ -279,7 +279,67 @@ C = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 C = [r["name"] if "name" in r else r.get("params", {}).get("name") for r in C if r.get("method") == "tools/call"]
 sys.exit(0 if C == ["book", "book", "sched", "remind"] else 1)
 PY
+
+    echo "== 5. the audit (D4, D6, D9) =="
+    o="$(python3 "$HERE/tools/varek_audit.py" --policy "$LP" --checker "$CERT" "$OUT/b.log" 2>&1)"
+    grep -q 'varek_audit: PASS' <<<"$o" && grep -q "4 decided by a rule that compares" <<<"$o" &&
+      pass "the audit passes the run: @now where the checker says and equal to each record's time, each proposal's copied time matcher, the four calls a comparing rule decided read again" ||
+      flunk "audit: $(grep -E 'PROBLEM|FAIL|MCP arguments' <<<"$o" | head -4)"
+    # bforge LABEL PYTHON WORDS: the audit fails the forged stream, for its own reason
+    bforge() {
+        (cd "$HERE/tests" && python3 v1270_forge.py "$OUT/b.log" "$OUT/fb.log" "$2") > /dev/null 2>&1
+        if python3 "$HERE/tools/varek_audit.py" --policy "$LP" --checker "$CERT" "$OUT/fb.log" > "$OUT/fb.out" 2>&1; then
+            flunk "forged: $1 (the audit passed it)"
+        elif grep -qF -- "$3" "$OUT/fb.out"; then pass "forged: $1"
+        else flunk "forged: $1 (not for its own reason: $(grep '^  PROBLEM' "$OUT/fb.out" | head -2 | tr '\n' ' '))"; fi
+    }
+    SC="[r for r in recs if isinstance(r, dict) and r.get('mcp_name') == 'sched' and r.get('decision_final') == 'ALLOW'][0]"
+    bforge "@now changed (a second later than the record's time)" \
+      "import re; $SC['resolved'] = re.sub(r'@now=([0-9]+)', lambda m: '@now=%d' % (int(m.group(1)) + 1), $SC['resolved'])" \
+      "is not its record's time in whole seconds"
+    bforge "@now removed" \
+      "import re; $SC['resolved'] = re.sub(r'@now=[0-9]+&', '', $SC['resolved'])" \
+      "not the ones the policy's rules for it name (['/at', '@now'])"
+    bforge "the record's time and @now moved together, two hours on, past the within bound" "
+import re
+r = $SC
+r['timestamp_ns'] += 7200 * 10**9
+r['resolved'] = re.sub(r'@now=([0-9]+)', lambda m: '@now=%d' % (int(m.group(1)) + 7200), r['resolved'])" \
+      "whose matchers don't all hold on its object as the audit reads them: arg /at within now-1h..now+1h doesn't hold"
+    BC="[r for r in recs if isinstance(r, dict) and r.get('mcp_name') == 'book' and r.get('decision_final') == 'ALLOW'][0]"
+    bforge "a book call's /end moved before its /start (its comparison no longer holds)" \
+      "$BC['resolved'] = $BC['resolved'].replace('11:30:00%2B01:00', '10:30:00%2B01:00')" \
+      "arg /end ge /start doesn't hold"
+    SU="[r for r in recs if isinstance(r, dict) and r.get('event') == 'step_up' and '/m =2' in r.get('proposal', '')][0]"
+    bforge "a proposal with its copied time matcher dropped (D6)" \
+      "$SU['proposal'] = $SU['proposal'].replace(' arg /at after now-${BOUND}s', '')" \
+      "its grant does not name the call's arguments as D6 writes them"
+    bforge "a grant with its copied time matcher dropped, its id the new text's (D6, D4)" "
+import hashlib
+g = [r for r in recs if isinstance(r, dict) and r.get('event') == 'grant'][0]
+old = g['id']
+g['text'] = g['text'].replace(' arg /at after now-${BOUND}s', '')
+g['id'] = hashlib.sha256(g['text'].encode()).hexdigest()
+for r in recs:
+    if isinstance(r, dict):
+        for k in ('grant', 'cert_grant'):
+            if r.get(k) == old:
+                r[k] = g['id']" \
+      "its allow line is not the proposal's"
+    bforge "a grant used past its copied bound (the use's time and @now moved a minute on)" "
+import re
+r = [r for r in recs if isinstance(r, dict) and r.get('cert_grant') and r.get('decision_final') == 'ALLOW'][0]
+r['timestamp_ns'] += 60 * 10**9
+r['resolved'] = re.sub(r'@now=([0-9]+)', lambda m: '@now=%d' % (int(m.group(1)) + 60), r['resolved'])" \
+      "whose time matcher doesn't hold on its object: arg /at after now-${BOUND}s doesn't hold"
 fi
+
+echo "== 5. the time-parser fuzz target (D9) =="
+o="$(make -s -C "$HERE" fuzz-time TF_N=200000 TF_PY_N=50000 2>&1)"; r=$?
+[ "$r" = 0 ] && grep -q "^time_fuzz_test: 200000 strings, [0-9]* read as times by both readers, 0 disagreements$" <<<"$o" &&
+  grep -q "^v1540_time_fuzz: 50000 strings ([0-9]* times), the audit's and the oracle's readings against the C readers': 0 disagreements$" <<<"$o" &&
+  pass "the four RFC 3339 readers (the procedure's and the checker's under ASan and UBSan, the audit's, the oracle's) agree on 200,000 near-times and mutated times" ||
+  flunk "fuzz-time: $(tail -4 <<<"$o")"
 
 echo "== lint (D5, D7) =="
 # notdecided NAME LINE REASON

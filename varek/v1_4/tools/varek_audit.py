@@ -435,19 +435,23 @@ def policy_rules(checker, policy):
                 narrows.add(int(f[1]))
     for r in out:
         r["narrows"] = r["kind"] == "m" and r["line"] in narrows
-    # v1.48 step 5 (D6): each mcp rule's pointers, in its order, and `only`
-    # (what a step_up rule's proposal must name)
+    # v1.48 step 5 (D6): each mcp rule's matchers, in its order, and `only`
+    # (what a step_up rule's proposal must name); v1.54 (D1, D3): a
+    # comparison's operator and second pointer, a time matcher's text
     ptrs, only = {}, set()
     if aq.returncode == 0:
         for ln in aq.stdout.decode(errors="replace").splitlines():
             f = ln.split("\t")
             if len(f) >= 4 and f[0] == "arg" and f[1].isdigit():
-                ptrs.setdefault(int(f[1]), []).append(f[2])
+                ptrs.setdefault(int(f[1]), []).append(
+                    {"ptr": f[2], "op": f[3], "cmpop": f[4] if f[3] == "cmp" and len(f) > 5 else None,
+                     "ptr2": f[5] if f[3] == "cmp" and len(f) > 5 else None,
+                     "time": f[4] if f[3] == "time" and len(f) > 4 else None})
             elif len(f) >= 3 and f[0] == "args" and f[1].isdigit() and f[2] == "only":
                 only.add(int(f[1]))
     for r in out:
         if r["kind"] == "m" and (r["line"] in ptrs or r["line"] in only):
-            r["arg_ptrs"] = ptrs.get(r["line"], [])
+            r["arg_spec"] = ptrs.get(r["line"], [])
             r["arg_only"] = r["line"] in only
     return out
 
@@ -870,21 +874,15 @@ def _seg_unescape(t):
     return out.decode("utf-8", "surrogateescape")
 
 
-def proposal_args_line(obj, ptrs, only):
-    """v1.48 step 5 (D6): the `allow mcp` line a step_up rule with pointers
-    ptrs (and only) proposes for a call decided on object obj, by D6's
-    definition, written independently of the Warden: each pointer as the
-    object holds it, `arg P =LITERAL` (the canonical value, a space written
-    \\u0020) or `arg P absent`, then ` only`. None when there is no such
-    proposal: obj carries no arguments, or a pointer's member is an object
-    or an array, or its value is not one a literal can be (printable ASCII,
-    at most 128 bytes, no control escape)."""
-    parts = obj.split("#", 3)
+def obj_segments(obj):
+    """an MCP object's arguments part as {pointer: ("v", canonical JSON) |
+    ("a", None) absent | ("p", None) an object or an array}, its @now under
+    "@now"; None when the object carries no arguments part"""
+    parts = obj.split("#", 3) if isinstance(obj, str) else []
     if len(parts) != 4 or not parts[3]:
         return None
-    url, method, name, rest = parts
     segs = {}
-    for sg in rest.split("&")[:-1]:
+    for sg in parts[3].split("&")[:-1]:
         if "=" in sg:
             k, v = sg.split("=", 1)
             segs[_seg_unescape(k)] = ("v", _seg_unescape(v))
@@ -892,8 +890,35 @@ def proposal_args_line(obj, ptrs, only):
             segs[_seg_unescape(sg[:-1])] = ("p", None)
         else:
             segs[_seg_unescape(sg)] = ("a", None)
-    words = []
-    for p_ in ptrs:
+    return segs
+
+
+def proposal_args_line(obj, spec, only):
+    """v1.48 step 5 (D6): the `allow mcp` line a step_up rule with matchers
+    spec (and only) proposes for a call decided on object obj, by D6's
+    definition, written independently of the Warden: each pointer as the
+    object holds it, `arg P =LITERAL` (the canonical value, a space written
+    \\u0020) or `arg P absent`, then ` only`. None when there is no such
+    proposal: obj carries no arguments, or a pointer's member is an object
+    or an array, or its value is not one a literal can be (printable ASCII,
+    at most 128 bytes, no control escape).
+    v1.54 (docs/security/v1.54-arg-compare.md, D6): spec is the rule's
+    matchers in its order, each {"ptr", "op", "ptr2", "time"}. Each pointer's
+    value is named once: a comparison's second pointer right after its first,
+    unless another of the rule's matchers names it (then there); a time
+    matcher is copied right after its pointer's value (or, the value named
+    already, in its own place)."""
+    segs = obj_segments(obj)
+    if segs is None:
+        return None
+    url, method, name = obj.split("#", 3)[:3]
+    own = {m["ptr"] for m in spec}
+    named, words = set(), []
+
+    def value(p_):
+        if p_ in named:
+            return True
+        named.add(p_)
         st, v = segs.get(p_, (None, None))
         if st == "a":
             words.append(f"arg {p_} absent")
@@ -902,10 +927,144 @@ def proposal_args_line(obj, ptrs, only):
                 not (v.startswith('"') and re.search(r'\\[^"\\]', v.replace("\\\\", ""))):
             words.append(f"arg {p_} =" + v.replace(" ", "\\u0020"))
         else:
+            return False
+        return True
+
+    for m in spec:
+        if not value(m["ptr"]):
+            return None
+        if m["op"] == "time":
+            words.append(f"arg {m['ptr']} {m['time']}")
+        elif m["op"] == "cmp" and m["ptr2"] not in own and not value(m["ptr2"]):
             return None
     if only:
         words.append("only")
     return " ".join([f"allow mcp {url} {method} {name}"] + words)
+
+
+# v1.54 (docs/security/v1.54-arg-compare.md, D2, D3, D9): the audit's own
+# reading of a comparison and a time matcher, the third beside the
+# procedure's and the checker's, written from the design
+_RFC3339 = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?"
+                      r"(Z|[+-][0-9]{2}:[0-9]{2})")
+_BOUND = re.compile(r"now(?:([+-])([1-9][0-9]{0,6})([smhd]))?")
+
+
+def rfc3339_instant(text):
+    """D3: a time's instant as (seconds since 1970, nanoseconds), or None
+    when text (a string's characters) is not a time: YYYY-MM-DDTHH:MM:SS,
+    an optional fraction of 1 to 9 digits, then Z or +HH:MM or -HH:MM;
+    uppercase T and Z, years 1970 to 9999, real days, no :60"""
+    m = _RFC3339.fullmatch(text)
+    if not m:
+        return None
+    y, mo, d, h, mi, sec = (int(m.group(k)) for k in range(1, 7))
+    if not (1970 <= y <= 9999 and 1 <= mo <= 12 and h <= 23 and mi <= 59 and sec <= 59):
+        return None
+    leap = y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+    if not 1 <= d <= (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[mo - 1]:
+        return None
+    off = 0
+    if m.group(8) != "Z":
+        oh, om = int(m.group(8)[1:3]), int(m.group(8)[4:6])
+        if oh > 23 or om > 59:
+            return None
+        off = (oh * 3600 + om * 60) * (1 if m.group(8)[0] == "+" else -1)
+    days = (datetime.date(y, mo, d) - datetime.date(1970, 1, 1)).days
+    ns = int((m.group(7) or "").ljust(9, "0"))
+    return days * 86400 + h * 3600 + mi * 60 + sec - off, ns
+
+
+def _canon_int(v):
+    return re.fullmatch(r"0|-?[1-9][0-9]*", v) is not None and abs(int(v)) < 2 ** 53
+
+
+def _time_of(v):
+    """a canonical JSON value's instant, if it is a string that is a time (a
+    time's characters need no escape, so its JSON is the text in quotes)"""
+    return rfc3339_instant(v[1:-1]) if len(v) >= 2 and v[0] == '"' and v[-1] == '"' else None
+
+
+def compare_holds(a, b, op):
+    """D2: arg P OP Q on the two segments' states"""
+    if a[0] != "v" or b[0] != "v":
+        return False
+    x, y = a[1], b[1]
+    if _canon_int(x) and _canon_int(y):
+        x, y = int(x), int(y)
+    elif _time_of(x) is not None and _time_of(y) is not None:
+        x, y = _time_of(x), _time_of(y)
+    elif op in ("eq", "ne"):
+        return (x == y) == (op == "eq")
+    else:
+        return False
+    return {"eq": x == y, "ne": x != y, "lt": x < y, "le": x <= y, "gt": x > y, "ge": x >= y}[op]
+
+
+def _bound(t, now):
+    m = _BOUND.fullmatch(t)
+    if not m:
+        return None
+    if not m.group(1):
+        return now
+    n = int(m.group(2)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(3)]
+    if n > 3650 * 86400:
+        return None
+    return now + n if m.group(1) == "+" else now - n
+
+
+def time_holds(a, text, now):
+    """D3: arg P before T, after T or within T1..T2 (text, as the checker's
+    `args` writes it) on P's segment, against @now (whole seconds)"""
+    if a[0] != "v" or now is None:
+        return False
+    t = _time_of(a[1])
+    w = text.split(" ", 1)
+    if t is None or len(w) != 2:
+        return False
+    if w[0] == "within":
+        lo, _, hi = w[1].partition("..")
+        lo, hi = _bound(lo, now), _bound(hi, now)
+        return lo is not None and hi is not None and (lo, 0) <= t <= (hi, 0)
+    b = _bound(w[1], now)
+    if b is None or w[0] not in ("before", "after"):
+        return False
+    return t < (b, 0) if w[0] == "before" else t > (b, 0)
+
+
+def matchers_hold(obj, spec):
+    """v1.54 (D9): whether each of spec's comparisons and time matchers holds
+    on obj, as the audit reads them: None when spec has none, else
+    (True, "") or (False, why)"""
+    new = [m for m in spec if m["op"] in ("cmp", "time")]
+    if not new:
+        return None
+    segs = obj_segments(obj)
+    if segs is None:
+        return False, "the object carries no arguments part"
+    nv = segs.get("@now")
+    now = int(nv[1]) if nv and nv[0] == "v" and re.fullmatch(r"0|[1-9][0-9]{0,15}", nv[1]) else None
+    for m in new:
+        a = segs.get(m["ptr"], ("a", None))
+        if m["op"] == "cmp":
+            if not compare_holds(a, segs.get(m["ptr2"], ("a", None)), m["cmpop"]):
+                return False, f"arg {m['ptr']} {m['cmpop']} {m['ptr2']} doesn't hold"
+        elif not time_holds(a, m["time"], now):
+            return False, f"arg {m['ptr']} {m['time']} doesn't hold" + ("" if now is not None else " (no @now)")
+    return True, ""
+
+
+def grant_time_spec(text):
+    """the time matchers of a grant's allow line (its third line), as spec
+    entries: a grant names no comparison (D6)"""
+    lines = text.split("\n") if isinstance(text, str) else []
+    allow = [l for l in lines if l.startswith("allow mcp ")]
+    if len(allow) != 1:
+        return []
+    out = []
+    for m in re.finditer(r" arg (/\S*) ((?:before|after) now\S*|within now\S*\.\.now\S*)(?= arg | only|$)", allow[0]):
+        out.append({"ptr": m.group(1), "op": "time", "ptr2": None, "time": m.group(2), "cmpop": None})
+    return out
 
 
 def allow_line_same(ptext, gtext):
@@ -1016,8 +1175,8 @@ class GrantsCheck:
         self.named = {}                      # proposal id named by a decision -> its seq
         self.named_obj = {}                  # ... -> the object it was decided on (v1.48 step 5)
         # v1.48 step 5 (D6): step_up mcp rules with arguments, by line: (pointers, only)
-        self.su_args = {r["line"]: (r["arg_ptrs"], r["arg_only"]) for r in (prules or [])
-                        if r.get("step_up") and r["kind"] == "m" and "arg_ptrs" in r}
+        self.su_args = {r["line"]: (r["arg_spec"], r["arg_only"]) for r in (prules or [])
+                        if r.get("step_up") and r["kind"] == "m" and "arg_spec" in r}
         self.nargprop = 0
         self.grants = {}                     # id -> {"index", "count", "until", "run", "used", "text"}
         self.caps = self.apv.get("caps", {})  # v1.51 step 4 (D6): line -> N, or "single_use"
@@ -1295,6 +1454,14 @@ class GrantsCheck:
         g["used"] += 1
         self.nuse += 1
         ts = r.get("timestamp_ns")
+        # v1.54 (D6, D9): each use of a grant that copies its rule's time
+        # matchers is within them at that use's @now, as this tool reads them
+        gt = grant_time_spec(g.get("text"))
+        if gt:
+            held = matchers_hold(r.get("resolved"), gt)
+            if held is not None and not held[0]:
+                p.append(f"seq {r.get('seq')}: allowed under grant {cg[:16]}, whose time matcher doesn't hold on "
+                         f"its object: {held[1]}")
         if g["count"] and g["used"] > g["count"]:
             p.append(f"seq {r.get('seq')}: grant {cg[:16]} used {g['used']} times, past its count {g['count']}")
         if g["until"] and (type(ts) is not int or ts // 1000000000 >= g["until"]):
@@ -3855,7 +4022,8 @@ class RequestsCheck:
                 b = mcp_base(rs)
                 self.args.add(rs[:b].encode().hex() or "=",
                               {"seq": rec.get("seq"), "obo": rec.get("obo"), "part": rs[b + 1:] if b < len(rs) else None,
-                               "hashed": rec.get("args_hashed"), "sha": rec.get("args_sha256"), "rule": rec.get("rule")})
+                               "hashed": rec.get("args_hashed"), "sha": rec.get("args_sha256"), "rule": rec.get("rule"),
+                               "obj": rs, "ts": rec.get("timestamp_ns"), "line": rec.get("policy_line")})
             # v1.26.1 (step 7): a refused request is asked of the policy again
             # (check_refused_requests); v1.48 step 3: not one whose arguments
             # the record holds only the digest of (its object is not recorded)
@@ -4152,7 +4320,7 @@ def check_narrowed(checker, policy, narrowed, problems):
     return good
 
 
-def check_mcp_arguments(checker, policy, calls, problems):
+def check_mcp_arguments(checker, policy, calls, problems, prules=None):
     """v1.48 step 3 (D4, D7): each tools/call's object carries exactly the
     pointers the policy's rules for its subject whose glob holds on its base
     name (and the first token of each), by the checker's own reading
@@ -4161,21 +4329,28 @@ def check_mcp_arguments(checker, policy, calls, problems):
     recorded with its base and the arguments' SHA-256 (args_hashed), and its
     decision is not checked again here; one whose arguments could not be
     written is refused (mcp_arguments). Returns how many carried arguments,
-    and how many were hashed."""
+    and how many were hashed.
+    v1.54 (docs/security/v1.54-arg-compare.md, D4, D9): `@now` is carried
+    exactly where the checker says (its last word), and equals the record's
+    timestamp_ns in whole seconds; the comparisons and time matchers of the
+    rule that decided the call (its policy_line) hold on its object, as this
+    tool reads them (matchers_hold)."""
     if not len(calls):
-        return 0, 0
+        return 0, 0, 0
+    specs = {r["line"]: r["arg_spec"] for r in (prules or []) if r.get("kind") == "m" and "arg_spec" in r}
+    ncompared = 0
     try:
         confined, _ = policy_confined(checker, policy)
     except ValueError as e:
         problems.append(f"checker failed: {e}")
-        return 0, 0
+        return 0, 0, 0
     ask = Spool()
     for c, row in zip(calls.contexts(), calls_rows(calls)):
         ask.add(row + f" @{expected_subject(c.get('obo'), confined)}", c)
     ok, out, n, err = ask.ask(checker, policy, "pointers")
     if not ok or n != len(calls):
         problems.append(f"checker failed on the MCP calls' arguments: {err.strip()}")
-        return 0, 0
+        return 0, 0, 0
     carried = hashed = 0
     for c, ans in zip(ask.contexts(), out):
         f = ans.rstrip("\n").split("\t")
@@ -4206,7 +4381,19 @@ def check_mcp_arguments(checker, policy, calls, problems):
                             f"not the ones the policy's rules for it name ({want!r})")
         else:
             carried += 1
-    return carried, hashed
+            if "@now" in want:                                   # v1.54 (D4)
+                nv = (obj_segments(c["obj"]) or {}).get("@now", (None, None))[1]
+                if type(c["ts"]) is not int or nv != str(c["ts"] // 1000000000):
+                    problems.append(f"seq {seq}: an MCP call's @now ({nv}) is not its record's time in whole seconds "
+                                    f"({c['ts'] // 1000000000 if type(c['ts']) is int else None})")
+            spec = specs.get(c["line"]) if type(c["line"]) is int else None
+            held = matchers_hold(c["obj"], spec) if spec else None
+            if held is not None:                                 # v1.54 (D9)
+                ncompared += 1
+                if not held[0]:
+                    problems.append(f"seq {seq}: decided by line {c['line']}, whose matchers don't all hold on its "
+                                    f"object as the audit reads them: {held[1]}")
+    return carried, hashed, ncompared
 
 
 def calls_rows(spool):
@@ -6694,7 +6881,8 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
     nreq = k["requests"].n                                                               # v1.26.1
     if nreq:
         check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"], k["lt"])   # step 7
-    nargs, nhashed = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"])      # v1.48 step 3
+    nargs, nhashed, ncompared = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"],
+                                                    prules)                                 # v1.48 step 3
     nnarrowed = check_narrowed(a.checker, a.policy, k["narrowed"], sec["refreq"])                # v1.48 step 4
     ncarried, nswap_refused, revoked = k["creds"].finish(complete)                     # v1.28
     per_sub = k["chain"].finish()                                                        # v1.28.1
@@ -6729,7 +6917,9 @@ def report(a, meta, sec, k, integrity, run, warden, complete, nrec, prules, rule
         print(f"varek_audit: MCP arguments: {nargs} call(s) decided on the arguments the policy names, each "
               f"object carrying exactly those" + (f"; {nhashed} recorded as their digest (record-args=hash), "
                                                    f"not decided again" if nhashed else "") +
-              (f"; {nnarrowed} narrowed by their rule's drops and sets, each checked" if nnarrowed else ""))
+              (f"; {nnarrowed} narrowed by their rule's drops and sets, each checked" if nnarrowed else "") +
+              (f"; {ncompared} decided by a rule that compares, its comparisons and time matchers read again "
+               f"here (v1.54)" if ncompared else ""))
     if k["lt"]:                                                                           # v1.46 step 3
         print(f"varek_audit: labels: {nlabels} label record(s) replayed; the run held "
               f"{label_names(k['lt'], k['labels'].sets[-1]) or 'none'} at its end")

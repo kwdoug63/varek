@@ -805,6 +805,7 @@ Since then, shipped (§2.33 to §2.44):
 - **v1.51.0 and v1.51.1** (both December 12, 2026): a cap on how often an approval may be used.
 - **v1.52.0** (December 13, 2026): lint decides whether a rule with arguments can fire.
 - **v1.53.0** (December 2026), after this edition: an approval binds an argument its rule doesn't decide on (`arg POINTER bind`), the proposal naming its value and the grant allowing that value alone, with no decision changed; and an approval's allow line must be its proposal's.
+- **v1.54.0** (December 2026), after this edition: a rule compares two arguments (`arg P OP Q`), or an argument with the Warden's clock (`arg P within now..now+7d`), the time written into the call's object as `@now` for the decision, the certificate and the audit; and a grant keeps its rule's time bound.
 
 Next, stated as direction and not claimed as shipped:
 
@@ -900,6 +901,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | v1.51.1 (Dec 12, 2026) | Lint counts the rules it could not decide, and notes arguments a `step_up` rule leaves unbound. |
 | **v1.52.0 (Dec 13, 2026)** | **Lint and the load-time analysis decide whether each rule with arguments can fire: REACHABLE with a witness call, DEAD, or not decided past a budget.** |
 | v1.53.0 (Dec 2026) | An approval binds an argument its rule doesn't decide on, with no decision changed; an approval's allow line must be its proposal's (after this edition). |
+| v1.54.0 (Dec 2026) | A rule compares two arguments, or an argument with the Warden's clock, the time in the call's object as `@now` (after this edition). |
 | Sequence fragment (research candidate) | Bounded sequence fragment for cross-action data flow. |
 
 ---

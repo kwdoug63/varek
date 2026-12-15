@@ -58,16 +58,21 @@ side:
      passes (each token's nonce, group, age and jti checked again).
   G  (v1.48.0) an MCP call's arguments, through the Warden's MCP gateway to
      the Ontology MCP stand-in: every turn a create the rule's arguments
-     allow, one they refuse (project_id p9), and a status change the rule
-     narrows; every tenth turn a deletion a step_up rule holds, approved by
-     the script. Shown: each turn as expected; the server got every allowed
-     call and nothing refused, every narrowed call as narrowed (status
-     "closed", no note), each with the SHA-256 its mcp_body record names,
-     each with the credential the gateway put in; each refused create
-     refused on its arguments; one proposal a deletion, naming that task's
-     id (D6) and (v1.53.0) the reason its rule binds, approved, the server
-     getting that reason, and the deletion allowed under its grant; the audit
-     passes (each object, narrowing and proposal checked again).
+     allow, one they refuse (project_id p9, or (v1.54.0) a due date past
+     or before the rule's `within now..now+30d`, in turn), a status change
+     the rule narrows, and (v1.54.0) one to the same status, which its
+     comparison refuses; every tenth turn a deletion a step_up rule holds,
+     approved by the script. Shown: each turn as expected; the server got
+     every allowed call and nothing refused, every narrowed call as narrowed
+     (no note), each with the SHA-256 its mcp_body record names, each with
+     the credential the gateway put in; each refused create refused on the
+     argument it was meant to be, each unchanged status refused; every
+     create's object carrying @now and no other's (v1.54.0); one proposal a
+     deletion, naming that task's id (D6) and (v1.53.0) the reason its rule
+     binds, approved, the server getting that reason, and the deletion
+     allowed under its grant; the audit passes (each object, narrowing and
+     proposal checked again, and (v1.54.0) each @now against its record's
+     time and each comparison and time matcher read again).
 
 It also reports the time each task took, the Warden's time per decision for
 each subject, and each process's memory over the run (rss.tsv).
@@ -779,8 +784,8 @@ def check_g(a, say, problems, D):
     if not any(r.get("event") == "run_end" for r in recs):
         problems.append("G: the stream has no run_end")
     try:
-        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 53):
-            problems.append(f"G: the Warden is {rs.get('warden')}, not 1.53 or later (its policy binds)")
+        if tuple(int(x) for x in str(rs.get("warden", "0.0")).split(".")[:2]) < (1, 54):
+            problems.append(f"G: the Warden is {rs.get('warden')}, not 1.54 or later (its policy compares)")
     except ValueError:
         problems.append(f"G: the Warden's version {rs.get('warden')!r}")
     start = next((r for r in agent if r.get("start")), {})
@@ -791,7 +796,11 @@ def check_g(a, say, problems, D):
     aturns = [r for r in turns if "approved" in r]
     say(f"  turns: {len(turns)} (about {want} expected); creates allowed "
         f"{sum(1 for r in turns if r.get('create') == 200)}, refused on their arguments "
-        f"{sum(1 for r in turns if r.get('refused') == 403)}, narrowed {sum(1 for r in turns if r.get('narrowed') == 200)}, "
+        f"{sum(1 for r in turns if r.get('refused') == 403)} ("
+        + ", ".join(f"{w} {sum(1 for r in turns if r.get('refused') == 403 and r.get('refused_why') == w)}"
+                    for w in ("project", "due_late", "due_past")) + "), "
+        f"narrowed {sum(1 for r in turns if r.get('narrowed') == 200)}, "
+        f"unchanged statuses refused {sum(1 for r in turns if r.get('unchanged') == 403)}, "
         f"approved deletions {sum(1 for r in aturns if r.get('approved') == 200)}/{len(aturns)}")
     if len(turns) < 0.9 * want:
         problems.append(f"G: only {len(turns)} turns of about {want}")
@@ -813,8 +822,8 @@ def check_g(a, say, problems, D):
     if any((r.get("arguments") or {}).get("project_id") != "p1" for r in creates):
         problems.append("G: the server got a create with arguments no rule allows")
     tids = [r.get("task_id") for r in turns if r.get("narrowed") == 200]
-    if [r.get("arguments") for r in mods] != [{"task_id": t, "status": "closed"} for t in tids]:
-        problems.append("G: the server's status changes are not the narrowed ones (status closed, no note), "
+    if [r.get("arguments") for r in mods] != [{"task_id": t, "status": "closed", "prior_status": "open"} for t in tids]:
+        problems.append("G: the server's status changes are not the narrowed ones (closed from open, no note), "
                         f"one for each turn's task: {[r.get('arguments') for r in mods][:3]}")
     if len(creates) != sum(1 for r in turns if r.get("create") == 200) or \
             len(dels) != sum(1 for r in aturns if r.get("approved") == 200) or len(calls) != len(creates) + len(mods) + len(dels):
@@ -822,9 +831,19 @@ def check_g(a, say, problems, D):
     # the records: each call decided on its arguments; each narrowing reported with the body the server got
     M = [r for r in recs if r.get("action") == "net.mcp" and r.get("mcp_method") == "tools/call"]
     refused = [r for r in M if r.get("mcp_name") == "create-osdk-todo-task" and r.get("decision_final") == "DENY"]
-    if len(refused) != sum(1 for r in turns if r.get("refused") == 403) or \
-            any('/project_id="p9"' not in str(r.get("resolved")) for r in refused):
-        problems.append(f"G: {len(refused)} creates refused, not each turn's p9 on its arguments")
+    rturns = [r for r in turns if r.get("refused") == 403]
+    # v1.54.0: each the turn's, on the argument it was meant to be refused on
+    meant = ['/project_id="p9"' if t.get("refused_why") == "project" else f'/due="{t.get("refused_due")}"'
+             for t in rturns]
+    if len(refused) != len(rturns) or any(w not in str(r.get("resolved")) for r, w in zip(refused, meant)):
+        problems.append(f"G: {len(refused)} creates refused, not each turn's on its arguments (p9, or its due date)")
+    unch = [r for r in M if r.get("mcp_name") == "modify-osdk-todo-task-status" and r.get("decision_final") == "DENY"]
+    if len(unch) != sum(1 for r in turns if r.get("unchanged") == 403) or \
+            any('/prior_status="open"&/status="open"' not in str(r.get("resolved")) for r in unch):
+        problems.append(f"G: {len(unch)} status changes refused, not each turn's to the same status")
+    # v1.54.0 (D4): @now in each create's object (its rule reads the time) and no other's
+    if any(("@now=" in str(r.get("resolved"))) != (r.get("mcp_name") == "create-osdk-todo-task") for r in M):
+        problems.append("G: an object carries @now where its tool's rules don't read the time, or lacks it where they do")
     narrowed = [r for r in M if r.get("narrowed")]
     bodies = [r for r in recs if r.get("event") == "mcp_body"]
     if len(narrowed) != len(mods) or len(bodies) != len(mods) or any(r.get("sent") is not True for r in bodies) or \
@@ -869,6 +888,11 @@ def check_g(a, say, problems, D):
     if not m or int(m.group(2)) != len(mods):
         problems.append(f"G: the audit did not check each call's arguments and each narrowing "
                         f"({m.group(0) if m else 'no MCP arguments line'})")
+    # v1.54.0: and read again each allowed create's time matcher and each narrowed change's comparison
+    m = re.search(r"(\d+) decided by a rule that compares", out)
+    if not m or int(m.group(1)) != len(creates) + len(mods):
+        problems.append(f"G: the audit did not read again each call a rule that compares allowed "
+                        f"({m.group(0) if m else 'none'}, for {len(creates)} creates and {len(mods)} status changes)")
 
 
 def main():

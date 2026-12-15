@@ -56,6 +56,12 @@
 #      (mode=hold) until soak_approver.py approves the grant it proposes,
 #      which names that task's id, and (v1.53.0) the deletion's reason, an
 #      argument the rule binds without deciding on it (arg /reason bind).
+#      (v1.54.0) The create rule also takes a due date within 30 days of the
+#      Warden's clock (arg /due within now..now+30d): the agent's refused
+#      creates take turns between p9, a due date past the bound and one
+#      before it. The status rule compares the new status with the prior
+#      one (arg /status ne /prior_status) in place of setting it, and drops
+#      the note: a change to the same status is refused.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -480,8 +486,8 @@ for _ in $(seq 100); do python3 -c "import socket; socket.create_connection(('$H
 UG="https://omcp.example.com:$PG/mcp/app1"
 POLG="$OUT/g/policy.txt"
 {
-    echo "# the shared soak, run G (soak.sh): v1.48.0's MCP arguments, decided, narrowed and approved"
-    echo "require warden 1.53"
+    echo "# the shared soak, run G (soak.sh): v1.48.0's MCP arguments, decided, narrowed and approved; v1.54.0's compared"
+    echo "require warden 1.54"
     echo "proxy on"
     echo "proxy ports 80 $PG"
     echo "credential tok from file:$S/g-tok"
@@ -489,8 +495,8 @@ POLG="$OUT/g/policy.txt"
     echo "allow host omcp.example.com:$PG"
     echo "allow mcp $UG initialize credential=tok"
     echo "allow mcp $UG notifications/initialized credential=tok"
-    echo "allow mcp $UG tools/call create-osdk-todo-task arg /project_id in [\"p1\",\"p2\"] arg /title prefix \"ok-\" only credential=tok"
-    echo "allow mcp $UG tools/call modify-osdk-todo-task-status arg /task_id prefix \"t\" arg /status set \"closed\" arg /note drop credential=tok"
+    echo "allow mcp $UG tools/call create-osdk-todo-task arg /project_id in [\"p1\",\"p2\"] arg /title prefix \"ok-\" arg /due within now..now+30d only credential=tok"
+    echo "allow mcp $UG tools/call modify-osdk-todo-task-status arg /task_id prefix \"t\" arg /status ne /prior_status arg /note drop credential=tok"
     echo "step_up mcp $UG tools/call delete-osdk-todo-task arg /task_id prefix \"t\" arg /reason bind only credential=tok mode=hold timeout=$HT"
     for d in $SL; do echo "allow path $d readonly"; done
     echo "allow path exact /etc/ld.so.cache readonly"

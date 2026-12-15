@@ -101,10 +101,10 @@ failed first for want of one of these, `glibc-static` and
 ## 4. The run
 
 From a checkout of the release you want evidence for (the list:
-https://github.com/kwdoug63/varek/releases), here v1.53.0:
+https://github.com/kwdoug63/varek/releases), here v1.54.0:
 
 ```sh
-git clone --branch v1.53.0 --depth 1 https://github.com/kwdoug63/varek.git && cd varek/varek/v1_4
+git clone --branch v1.54.0 --depth 1 https://github.com/kwdoug63/varek.git && cd varek/varek/v1_4
 sudo make fips-acceptance OUT=/root/varek-fips-evidence
 ```
 
