@@ -1322,9 +1322,11 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 53):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                if v > (1, 54):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
                     # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use;
-                    # v1.53 step 1: arg POINTER bind (step 2 reads it; until then a policy naming it differs)
+                    # v1.53 step 1: arg POINTER bind (step 2 reads it; until then a policy naming it differs);
+                    # v1.54 step 1: arg P OP Q, before, after, within (step 2 reads them; until then a
+                    # policy naming them differs, and the fuzzers here write none)
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -3546,7 +3548,7 @@ def fuzz_label_policy(rng, path):
     and then a malformed label line or option (both parsers must refuse it)."""
     nl = rng.randint(1, 4)
     names = [rng.choice(["phi", "pci", "src", "pub", "x_1", "l"]) + str(k) for k in range(nl)]
-    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.54"])]
+    lines = [rng.choice(["require warden 1.46"] * 30 + ["require warden 1.45", "require warden 1.55"])]
     proxied = rng.random() < 0.4                    # request and mcp rules, under proxy inspect
     if proxied:
         lines.append("proxy inspect")
@@ -3643,7 +3645,7 @@ def fuzz_args_policy(rng, path):
     rule other than allow, arguments on another method or before 1.48"""
     bad = rng.random() < 0.35
     lines = [rng.choice(["require warden 1.48"] * 6 + ["require warden 1.53"] * 6 +   # v1.53: bind
-                        ["require warden 1.47"] * bad + ["require warden 1.54"] * bad),
+                        ["require warden 1.47"] * bad + ["require warden 1.55"] * bad),
              "proxy inspect", "proxy ports 80 443 8443", "allow host t.example:443", "allow host u.example:8443"]
     urls = ["https://t.example/mcp", "https://u.example:8443/m"]
     for _ in range(rng.randint(1, 8)):
@@ -3750,7 +3752,7 @@ def fuzz_cap_policy(rng, path):
     1.51"""
     bad = rng.random() < 0.35
     lines = [rng.choice(["require warden 1.51"] * 12 + ["require warden 1.49", "require warden 1.48"] * bad +
-                        ["require warden 1.54"] * bad),
+                        ["require warden 1.55"] * bad),
              "proxy inspect", "proxy ports 80 443", "allow host t.example:443"]
     if bad and rng.random() < 0.15:
         lines.insert(0, "require warden 1.42")            # a cap's line before 1.51 is named

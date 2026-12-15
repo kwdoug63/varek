@@ -230,7 +230,7 @@ refused "arg without a matcher" "${R}${P}${M} x arg /q\n" "need: arg POINTER MAT
 refused "only twice" "${R}${P}${M} x only only\n" "only given twice"
 refused "record-args=all" "${R}${P}${M} x record-args=all\n" "record-args=hash"
 refused "record-args= twice" "${R}${P}${M} x record-args=hash record-args=hash\n"
-refused "require warden 1.54 (the grammar is 1.53)" "require warden 1.54\n${P}" "requires Warden 1.54; this is 1.53"
+refused "require warden 1.55 (the grammar is 1.54)" "require warden 1.55\n${P}" "requires Warden 1.55; this is 1.54"
 printf "${R}${P}${M} search arg /q prefix \"a\"\n${M} search\n" > "$T/l.txt"
 o="$("$VDP" "$T/l.txt" lint 2>&1)"
 ! grep -q "not decided" <<<"$o" && grep -q "3 rules, 0 can never fire$" <<<"$o" &&

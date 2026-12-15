@@ -420,7 +420,9 @@ int main(int argc, char **argv) {
      * POINTER OP [VALUE...]`, tab-separated (a value: canonical JSON for eq,
      * in and set; LO..HI; a prefix's or glob's string as decoded) */
     if (!strcmp(argv[2], "args")) {
-        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind" };
+        static const char *const arg_ops[] = { "?", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind",
+                                               "cmp", "time" };
+        static const char *const cmp_ops[] = { "?", "eq", "ne", "lt", "le", "gt", "ge" };
         for (size_t i = 0; i < g_pol.n; i++) {
             const vdp_rule_t *r = &g_pol.rules[i];
             if (!r->args) continue;
@@ -429,6 +431,12 @@ int main(int argc, char **argv) {
                 const vdp_arg_t *g = &r->args->a[k];
                 printf("arg\t%d\t%s\t%s", r->line, g->ptr, arg_ops[g->op]);
                 if (g->op == VDP_ARG_RANGE) printf("\t%lld..%lld", g->lo, g->hi);
+                else if (g->op == VDP_ARG_CMP) printf("\t%s\t%s", cmp_ops[g->cop], g->ptr2);      /* v1.54 */
+                else if (g->op == VDP_ARG_TIME) {
+                    char tt[96];
+                    vdp_arg_time_text(g, tt, sizeof tt);
+                    printf("\t%s", tt);
+                }
                 else for (int q = 0; q < g->nval; q++) printf("\t%s", g->val[q]);
                 printf("\n");
             }

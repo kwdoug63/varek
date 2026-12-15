@@ -286,6 +286,7 @@ struct action {
                                          * the policy actually decided on */
     char          narrowed[PATH_LIMIT]; /* v1.48 step 4: an MCP call's object as its rule narrowed it ("" : not) */
     bool          args_hashed;          /* v1.48 step 5: its arguments are recorded by their digest (record-args=hash) */
+    long long     now_ns;               /* v1.54 (D4): the clock read for its object's @now (0: none); its record's time */
     int           open_flags;
     int           open_mode;
     bool          flags_known;          /* v1.13: open_flags came from the syscall */
@@ -3661,6 +3662,10 @@ static void emit_pathology(uint64_t seq,
     step_up_note(a, d_raw, d_final, su_json, sizeof su_json);
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
+    if (a->now_ns > 0) {                  /* v1.54 (D4): the reading its object's @now is */
+        ts.tv_sec = (time_t)(a->now_ns / 1000000000LL);
+        ts.tv_nsec = (long)(a->now_ns % 1000000000LL);
+    }
     char flags_json[40] = "";
     if ((a->kind == ACT_FILE_OPEN || is_meta_kind(a->kind) || a->kind == ACT_FILE_CHANGE) && a->flags_known)
         snprintf(flags_json, sizeof flags_json, "0x%x",           /* v1.30: VAREK's encoding */
