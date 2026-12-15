@@ -7,6 +7,72 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.54.0] - 2026-12-15 — A rule compares two arguments, or an argument with the time
+
+A `tools/call` rule can compare two of a call's arguments, `arg P OP Q`
+with `OP` one of `eq ne lt le gt ge`, and an argument with the Warden's
+clock, `arg P before T`, `after T` and `within T1..T2`, each `T` being
+`now`, `now+N` or `now-N`. For a tool whose rules read the time, the
+Warden reads its clock once for the decision and writes it into the
+call's object as `@now`, so the decision, the certificate and the audit
+read the same time. The grammar is 1.54. See `RELEASE-v1.54.0.md` and
+`docs/security/v1.54-arg-compare.md`.
+
+### Added
+
+- `arg P OP Q` (D1, D2): integers below 2^53 compare as numbers, RFC 3339
+  times as instants, other scalars by their canonical bytes for `eq` and
+  `ne` only; a comparison that can't be made doesn't hold. `Q` enters the
+  object and counts toward the policy's 64 pointers.
+- `arg P before T`, `after T`, `within T1..T2` (D3): `N` of 1 to 7 digits
+  in `s`, `m`, `h` or `d`, at most 3,650 days, written back in its largest
+  whole unit. `before` and `after` are strict, `within` inclusive.
+- `@now=SECONDS` (D4), the object's last segment, exactly for a tool with
+  a rule (of its subject, whose glob holds) that has a time matcher; the
+  decision record's `timestamp_ns` is the same reading. A held call is
+  decided again at its release, with a new reading.
+- Proposals copy a rule's time matchers after their values, and name each
+  pointer's value once (D6). A grant must keep its rule's time matchers
+  with the same bounds, and may have no comparison or other time matcher;
+  the Warden refuses an approval that drops one, and checks the bound at
+  each use of a standing grant.
+- The certificate checker reads the new matchers with its own parser and
+  RFC 3339 reader, and requires `@now` exactly when the tool's rules read
+  the time (D9).
+- The audit (`tools/varek_audit.py`) reads them a third time: it requires
+  each `@now` to be its record's time in whole seconds, reads again each
+  comparison and time matcher of the rule that decided a call, writes each
+  proposal by D6, and checks each grant's copied time matchers, at its
+  approval and at each use (D4, D6, D9).
+- The cross-check's oracle reads them and decides calls on them; its
+  reachability questions to the reference solver leave them out, as D7
+  does, and check that each rule lint leaves not decided isn't DEAD
+  without them. Its `--fuzz-v148` and `--fuzz-v152` streams write them, with objects
+  carrying `@now` near each bound, related values for each comparison,
+  and the proposals of `step_up` rules checked against the procedure's.
+- `make fuzz-time` (`tests/time_fuzz_test.c`, `tests/v1540_time_fuzz.py`),
+  in CI: the procedure's and the checker's RFC 3339 readers on near-times
+  and mutated times under ASan and UBSan, then the audit's and the
+  oracle's against them (D9).
+- `make test-v1540` (`tests/test_v1540.sh`), in CI, with a live part under
+  a Warden. The shared soak's run G bounds its creates' due dates within
+  30 days of now and compares a status with its prior one (D10).
+
+### Changed
+
+- Lint (D7): a rule that compares, or one behind an earlier rule that
+  compares whose glob meets its own, is "reachability not decided" with
+  the reason (`compares_arguments`, `compares_time`, `earlier_compares`);
+  a DEAD rule stays DEAD. A `deny` rule with a comparison gets a note: a
+  call on which it can't be made falls through (D5).
+- A rule can't `drop` or `set` a pointer its comparison or time matcher
+  reads (D5).
+- The grammar is 1.54 (`VDP_WARDEN_MINOR 54`, `VDPC_GRAMMAR_MINOR 54`); the
+  Warden reports 1.54.0. The charts, the images, the plan adapter,
+  funding.json, the RHEL 9 guide and SECURITY.md's table name 1.54.
+
+---
+
 ## [1.53.0] - 2026-12-13 — An approval binds an argument its rule doesn't decide on
 
 A `step_up` or `defer` `tools/call` rule can name an argument an approval

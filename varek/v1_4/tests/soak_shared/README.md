@@ -17,7 +17,7 @@ each run let through can be checked where it arrives.
 | D | v1.42.0, v1.51.0 | Approvals (`docs/security/v1.42-step-up-defer.md`). Each turn the agent (`agent_d.py`) reads a file a `step_up` rule holds (`mode=hold`) until `soak_approver.py`, as root, approves the runtime grant it proposes; and a file a standing grant allows, signed beforehand by the run's approver key (pinned in the policy, `--grants`). Every tenth turn it reads a file a `defer` rule holds until its marker, which is never written: its timeout refuses it. From v1.51.0 (`docs/security/v1.51-grant-count.md`) the held file's rule is `single_use`, so each approval allows one call and no grant text is approved twice, and the standing grant's rule is `max_count=N` (N the run's turns and 10), so each use is numbered (`cert_grant_use`) and the audit recounts them all. A second standing grant, its `until` an hour past, is skipped at the start (`grant_skipped`). Each turn the agent also reads a fourth file from two threads at once, under a `max_count=2` rule that holds it: the two proposals are of one text, both approved, so one grant of the two counts joined, and `soak_check` recounts each of its uses in the stream's order (numbered across both approvals, of the joined count). |
 | E | v1.46.0 | Data flow (`docs/security/v1.46-data-flow.md`). Each turn the agent (`agent_e.py`) reads a file a `label=phi` rule allows, so the run holds `phi` from its first turn, then connects to a host an `allow host` rule naming no label allows: refused while `phi` is held (D4). Every tenth turn it connects to a host a `step_up host ... holding=phi mode=hold` rule names: held until `soak_approver.py` approves the grant it proposes, whose `holding phi` line releases `phi` for that one send. Both hosts are listeners on the soak's own address, so a refused send is the Warden's. |
 | F | v1.47.0 | Approvers from an identity provider (`docs/security/v1.47-approver-identity.md`), every approval through the approval relay. Each turn the agent (`agent_f.py`) reads a file a `step_up` rule (`approvers=idp:leads`, `mode=hold`, `notify=` to the relay) holds. The relay (`tools/varek_approval_relay.py`, as its own user `varek-soak-relay`: the agents run as `nobody`, whom a Warden never takes as an approver) posts its card to a Slack stand-in; `soak_relay_approver.py` presses Approve, follows the sign-in link through the stand-in IdP (`tests/v1470_standins.py`), and the relay brings the ID token to the run's socket. Every tenth turn the agent reads a second held file, whose card gets Deny: refused. |
-| G | v1.48.0 | An MCP call's arguments (`docs/security/v1.48-mcp-arguments.md`), through the Warden's MCP gateway to the Ontology MCP stand-in (`tests/v1430_omcp_server.py`, over TLS as `omcp.example.com`, with run A's CA and DNS stand-in). Each turn the agent (`agent_g.py`) creates a task with arguments a rule allows (`in`, `prefix`, `only`), is refused one whose `project_id` the rule's `in` does not name, and changes the task's status, a call its rule narrows (`set "closed"`, the note `drop`ped). Every tenth turn it deletes the task, a call a `step_up ... arg /task_id prefix "t" only mode=hold` rule holds until `soak_approver.py` approves the grant it proposes, which names that task's id and (v1.53.0) the deletion's reason, an argument the rule binds without deciding on it (`arg /reason bind`, under `require warden 1.53`). |
+| G | v1.48.0 | An MCP call's arguments (`docs/security/v1.48-mcp-arguments.md`), through the Warden's MCP gateway to the Ontology MCP stand-in (`tests/v1430_omcp_server.py`, over TLS as `omcp.example.com`, with run A's CA and DNS stand-in). Each turn the agent (`agent_g.py`) creates a task with arguments a rule allows (`in`, `prefix`, `only`), is refused one whose `project_id` the rule's `in` does not name, and changes the task's status, a call its rule narrows (`set "closed"`, the note `drop`ped). Every tenth turn it deletes the task, a call a `step_up ... arg /task_id prefix "t" only mode=hold` rule holds until `soak_approver.py` approves the grant it proposes, which names that task's id and (v1.53.0) the deletion's reason, an argument the rule binds without deciding on it (`arg /reason bind`, under `require warden 1.53`). From v1.54.0 (`docs/security/v1.54-arg-compare.md`, under `require warden 1.54`) the create rule also takes a due date within 30 days of the Warden's clock (`arg /due within now..now+30d`), so each create's object carries `@now`; the agent sends due dates from its own clock, and its refused creates take turns between `p9`, a due date 31 days on and one an hour ago. The status rule compares the new status with the prior one (`arg /status ne /prior_status`, in place of `set "closed"`, which a rule may not write on a pointer its comparison reads) and still drops the note; each turn a change to the same status is refused. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -82,15 +82,19 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
   `jti` never used twice, carried by the relay's user; each denial an
   ending naming the same subject; nothing timed out; the approver's answers
   agreeing with the records; the audit passing (each token checked again).
-- G: every turn's create allowed, its `p9` create refused on its arguments,
-  and its status change narrowed; every tenth turn's deletion approved. The
+- G: every turn's create allowed, its refused create refused on the
+  argument it was meant to be (`p9`, or (v1.54.0) its due date past or
+  before the bound), its status change narrowed and (v1.54.0) its change
+  to the same status refused; every tenth turn's deletion approved. The
   server got every allowed call and nothing refused, each status change as
-  narrowed (`status` "closed", no note) with the SHA-256 its `mcp_body`
-  record names, each with the credential the gateway put in; one proposal
-  a deletion, naming that task's id and (v1.53.0) the reason the rule binds,
-  approved, the server getting that reason, and the deletion allowed
-  under its grant; the audit passing (each object, narrowing and proposal
-  checked again).
+  narrowed (no note) with the SHA-256 its `mcp_body` record names, each
+  with the credential the gateway put in; every create's object carrying
+  `@now` and no other's (v1.54.0); one proposal a deletion, naming that
+  task's id and (v1.53.0) the reason the rule binds, approved, the server
+  getting that reason, and the deletion allowed under its grant; the audit
+  passing (each object, narrowing and proposal checked again, and
+  (v1.54.0) each `@now` against its record's time and each comparison and
+  time matcher read again).
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run

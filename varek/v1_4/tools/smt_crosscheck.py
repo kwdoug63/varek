@@ -34,6 +34,7 @@ Exit 0 iff there are zero disagreements.
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -691,6 +692,72 @@ ARG_INT_MAX = (1 << 53) - 1             # below 2^53: 2^53 + 1 as written reads 
 ARG_NUM_RX = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 ARG_OPS = ("eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind")
 ARG_FREE = ("drop", "set", "bind")      # v1.53 (D3): the matchers that hold on every value
+# v1.54 (docs/security/v1.54-arg-compare.md, D1, D3): arg P OP Q, and an
+# argument against the time; op "cmp" (cop, ptr2) and "time" (tk, lo, hi:
+# the bounds' offsets from now, in seconds)
+CMP_WORDS = ("eq", "ne", "lt", "le", "gt", "ge")
+TIME_WORDS = ("before", "after", "within")
+TIME_OFF_MAX = 3650 * 86400
+NOW_RX = re.compile(r"now(?:([+-])(0|[1-9][0-9]{0,6})([smhd]))?")
+RFC3339_RX = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?"
+                        r"(Z|[+-][0-9]{2}:[0-9]{2})")
+
+
+def time_bound(t):
+    """D3: now, now+N or now-N (N of 1 to 7 digits, no leading zero, then s, m,
+    h or d, at most 3650 days): its offset in seconds, or None"""
+    m = NOW_RX.fullmatch(t)
+    if not m:
+        return None
+    if not m.group(1):
+        return 0
+    n = int(m.group(2)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(3)]
+    return None if n > TIME_OFF_MAX else (n if m.group(1) == "+" else -n)
+
+
+def time_bound_text(off):
+    """a bound written back, in the largest unit its offset is a whole number of"""
+    if not off:
+        return "now"
+    a = abs(off)
+    u, d = next((u, d) for u, d in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)) if a % d == 0)
+    return f"now{'-' if off < 0 else '+'}{a // d}{u}"
+
+
+def time_text(a):
+    lo, hi = time_bound_text(a["lo"]), time_bound_text(a["hi"])
+    return f"{a['tk']} {lo}" if a["tk"] != "within" else f"within {lo}..{hi}"
+
+
+def rfc3339(d):
+    """D3: a string's characters as an instant (seconds since 1970,
+    nanoseconds), or None when they are not a time"""
+    m = RFC3339_RX.fullmatch(d)
+    if not m:
+        return None
+    y, mo, dd, h, mi, sc = (int(m.group(k)) for k in range(1, 7))
+    leap = y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+    if not (1970 <= y <= 9999 and 1 <= mo <= 12 and h <= 23 and mi <= 59 and sc <= 59) or \
+            not 1 <= dd <= [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]:
+        return None
+    off = 0
+    if m.group(8) != "Z":
+        oh, om = int(m.group(8)[1:3]), int(m.group(8)[4:6])
+        if oh > 23 or om > 59:
+            return None
+        off = (1 if m.group(8)[0] == "+" else -1) * (oh * 3600 + om * 60)
+    # days from the civil date (proleptic Gregorian), as datetime counts them
+    days = datetime.date(y, mo, dd).toordinal() - datetime.date(1970, 1, 1).toordinal()
+    return days * 86400 + h * 3600 + mi * 60 + sc - off, int((m.group(7) or "0").ljust(9, "0"))
+
+
+def arg_reads(a):
+    """the pointers a comparison or a time matcher reads (D5)"""
+    return [a["ptr"], a["ptr2"]] if a["op"] == "cmp" else [a["ptr"]] if a["op"] == "time" else []
+
+
+def ptr_overlap(p, q):
+    return p == q or p.startswith(q + "/") or q.startswith(p + "/")
 
 
 def arg_ptr_ok(p):
@@ -834,8 +901,9 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         raise PolicyError(f"{where}: arg POINTER MATCHER")
     ptr, m = toks[k + 1], toks[k + 2]
     k += 2
-    if not arg_ptr_ok(ptr) or any(a["ptr"] == ptr for a in args["a"]) or len(args["a"]) >= ARG_MAX:
-        raise PolicyError(f"{where}: bad pointer, or twice, or a ninth")
+    if not arg_ptr_ok(ptr) or len(args["a"]) >= ARG_MAX:
+        raise PolicyError(f"{where}: bad pointer, or a ninth")
+    twice = [x for x in args["a"] if x["ptr"] == ptr]
     a = {"ptr": ptr, "vals": [], "lo": 0, "hi": 0, "glob": None}
     nt = 0
     if m[:1] == "=":
@@ -845,6 +913,23 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         a["vals"] = [c]
     elif m in ("absent", "drop"):
         a["op"] = m
+    elif m in CMP_WORDS or m in TIME_WORDS:      # v1.54 (D1, D3)
+        if req < (1, 54):
+            raise PolicyError(f"{where}: {m} needs require warden 1.54")
+        if k + 1 >= len(toks):
+            raise PolicyError(f"{where}: {m} without its operand")
+        k += 1
+        v = toks[k]
+        if m in CMP_WORDS:
+            if not v.startswith("/") or not arg_ptr_ok(v) or v == ptr:
+                raise PolicyError(f"{where}: {m}: a second pointer, not the first")
+            a["op"], a["cop"], a["ptr2"] = "cmp", m, v
+        else:
+            lo, sep, hi = v.partition("..") if m == "within" else (v, "", v)
+            lo, hi = time_bound(lo), time_bound(hi)
+            if (m == "within") != bool(sep) or lo is None or hi is None or lo > hi:
+                raise PolicyError(f"{where}: {m}: bad bound")
+            a["op"], a["tk"], a["lo"], a["hi"] = "time", m, lo, hi
     elif m == "bind":                    # v1.53 (D1, D2): what an approval binds, on step_up and defer only
         if req < (1, 53):
             raise PolicyError(f"{where}: bind needs require warden 1.53")
@@ -883,6 +968,14 @@ def parse_mcp_args(rx, toks, k, verb, req, method, where, args):
         raise PolicyError(f"{where}: unknown matcher {m}")
     if a["op"] in ("drop", "set") and verb != "allow":
         raise PolicyError(f"{where}: drop and set on allow rules only")
+    # v1.54 (D6): a pointer is named once, but for one =LITERAL beside one time matcher
+    if twice and not (len(twice) == 1 and {twice[0]["op"], a["op"]} == {"eq", "time"}):
+        raise PolicyError(f"{where}: a pointer named twice")
+    # v1.54 (D5): no drop or set on a pointer a comparison or time matcher reads
+    for x in args["a"]:
+        for d, r_ in ((x, a), (a, x)):
+            if d["op"] in ("drop", "set") and any(ptr_overlap(d["ptr"], q) for q in arg_reads(r_)):
+                raise PolicyError(f"{where}: drop or set on a pointer a comparison reads")
     if a["op"] not in ARG_FREE:
         args["constrains"] = True
     args["a"].append(a)
@@ -898,7 +991,8 @@ def args_lines(rules):
             continue
         out.append(f"args\t{r['line']}\t{'only' if A['only'] else '-'}\t{'hash' if A['hash'] else '-'}")
         for a in A["a"]:
-            vals = [f"{a['lo']}..{a['hi']}"] if a["op"] == "range" else a["vals"]
+            vals = [f"{a['lo']}..{a['hi']}"] if a["op"] == "range" else [a["cop"], a["ptr2"]] if a["op"] == "cmp" \
+                else [time_text(a)] if a["op"] == "time" else a["vals"]
             out.append("\t".join(["arg", str(r["line"]), a["ptr"], a["op"]] + vals))
     return out
 
@@ -956,7 +1050,7 @@ def value_string(v):
 
 def arg_holds(rx, a, state, v):
     op = a["op"]
-    if op in ARG_FREE:
+    if op in ARG_FREE or op in ("cmp", "time"):     # v1.54: decided on the whole object (args_hold)
         return True
     if op == "absent":
         return state == 0
@@ -974,9 +1068,44 @@ def arg_holds(rx, a, state, v):
     return rx.matches(a["glob"], d)
 
 
+def arg_time(v):
+    """a canonical value's instant, when it is a string that is a time"""
+    if v is None or v[:1] != '"':
+        return None
+    return rfc3339(value_string(v))
+
+
+def compare(x, y, op):
+    """v1.54 (D2): arg P OP Q on the two values (None: absent, an object or
+    an array, which no operator holds on)"""
+    if x is None or y is None:
+        return False
+    if INT_LIT.fullmatch(x) and INT_LIT.fullmatch(y):
+        x, y = int(x), int(y)
+    elif arg_time(x) is not None and arg_time(y) is not None:
+        x, y = arg_time(x), arg_time(y)
+    elif op in ("eq", "ne"):
+        return (x == y) == (op == "eq")
+    else:
+        return False
+    return {"eq": x == y, "ne": x != y, "lt": x < y, "le": x <= y, "gt": x > y, "ge": x >= y}[op]
+
+
+def time_holds(a, v, now):
+    """v1.54 (D3): a time matcher on a value, against @now (None: no @now)"""
+    t = arg_time(v)
+    if t is None or now is None:
+        return False
+    lo, hi = (now + a["lo"], 0), (now + a["hi"], 0)
+    return t < lo if a["tk"] == "before" else t > lo if a["tk"] == "after" else lo <= t <= hi
+
+
 def args_hold(rx, A, t):
-    """D2, D3: rule arguments A on an object's arguments part t"""
+    """D2, D3: rule arguments A on an object's arguments part t; v1.54 (D4):
+    then its comparisons and time matchers, on the values and @now (the
+    last segment, once, canonical, at most 16 digits)"""
     prev, found, i = None, set(), 0
+    vals, now = {}, None
     while True:
         if i >= len(t):
             return False
@@ -990,6 +1119,14 @@ def args_hold(rx, A, t):
         if e < 0:
             return False
         seg = t[i:e]
+        if now is not None:
+            return False                         # @now is the last segment
+        if seg.startswith("@now="):
+            if not re.fullmatch(r"0|[1-9][0-9]{0,15}", seg[5:]):
+                return False
+            now = int(seg[5:])
+            i = e + 1
+            continue
         if "=" in seg:
             p, v = seg.split("=", 1)
             state = 2
@@ -1006,18 +1143,26 @@ def args_hold(rx, A, t):
             if not v or not value_canonical(v):
                 return False
         head = "/" + ptr[1:].split("/")[0]
+        vals[ptr] = v if state == 2 else None
         mine = False
         for k, a in enumerate(A["a"]):
             if a["ptr"] == ptr:
                 found.add(k)
                 if not arg_holds(rx, a, state, v):
                     return False
-            if "/" + a["ptr"][1:].split("/")[0] == head:
+            if any("/" + q[1:].split("/")[0] == head for q in [a["ptr"]] + ([a["ptr2"]] if a["op"] == "cmp" else [])):
                 mine = True
         if A["only"] and not mine and state != 0:
             return False
         i = e + 1
-    return len(found) == len(A["a"])
+    if len(found) != len(A["a"]):
+        return False
+    for a in A["a"]:
+        if a["op"] == "cmp" and not compare(vals.get(a["ptr"]), vals.get(a["ptr2"]), a["cop"]):
+            return False
+        if a["op"] == "time" and not time_holds(a, vals.get(a["ptr"]), now):
+            return False
+    return True
 
 
 def rule_matches(rx, r, s):
@@ -1034,6 +1179,61 @@ def rule_matches(rx, r, s):
     if b == len(s):
         return not A["constrains"]
     return args_hold(rx, A, s[b + 1:])
+
+
+def oracle_propose(r, s):
+    """v1.48 step 5, v1.54 (D6): the arguments of the grant step_up rule r
+    proposes for a call of object s, as the procedure's propose writes them
+    (" arg P =V ... [only]"), by the oracle's own reading; None when there is
+    none (no arguments part, a member that is an object or an array, or a
+    value no literal can be). Each pointer's value once, in the rule's order;
+    a comparison's second pointer right after its first unless one of the
+    rule's matchers names it; a time matcher after its pointer's value."""
+    b = mcp_base_len(s)
+    if b == len(s):
+        # v1.31's object: a rule that holds on its base alone proposes no
+        # arguments; one that constrains or binds proposes none at all
+        A = r["args"]
+        return "" if not A["constrains"] and not any(a["op"] == "bind" for a in A["a"]) else None
+    segs, t, i = {}, s[b + 1:], 0
+    while i < len(t) and t[i] != "+":
+        e = t.find("&", i)
+        if e < 0:
+            return None
+        seg = t[i:e]
+        i = e + 1
+        if seg.startswith("@now="):
+            continue
+        if "=" in seg:
+            p_, v = seg.split("=", 1)
+            segs[seg_unescape(p_)] = ("v", seg_unescape(v))
+        else:
+            segs[seg_unescape(seg[:-1] if seg.endswith("?") else seg)] = ("?" if seg.endswith("?") else "a", None)
+    A = r["args"]
+    own, named, words = {a["ptr"] for a in A["a"]}, set(), []
+
+    def value(q):
+        if q in named:
+            return True
+        named.add(q)
+        st, v = segs.get(q, ("a", None))
+        if st == "a":
+            words.append(f"arg {q} absent")
+            return True
+        if st == "v" and v and len(v) <= 128 and all(" " <= c <= "~" for c in v) and \
+                not (v[0] == '"' and re.search(r'\\[^"\\]', v.replace("\\\\", ""))):
+            words.append(f"arg {q} =" + v.replace(" ", "\\u0020"))
+            return True
+        return False
+
+    for a in A["a"]:
+        if not value(a["ptr"]):
+            return None
+        if a["op"] == "time":
+            words.append(f"arg {a['ptr']} {time_text(a)}")
+        elif a["op"] == "cmp" and a["ptr2"] not in own and not value(a["ptr2"]):
+            return None
+    return "".join(" " + w for w in words + (["only"] if A["only"] else []))
 
 
 def wit_target(r, s):
@@ -1055,9 +1255,17 @@ def mcp_pointers(rx, rules, kind, base):
             continue
         needed = True
         for a in r["args"]["a"]:
-            ptrs.add(a["ptr"])
-            ptrs.add("/" + a["ptr"][1:].split("/")[0])
+            for q in [a["ptr"]] + ([a["ptr2"]] if a["op"] == "cmp" else []):     # v1.54 (D1)
+                ptrs.add(q)
+                ptrs.add("/" + q[1:].split("/")[0])
     return sorted(ptrs, key=lambda x: x.encode("latin-1")), needed
+
+
+def mcp_needs_now(rx, rules, kind, base):
+    """v1.54 (D4): whether an object for base carries @now: a rule of kind
+    whose glob holds on base has a time matcher"""
+    return any(r["kind"] == kind and r.get("args") and rx.matches(r["lang"], base) and
+               any(a["op"] == "time" for a in r["args"]["a"]) for r in rules)
 
 
 def narrow_object(r, obj):
@@ -1075,8 +1283,13 @@ def narrow_object(r, obj):
     m = re.fullmatch(r"((?:[^&+]+&)*)\+(0|[1-9][0-9]{0,6})", part)
     if not m:
         return None
-    segs = []
+    segs, now = [], ""
     for seg in m.group(1).split("&")[:-1]:
+        if now:
+            return None                               # v1.54 (D4): @now is the last segment
+        if re.fullmatch(r"@now=(0|[1-9][0-9]{0,15})", seg):
+            now = seg + "&"
+            continue
         if "=" in seg:
             p, v = seg.split("=", 1)
             segs.append([seg_unescape(p), 2, seg_unescape(v)])
@@ -1099,7 +1312,8 @@ def narrow_object(r, obj):
                 s_[1], s_[2] = 2, a["vals"][0]
             elif s_[0] == p or s_[0].startswith(p + "/"):
                 s_[1], s_[2] = 0, None
-    return args_object(obj[:b], [tuple(x) for x in segs], int(m.group(2)))
+    o = args_object(obj[:b], [tuple(x) for x in segs], int(m.group(2)))
+    return o[:o.rfind("+")] + now + o[o.rfind("+"):]           # v1.54: @now kept, last
 
 
 def args_object(base, segs, extra):
@@ -2228,10 +2442,16 @@ def args_universe(rules):
     U = set()
     for r in rules:
         for a in (r.get("args") or {"a": []})["a"]:
-            parts = a["ptr"][1:].split("/")
-            for k in range(1, len(parts) + 1):
-                U.add("/" + "/".join(parts[:k]))
+            for q in [a["ptr"]] + ([a["ptr2"]] if a["op"] == "cmp" else []):     # v1.54 (D1)
+                parts = q[1:].split("/")
+                for k in range(1, len(parts) + 1):
+                    U.add("/" + "/".join(parts[:k]))
     return sorted(U)
+
+
+def compares(r):
+    """v1.54: a rule with a comparison or a time matcher"""
+    return any(a["op"] in ("cmp", "time") for a in (r.get("args") or {"a": []})["a"])
 
 
 def oracle_reach_args(rx, rules, i, stats, also=None):
@@ -2268,7 +2488,10 @@ def oracle_reach_args(rx, rules, i, stats, also=None):
 
     def matcher(a):
         u, op = a["ptr"], a["op"]
-        if op in ARG_FREE:
+        # v1.54 (D7): a comparison or a time matcher is left out of the
+        # question (the rule asked about holds on more; its answer is DEAD,
+        # or not decided)
+        if op in ARG_FREE or op in ("cmp", "time"):
             return smt.BoolVal(True, ctx=CTX)
         if op == "absent":
             return T[u] == T_ABS
@@ -2288,12 +2511,14 @@ def oracle_reach_args(rx, rules, i, stats, also=None):
         if A:
             c += [matcher(a) for a in A["a"]]
             if A["only"]:
-                heads = {"/" + a["ptr"][1:].split("/")[0] for a in A["a"]}
+                heads = {"/" + q[1:].split("/")[0] for a in A["a"] for q in [a["ptr"]] + ([a["ptr2"]] if a["op"] == "cmp" else [])}
                 c += [smt.Not(E)] + [T[u] == T_ABS for u in tops if u not in heads]
         return smt.And(*c)
 
     pos = [holds(rules[i])] + ([holds(rules[also])] if also is not None else [])
-    r, so = check(*dom, *pos, *[smt.Not(holds(rules[j])) for j in rs[:-1]], timeout=20000)
+    # v1.54 (D7): an earlier rule that compares is left out (it may hold on
+    # none of these calls)
+    r, so = check(*dom, *pos, *[smt.Not(holds(rules[j])) for j in rs[:-1] if not compares(rules[j])], timeout=20000)
     if also is None:                            # a rule's own answer (D9's questions are counted apart)
         stats["v152_solver"] = stats.get("v152_solver", 0) + 1
     if r == smt.unknown:
@@ -3134,6 +3359,15 @@ def cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails):
                 continue
             if w.startswith("g:") and not trace_valid(rules[ri]["gtoks"], wit_target(rules[ri], sval), parse_wit(w)):
                 fails.append(f"{policy}: {kind} {sval[:40]!r}: the procedure's glob witness {w} is invalid")
+            # v1.54 (D9): the checker refuses an object with @now where no
+            # rule for its tool has a time matcher, or without it where one
+            # does (the procedure decides it all the same)
+            if kbase(kind) == "mcp" and mcp_base_len(sval) < len(sval) and \
+                    ("&@now=" in sval or sval[mcp_base_len(sval):].startswith("#@now=")) != \
+                    mcp_needs_now(rx, rules, kind, sval[:mcp_base_len(sval)]):
+                add(kind, sval, fval, ri, w, "reject", "@now where the checker refuses it")
+                stats["v154_now_refused"] = stats.get("v154_now_refused", 0) + 1
+                continue
             add(kind, sval, fval, ri, w, "ok", "procedure certificate")
             stats["certs_emitted"] += 1
             # a mutated witness is accepted exactly when it is still valid
@@ -3412,6 +3646,29 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
                 if why in ("argument_budget", "argument_alphabet", "object_length") and constrains(rules[i]):
                     stats[f"v152_unknown_{why}"] = stats.get(f"v152_unknown_{why}", 0) + 1     # v1.52 D5
                     continue
+                if why in ("compares_time", "compares_arguments", "earlier_compares"):
+                    # v1.54 (D7): not decided because rule i compares, or an
+                    # earlier rule of its kind does; the question without
+                    # them must then have an answer other than DEAD
+                    ops = {a["op"] for a in (rules[i].get("args") or {"a": []})["a"]}
+                    exp = "compares_time" if "time" in ops else "compares_arguments" if "cmp" in ops else \
+                        "earlier_compares"
+                    if why != exp or (why == "earlier_compares" and
+                                      not any(compares(r_) for r_ in rules[:i] if r_["kind"] == rules[i]["kind"])):
+                        fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} UNKNOWN ({why}), "
+                                     f"where the oracle reads {exp}")
+                        continue
+                    try:
+                        want = oracle_reach(rx, rules, i, stats) if want is None else want
+                    except RuntimeError:
+                        stats["v152_solver_inconclusive"] = stats.get("v152_solver_inconclusive", 0) + 1
+                        continue
+                    if want == "DEAD":
+                        fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} UNKNOWN ({why}), but "
+                                     f"DEAD without its comparisons and the earlier rules that compare")
+                    else:
+                        stats[f"v154_unknown_{why}"] = stats.get(f"v154_unknown_{why}", 0) + 1
+                    continue
                 if why not in ("enumeration_bound", "state_budget", "witness_alphabet", "mcp_object"):
                     fails.append(f"{policy}: rule {i} (line {rules[i]['line']}){label} UNKNOWN "
                                  f"without a budget reason ({why!r})")
@@ -3499,6 +3756,11 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
             if got == want and r.get("rule", -1) >= 0 and rules[r["rule"]].get("args"):
                 k = "v148_by_arg_" + want.lower()
                 stats[k] = stats.get(k, 0) + 1
+            if got == want and any(compares(x) for x in rules if x["kind"] == kind):       # v1.54
+                k = "v154_calls_now" if "@now=" in sval else "v154_calls"
+                stats[k] = stats.get(k, 0) + 1
+                if r.get("rule", -1) >= 0 and compares(rules[r["rule"]]):
+                    stats["v154_by_compare"] = stats.get("v154_by_compare", 0) + 1
         if r.get("why") == "enumeration_bound":
             stats["bound_seen"] += 1
         if got == want:
@@ -3508,6 +3770,22 @@ def check_policy(vdp, policy, rng, nq, stats, verbose, checker=None):
             continue
         shown = sval if len(sval) < 60 else sval[:30] + f"...({len(sval)} bytes)"
         fails.append(f"{policy}: {kind} {shown!r} flags={fval}: C={got} ({r.get('why')}) solver={want}")
+    # v1.54 (D6): the grant a step_up rule with arguments proposes for each
+    # call it decided, the procedure's against the oracle's
+    pq = [(r["rule"], sval) for (kind, sval, fval), r, w in zip(qs, res, wants)
+          if kbase(kind) == "mcp" and r.get("verdict") == w and r.get("rule", -1) >= 0
+          and rules[r["rule"]]["verb"] == "step_up" and rules[r["rule"]].get("args")]
+    if pq:
+        out = run_vdp(vdp, policy, "propose", stdin="".join(f"{i} {sv.encode('latin-1').hex()}\n" for i, sv in pq))[1]
+        got = out.splitlines()
+        for (i, sv), g in zip(pq, got + [None] * (len(pq) - len(got))):
+            g = None if g is None or g.startswith("error") else "" if g == "=" else bytes.fromhex(g).decode("latin-1")
+            w = oracle_propose(rules[i], sv)
+            if g != w:
+                fails.append(f"{policy}: rule {i} (line {rules[i]['line']}) proposes for {sv!r}: C {g!r}, oracle {w!r}")
+            else:
+                k = "v154_proposals_compare" if compares(rules[i]) else "v154_proposals"
+                stats[k] = stats.get(k, 0) + 1
     if checker:
         cert_checks(checker, policy, rules, rx, qs, res, wants, rng, stats, fails)
     return fails
@@ -3620,7 +3898,20 @@ def fuzz_arg_opt(rng, bad):
     lits, globs = ARG_LITS, ARG_GLOBS
     if bad and rng.random() < 0.3:
         lits, globs = ARG_LITS_BAD, ARG_GLOBS_BAD
-    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind"])
+    m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "absent", "drop", "set", "bind", "cmp", "time"])
+    if m == "cmp":                                  # v1.54 (D1)
+        q = rng.choice(ARG_PTRS_BAD if bad and rng.random() < 0.2 else ARG_PTRS)
+        return f"arg {ptr} {rng.choice(CMP_WORDS)} {q}" if not (bad and rng.random() < 0.1) else f"arg {ptr} lt"
+    if m == "time":                                 # v1.54 (D3)
+        good = ["now", "now+1h", "now-90s", "now+7d", "now-1d", "now+0s", "now+3650d", "now-5256000m", "now+90m"]
+        bnds = good + (["now+3651d", "now+5w", "now+07d", "tomorrow", "now-", "now+1", "now+00s", "Now"] if bad else [])
+        tk = rng.choice(TIME_WORDS)
+        if tk == "within":
+            lo, hi = sorted(rng.sample(good, 2), key=time_bound)
+            if bad and rng.random() < 0.4:
+                lo, hi = rng.choice([(hi, lo), (rng.choice(bnds), hi), (lo, rng.choice(bnds))])
+            return f"arg {ptr} within {lo}..{hi}" if not (bad and rng.random() < 0.1) else f"arg {ptr} within {lo}"
+        return f"arg {ptr} {tk} {rng.choice(bnds)}"
     if m == "eq":
         mt = "=" + rng.choice(lits)
     elif m == "in":
@@ -3644,7 +3935,8 @@ def fuzz_args_policy(rng, path):
     (when bad) malformed: a pointer, a literal, a matcher, drop or set on a
     rule other than allow, arguments on another method or before 1.48"""
     bad = rng.random() < 0.35
-    lines = [rng.choice(["require warden 1.48"] * 6 + ["require warden 1.53"] * 6 +   # v1.53: bind
+    lines = [rng.choice(["require warden 1.48"] * 4 + ["require warden 1.53"] * 4 +   # v1.53: bind
+                        ["require warden 1.54"] * 6 +                                # v1.54: compare, time
                         ["require warden 1.47"] * bad + ["require warden 1.55"] * bad),
              "proxy inspect", "proxy ports 80 443 8443", "allow host t.example:443", "allow host u.example:8443"]
     urls = ["https://t.example/mcp", "https://u.example:8443/m"]
@@ -3671,8 +3963,18 @@ def fuzz_args_policy(rng, path):
             # drop and set on allow rules only; bind on step_up and defer, from 1.53 (v1.53)
             opts = [o for o in opts if verb == "allow" or not (o.endswith(" drop") or " set " in o)]
             opts = [o for o in opts if not o.endswith(" bind") or
-                    (verb in ("step_up", "defer") and lines[0] == "require warden 1.53")]
-            if verb in ("step_up", "defer") and lines[0] == "require warden 1.53" and rng.random() < 0.5:
+                    (verb in ("step_up", "defer") and lines[0] in ("require warden 1.53", "require warden 1.54"))]
+            # v1.54: comparisons and time matchers from 1.54, never on the
+            # pointer itself, with no drop or set where they read
+            new = lambda o: o.startswith("arg ") and len(o.split(" ")) >= 4 and o.split(" ")[2] in CMP_WORDS + TIME_WORDS
+            opts = [o for o in opts if not new(o) or (lines[0] == "require warden 1.54" and
+                                                      o.split(" ")[1] != o.split(" ")[3])]
+            reads = [q for o in opts if new(o) for q in ([o.split(" ")[1]] + ([o.split(" ")[3]] if o.split(" ")[2]
+                                                                               in CMP_WORDS else []))]
+            opts = [o for o in opts if not (o.endswith(" drop") or " set " in o) or
+                    not any(ptr_overlap(o.split(" ")[1], q) for q in reads)]
+            if verb in ("step_up", "defer") and lines[0] in ("require warden 1.53", "require warden 1.54") and \
+                    rng.random() < 0.5:
                 used = {o.split(" ")[1] for o in opts if o.startswith("arg ")}
                 free = [p for p in ARG_PTRS if p not in used]
                 if free and len(used) < ARG_MAX:
@@ -3701,16 +4003,36 @@ def fuzz_v152_policy(rng, path):
     pointers, only, drop and set: the cases the search must get right"""
     lines = ["require warden 1.51", "proxy inspect", "allow host t.example:443"]
     url = "https://t.example/mcp"
-    binds = False
+    binds = compared = False
     for _ in range(rng.randint(2, 10)):
         verb = rng.choice(["allow", "allow", "deny", "deny", "step_up"])
         toks = [verb, "mcp", url, "tools/call", rng.choice(["s", "s", "s", "w", "*", "s*"])]
         ptrs = rng.sample(V152_PTRS, rng.choice([0, 1, 1, 2, 2, 3]))
+        reads, dropped = [], []
         for ptr in ptrs:
-            m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "glob", "absent"] +
+            m = rng.choice(["eq", "eq", "in", "range", "prefix", "glob", "glob", "absent", "cmp", "time"] +
                            (["drop", "set"] if verb == "allow" else []) +
                            (["bind", "bind"] if verb == "step_up" else []))     # v1.53 (D8)
             binds = binds or m == "bind"
+            if m in ("cmp", "time") or (m in ("drop", "set") and
+                                        any(ptr_overlap(ptr, q) for q in reads)):
+                if m in ("drop", "set"):
+                    m = "absent"
+                elif any(ptr_overlap(ptr, d) for d in dropped):
+                    toks += ["arg", ptr, "absent"]
+                    continue
+                else:
+                    compared = True                     # v1.54 (D7)
+                    q = rng.choice([x for x in V152_PTRS if x != ptr])
+                    if m == "cmp" and not any(ptr_overlap(q, d) for d in dropped):
+                        toks += ["arg", ptr, rng.choice(CMP_WORDS), q]
+                        reads += [ptr, q]
+                    else:
+                        toks += ["arg", ptr, rng.choice(["before now", "after now-1d", "within now-1h..now+1h"])]
+                        reads.append(ptr)
+                    continue
+            if m in ("drop", "set"):
+                dropped.append(ptr)
             if m == "eq":
                 toks += ["arg", ptr, "=" + rng.choice(V152_LITS)]
             elif m == "in":
@@ -3733,6 +4055,8 @@ def fuzz_v152_policy(rng, path):
         lines.append(" ".join(toks))
     if binds:
         lines[0] = "require warden 1.53"
+    if compared:
+        lines[0] = "require warden 1.54"
     if rng.random() < 0.3:
         lines.append(f"allow mcp {url} tools/call *")
     with open(path, "w", encoding="latin-1") as fh:
@@ -3812,16 +4136,48 @@ def check_caps(vdp, checker, policy, fails):
         fails.append(f"{policy}: caps differ from the oracle's: {got[0]} vs {want}")
 
 
+NOW_X = 1797600000                     # v1.54: the @now the streams' objects carry, near it
+TIME_ODD = ['"2026-12-18T13:20:00z"', '"2026-12-18t13:20:00Z"', '"2026-02-29T00:00:00Z"', '"2024-02-29T00:00:00Z"',
+            '"2026-12-18T24:00:00Z"', '"2026-12-18T23:59:60Z"', '"2026-12-18T13:20:00+24:00"', '"1969-12-31T23:59:59Z"',
+            '"2026-12-18T13:20:00.Z"', '"2026-12-18T13:20:00.0123456789Z"', '"2026-04-31T00:00:00Z"',
+            '"2026-12-18T13:20:00Zx"', '"2026-12-18 13:20:00Z"', '"9999-12-31T23:59:59.999999999-23:59"',
+            '"1970-01-01T00:00:00+00:01"', '"2026-12-18T13:20:00-00:00"']
+
+
+def time_value(rng, sec):
+    """a time at second sec (and a fraction now and then), written in one of
+    several offsets, as a canonical JSON string"""
+    off = rng.choice([0, 0, 3600, -5400, 19800, 86340, -86340])
+    if not 0 <= sec + off < 253402300800:
+        off = 0
+    d = datetime.datetime.fromtimestamp(sec + off, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    d += rng.choice(["", "", "", ".5", ".000000001", ".999999999", ".000"])
+    z = "Z" if off == 0 and rng.random() < 0.7 else "%s%02d:%02d" % ("+" if off >= 0 else "-", abs(off) // 3600,
+                                                                     abs(off) % 3600 // 60)
+    return '"' + d + z + '"'
+
+
 def gen_args_object(rx, rules, kind, rng):
     """v1.48 step 1: an object for a tools/call to one of kind's rules' URLs,
     with the segments the policy's rules need (mcp_pointers), values drawn
     from the rules' literals and others, and now and then malformed"""
     mine = [r for r in rules if r["kind"] == kind]
     url = rng.choice(mine)["c"].split("#")[0]
-    name = rng.choice(["search", "rm", "get_x", "only", "x/y", "", "a b"])
+    names = ["search", "rm", "get_x", "only", "x/y", "", "a b", "s", "w"]     # v1.54: s and w, the v1.52 stream's
+    name = rng.choice(names)
     base = mcp_object(url, rng.choice(["tools/call"] * 6 + ["tools/list"]), name)
     if base is None:
         base = url + "#tools/call#search"
+    # v1.54: now and then aimed at one rule that compares: a tool it names,
+    # each of its matchers given a value that holds, its comparisons' values
+    # related as it says, and its times inside their bounds
+    target = None
+    aim = [r for r in mine if compares(r)]
+    if aim and rng.random() < 0.35:
+        target = rng.choice(aim)
+        fit = [b for b in (mcp_object(url, "tools/call", n) for n in names) if b and rx.matches(target["lang"], b)]
+        if fit:
+            base = rng.choice(fit)
     ptrs, needed = mcp_pointers(rx, rules, kind, base)
     if rng.random() < 0.1:
         ptrs = sorted(set(ptrs) | {rng.choice(ARG_PTRS)}, key=lambda x: x.encode("latin-1"))
@@ -3834,12 +4190,17 @@ def gen_args_object(rx, rules, kind, rng):
                 pool += [str(a["lo"]), str(a["hi"]), str(a["hi"] + 1)]
             elif a["op"] == "prefix":
                 pool.append(arg_canon_str(a["vals"][0] + "zz"))
+            elif a["op"] == "time":                  # v1.54: on, and either side of, each bound
+                pool += [time_value(rng, NOW_X + b + d) for b in (a["lo"], a["hi"]) for d in (-1, 0, 0, 1)]
+    pool += [time_value(rng, NOW_X + rng.choice([0, -1, 1, -3600, 86400])) for _ in range(4)] + TIME_ODD
     segs = []
     for p in ptrs:
         st = rng.choice([0, 1, 2, 2, 2, 2])
         v = rng.choice(pool)
         ms = [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["ptr"] == p and a["op"] not in ARG_FREE]
-        if ms and rng.random() < 0.7:
+        if target:
+            ms = [a for a in target["args"]["a"] if a["ptr"] == p and a["op"] not in ARG_FREE] or ms
+        if ms and (target or rng.random() < 0.7):
             # a value one of the rules' matchers on p takes
             a = rng.choice(ms)
             st = 0 if a["op"] == "absent" else 2
@@ -3851,9 +4212,34 @@ def gen_args_object(rx, rules, kind, rng):
                 v = arg_canon_str(a["vals"][0] + rng.choice(["", "/x", "z"]))
             elif a["op"] == "glob":
                 v = arg_canon_str(sample(rx, a["glob"], rng)[:200].encode("latin-1").decode("utf-8", "replace"))
+            elif a["op"] == "time":                  # v1.54: inside its bound (at @now's NOW_X)
+                lo = a["lo"] + 2 if a["tk"] != "before" else a["lo"] - 86400
+                hi = a["hi"] - 2 if a["tk"] == "within" else a["lo"] - 2 if a["tk"] == "before" else a["lo"] + 86400
+                v = time_value(rng, NOW_X + rng.randint(lo, max(lo, hi)))
         segs.append((p, st, v.encode("utf-8").decode("latin-1") if st == 2 else None))
+    # v1.54 (D2): for a comparison, the two values related: equal, one
+    # apart, or one instant written in another offset or a second apart
+    for a in [a for r in mine for a in (r.get("args") or {"a": []})["a"] if a["op"] == "cmp"]:
+        ix = {p_: k for k, (p_, _, _) in enumerate(segs)}
+        if a["ptr"] not in ix or a["ptr2"] not in ix or rng.random() < 0.3:
+            continue
+        aimed = target is not None and any(a is b for b in target["args"]["a"])
+        d = rng.choice({"eq": [0], "ne": [-1, 1], "lt": [-1], "le": [-1, 0], "gt": [1], "ge": [0, 1]}[a["cop"]]
+                       if aimed else [-1, 0, 0, 1])
+        if rng.random() < 0.5:
+            n = rng.randint(-3, 3)
+            x, y = str(n + d), str(n)
+        else:
+            t = NOW_X + rng.randint(-5, 5)
+            x, y = time_value(rng, t + d), time_value(rng, t)
+        segs[ix[a["ptr"]]] = (a["ptr"], 2, x)
+        segs[ix[a["ptr2"]]] = (a["ptr2"], 2, y)
     extra = rng.choice([0, 0, 0, 0, 0, 1, 3])
     o = args_object(base, segs, extra)
+    # v1.54 (D4): @now where a rule for the tool has a time matcher (now and
+    # then left out, or written where none has)
+    if (rng.random() < 0.92) == mcp_needs_now(rx, rules, kind, base):
+        o = o[:o.rfind("+")] + f"@now={NOW_X + rng.choice([0, 0, 0, 1, -1])}&" + o[o.rfind("+"):]
     if rng.random() < 0.15:
         # malformed or non-canonical, one way
         how = rng.randrange(7)
@@ -3885,7 +4271,8 @@ def check_args_extra(vdp, policy, rules, rx, rng, stats, fails, checker=None):
     # v1.48 step 2: the pointers the Warden sends the proxy: every mcp rule's
     # (any subject, any name), and the first token of each, sorted, each once
     want_pp = sorted({q for r in rules if r["base"] == "mcp" and r.get("args") for a in r["args"]["a"]
-                      for q in (a["ptr"], "/" + a["ptr"][1:].split("/")[0])}, key=lambda x: x.encode("latin-1"))
+                      for p_ in [a["ptr"]] + ([a["ptr2"]] if a["op"] == "cmp" else [])     # v1.54 (D1)
+                      for q in (p_, "/" + p_[1:].split("/")[0])}, key=lambda x: x.encode("latin-1"))
     got_pp = run_vdp(vdp, policy, "policy-pointers")[1].splitlines()
     stats["v148_policy_pointers"] = stats.get("v148_policy_pointers", 0) + 1
     if got_pp != (want_pp if len(want_pp) <= 64 else ["over"]):
@@ -3899,7 +4286,8 @@ def check_args_extra(vdp, policy, rules, rx, rng, stats, fails, checker=None):
         b, sj = kline(kind)
         qs.append(base.encode("latin-1").hex() + sj)
         ptrs, needed = mcp_pointers(rx, rules, kind, base)
-        want.append("\t".join(["needed" if needed else "-"] + ptrs))
+        want.append("\t".join(["needed" if needed else "-"] + ptrs +
+                              (["@now"] if mcp_needs_now(rx, rules, kind, base) else [])))     # v1.54 (D4)
     rc, out, _ = run_vdp(vdp, policy, "pointers", stdin="\n".join(qs) + "\n")
     got = out.splitlines()
     # v1.48 step 3: the checker's own reading (vdp_cert_check pointers, the
@@ -4343,6 +4731,16 @@ def main():
         print(f"smt_crosscheck: v1.53 covering lines: {g('v153_decided_by', 0)} DEAD rules' decided_by agree "
               f"with the solver ({g('v153_decided_by_partial', 0)} of them marked not complete, a subset); "
               f"solver inconclusive {g('v153_decided_by_inconclusive', 0)}")
+    if stats.get("v154_calls") or stats.get("v154_calls_now") or any(k.startswith("v154_unknown") for k in stats):
+        g = stats.get
+        print(f"smt_crosscheck: v1.54 comparisons and time: {g('v154_calls_now', 0) + g('v154_calls', 0)} calls to "
+              f"tools with such rules decided alike ({g('v154_calls_now', 0)} carrying @now; "
+              f"{g('v154_by_compare', 0)} decided by a rule that compares); not decided, each not DEAD without them: "
+              f"{g('v154_unknown_compares_arguments', 0)} compare arguments, {g('v154_unknown_compares_time', 0)} the "
+              f"time, {g('v154_unknown_earlier_compares', 0)} behind an earlier rule that compares; "
+              f"{g('v154_now_refused', 0)} certificates on objects with @now misplaced refused by the checker; "
+              f"{g('v154_proposals', 0) + g('v154_proposals_compare', 0)} proposals of step_up rules with arguments "
+              f"alike ({g('v154_proposals_compare', 0)} of rules that compare)")
     if a.fuzz_v151:
         g = stats.get
         print(f"smt_crosscheck: v1.51 caps: {g('v151_policies', 0)} policies ({g('v151_rejected', 0)} rejected by "

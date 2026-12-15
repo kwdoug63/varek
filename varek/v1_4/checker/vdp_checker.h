@@ -333,6 +333,11 @@ int vdpc_path_openable(const vdpc_policy_t *p, const char *s, size_t sl);
 /* v1.28.1: 1 if some admissible flags value that writes (O_WRONLY, O_RDWR or
  * O_TRUNC) of an open of path s is decided by an allow rule, 0 if none is. */
 int vdpc_path_writable(const vdpc_policy_t *p, const char *s, size_t sl);
+/* v1.54 (D3, D9): an RFC 3339 time as the checker reads it, d[0, n): true
+ * with *sec (UTC seconds since 1970) and *ns (the fraction), or false. The
+ * checker's own reading, apart from the procedure's vdp_time_parse; the two
+ * are fuzzed against each other (make fuzz-time). */
+bool vdpc_time_parse(const char *d, size_t n, long long *sec, long *ns);
 
 /* v1.42: a grant (smt_decide.h has its text), read by this parser on its
  * own. Only what a certificate needs is kept: its rules and the step_up

@@ -343,7 +343,8 @@ args_ok:;
      * subject whose glob holds on the base names arguments, else "needed",
      * "hash" or "-" (one of them says record-args=hash), and the pointers
      * (theirs, and the first token of each), sorted, tab-separated. The audit
-     * compares an object's segments with them. */
+     * compares an object's segments with them. v1.54 (D4): then "@now" when
+     * one of those rules has a time matcher (the object's last segment). */
     /* v1.48 step 4: each stdin line "RULE HEX(object) HEX(narrowed)": "ok"
      * when the narrowed object is the call's with exactly the rule's drops and
      * sets, and the rule holds on it (vdpc_check_narrow); else "reject WHY" */
@@ -398,7 +399,7 @@ args_ok:;
             base[bl] = '\0';
             int subj = sj && sj[0] == '@' ? atoi(sj + 1) : 0;
             size_t np = 0;
-            bool needed = false, hash = false;
+            bool needed = false, hash = false, now = false;
             for (size_t i = 0; i < pol.n; i++) {
                 vdpc_rule_info_t ri;
                 int na = 0;
@@ -411,6 +412,7 @@ args_ok:;
                 for (int kk = 0; kk < 2 * na; kk++) {
                     vdpc_arg_info_t a;
                     vdpc_rule_arg(&pol, i, kk / 2, &a);
+                    now = now || a.op == VDPC_ARG_TIME;
                     if (kk % 2 && a.op != VDPC_ARG_CMP) continue;   /* v1.54: a comparison's second pointer */
                     const char *pt = kk % 2 ? a.ptr2 : a.ptr;
                     const char *sl = strchr(pt + 1, '/');
@@ -427,7 +429,7 @@ args_ok:;
             qsort(ptrs, np, sizeof ptrs[0], (int (*)(const void *, const void *))strcmp);
             printf("needed\t%s", hash ? "hash" : "-");
             for (size_t q = 0; q < np; q++) printf("\t%s", ptrs[q]);
-            printf("\n");
+            printf(now ? "\t@now\n" : "\n");
         }
         free(ln);
         vdpc_free(&pol);

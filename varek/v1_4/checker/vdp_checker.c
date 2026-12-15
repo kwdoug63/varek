@@ -2549,6 +2549,11 @@ static bool t_parse(const char *d, size_t n, long long *sec, long *ns) {
     return true;
 }
 
+/* v1.54 (D9): the same, for the time-parser fuzz target (make fuzz-time) */
+bool vdpc_time_parse(const char *d, size_t n, long long *sec, long *ns) {
+    return t_parse(d, n, sec, ns);
+}
+
 /* a canonical integer (D4): "0" or -?[1-9][0-9]*, below 2^53 */
 static bool a_canon_int(const char *v, size_t vl, long long *x) {
     if (vl == 0 || (v[0] == '-' && (vl < 2 || v[1] == '0')) || (v[0] == '0' && vl > 1)) return false;
