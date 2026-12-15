@@ -37,7 +37,8 @@ libsodium: follow the copy at their tag); each release's own copy is at its tag
   v1.41 the Warden's hashing and signing are RHEL's OpenSSL, so EPEL, which
   earlier releases needed for libsodium, is not used. On a host in FIPS mode
   the Warden activates RHEL's OpenSSL FIPS provider and uses it for all of
-  its hashing and signing.
+  its hashing and signing. To check the Defense build on such a host and
+  keep the evidence, see [`fips-acceptance.md`](./fips-acceptance.md).
 - SELinux stays enforcing: nothing here asks you to change it.
 
 ## 1. The build's packages
