@@ -81,6 +81,13 @@ Policies that ran under 1.52.0 run the same, and decide the same. An approver's 
 - **`make fuzz-grant`:** 200,000 texts, 0 disagreements or cap faults, its policy with a rule that binds; texts whose rule binds refused by both parsers.
 - **`make test-cli`:** 429 passed, 30 skipped.
 - **The 24-hour runs' harness, for six minutes** (`tests/soak_shared/soak.sh --hours 0.1 --interval 3`): `soak_check: PASS`, each of its seven runs on Warden 1.53.0. In run G, 12 deletions held and approved, each proposal naming the task and the reason its rule binds, the server getting that reason, and the audit passing.
+- **The 24-hour soak:** `soak_check: PASS`, every run's audit passing (run C's says DRY RUN, NOT ENFORCED, exit 3, as a dry run's must). Run December 14 to 15, 2026, on a Google Cloud VM (4 CPUs, 15 GB, kernel 7.0.0-1021-gcp) from this release's final commit, 4c3784a, after its six-minute trial passed: 24 hours 3 minutes, 1440 turns in each of the seven runs, every one under Warden 1.53.0.
+  - **Run G, with the reason bound:** 1440 creates allowed, 1440 refused on their arguments and 1440 status changes narrowed. 144 of 144 deletions held, each proposal naming the task and the reason its rule binds, approved and allowed under its grant; the server got 3,024 calls (1440 creates, 1440 status changes, 144 deletions), each deletion with its approved reason. The Warden's decision on a call's arguments: p50 53 µs, p99 200 µs.
+  - **Run D, under caps:** 1440 of 1440 held reads approved, each under its own `single_use` grant (1440 texts, each used once). The standing grant under `max_count=1450` was used 1440 times, its uses numbered 1 to 1440. 2880 of 2880 paired reads approved, as 1441 grants, 1439 of them joined from two approvals of one text; their 2880 uses all numbered as `soak_check` recounted them (0 numbered otherwise). The expired standing grant was skipped once (`grant_skipped`). 144 of 144 deferred reads were refused at the timeout.
+  - **Run A:** the user's token expired and the run was revoked 0.00 s after; none of the 5 turns after the revocation worked. The OCSF export followed 11,725 events, all valid OCSF 1.9.0.
+  - **Runs B and C:** B did 1296 of 1296 work turns and held every probe. C, the dry run, did 1440 of 1440 and let 4,324 calls through; the draft from `varek policy suggest` let none through.
+  - **Runs E and F:** E refused 1440 of 1440 sends while phi was held and let 144 of 144 granted sends go. F took 1440 approvals and 144 denials through Slack and the IdP.
+  - **Memory:** run E's and run G's Wardens grew about 6 MB each (E 12.8 to 19.1 MB, G 13.8 to 19.9 MB), as in v1.51.0's soak; every other process grew 1.0 MB or less.
 
 ## Known limits
 
