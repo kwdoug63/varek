@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// warden_hooks.h — v1.55 step 1b (docs/security/v1.55-claude-enterprise.md,
+// D1 to D6): Claude Enterprise's inference-hook frames, decided by a Warden
+// with no agent (warden POLICY --decide-hooks SOCKET).
+//
+// Two conversations:
+//
+//   the front (varek hooks serve, step 2; a test's client before it) and the
+//   Warden, on SOCKET, one request a connection:
+//     front -> Warden: struct wh_front_req, then body_len bytes: the frame's
+//       body as Anthropic sent it (its signature and time already checked
+//       by the front, D7);
+//     Warden -> front: a 4-byte little-endian length, then that many bytes
+//       of the answer, the JSON Anthropic expects: {"action":"allow"} or
+//       {"action":"deny","deny_reason":"...","reference_id":"..."}.
+//
+//   the Warden and warden-hooks, its parser, on a stream socketpair (fd 3 in
+//   the helper). The Warden never parses a frame's JSON: the helper does,
+//   strictly (node_json.c: RFC 8259, UTF-8 only, no member name twice at any
+//   depth; mcp_args.c: a call's input at the policy's argument pointers, as
+//   warden-proxy reads a tools/call's arguments), confined by a seccomp
+//   filter to reading and writing that one descriptor. It reports fixed-size
+//   records; the Warden checks each against its bounds before using it.
+//     Warden -> helper: struct wh_init (the pointers), once;
+//     helper -> Warden: struct wh_ready, once its filter is on;
+//     Warden -> helper: struct wh_req, then len bytes (the body), per frame;
+//     helper -> Warden: struct wh_frame, then ncalls x struct wh_call.
+
+#ifndef VAREK_WARDEN_HOOKS_H
+#define VAREK_WARDEN_HOOKS_H
+
+#include <stdint.h>
+
+#define WH_MAGIC        0x314b4857u      /* "WHK1" */
+#define WH_BODY_MAX     (64u << 20)      /* D1: a body up to 64 MiB is read */
+#define WH_MAX_CALLS    64               /* tool_use blocks a frame may hold (more: the frame is refused) */
+#define WH_PTR_MAX      64               /* = WP_ARGP_MAX */
+#define WH_ARGV_MAX     16384            /* = WP_ARGV_MAX */
+
+struct wh_front_req {
+    uint32_t magic;                      /* WH_MAGIC */
+    uint32_t flags;                      /* 0 */
+    uint64_t body_len;                   /* at most WH_BODY_MAX */
+};
+
+struct wh_init {
+    uint32_t magic;
+    uint32_t nptr;
+    char     ptr[WH_PTR_MAX][257];
+};
+struct wh_ready {
+    uint32_t magic;
+    uint32_t ok;
+};
+struct wh_req {
+    uint32_t magic;
+    uint32_t pad;
+    uint64_t seq;
+    uint64_t len;
+};
+
+/* the frame's top-level type */
+enum { WH_T_NONE = 0, WH_T_PROMPT = 1, WH_T_TOOL_CALL = 2, WH_T_FILE = 3, WH_T_OTHER = 4 };
+/* tool_info.type */
+enum { WH_I_NONE = 0, WH_I_PLATFORM = 1, WH_I_APPLICATION = 2, WH_I_THIRD_PARTY = 3, WH_I_CLIENT = 4,
+       WH_I_OTHER = 5 };
+/* a string field: absent (or null), a string read whole, cut to fit, or not a string */
+enum { WH_S_ABSENT = 0, WH_S_OK = 1, WH_S_CUT = 2, WH_S_BAD = 3 };
+/* tool_info.verified_origin */
+enum { WH_V_ABSENT = 0, WH_V_TRUE = 1, WH_V_FALSE = 2, WH_V_BAD = 3 };
+
+/* Every char array is NUL-terminated; a string field's bytes are as decoded
+ * (any UTF-8; the Warden escapes them into its records), with st_* saying
+ * whether it was there. */
+struct wh_frame {
+    uint32_t magic;
+    uint32_t ok;                         /* 1: read; 0: not one JSON object as above (why) */
+    uint64_t seq;
+    char     why[96];
+    uint32_t type;                       /* WH_T_* */
+    char     type_text[33];              /* WH_T_OTHER: the type as sent, cut to 32 bytes */
+    uint32_t st_tenant, st_request, st_session, st_model, st_actor_type, st_actor_id, st_actor_email, st_app;
+    char     tenant[64];
+    char     request_id[128];
+    char     session_id[128];
+    char     model[128];
+    char     actor_type[32];
+    char     actor_id[128];
+    char     actor_email[256];
+    char     application[64];
+    uint32_t ncalls;                     /* the wh_call records that follow */
+    uint32_t over;                       /* 1: more than WH_MAX_CALLS tool_use blocks (none follow; refused) */
+};
+
+struct wh_call {
+    uint32_t magic;
+    uint32_t ok;                         /* 1: read; 0: why (the call is refused, UNKNOWN) */
+    char     why[96];
+    uint32_t st_id, st_name, st_info_type, st_tool_type, st_toolset, st_origin;
+    char     id[128];                    /* the block's id */
+    char     tool_name[1024];
+    uint32_t info_type;                  /* WH_I_* */
+    char     info_type_text[33];
+    char     tool_type[128];
+    char     toolset_name[256];
+    char     origin[512];
+    uint32_t verified;                   /* WH_V_* */
+    /* input at the policy's pointers, as struct wp_mcpreq's argk ... argv */
+    uint32_t argk, argtop, argn, argv_len;
+    struct { uint32_t state, kind, off, len; } argp[WH_PTR_MAX];
+    char     argwhy[72];
+    uint8_t  argv[WH_ARGV_MAX];
+};
+
+#endif
