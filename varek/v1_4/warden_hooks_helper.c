@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: MIT
+// warden_hooks_helper.c — v1.55 step 1b (docs/security/v1.55-claude-
+// enterprise.md, D1, D2, D4): warden-hooks, the parser of Claude
+// Enterprise's inference-hook frames for a Warden started with
+// --decide-hooks. See warden_hooks.h for what it reads and reports.
+//
+// The Warden starts it from a sealed copy of this binary, as it starts
+// warden-proxy, with the Warden's end of a stream socketpair as fd 3 and
+// nothing else open but /dev/null. It reads the policy's argument pointers,
+// drops to nobody when it runs as root, and then allows itself only
+// read and write on fd 3, memory, and exit (a seccomp filter that kills it
+// for anything else) before it reads a frame. A frame's bytes can then make
+// it report wrongly, or end it, and nothing more: the Warden checks every
+// report against its bounds, and a report it cannot read refuses the frame.
+
+#include "warden_hooks.h"
+#include "node_json.h"
+#include "mcp_args.h"
+
+#include <errno.h>
+#include <grp.h>
+#include <seccomp.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define FD 3
+
+static int read_all(void *b, size_t n) {
+    uint8_t *p = b;
+    while (n) {
+        ssize_t r = read(FD, p, n);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return -1;
+        p += r;
+        n -= (size_t)r;
+    }
+    return 0;
+}
+
+static int write_all(const void *b, size_t n) {
+    const uint8_t *p = b;
+    while (n) {
+        ssize_t r = write(FD, p, n);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return -1;
+        p += r;
+        n -= (size_t)r;
+    }
+    return 0;
+}
+
+static int confine(void) {
+    scmp_filter_ctx c = seccomp_init(SCMP_ACT_KILL_PROCESS);
+    if (!c) return -1;
+    int rc = 0;
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(read), 1, SCMP_A0(SCMP_CMP_EQ, FD));
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(write), 1, SCMP_A0(SCMP_CMP_EQ, FD));
+    /* memory, never executable */
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(mmap), 1, SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0));
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(mprotect), 1, SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0));
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(munmap), 0);
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(mremap), 0);
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(brk), 0);
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(madvise), 0);
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(exit), 0);
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(exit_group), 0);
+    rc |= seccomp_rule_add(c, SCMP_ACT_ALLOW, SCMP_SYS(rt_sigreturn), 0);
+    if (rc == 0) rc = seccomp_load(c);
+    seccomp_release(c);
+    return rc ? -1 : 0;
+}
+
+/* ---- reading a frame ---- */
+
+static char g_ptr[WH_PTR_MAX][257];
+static uint32_t g_nptr;
+
+/* the string at path, into out (WH_S_*): absent or null, read whole, cut at
+ * a character's start to fit, or not a string (or one holding a NUL) */
+static uint32_t sfield(const char *doc, size_t n, const char *const *path, size_t depth, char *out, size_t outn) {
+    const char *v;
+    size_t vn;
+    out[0] = '\0';
+    if (nj_find(doc, n, path, depth, &v, &vn) < 0 || (vn == 4 && !memcmp(v, "null", 4))) return WH_S_ABSENT;
+    if (!vn || v[0] != '"') return WH_S_BAD;
+    char *t = malloc(vn + 1);                 /* decoded, it is no longer than as written */
+    if (!t) return WH_S_BAD;
+    if (nj_string(v, vn, t, vn + 1) < 0) { free(t); return WH_S_BAD; }
+    size_t l = strlen(t);
+    uint32_t st = WH_S_OK;
+    if (l >= outn) {
+        l = outn - 1;
+        while (l && ((unsigned char)t[l] & 0xc0) == 0x80) l--;   /* not inside a character */
+        st = WH_S_CUT;
+    }
+    memcpy(out, t, l);
+    out[l] = '\0';
+    free(t);
+    return st;
+}
+
+static void args_report(struct wh_call *k, const char *in, size_t inn, bool present) {
+    k->argk = 9;                              /* WP_ARGK_UNREAD */
+    /* read with no pointers too: a rule's `only` counts the members (+N) */
+    const char *ptrs[WH_PTR_MAX];
+    for (uint32_t i = 0; i < g_nptr; i++) ptrs[i] = g_ptr[i];
+    ma_result_t r;
+    char why[72] = "";
+    if (ma_resolve(present ? (const uint8_t *)in : (const uint8_t *)"", present ? inn : 0, present, ptrs, g_nptr, &r,
+                   why, sizeof why) < 0) {
+        snprintf(k->argwhy, sizeof k->argwhy, "%s", why);
+        return;
+    }
+    k->argk = (uint32_t)r.args;
+    k->argtop = r.top;
+    k->argn = (uint32_t)r.n;
+    for (size_t i = 0; i < r.n; i++) {
+        const ma_val_t *v = &r.v[i];
+        k->argp[i].state = (uint32_t)v->state;
+        if (v->state != MA_VALUE) continue;
+        if (v->len > WH_ARGV_MAX - k->argv_len) { k->argp[i].state = MA_OVER; continue; }
+        k->argp[i].kind = (uint32_t)v->kind;
+        k->argp[i].off = k->argv_len;
+        k->argp[i].len = (uint32_t)v->len;
+        memcpy(k->argv + k->argv_len, r.buf + v->off, v->len);
+        k->argv_len += (uint32_t)v->len;
+    }
+    ma_free(&r);
+}
+
+static void call_read(const char *b, size_t bn, struct wh_call *k) {
+    k->magic = WH_MAGIC;
+    k->ok = 1;
+    const char *p1[] = { "id" }, *p2[] = { "tool_name" }, *p3[] = { "tool_info", "type" },
+               *p4[] = { "tool_info", "tool_type" }, *p5[] = { "tool_info", "toolset_name" },
+               *p6[] = { "tool_info", "origin" }, *p7[] = { "tool_info", "verified_origin" }, *p8[] = { "input" };
+    k->st_id = sfield(b, bn, p1, 1, k->id, sizeof k->id);
+    k->st_name = sfield(b, bn, p2, 1, k->tool_name, sizeof k->tool_name);
+    char t[40];
+    k->st_info_type = sfield(b, bn, p3, 2, t, sizeof t);
+    static const char *const kInfo[] = { "", "platform", "application", "third_party", "client" };
+    k->info_type = k->st_info_type == WH_S_ABSENT ? WH_I_NONE : WH_I_OTHER;
+    for (uint32_t i = 1; k->st_info_type == WH_S_OK && i <= WH_I_CLIENT; i++)
+        if (!strcmp(t, kInfo[i])) k->info_type = i;
+    if (k->info_type == WH_I_OTHER) snprintf(k->info_type_text, sizeof k->info_type_text, "%.32s", t);
+    k->st_tool_type = sfield(b, bn, p4, 2, k->tool_type, sizeof k->tool_type);
+    k->st_toolset = sfield(b, bn, p5, 2, k->toolset_name, sizeof k->toolset_name);
+    k->st_origin = sfield(b, bn, p6, 2, k->origin, sizeof k->origin);
+    const char *v;
+    size_t vn;
+    if (nj_find(b, bn, p7, 2, &v, &vn) < 0) k->verified = WH_V_ABSENT;
+    else if (vn == 4 && !memcmp(v, "true", 4)) k->verified = WH_V_TRUE;
+    else if (vn == 5 && !memcmp(v, "false", 5)) k->verified = WH_V_FALSE;
+    else k->verified = WH_V_BAD;
+    bool present = nj_find(b, bn, p8, 1, &v, &vn) == 0;
+    args_report(k, present ? v : "", present ? vn : 0, present);
+    if (k->st_name != WH_S_OK) {
+        k->ok = 0;
+        snprintf(k->why, sizeof k->why, "%s", k->st_name == WH_S_ABSENT ? "the block names no tool_name"
+                                             : k->st_name == WH_S_CUT ? "its tool_name is over 1,023 bytes"
+                                             : "its tool_name is not a string");
+    }
+}
+
+static struct wh_call g_calls[WH_MAX_CALLS];
+
+static void frame_read(const char *b, size_t bn, struct wh_frame *f) {
+    char why[96] = "";
+    if (nj_check(b, bn, why, sizeof why) < 0) {
+        snprintf(f->why, sizeof f->why, "not JSON as read strictly: %.60s", why);
+        return;
+    }
+    size_t i = 0;
+    while (i < bn && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r')) i++;
+    if (i == bn || b[i] != '{') { snprintf(f->why, sizeof f->why, "not a JSON object"); return; }
+    f->ok = 1;
+    const char *pt[] = { "type" }, *pten[] = { "tenant_id" }, *preq[] = { "request_id" }, *pses[] = { "session_id" },
+               *pmod[] = { "model" }, *pat[] = { "actor", "type" }, *pai[] = { "actor", "id" },
+               *pae[] = { "actor", "email_address" }, *papp[] = { "source", "application" };
+    char t[40];
+    uint32_t st = sfield(b, bn, pt, 1, t, sizeof t);
+    f->type = st == WH_S_ABSENT ? WH_T_NONE : WH_T_OTHER;
+    if (st == WH_S_OK && !strcmp(t, "prompt")) f->type = WH_T_PROMPT;
+    else if (st == WH_S_OK && !strcmp(t, "tool_call")) f->type = WH_T_TOOL_CALL;
+    else if (st == WH_S_OK && !strcmp(t, "file")) f->type = WH_T_FILE;
+    if (f->type == WH_T_OTHER) snprintf(f->type_text, sizeof f->type_text, "%.32s", st == WH_S_BAD ? "(not a string)" : t);
+    f->st_tenant = sfield(b, bn, pten, 1, f->tenant, sizeof f->tenant);
+    f->st_request = sfield(b, bn, preq, 1, f->request_id, sizeof f->request_id);
+    f->st_session = sfield(b, bn, pses, 1, f->session_id, sizeof f->session_id);
+    f->st_model = sfield(b, bn, pmod, 1, f->model, sizeof f->model);
+    f->st_actor_type = sfield(b, bn, pat, 2, f->actor_type, sizeof f->actor_type);
+    f->st_actor_id = sfield(b, bn, pai, 2, f->actor_id, sizeof f->actor_id);
+    f->st_actor_email = sfield(b, bn, pae, 2, f->actor_email, sizeof f->actor_email);
+    f->st_app = sfield(b, bn, papp, 2, f->application, sizeof f->application);
+    if (f->type != WH_T_TOOL_CALL) return;
+    /* D2, D6: every tool_use block of every message, in order */
+    const char *pm[] = { "messages" };
+    const char *mv;
+    size_t mn;
+    if (nj_find(b, bn, pm, 1, &mv, &mn) < 0 || mv[0] != '[') return;
+    for (int m = 0; m < 256; m++) {
+        char mi[16];
+        snprintf(mi, sizeof mi, "#%d", m);
+        const char *pc[] = { mi, "content" };
+        const char *cv, *one;
+        size_t cn, onen;
+        const char *pmi[] = { mi };
+        if (nj_find(mv, mn, pmi, 1, &one, &onen) < 0) return;          /* no more messages */
+        if (nj_find(mv, mn, pc, 2, &cv, &cn) < 0 || cv[0] != '[') continue;
+        for (int j = 0; j < 4096; j++) {
+            char ji[16];
+            snprintf(ji, sizeof ji, "#%d", j);
+            const char *pb[] = { ji }, *pbt[] = { ji, "type" };
+            const char *bv;
+            size_t bvn;
+            if (nj_find(cv, cn, pb, 1, &bv, &bvn) < 0) break;            /* no more blocks */
+            char bt[16];
+            if (sfield(cv, cn, pbt, 2, bt, sizeof bt) != WH_S_OK || strcmp(bt, "tool_use")) continue;
+            if (f->ncalls == WH_MAX_CALLS) { f->over = 1; f->ncalls = 0; return; }
+            struct wh_call *k = &g_calls[f->ncalls++];
+            memset(k, 0, sizeof *k);
+            call_read(bv, bvn, k);
+        }
+    }
+    f->over = 1;                              /* more than 256 messages: not read whole */
+    f->ncalls = 0;
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    struct wh_init in;
+    if (read_all(&in, sizeof in) < 0 || in.magic != WH_MAGIC || in.nptr > WH_PTR_MAX) return 1;
+    for (uint32_t i = 0; i < in.nptr; i++) {
+        in.ptr[i][256] = '\0';
+        if (!ma_ptr_ok(in.ptr[i])) return 1;
+        memcpy(g_ptr[i], in.ptr[i], sizeof g_ptr[i]);
+    }
+    g_nptr = in.nptr;
+    if (geteuid() == 0 && (setgroups(0, NULL) < 0 || setgid(65534) < 0 || setuid(65534) < 0)) return 1;
+    struct wh_ready rd = { .magic = WH_MAGIC, .ok = confine() == 0 };
+    if (write_all(&rd, sizeof rd) < 0 || !rd.ok) return 1;
+    for (;;) {
+        struct wh_req q;
+        if (read_all(&q, sizeof q) < 0 || q.magic != WH_MAGIC || q.len > WH_BODY_MAX) return 0;
+        char *b = malloc(q.len ? q.len : 1);
+        if (!b || read_all(b, q.len) < 0) return 1;
+        static struct wh_frame f;
+        memset(&f, 0, sizeof f);
+        f.magic = WH_MAGIC;
+        f.seq = q.seq;
+        frame_read(b, q.len, &f);
+        free(b);
+        if (write_all(&f, sizeof f) < 0) return 1;
+        for (uint32_t k = 0; k < f.ncalls; k++)
+            if (write_all(&g_calls[k], sizeof g_calls[k]) < 0) return 1;
+    }
+}

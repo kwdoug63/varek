@@ -19,6 +19,7 @@ tests/test_v1240_resolve
 tests/test_v1250_shared
 warden-secrets
 warden-notify
+warden-hooks
 /varek-init
 /varek-nri
 /varek-admission

@@ -19,9 +19,26 @@
 #      mcp rules has none that can't; the cross-check's v1.55 stream (the
 #      oracle, the procedure and the checker read the line alike, and decide
 #      a hook policy's calls alike).
-#   Sections 2 to 4 (the mapping, frames, tenant and records) come with
-#   step 1b's `warden --decide-hooks`; 5 to 7 with step 2's front; 8 with
-#   step 3's audit.
+#   2 to 4. step 1b's `warden POLICY --decide-hooks SOCKET`, driven as the
+#      front will drive it (tests/v1550_hooks.py): 2. the start (refused
+#      for a policy without the line, with a path rule, with set, with an
+#      agent, without warden-hooks, at a file that is not a socket) and the
+#      mapping (D2, D3: each tool_info type's address, a verified origin's
+#      own, an unverified one's on .unverified.hooks.invalid, the calls
+#      that map to none refused, arguments read at the policy's pointers);
+#      3. frames (D4 to D7): a frame allowed only when every call is, the
+#      reason and reference naming the first refused, 64 calls and not 65,
+#      another organization's refused before any rule, prompts allowed and
+#      counted, files and unknown types refused, unreadable frames refused,
+#      a retry answered from the cache, warden-hooks confined (65534,
+#      seccomp, no capability) and started again when killed, the front's
+#      user checked (SO_PEERCRED, --hooks-front-uid); 4. grants and records
+#      (D6, D9, D10): a step_up call refused with its grant proposed, then
+#      allowed once approved, a single_use grant not spent by a frame that
+#      is denied, a defer refused at once, each record carrying the frame's
+#      fields and none of them in the object, a dry run allowing every
+#      frame, --hooks-streams and --sign-key.
+#   5 to 7 come with step 2's front; 8 with step 3's audit.
 #
 #   test_v1550.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -139,6 +156,14 @@ if python3 -c 'import z3' 2>/dev/null; then
 else
     skip "the cross-check's v1.55 stream (its requirements not installed: pip install -r tools/requirements-crosscheck.txt)"
 fi
+
+echo
+# 2 to 4: step 1b (tests/v1550_hooks.py prints its own sections)
+o="$(python3 -I "$HERE/tests/v1550_hooks.py" "$WARDEN" "$OUT/hooks" 2>&1)"; r=$?
+printf '%s\n' "$o" | grep -v '^v1550_hooks:'
+k="$(sed -n 's/^v1550_hooks: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+n=$((n + ${k:-0}))
+[ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_hooks.py did not finish"; tail -5 <<<"$o"; }; }
 
 echo
 [ "$fail" = 0 ] && echo "test_v1550: all $n passed" || echo "test_v1550: FAILED ($n checks)"

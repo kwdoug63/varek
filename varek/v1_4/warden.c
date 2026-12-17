@@ -549,6 +549,9 @@ static size_t g_argp_nsent;
 /* v1.55 step 1: set by --decide-hooks (step 1b), the one mode that takes a
  * policy with a `hook` line (D11) */
 static bool g_decide_hooks = false;
+struct policy;
+static void hk_run_start(FILE *f, const struct policy *p);   /* v1.55 step 1b: warden_hooks.inc.c */
+static void hk_run_end(char *b, size_t n);
 
 static int policy_load(const char *path, struct policy *p) {
     memset(p, 0, sizeof(*p));
@@ -3211,9 +3214,11 @@ static void emit_run_start(const char *policy_path, const struct policy *p) {
         }
     }
     /* v1.27: Landlock and the launch set (require warden 1.27) */
-    if (p->v.launches || g_nr.launcher) { exec_ruleset_record(f); noexec_record(f); }   /* v1.27, v1.27.1; v1.34 */
-    as_agent_record(f);                  /* v1.29: who files are opened as */
-    if (g_dry) fputs("\"mode\":\"dry_run\",", f);   /* v1.29: not enforcing (section 3) */
+    /* v1.55 step 1b: a hook Warden has no agent: no launch set, files, or environment */
+    if ((p->v.launches || g_nr.launcher) && !g_decide_hooks) { exec_ruleset_record(f); noexec_record(f); }   /* v1.27, v1.27.1; v1.34 */
+    if (!g_decide_hooks) as_agent_record(f);                  /* v1.29: who files are opened as */
+    if (g_decide_hooks) hk_run_start(f, p);         /* v1.55 step 1b (D9): "mode":"hooks", with "dry_run" */
+    else if (g_dry) fputs("\"mode\":\"dry_run\",", f);   /* v1.29: not enforcing (section 3) */
     /* v1.29: the baseline this policy is (section 2), and the names (never
      * the values) of the agent's environment, under require warden 1.29 */
     if (p->base.on) {
@@ -3229,7 +3234,7 @@ static void emit_run_start(const char *policy_path, const struct policy *p) {
         json_escape(f, p->base.tmp);
         fputs("\"},", f);
     }
-    if (p->v.open_as_agent) {
+    if (p->v.open_as_agent && !g_decide_hooks) {
         extern char **environ;
         fputs("\"agent_env\":[", f);
         bool first = true;
@@ -3532,7 +3537,8 @@ static void emit_run_end(int exit_status) {
     clock_gettime(CLOCK_REALTIME, &ts);
     char dry_count[160] = "";
     sg_stop();                          /* v1.49 step 2: every checkpoint's signature first; run_end signed inline */
-    if (g_dry) snprintf(dry_count, sizeof dry_count, "\"not_enforced\":%" PRIu64 ",", g_dry_unenforced);
+    if (g_decide_hooks) hk_run_end(dry_count, sizeof dry_count);   /* v1.55 step 1b: "mode":"hooks", its counts */
+    else if (g_dry) snprintf(dry_count, sizeof dry_count, "\"not_enforced\":%" PRIu64 ",", g_dry_unenforced);
     else if (g_nr.on)                     /* v1.34 step 2: the runtime's own, let through */
         snprintf(dry_count, sizeof dry_count, "\"runtime_calls_before_exec\":%ld,\"launcher_calls_before_exec\":%ld,"
                  "\"calls_not_admitted\":%ld,", g_nr.before_exec, g_nr.launcher_calls, g_nr.not_admitted);
@@ -3540,7 +3546,7 @@ static void emit_run_end(int exit_status) {
     fprintf(f, "{\"event\":\"run_end\",\"run\":\"%s\",\"records\":%" PRIu64 ","
                "\"exit_status\":%d,%s%s%s%s%s\"timestamp_ns\":%lld}\n",
             g_run_id, g_records, exit_status, dry_count,
-            g_dry ? "\"mode\":\"dry_run\"," : "",
+            g_dry && !g_decide_hooks ? "\"mode\":\"dry_run\"," : "",
             g_anchor_errors ? "\"anchor_errors_seen\":true," : "",
             g_px_failed ? "\"proxy_failed\":true," : "",
             g_exec_mismatch ? "\"exec_identity_mismatch\":true," : "",
@@ -5636,6 +5642,7 @@ static int refuse_raw_devices(const struct policy *p) {
 
 #include "warden_hwkey.inc.c"        /* v1.49 step 1: a signing key held in a device */
 #include "warden_signer.inc.c"       /* v1.49 step 2: its checkpoints signed off the decision path */
+#include "warden_hooks.inc.c"        /* v1.55 step 1b: Claude Enterprise's inference hooks */
 
 /* --sign-key KEY: a PEM P-384 key (tools/varek_keygen makes one) or, from
  * v1.49, a TSS2 key file (a TPM key), in a regular file with one name that
@@ -6582,7 +6589,12 @@ static void usage(const char *argv0) {
         "              NRI plugin; v1.35: with the pod's plan, or for a pod that names none)\n"
         "              [--credential-list FILE --pod-namespace NS]   (v1.36: the cluster's VarekCredential resources)\n"
         "              [--dry-run] [--flow-policy FILE]   (v1.36: the pod's VarekPolicy's dry run and flow policy)\n"
-        , argv0, argv0, argv0, argv0);
+        "       %s <policy.txt> --decide-hooks <socket>   (v1.55: Claude Enterprise's inference hooks, no agent;\n"
+        "              the policy says `hook claude tenant=<organization>`, its frames handed over by the front)\n"
+        "              [--hooks-streams <dir>]   (the stream there, hooks.<pid>.jsonl, a segment each UTC day)\n"
+        "              [--hooks-front-uid <uid>]   (the front's user, if not this one) [--hooks-bin <warden-hooks>]\n"
+        "              [--dry-run] [--grants <dir>] [--sign-key <key>] [--anchor <path>] [--checkpoint-every <n>]\n"
+        , argv0, argv0, argv0, argv0, argv0);
     fprintf(stderr,
         "\n"
         "  Privileged seccomp-unotify supervisor (VAREK Warden v1.4).\n"
@@ -6898,6 +6910,23 @@ int main(int argc, char **argv) {
                 return 2;
             }
             g_obo_on_expiry = !strcmp(obo_exp_arg, "record");
+        } else if (strcmp(argv[i], "--decide-hooks") == 0 && !g_hk_sock_path) {       /* v1.55 step 1b */
+            g_hk_sock_path = argv[++i];
+            g_decide_hooks = true;
+        } else if (strcmp(argv[i], "--hooks-bin") == 0 && !g_hk_bin_arg) {
+            g_hk_bin_arg = argv[++i];
+        } else if (strcmp(argv[i], "--hooks-streams") == 0 && !g_hk_streams) {
+            g_hk_streams = argv[++i];
+        } else if (strcmp(argv[i], "--hooks-front-uid") == 0 && g_hk_front_uid < 0) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            errno = 0;
+            unsigned long u = strtoul(v, &end, 10);
+            if (errno || end == v || *end || v[0] == '-' || u > 0xfffffffeUL) {
+                fprintf(stderr, "[warden] --hooks-front-uid takes a numeric user id\n");
+                return 2;
+            }
+            g_hk_front_uid = (long long)u;
         } else if (strcmp(argv[i], "--trust-bundle") == 0 && !g_trust_bundle_arg) { /* v1.26.1 */
             g_trust_bundle_arg = argv[++i];
         } else if (strcmp(argv[i], "--checkpoint-every") == 0) {
@@ -7092,11 +7121,28 @@ int main(int argc, char **argv) {
         key_path = node_key_arg;
         key_pin_path = node_key_pin_arg;    /* v1.49 step 4b: a device key's PIN or auth value */
     }
+    /* v1.55 step 1b: --decide-hooks decides frames, with no agent, plan or run's helpers */
+    if ((g_hk_bin_arg || g_hk_streams || g_hk_front_uid >= 0) && !g_decide_hooks) {
+        fprintf(stderr, "[warden] --hooks-bin, --hooks-streams and --hooks-front-uid go with --decide-hooks\n");
+        return 2;
+    }
+    if (g_decide_hooks &&
+        (sep_idx >= 0 || g_check_only || oci_only || node_sock || plan_path || flow_path || session_arg || state_arg ||
+         gstatus_arg || g_hold_req || require_apv_plan || run_as_arg || proxy_as_arg || proxy_bin_arg ||
+         secrets_bin_arg || secrets_as_arg || secrets_conf_arg || obo_arg || svid_arg || obo_exp_arg || intent_arg ||
+         g_writable_exec || psl_arg || shared_arg || dns_cfg.server || g_trust_bundle_arg)) {
+        fprintf(stderr, "[warden] --decide-hooks SOCKET decides Claude Enterprise's hook frames, with no agent: it "
+                "takes the policy, --dry-run, --grants, --grants-strict, --sign-key (with its pin and handover), "
+                "--anchor, --checkpoint-every, --require-hardware-key, --notify-bin and --notify-as, and its own "
+                "--hooks-bin, --hooks-streams and --hooks-front-uid; not \"--\", a check, a plan, a flow policy, the "
+                "node agent, a user to run as, the proxy's, credentials' or names' options, or --intent\n");
+        return 2;
+    }
     if (node_sock && node_listen(node_sock, node_streams, node_launcher, &policy_path, &plan_path, &flow_path) < 0)
         return 1;
     /* from here, under the node agent, the supervisor of one container */
     if (g_nr.on) node_inputs(flow_path, &session_arg, &state_arg);          /* v1.36 step 7 */
-    if (!g_check_only && !g_nr.on && (sep_idx < 0 || sep_idx + 1 >= argc)) { usage(argv[0]); return 2; }
+    if (!g_check_only && !g_nr.on && !g_decide_hooks && (sep_idx < 0 || sep_idx + 1 >= argc)) { usage(argv[0]); return 2; }
     /* v1.35 step 4: the hold needs a plan to hold to; its path and hash are
      * read now, for run_start and every outside_plan record */
     if (g_hold_req) {
@@ -7165,7 +7211,7 @@ int main(int argc, char **argv) {
     }
 
     const int pidns = getenv("VAREK_WARDEN_NO_PIDNS") == NULL;
-    if (pidns && !have_cap_sys_admin() && !g_check_only) {
+    if (pidns && !have_cap_sys_admin() && !g_check_only && !g_decide_hooks) {   /* v1.55: no agent to contain */
         fprintf(stderr,
             "[warden] CAP_SYS_ADMIN is required (run as root or via sudo). The "
             "Warden runs the agent in its own PID namespace so the agent and "
@@ -7183,6 +7229,7 @@ int main(int argc, char **argv) {
         if (g_nr.on) node_fail("the policy needs a step_up option not built yet");
         return 2;
     }
+    if (g_decide_hooks && hk_policy_check(&p, policy_path) < 0) return 2;   /* v1.55 step 1b (D11) */
     /* v1.42 step 7: the user's request is not taken under the node agent;
      * v1.47 step 5 (D6): notify= is, its posts made from the node */
     if (g_nr.on && intent_arg) node_fail("--intent is not taken under the node agent");
@@ -7381,6 +7428,13 @@ int main(int argc, char **argv) {
         }
     }
     if (proxy_fd >= 0) close(proxy_fd);
+    /* v1.55 step 1b: warden-hooks, which parses each frame, from a sealed
+     * copy hashed for run_start; told the policy's argument pointers, as the
+     * proxy is */
+    if (g_decide_hooks && hk_setup(&p) < 0) {
+        if (g_key) vfips_key_free(g_key);
+        return 1;
+    }
     /* v1.28: the credentials (docs/security/v1.28-credential-release.md,
      * section 2). warden-secrets, from a sealed copy hashed for run_start,
      * as its own user, fetches each one; the Warden learns each one's
@@ -7772,7 +7826,7 @@ int main(int argc, char **argv) {
     /* v1.27: with `require warden 1.27`, the files the agent may launch and
      * the Landlock ruleset that holds it to them (warden_exec.inc.c). v1.34
      * step 3: under the node agent, in the container's view (node_supervise) */
-    if (p.v.launches && !g_nr.on) {
+    if (p.v.launches && !g_nr.on && !g_decide_hooks) {
         if (exec_ruleset_build(&p, target_argv ? boot_path : NULL) < 0 ||
             exec_confined_checks(&p) < 0) {              /* v1.31 */
             if (g_key) vfips_key_free(g_key);
@@ -7819,7 +7873,7 @@ int main(int argc, char **argv) {
     }
     /* v1.29 step 1: files opened as the agent (require warden 1.29) */
     g_changes_on = p.v.open_as_agent;                                /* v1.29 */
-    if (as_agent_setup(p.v.open_as_agent, ra.drop, ra.uid, ra.gid,
+    if (!g_decide_hooks && as_agent_setup(p.v.open_as_agent, ra.drop, ra.uid, ra.gid,
                        g_nr.on ? NULL : run_as_arg ? run_as_arg : "nobody") < 0)
         return 1;
     if (g_nr.on) node_as_agent();                                         /* v1.34 step 2 (review) */
@@ -7861,7 +7915,12 @@ int main(int argc, char **argv) {
         if (g_key) vfips_key_free(g_key);
         return 0;
     }
-    if (!target_argv && !g_nr.on) { usage(argv[0]); return 2; }
+    if (!target_argv && !g_nr.on && !g_decide_hooks) { usage(argv[0]); return 2; }
+    /* v1.55 step 1b: the front's socket and the parser, then (D9) the stream's file */
+    if (g_decide_hooks && (hk_open() < 0 || (hk_streams_open() < 0 && unlink(g_hk_sock_path) <= 0))) {
+        if (g_key) vfips_key_free(g_key);
+        return 1;
+    }
     /* A FIFO anchor whose reader went away must fail the write (EPIPE, then
      * an anchor_error record), not kill the Warden. The agent gets the
      * default disposition back before it runs (see the child below). */
@@ -7873,8 +7932,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     /* v1.28.1 step 3: the run's control group, named after the run */
-    if (sub_setup(&p, false, !ra.drop) < 0) return 1;
-    frz_setup(&p, false, !ra.drop);                                       /* v1.42 step 4: scope=run */
+    if (!g_decide_hooks && sub_setup(&p, false, !ra.drop) < 0) return 1;
+    if (!g_decide_hooks) frz_setup(&p, false, !ra.drop);                  /* v1.42 step 4: scope=run */
     if (g_sub_on || g_frz_own) atexit(sub_finish);
     /* v1.12.1: if stdout and stderr are the same file (2>&1), the agent's
      * stdout lands in the verdict stream unprefixed. Records stay
@@ -7908,6 +7967,11 @@ int main(int argc, char **argv) {
     ctl_open();                                                            /* v1.28 step 4 */
     if (!g_nr.on) apv_open();                                              /* v1.42: approvals */
     else node_apv_start();                     /* v1.47 step 5 (D6): through the node's endpoint */
+    if (g_decide_hooks) {                      /* v1.55 step 1b: frames, until SIGTERM */
+        int hr = hk_main(&p);
+        if (g_key) vfips_key_free(g_key);
+        return hr;
+    }
     /* v1.24: every allowed host name is resolved before the agent runs.
      * Refreshes then run in a resolver helper process (warden_resolve.c),
      * started now: while the Warden is single-threaded and before the agent's
