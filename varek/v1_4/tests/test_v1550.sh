@@ -38,7 +38,24 @@
 #      is denied, a defer refused at once, each record carrying the frame's
 #      fields and none of them in the object, a dry run allowing every
 #      frame, --hooks-streams and --sign-key.
-#   5 to 7 come with step 2's front; 8 with step 3's audit.
+#   5 to 7. step 2's front, `varek hooks serve`, driven over HTTP by the
+#      stand-in sender (tests/v1550_front.py): 5. the front (D1, D7): a
+#      signature good, wrong, changed, absent, among several values, by the
+#      previous secret and then refused once its file is gone and SIGHUP
+#      sent; stale and future times; a retry recorded once; prompts and
+#      connection tests allowed and counted, files and unknown types denied;
+#      64 MiB read and decided, a byte over it denied unread; chunked bodies,
+#      and two lengths refused; the log; a Warden too slow, wrong or absent
+#      answered deny by the front within its deadline; a listen address not
+#      loopback, a deadline past 9,900 ms and secret files others can read,
+#      links, another's or not whsec_ refused; then a short fuzz of the
+#      signature check and the framing (make fuzz-hooks-front for longer);
+#      6. `varek hooks check` (D8) against the front, with a wrong secret,
+#      over http and for another organization; 7. a dry run (D10) allowing
+#      every frame, `varek policy suggest` drafting its rules, and the
+#      draft, enforcing, allowing what the dry run saw; `varek refusals` on
+#      both streams.
+#   8 comes with step 3's audit.
 #
 #   test_v1550.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -164,6 +181,18 @@ printf '%s\n' "$o" | grep -v '^v1550_hooks:'
 k="$(sed -n 's/^v1550_hooks: \([0-9]*\) checks.*/\1/p' <<<"$o")"
 n=$((n + ${k:-0}))
 [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_hooks.py did not finish"; tail -5 <<<"$o"; }; }
+
+echo
+# 5 to 7: step 2 (tests/v1550_front.py prints its own sections)
+o="$(python3 -I "$HERE/tests/v1550_front.py" "$WARDEN" "$OUT/front" 2>&1)"; r=$?
+printf '%s\n' "$o" | grep -v '^v1550_front:'
+k="$(sed -n 's/^v1550_front: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+n=$((n + ${k:-0}))
+[ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_front.py did not finish"; tail -5 <<<"$o"; }; }
+o="$(python3 -I "$HERE/tests/fuzz_v1550_front.py" --iterations 5000 --requests 300 2>&1)"
+grep -q "fuzz_v1550_front: PASS" <<<"$o" &&
+  pass "the front fuzzed: $(sed -n 's/^  verify: //p' <<<"$o" | cut -c1-60); $(sed -n 's/^  framing: \(.*the Warden handed [0-9]*\).*/\1/p' <<<"$o")" ||
+  { flunk "the front fuzzed"; tail -12 <<<"$o" | sed 's/^/        /'; }
 
 echo
 [ "$fail" = 0 ] && echo "test_v1550: all $n passed" || echo "test_v1550: FAILED ($n checks)"

@@ -59,7 +59,7 @@ FLOW_SRC  := $(V1_7_DIR)/plan_dataflow.c $(V1_7_DIR)/plan_dataflow_adapter.c \
 
 BINS := warden warden-proxy warden-secrets warden-notify warden-hooks target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 
-.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 test-v1511 test-v1520 test-v1530 test-v1540 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer fuzz-time fuzz-time-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
+.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 test-v1511 test-v1520 test-v1530 test-v1540 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer fuzz-time fuzz-time-libfuzzer fuzz-hooks-front nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
 
 all: $(BINS)
 
@@ -771,6 +771,15 @@ fuzz-time-libfuzzer: $(TF_SRC)
 	clang -O1 -g -DTF_LIBFUZZER -D_GNU_SOURCE -I../../v1_6 -I../../v1_7 -fsanitize=fuzzer,address,undefined -o tests/time_fuzzer $(TF_SRC) -lcrypto
 	./tests/time_fuzzer -max_total_time=$(FUZZ_S) -max_len=64
 
+# v1.55 step 2 (docs/security/v1.55-claude-enterprise.md, D7): the front's
+# signature check on HF_N signed and changed cases, then HF_REQ raw HTTP
+# requests against a live front whose Warden is a stand-in; only the
+# well-formed, signed bodies may reach it (make fuzz-hooks-front HF_N=500000)
+HF_N ?= 100000
+HF_REQ ?= 3000
+fuzz-hooks-front:
+	python3 tests/fuzz_v1550_front.py --iterations $(HF_N) --requests $(HF_REQ)
+
 # v1.48 step 2: the NFC tables, written again from this Python's unicodedata
 nfc-tables:
 	python3 tools/gen_nfc_tables.py > mcp_nfc_tables.h
@@ -854,7 +863,7 @@ INSTALL_TOOLS := tools/varek tools/vdp_check tools/vdp_cert_check tools/varek_ke
 	tools/varek_preflight.sh tools/varek_anchor_forward.py tools/varek_anchor_receiver.sh \
 	tools/varek_license.py tools/varek_vm.py tools/varek_bench.py tools/varek_bench_proxy.py tools/bench_proxy_client.py tools/varek_bench_launch.py \
 	tools/varek_baseline.py tools/varek_suggest.py tools/varek_container.py tools/varek_node_export.py tools/varek_mcp_tools.py \
-	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py tools/varek_plancheck.py \
+	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py tools/varek_plancheck.py tools/varek_hooks.py \
 	tools/bench_workload
 
 install: warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload

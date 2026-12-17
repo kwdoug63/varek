@@ -39,6 +39,12 @@ static int         g_hk_day = -1;               /* the UTC day the stream's segm
 static struct { char id[128]; long long at; char *answer; } g_hk_cache[HK_CACHE];
 static size_t g_hk_cache_next;
 
+static long long hk_real_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (long long)t.tv_sec * 1000LL + t.tv_nsec / 1000000LL;
+}
+
 static long long hk_now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -531,7 +537,7 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
     else snprintf(r->why, sizeof r->why, "no mcp rule allows it");
 }
 
-static char *hk_frame(const struct policy *p, const uint8_t *body, size_t n, struct timespec *t0) {
+static char *hk_frame(const struct policy *p, const uint8_t *body, size_t n, struct timespec *t0, long long deadline_ms) {
     uint64_t frame = ++g_hk_frames;
     char why[120];
     memset(&g_hk_f, 0, sizeof g_hk_f);
@@ -558,7 +564,18 @@ static char *hk_frame(const struct policy *p, const uint8_t *body, size_t n, str
         }
     bool tenant_ok = g_hk_f.st_tenant == WH_S_OK && !strcmp(g_hk_f.tenant, p->v.hook_tenant);
     char *ans = NULL;
+    static const char *const kT[] = { "none", "prompt", "tool_call", "file", "other" };
     snprintf(ref, sizeof ref, "varek:%s:f%" PRIu64, g_run_id, frame);
+    if (deadline_ms > 0 && hk_real_ms() > deadline_ms) {
+        /* D7: the front has answered deny at its deadline; nothing is decided
+         * (no grant spent), and a retry gets the same deny */
+        const char *reason = "VAREK could not decide in time";
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_frame_record(frame, g_hk_f.type == WH_T_OTHER ? g_hk_f.type_text : kT[g_hk_f.type], g_dry, "hook_deadline",
+                        reason, ref, NULL, 0, ns_between(t0, &t1));
+        ans = hk_answer(g_dry, reason, ref);
+        goto done;
+    }
     if (g_hk_f.type == WH_T_PROMPT && tenant_ok) {
         /* D5: allowed unread, counted */
         if (!strcmp(g_hk_f.application, "config-test")) g_hk_tests++;
@@ -570,7 +587,6 @@ static char *hk_frame(const struct policy *p, const uint8_t *body, size_t n, str
         const char *reason = !tenant_ok ? "VAREK refused the request: it is not from the organization this policy is for"
                              : g_hk_f.type == WH_T_FILE ? "VAREK does not decide files"
                              : "VAREK refused the request: its type is not one VAREK knows";
-        static const char *const kT[] = { "none", "prompt", "tool_call", "file", "other" };
         clock_gettime(CLOCK_MONOTONIC, &t1);
         if (g_hk_f.type == WH_T_PROMPT) g_hk_prompt_refused++;
         if (g_hk_f.type == WH_T_TOOL_CALL && !tenant_ok) goto calls;   /* each call recorded, refused before any rule */
@@ -715,7 +731,7 @@ static void hk_serve_one(const struct policy *p) {
     } else {
         body = malloc(q.body_len ? q.body_len : 1);
         if (!body || hk_io(c, body, q.body_len, false, 5000) < 0) { free(body); close(c); return; }
-        ans = hk_frame(p, body, q.body_len, &t0);
+        ans = hk_frame(p, body, q.body_len, &t0, (long long)q.deadline_ms);
         free(body);
     }
     if (ans) {

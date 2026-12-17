@@ -41,7 +41,11 @@ struct wh_front_req {
     uint32_t magic;                      /* WH_MAGIC */
     uint32_t flags;                      /* 0 */
     uint64_t body_len;                   /* at most WH_BODY_MAX */
+    uint64_t deadline_ms;                /* step 2 (D7): past this (Unix time, ms), the frame is refused
+                                          * unread (hook_deadline): the front has answered deny; 0: none */
 };
+/* the front (tools/varek_hooks.py) packs it as "<IIQQ" */
+_Static_assert(sizeof(struct wh_front_req) == 24, "struct wh_front_req is the front's 24 bytes");
 
 struct wh_init {
     uint32_t magic;
