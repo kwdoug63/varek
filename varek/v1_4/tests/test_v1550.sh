@@ -55,7 +55,18 @@
 #      every frame, `varek policy suggest` drafting its rules, and the
 #      draft, enforcing, allowing what the dry run saw; `varek refusals` on
 #      both streams.
-#   8 comes with step 3's audit.
+#   8. step 3's audit (tests/v1550_audit.py, D9): the streams sections 2
+#      to 7 wrote pass (certificates re-checked, refusals asked again, each
+#      call's address read again from its tool_info, a dry run verified and
+#      not enforced, a signed stream under its pinned key); the OCSF export
+#      (each call an API Activity event with who asked, valid, verified); a
+#      Warden whose clock crosses UTC midnight (libfaketime; skipped
+#      without it) writing two segments the audit passes; forged copies,
+#      their chain made to agree, are refused: a frame's answer changed, a
+#      call's record removed, a webhook-id decided twice, a grant spent by a
+#      denied frame, a connector's origin changed, a refusal marked let
+#      through, another organization in run_start, and an actor changed
+#      (by the signatures; under the pinned key when signed again).
 #
 #   test_v1550.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -189,6 +200,13 @@ printf '%s\n' "$o" | grep -v '^v1550_front:'
 k="$(sed -n 's/^v1550_front: \([0-9]*\) checks.*/\1/p' <<<"$o")"
 n=$((n + ${k:-0}))
 [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_front.py did not finish"; tail -5 <<<"$o"; }; }
+echo
+# 8: step 3 (tests/v1550_audit.py, on what 2 to 7 wrote)
+o="$(python3 -I "$HERE/tests/v1550_audit.py" "$OUT/hooks" "$OUT/front" "$OUT/audit" "$WARDEN" 2>&1)"; r=$?
+printf '%s\n' "$o" | grep -v '^v1550_audit:'
+k="$(sed -n 's/^v1550_audit: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+n=$((n + ${k:-0}))
+[ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_audit.py did not finish"; tail -5 <<<"$o"; }; }
 o="$(python3 -I "$HERE/tests/fuzz_v1550_front.py" --iterations 5000 --requests 300 2>&1)"
 grep -q "fuzz_v1550_front: PASS" <<<"$o" &&
   pass "the front fuzzed: $(sed -n 's/^  verify: //p' <<<"$o" | cut -c1-60); $(sed -n 's/^  framing: \(.*the Warden handed [0-9]*\).*/\1/p' <<<"$o")" ||
