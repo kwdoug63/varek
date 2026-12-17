@@ -1354,6 +1354,7 @@ def parse_lines(raw_lines, path):
     upstream = None                    # v1.26 section 5: `proxy upstream http://HOST:PORT`
     inspect, passthrough = False, []   # v1.26.1: `proxy inspect`, `proxy passthrough host NAME`
     gateways = []                      # v1.43: `mcp gateway URL`: (canonical URL, host, port, line)
+    hook = None                        # v1.55 step 1: `hook claude tenant=UUID`: (tenant, line)
     creds = []                         # v1.28: (name, store, ref), in order
     cred_aud = []                      # v1.31: (audience, opaque) of each credential
     subjects = []                      # v1.31: (name, rule index, mcp, line); subject k is subjects[k - 1]
@@ -1536,11 +1537,12 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 54):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                if v > (1, 55):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
                     # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use;
                     # v1.53 step 1: arg POINTER bind (step 2 reads it; until then a policy naming it differs);
                     # v1.54 step 1: arg P OP Q, before, after, within (step 2 reads them; until then a
-                    # policy naming them differs, and the fuzzers here write none)
+                    # policy naming them differs, and the fuzzers here write none);
+                    # v1.55 step 1: hook claude tenant=UUID
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -1604,6 +1606,17 @@ def parse_lines(raw_lines, path):
                     toks = toks[:4]
                 creds.append(credential_parse(toks, [c[0] for c in creds], f"{path}:{lineno}"))
                 cred_aud.append((aud, opq))
+                continue
+            if toks[0] == "hook":
+                # v1.55 step 1: hook claude tenant=UUID, the UUID lowercase 8-4-4-4-12 hex
+                if req < (1, 55):
+                    raise PolicyError(f"{path}:{lineno}: hook needs require warden 1.55")
+                if len(toks) != 3 or toks[1] != "claude" or not toks[2].startswith("tenant=") or \
+                        not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", toks[2][7:]):
+                    raise PolicyError(f"{path}:{lineno}: bad hook")
+                if hook is not None:
+                    raise PolicyError(f"{path}:{lineno}: hook twice")
+                hook = (toks[2][7:], lineno)
                 continue
             if toks[0] == "mcp" and len(toks) >= 2 and toks[1] == "gateway":
                 # v1.43: mcp gateway URL (https, a host name)
@@ -2011,6 +2024,8 @@ def parse_lines(raw_lines, path):
             continue
         if r["kind"] == "mcp" and any(r["c"].startswith(g[0] + "#") for g in gateways):
             continue                                   # v1.43: read by the gateway
+        if r["kind"] == "mcp" and hook is not None:
+            continue                                   # v1.55 step 1: read from the hook's frames
         if not inspect or r["rport"] not in ports:
             raise PolicyError(f"{path}:{r['line']}: request rule without proxy inspect, or on an unproxied port")
         for h in passthrough:
@@ -2025,6 +2040,7 @@ def parse_lines(raw_lines, path):
     parse_policy.require_plan = require_plan                 # v1.35 step 4
     parse_policy.cred_aud = cred_aud                         # v1.31
     parse_policy.gateways = gateways                         # v1.43
+    parse_policy.hook = hook                                 # v1.55 step 1
     parse_policy.subjects = subjects
     parse_policy.mcpres = mcpres
     parse_policy.labels = labels                             # v1.46 step 1
@@ -3991,6 +4007,79 @@ def fuzz_args_policy(rng, path):
         fh.write("\n".join(lines) + "\n")
 
 
+V155_TENANTS = ["0b6c2f1e-4a1d-4c5e-9f00-1234567890ab", "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "0B6C2F1E-4A1D-4C5E-9F00-1234567890AB", "0b6c2f1e4a1d4c5e9f001234567890ab",
+                "0b6c2f1e-4a1d-4c5e-9f00-1234567890a", "0b6c2f1e-4a1d-4c5e-9f00-1234567890abc",
+                "0b6c2f1e-4a1d-4c5e-9f00_1234567890ab", "g0000000-0000-0000-0000-000000000000",
+                "{0b6c2f1e-4a1d-4c5e-9f00-1234567890ab}", ""]
+V155_URLS = ["https://platform.hooks.invalid/", "https://application.hooks.invalid/",
+             "https://client.hooks.invalid/", "https://mcp.example.com/", "https://mcp.example.com:8443/v1",
+             "https://evil.example.unverified.hooks.invalid/"]
+
+
+def fuzz_v155_policy(rng, path):
+    """v1.55 step 1 (D11): a random policy with `hook` lines, good and bad
+    (another vendor, a malformed or uppercase UUID, twice, before require
+    warden 1.55), and mcp rules on the hook addresses (D2, D3) and others,
+    with and without the proxy"""
+    lines = [rng.choice(["require warden 1.55", "require warden 1.55", "require warden 1.55",
+                         "require warden 1.54"])]
+    if rng.random() < 0.25:
+        lines.append("proxy inspect")
+    nh = rng.choice([0, 1, 1, 1, 1, 2])
+    for _ in range(nh):
+        t = rng.choice(V155_TENANTS[:2] * 4 + V155_TENANTS)
+        form = rng.random()
+        if form < 0.85:
+            lines.append(f"hook claude tenant={t}")
+        elif form < 0.9:
+            lines.append(f"hook openai tenant={t}")
+        elif form < 0.95:
+            lines.append(f"hook claude {t}")
+        else:
+            lines.append(f"hook claude tenant={t} extra")
+    for _ in range(rng.randint(1, 5)):
+        verb = rng.choice(["allow", "allow", "deny"])
+        name = rng.choice(["web_search", "*", "create_*", "send_email"])
+        lines.append(f"{verb} mcp {rng.choice(V155_URLS)} tools/call {name}")
+    if rng.random() < 0.15:
+        lines.append("allow path /tmp/**")
+    if rng.random() < 0.3 and len(lines) > 2:            # the hook line after the rules it governs
+        i = next((k for k, l in enumerate(lines) if l.startswith("hook ")), None)
+        if i is not None:
+            lines.append(lines.pop(i))
+    with open(path, "w", encoding="latin-1") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def check_hook_line(vdp, checker, policy, stats):
+    """v1.55 step 1: the oracle, the procedure and the checker accept or
+    refuse the policy alike, and print the same `hook` line"""
+    try:
+        parse_policy(policy)
+        py_ok = True
+    except PolicyError as e:
+        py_ok, py_err = False, str(e)
+    rc, out, err = run_vdp(vdp, policy, "hook")
+    k = subprocess.run([checker, policy, "hook"], capture_output=True, text=True)
+    if py_ok != (rc == 0) or (k.returncode == 0) != (rc == 0):
+        return [f"{policy}: parse disagreement (python ok={py_ok}, procedure ok={rc == 0}, checker ok="
+                f"{k.returncode == 0}; {err.strip()} {k.stderr.strip()[:200]} {'' if py_ok else py_err})"]
+    if not py_ok:
+        stats["v155_rejected"] = stats.get("v155_rejected", 0) + 1
+        parse_policy.hook = None                      # not this policy's: nothing more to check
+        return []
+    h = parse_policy.hook
+    want = [f"hook claude {h[0]} {h[1]}" if h else "none"]
+    fails = []
+    for who, got in (("procedure", out.splitlines()), ("checker", k.stdout.splitlines())):
+        if got != want:
+            fails.append(f"{policy}: hook disagreement ({who} {got}, oracle {want})")
+    stats["v155_policies"] = stats.get("v155_policies", 0) + 1
+    stats["v155_hook"] = stats.get("v155_hook", 0) + bool(h)
+    return fails
+
+
 V152_PTRS = ["/a", "/b", "/a/x", "/a/y", "/c", "/c/d/e"]
 V152_LITS = ['"x"', '"y"', '""', '"a/b"', "0", "1", "2", "-1", "true", "false", "null", "1.5"]
 V152_STRS = ['""', '"a"', '"x"', '"/s"', '"ab"']
@@ -4548,6 +4637,9 @@ def main():
     ap.add_argument("--fuzz-v152", type=int, default=0,
                     help="v1.52 step 2: random policies whose rules for a tool share pointers, each rule's "
                          "reachability decided on calls by the reference solver (needs --cert)")
+    ap.add_argument("--fuzz-v155", type=int, default=0,
+                    help="v1.55 step 1: random policies with `hook` lines, good and bad, each read alike by "
+                         "the oracle, the procedure and the checker, and decided alike (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -4655,6 +4747,22 @@ def main():
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
+        # v1.55 step 1: policies with hook lines, from their own stream
+        rng8 = random.Random(a.seed * 7919 + 155)
+        if a.fuzz_v155 and not a.cert:
+            ap.error("--fuzz-v155 needs --cert")
+        for k in range(a.fuzz_v155 if not fails else 0):
+            p = os.path.join(td, f"fuzz155_{k}.txt")
+            fuzz_v155_policy(rng8, p)
+            fails += check_hook_line(a.vdp, a.cert, p, stats)
+            if not fails and parse_policy.hook is not None:
+                fails += check_policy(a.vdp, p, rng8, a.queries, stats, a.verbose, a.cert)
+            if fails and not a.verbose:
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_155_{k}.txt")
+                with open(p, encoding="latin-1") as src, open(keep, "w", encoding="latin-1") as dst:
+                    dst.write(src.read())
+                fails.append(f"(failing fuzz policy saved to {keep})")
+                break
         # v1.51 step 1: policies with max_count= and single_use, from their own stream
         rng6 = random.Random(a.seed * 7919 + 150)
         if a.fuzz_v151 and not a.cert:
@@ -4745,6 +4853,11 @@ def main():
         g = stats.get
         print(f"smt_crosscheck: v1.51 caps: {g('v151_policies', 0)} policies ({g('v151_rejected', 0)} rejected by "
               f"all three parsers), {g('v151_capped', 0)} capped lines read alike by all three")
+    if a.fuzz_v155:
+        g = stats.get
+        print(f"smt_crosscheck: v1.55 hook lines: {g('v155_policies', 0)} policies ({g('v155_rejected', 0)} "
+              f"rejected by all three parsers), {g('v155_hook', 0)} with a hook line read alike by all three "
+              f"and decided alike")
     for fl in fails[:40]:
         print("  DISAGREE", fl)
     print(f"smt_crosscheck: {'PASS' if not fails else 'FAIL'} "

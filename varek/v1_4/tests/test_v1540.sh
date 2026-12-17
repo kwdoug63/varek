@@ -4,8 +4,8 @@
 # test_v1540.sh — VAREK v1.54.0: one argument compared with another, and an
 # argument compared with the time (docs/security/v1.54-arg-compare.md).
 #
-#   1. the grammar (D1, D3, D5, D8): the Warden reports 1.54.0, require
-#      warden 1.54 loads and 1.55 is refused; arg P OP Q and before, after
+#   1. the grammar (D1, D3, D5, D8): the Warden reports 1.54.0 or later,
+#      require warden 1.54 loads and 1.56 is refused (1.55 from v1.55.0); arg P OP Q and before, after
 #      and within read alike by both parsers, on every verb; refused by both
 #      before 1.54, P compared with itself, Q not a pointer, OP with no Q,
 #      another word, a bound past 3650 days, in another unit or with a
@@ -62,10 +62,11 @@ lint() { "$VDP" "$OUT/$1.txt" lint 2>&1; }
 
 echo "== 1. the grammar =="
 v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>&1)"
-grep -q 'VAREK Warden  1\.54\.0 ' <<<"$v" && pass "the Warden reports 1.54.0" || flunk "version: $v"
+python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 54, 0) else 1)' "$v" &&
+  pass "the Warden reports 1.54.0 or later" || flunk "version: $v"
 both g154 1.54 'allow path /usr/ readonly\n' 0 && pass "require warden 1.54 loads" || flunk "require warden 1.54"
-both g155 1.55 'allow path /usr/ readonly\n' 2 "requires Warden 1.55; this is 1.54" &&
-  pass "require warden 1.55 is refused (the grammar is 1.54)" || flunk "require warden 1.55: $(lint g155)"
+both g156 1.56 'allow path /usr/ readonly\n' 2 "requires Warden 1.56; this is 1.55" &&
+  pass "require warden 1.56 is refused (the grammar is 1.54 or later: 1.55 from v1.55.0)" || flunk "require warden 1.56: $(lint g156)"
 for op in eq ne lt le gt ge; do
     both "c$op" 1.54 "$A arg /end $op /start\n" 0 && grep -qF "$(printf 'arg\t4\t/end\tcmp\t%s\t/start' "$op")" <<<"$("$CERT" "$OUT/c$op.txt" args)" ||
       { flunk "arg /end $op /start: $(lint "c$op")"; continue; }

@@ -546,6 +546,10 @@ static bool args_read_alike(const vdp_rule_t *r, const vdpc_policy_t *c, size_t 
 static char g_argp_sent[WP_ARGP_MAX][VDP_ARG_PTR + 1];
 static size_t g_argp_nsent;
 
+/* v1.55 step 1: set by --decide-hooks (step 1b), the one mode that takes a
+ * policy with a `hook` line (D11) */
+static bool g_decide_hooks = false;
+
 static int policy_load(const char *path, struct policy *p) {
     memset(p, 0, sizeof(*p));
 #ifdef VDP_FAULT_INJECT
@@ -734,6 +738,22 @@ static int policy_load(const char *path, struct policy *p) {
     if (!proxy_same) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
                 "the proxy directives differently; refusing to start\n", path);
+        return -1;
+    }
+    /* v1.55 step 1 (docs/security/v1.55-claude-enterprise.md, D11): and the
+     * `hook` line. A policy with one decides Claude Enterprise's inference
+     * hooks, with no agent (warden --decide-hooks, step 1b); a Warden running
+     * an agent, under the node agent, or writing its filter refuses it, so
+     * such a policy fails closed anywhere but there. */
+    if (p->v.hook_line != p->c.hook_line || strcmp(p->v.hook_tenant, p->c.hook_tenant)) {
+        fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
+                "the `hook` line differently; refusing to start\n", path);
+        return -1;
+    }
+    if (p->v.hook_line && !g_decide_hooks) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook claude` makes this a policy for Claude Enterprise's "
+                "inference hooks, decided with no agent; a Warden running an agent refuses it; "
+                "refusing to start\n", path, p->v.hook_line);
         return -1;
     }
     /* v1.27 review: and whether launches after the first are decided, so the

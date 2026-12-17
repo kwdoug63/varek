@@ -202,9 +202,10 @@ int main(int argc, char **argv) {
                       strcmp(argv[2], "openas") &&
                       strcmp(argv[2], "credentials") && strcmp(argv[2], "identity") &&
                       strcmp(argv[2], "approvers") && strcmp(argv[2], "notify") && strcmp(argv[2], "labels") &&
-                      strcmp(argv[2], "args") && strcmp(argv[2], "pointers") && strcmp(argv[2], "narrow"))) {
+                      strcmp(argv[2], "args") && strcmp(argv[2], "pointers") && strcmp(argv[2], "narrow") &&
+                      strcmp(argv[2], "hook"))) {
         fprintf(stderr, "usage: %s <policy> digest|batch [GRANT...|@LIST]|grant GRANT|holds|openable|kinds|rules|matches|proxy|launches|"
-                "openas|credentials|identity|approvers|notify|labels|args|pointers|narrow\n", argv[0]);
+                "openas|credentials|identity|approvers|notify|labels|args|pointers|narrow|hook\n", argv[0]);
         return 2;
     }
 args_ok:;
@@ -470,6 +471,13 @@ args_ok:;
                 printf("\n");
             }
         }
+        vdpc_free(&pol);
+        return 0;
+    }
+    /* v1.55 step 1: the `hook` line, as vdp_check prints it */
+    if (!strcmp(argv[2], "hook")) {
+        if (pol.hook_line) printf("hook claude %s %d\n", pol.hook_tenant, pol.hook_line);
+        else printf("none\n");
         vdpc_free(&pol);
         return 0;
     }

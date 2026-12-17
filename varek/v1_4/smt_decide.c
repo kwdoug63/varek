@@ -2485,6 +2485,38 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             cr->opaque = nt == 6;
             continue;
         }
+        /* v1.55 step 1: hook claude tenant=UUID (docs/security/v1.55-claude-
+         * enterprise.md, D4, D11): the one organization whose inference-hook
+         * frames this policy decides. The UUID is lowercase 8-4-4-4-12 hex,
+         * as Claude Enterprise sends tenant_id; any other form is refused, so
+         * a frame's tenant is compared byte for byte. */
+        if (!strcmp(tok[0], "hook")) {
+            if (!(req_maj > 1 || (req_maj == 1 && req_min >= 55))) {
+                rc = perr(err, errlen, path, lineno, "`hook` needs `require warden 1.55` before it");
+                break;
+            }
+            if (nt != 3 || strcmp(tok[1], "claude") || strncmp(tok[2], "tenant=", 7)) {
+                rc = perr(err, errlen, path, lineno, "need: hook claude tenant=<organization UUID>");
+                break;
+            }
+            if (p->hook_line) {
+                rc = perr(err, errlen, path, lineno, "`hook` given twice (line %d)", p->hook_line);
+                break;
+            }
+            const char *u = tok[2] + 7;
+            bool ok = strlen(u) == 36;
+            for (int k = 0; ok && k < 36; k++)
+                ok = (k == 8 || k == 13 || k == 18 || k == 23) ? u[k] == '-'
+                     : ((u[k] >= '0' && u[k] <= '9') || (u[k] >= 'a' && u[k] <= 'f'));
+            if (!ok) {
+                rc = perr(err, errlen, path, lineno, "a tenant is a UUID in lowercase hex, "
+                          "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
+                break;
+            }
+            memcpy(p->hook_tenant, u, 37);
+            p->hook_line = lineno;
+            continue;
+        }
         /* v1.43: mcp gateway URL (docs/security/v1.43-palantir-ontology-mcp.md, D3) */
         if (!strcmp(tok[0], "mcp") && nt >= 2 && !strcmp(tok[1], "gateway")) {
             if (!(req_maj > 1 || (req_maj == 1 && req_min >= 43))) {
@@ -3230,7 +3262,9 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             size_t ul = strlen(p->gw_url[g]);
             if (!strncmp(r->s.c, p->gw_url[g], ul) && r->s.c[ul] == '#') via_gw = true;
         }
-        if (via_gw) continue;
+        /* v1.55 step 1: in a policy with a `hook` line, an mcp rule is read
+         * from the hook's frames, with no proxy (D1) */
+        if (via_gw || (p->hook_line && r->kind == VDP_KIND_MCP)) continue;
         if (!p->proxy_inspect) {
             rc = perr(err, errlen, path, r->line, "%s rule without `proxy inspect` (requests are "
                       "seen only in inspecting mode%s)", r->kind == VDP_KIND_MCP ? "an mcp" : "a request",
@@ -4270,7 +4304,8 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
      * lines, each other line left blank so the line numbers keep their
      * distance (hdr). */
     size_t cap = len + 64 + 32 + (size_t)VDP_PROXY_MAX_PORTS * 8 + (size_t)VDP_PROXY_MAX_PASS * 280 +
-                 (size_t)VDP_MAX_GATEWAYS * (VDP_STR_MAX + 16) + 2;      /* v1.43: the gateways */
+                 (size_t)VDP_MAX_GATEWAYS * (VDP_STR_MAX + 16) + 2 +     /* v1.43: the gateways */
+                 64;                                                     /* v1.55 step 1: the hook line */
     char *mini = malloc(cap);
     vdp_policy_t *tmp = NULL;
     if (!mini) return perr(err, errlen, "grant", 0, "out of memory");
@@ -4281,6 +4316,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     MADD("require warden %d.%d\n", VDP_WARDEN_MAJOR, VDP_WARDEN_MINOR); hdr++;
     if (p->proxy) { MADD(p->proxy_inspect ? "proxy inspect\n" : "proxy on\n"); hdr++; }
     for (size_t g = 0; g < p->ngw; g++) { MADD("mcp gateway %s\n", p->gw_url[g]); hdr++; }  /* v1.43 */
+    if (p->hook_line) { MADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; }    /* v1.55 step 1 */
     if (p->proxy_nports) {
         MADD("proxy ports");
         for (size_t i = 0; i < p->proxy_nports; i++) MADD(" %u", p->proxy_ports[i]);
@@ -6525,6 +6561,9 @@ static bool request_wild_reached(const vdp_policy_t *p, const vdp_rule_t *q) {
 
 bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t wn) {
     if (i >= p->n || (p->rules[i].kind != VDP_KIND_REQUEST && p->rules[i].kind != VDP_KIND_MCP)) return false;
+    /* v1.55 step 1: a hook policy's mcp calls come in its frames, with no
+     * connection for a host rule to allow (D1) */
+    if (p->hook_line && p->rules[i].kind == VDP_KIND_MCP) return false;
     if (p->rules[i].req_wild) {
         if (request_wild_reached(p, &p->rules[i])) return false;
         snprintf(why, wn, "no host rule allows a name under %s on port %u", p->rules[i].req_host,

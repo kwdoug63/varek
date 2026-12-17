@@ -411,6 +411,12 @@ test-v1530: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_ch
 test-v1540: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1540.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
+# v1.55.0 (docs/security/v1.55-claude-enterprise.md): Claude Enterprise's
+# inference hooks; step 1a: the grammar (hook claude tenant=UUID), lint, the
+# Warden's refusal of a hook policy with an agent, the cross-check's stream
+test-v1550: warden tools/vdp_check tools/vdp_cert_check
+	@sudo ./tests/test_v1550.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
+
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.
 fips-acceptance:
@@ -799,7 +805,7 @@ crosscheck: tools/vdp_check tools/vdp_cert_check
 	@python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --queries 60 \
 	    policy.txt conformance_policy.txt policies/*.txt tests/*policy*.txt
 	@for seed in 1 2 3; do \
-	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --seed $$seed --queries 60 || exit 1; \
+	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --fuzz-v155 100 --seed $$seed --queries 60 || exit 1; \
 	done
 
 # v1.29 (step 7): the baseline and every shipped profile, as varek run

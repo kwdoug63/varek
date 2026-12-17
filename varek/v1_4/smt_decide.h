@@ -525,6 +525,12 @@ typedef struct {
     size_t        nlabels;
     uint64_t      sticky;
     int           req_maj, req_min;  /* v1.53: the highest `require warden` (0.0: none), for lint's hints */
+    /* v1.55 step 1 (docs/security/v1.55-claude-enterprise.md, D4, D11):
+     * `hook claude tenant=UUID`, the one organization whose inference-hook
+     * frames the policy decides (hook_line 0: none; such a policy is for a
+     * run with an agent, and one with the line is for --decide-hooks) */
+    char          hook_tenant[37];
+    int           hook_line;
 } vdp_policy_t;
 
 #define VDP_MAX_HELD_DEFAULT    8
@@ -1186,7 +1192,7 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 54     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 55     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1200,7 +1206,9 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
                                  * v1.51 step 2 enforces them, so a policy naming them fails
                                  * closed; v1.53 step 1: an mcp rule's arg POINTER bind, on
                                  * step_up and defer rules; v1.54 step 1: arg P OP Q and the
-                                 * time matchers before, after and within) */
+                                 * time matchers before, after and within; v1.55 step 1: hook
+                                 * claude tenant=UUID, a policy for Claude Enterprise's
+                                 * inference hooks, which a Warden running an agent refuses) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
@@ -1234,8 +1242,10 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * approval binds an argument its rule doesn't decide on (arg P bind), and an
  * approval's allow line is the proposal's, the grammar 1.53 with it; v1.54.0:
  * one argument compared with another (arg P OP Q) and times against the
- * clock (before, after, within), the grammar 1.54 with it) */
-#define VDP_WARDEN_REL_MINOR 54
+ * clock (before, after, within), the grammar 1.54 with it; v1.55.0: Claude
+ * Enterprise's inference hooks decided (hook claude tenant=), the grammar
+ * 1.55 with it) */
+#define VDP_WARDEN_REL_MINOR 55
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
