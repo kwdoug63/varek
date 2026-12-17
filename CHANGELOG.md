@@ -7,6 +7,85 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.55.0] - 2026-12-17 — Claude Enterprise's tool calls, decided by VAREK (preview)
+
+Claude Enterprise's inference hook sends each tool call Claude is about to
+make to an outside service and waits for allow or deny; VAREK is now that
+service. `varek hooks serve` checks each request's signature and time, and
+`warden POLICY --decide-hooks SOCKET`, with no agent, decides each call in it
+by the policy's `mcp` rules, certifies it and records it in a signed stream
+the audit reads. A preview until a live run in an Enterprise organization
+passes. The grammar is 1.55. See `RELEASE-v1.55.0.md`,
+`docs/security/v1.55-claude-enterprise.md` and
+`docs/install/claude-enterprise-hooks.md`.
+
+### Added
+
+- `hook claude tenant=UUID` (D4, D11), under `require warden 1.55`, in both
+  parsers and the oracle: the one organization a policy decides for. In a
+  policy with the line, `mcp` rules need no proxy and no `host` rule.
+- `warden POLICY --decide-hooks SOCKET` (D1): no agent and no filter. A
+  sealed helper (`warden-hooks`, user 65534, seccomp) parses each request;
+  the Warden maps each `tool_use` block to an MCP object by its `tool_info`
+  (D2, D3: `https://{platform,application,client}.hooks.invalid:443/`, a
+  verified origin's own, an unverified one under `.unverified.hooks.invalid`),
+  decides it, certifies it and records it. It refuses a hook policy with any
+  rule but an `mcp` rule, an argument rule that narrows (`drop`, `set`),
+  the proxy, credentials, labels or plans.
+- A request is allowed only when every call is (D6). A deny names the first
+  refused call, with `reference_id` `varek:RUN:SEQ`. The calls allowed
+  beside it are refused (`hook_frame`) and their grant uses given back.
+  `step_up` is refused and its grant proposed, and `defer` is refused.
+  Another organization's request is refused before any rule (`hook_tenant`).
+  Over 64 calls or 64 MiB, it is refused unread.
+- Prompts and connection tests are allowed and counted (`hook_prompts`);
+  files and unknown types are refused (D5). Retries are answered from a
+  10-minute cache of 4,096 entries, decided and recorded once (D7).
+- `varek hooks serve` (`tools/varek_hooks.py`): loopback only; Standard
+  Webhooks signatures, every value checked in constant time against the
+  secret and `--previous-secret`; 300 s of clock skew; `--deadline-ms`,
+  told to the Warden too (`hook_deadline`); strict framing (D7). Two systemd
+  units, `tools/systemd/varek-hooks-{warden,front}.service`.
+- `varek hooks check URL` (D8): https on 443, a signed connection test
+  allowed, the certificate's days left, the round trip within the timeout,
+  and a wrong signature and an unsigned request each refused; then the
+  settings it can't check.
+- The dry run (D10) on hooks; `varek policy suggest` and `varek refusals`
+  read hook streams.
+- Records (D9): `hook_*` fields on each call, `hook_frame` per request,
+  `run_start` with `mode` hooks, the platform, the tenant, the helper's
+  hash and the argument pointers; `--hooks-streams DIR`, a segment a UTC day.
+- The audit (`tools/varek_audit.py`) reads hook streams (D9): run_start's
+  tenant and helper hash, each call's numbering and address read again from
+  its `tool_info`, each answer against its calls, reasons and references,
+  no `webhook-id` decided twice, no grant spent by a denied request, the dry
+  run's markings, run_end's counts; certificates, grants and refusals as for
+  any run.
+- The OCSF export maps each hook call to an API Activity event, `tools/call`
+  of the tool at its address, the actor the person, session and application
+  the platform names, the model as the AI agent's; and each request's answer
+  and the prompt counts to events of their own.
+- `docs/install/claude-enterprise-hooks.md`: the coverage table (D12), the
+  users and the secret, the policy, the units, nginx and Caddy, the settings
+  in D8, the three stages, rotation.
+- `make test-v1550` (`tests/test_v1550.sh`, 189 checks, nine sections), in
+  CI; `make fuzz-hooks-front` (`tests/fuzz_v1550_front.py`), in CI;
+  `tests/v1550_sender.py`, a stand-in for Anthropic's sender; the
+  cross-check's `--fuzz-v155`; the shared soak's run H
+  (`tests/soak_shared/soak_h.sh`, `agent_h.py`, `soak_check_h.py`, D13).
+
+### Changed
+
+- Lint (D11): an `mcp` rule on a `.hooks.invalid` address in a policy
+  without `hook claude`, and any rule but an `mcp` rule in a policy with it,
+  can never fire.
+- The grammar is 1.55 (`VDP_WARDEN_MINOR 55`, `VDPC_GRAMMAR_MINOR 55`); the
+  Warden reports 1.55.0. The charts, the images, the plan adapter,
+  funding.json, the RHEL 9 guide and SECURITY.md's table name 1.55.
+- CI installs libfaketime, for section 8's run across UTC midnight.
+
+---
+
 ## [1.54.0] - 2026-12-15 — A rule compares two arguments, or an argument with the time
 
 A `tools/call` rule can compare two of a call's arguments, `arg P OP Q`

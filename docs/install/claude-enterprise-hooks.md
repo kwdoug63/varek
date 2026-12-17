@@ -93,7 +93,7 @@ A `step_up` call is refused and its grant proposed, whatever its `mode=`: a hook
 
 `make install` puts two systemd units in `/opt/varek/tools/systemd/`:
 
-- `varek-hooks-warden.service` runs the Warden as root, in the dry run (`--dry-run`), on `/run/varek-hooks/warden.sock`. Its stream goes to `/var/lib/varek/hooks/hooks.PID.jsonl`, with a new segment (`.jsonl.1`, `.jsonl.2`, ...) each UTC day. It answers only the front's user (`--hooks-front-uid`). It runs as root so that it can start its frame parser, `warden-hooks`, as user 65534 under seccomp. To sign the stream, add `--sign-key`.
+- `varek-hooks-warden.service` runs the Warden as root, in the dry run (`--dry-run`), on `/run/varek-hooks/warden.sock`. Its stream goes to `/var/lib/varek/hooks/hooks.PID.jsonl`, with a new segment (`.jsonl.2`, `.jsonl.3`, ...) each UTC day. It answers only the front's user (`--hooks-front-uid`). It runs as root so that it can start its frame parser, `warden-hooks`, as user 65534 under seccomp. To sign the stream, add `--sign-key`.
 - `varek-hooks-front.service` runs `varek hooks serve` as `varek-hooks`, on `127.0.0.1:8550`, path `/hook`. It logs one JSON line per request to `/var/log/varek-hooks/front.jsonl`, with no body, signature or secret.
 
 ```bash
@@ -245,7 +245,15 @@ In Claude Enterprise, turn **"Enforce verdicts" on**. A refused call is stopped,
   A burst of 401s is either someone posting to the URL or a secret out of step.
 - **Retries.** The Warden keeps each answer for 10 minutes under its `webhook-id`. A retry gets the same answer, and nothing is decided or recorded twice.
 - **The organization's ID.** Each frame's `hook_frame` record carries the `tenant` it sent. Another organization's frames are refused before any rule, with `hook_tenant`, so a policy with a wrong UUID refuses Anthropic's connection test. Read the tenant there, and correct the policy.
-- **The audit.** `varek audit` doesn't read a hook stream yet; it comes in step 3 of v1.55.
+- **The audit.** Give the audit the policy, the key the stream is signed with, and the stream's segments in order. The stream goes on in a new segment each UTC day: `hooks.PID.jsonl`, then `.jsonl.2`, `.jsonl.3` and so on.
+
+  ```
+  python3 /opt/varek/tools/varek_audit.py --policy /etc/varek/hooks.policy --checker /opt/varek/tools/vdp_cert_check \
+      --pubkey /etc/varek/stream.key.pub /var/lib/varek/hooks/hooks.PID.jsonl /var/lib/varek/hooks/hooks.PID.jsonl.2
+  ```
+
+  It checks each call's certificate, each grant's use and each refusal, as for any run. It also reads each call's address again from its `tool_info`, checks each answer against its calls, and checks that no `webhook-id` was decided twice and no grant was spent by a denied request. It ends `varek_audit: PASS`, or, for a dry run, `VERIFIED: DRY RUN, NOT ENFORCED` (exit 3).
+- **To a SIEM.** `varek_ocsf.py --follow /var/lib/varek/hooks/hooks.PID.jsonl --policy ... --checker ... -o events.jsonl` follows the stream across its segments. Each call becomes an OCSF API Activity event, with the person, session and application the platform named as its actor.
 
 ## Known limits
 

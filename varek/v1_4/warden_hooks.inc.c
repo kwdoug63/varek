@@ -106,7 +106,7 @@ static int hk_setup(const struct policy *p) {
 }
 
 /* D9: --hooks-streams DIR: the stream is DIR/hooks.<pid>.jsonl, its day's
- * segments beside it (.jsonl.1, .jsonl.2, ...); without it, stderr */
+ * segments beside it (.jsonl.2, .jsonl.3, ...); without it, stderr */
 static int hk_streams_open(void) {
     if (!g_hk_streams) return 0;
     int d = open(g_hk_streams, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
