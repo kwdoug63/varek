@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """soak_check.py — judge a shared soak (soak.sh) of v1.28.1, v1.29.0,
 v1.31.0, v1.42.0's approvals, v1.46.0's data flow, v1.47.0's approvals
-from an identity provider and v1.48.0's MCP arguments. Seven runs side by
-side:
+from an identity provider, v1.48.0's MCP arguments and (soak_check_h.py)
+v1.55.0's Claude Enterprise hooks. Eight runs side by side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -915,7 +915,7 @@ def main():
     say = out.append
     D = a.dir
     values = json.load(open(a.values))
-    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0) in {D}: {a.hours} h, a turn every {a.interval} s")
+    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.55.0) in {D}: {a.hours} h, a turn every {a.interval} s")
     check_a(a, say, problems, values, D)
     check_work(a, say, problems, D, "b", False)
     check_work(a, say, problems, D, "c", True)
@@ -923,6 +923,8 @@ def main():
     check_e(a, say, problems, D)
     check_f(a, say, problems, D)
     check_g(a, say, problems, D)
+    import soak_check_h                              # v1.55.0: run H, Claude Enterprise's hooks (D13)
+    soak_check_h.check_h(a, say, problems, D, a.pubkey)
     try:
         lines = open(os.path.join(D, "rss.tsv")).read().splitlines()
         head = lines[0].split("\t")

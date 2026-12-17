@@ -106,7 +106,7 @@ static int hk_setup(const struct policy *p) {
 }
 
 /* D9: --hooks-streams DIR: the stream is DIR/hooks.<pid>.jsonl, its day's
- * segments beside it (.jsonl.1, .jsonl.2, ...); without it, stderr */
+ * segments beside it (.jsonl.2, .jsonl.3, ...); without it, stderr */
 static int hk_streams_open(void) {
     if (!g_hk_streams) return 0;
     int d = open(g_hk_streams, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -644,6 +644,23 @@ calls:;
             bool cut = false;
             if (res[i].d_final != DEC_ALLOW)
                 snprintf(a->extra + el, sizeof a->extra - el, "\"hook_why\":\"%s\",", px_json_str(res[i].why, 400, &cut));
+            /* v1.48 step 3 (D7), as the proxy records it (warden_pxdecide.inc.c):
+             * with record-args=hash, the record holds the object's base and the
+             * arguments' SHA-256, not the arguments (decided and certified whole).
+             * Step 3's cross-check found the hook's records holding them */
+            if (a->args_hashed) {
+                size_t rl = strlen(a->resolved), bl = rl;
+                int hc = 0;
+                for (size_t q = 0; q < rl; q++)
+                    if (a->resolved[q] == '#' && ++hc == 3) { bl = q; break; }
+                unsigned char ad[VFIPS_SHA256_LEN];
+                char ah[65] = "";
+                if (bl < rl && vfips_sha256(a->resolved + bl + 1, rl - bl - 1, ad) == 0)
+                    vfips_bin2hex(ah, sizeof ah, ad, sizeof ad);
+                a->resolved[bl] = '\0';
+                el = strlen(a->extra);
+                snprintf(a->extra + el, sizeof a->extra - el, "\"args_hashed\":true,\"args_sha256\":\"%s\",", ah);
+            }
             /* D6: nothing is held; D10: in a dry run, a refusal is let through */
             if (g_dry && res[i].d_final != DEC_ALLOW) a->dry = true;
             g_defer_unheld = "the hook can't wait for a deferral";

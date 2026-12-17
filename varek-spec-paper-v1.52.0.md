@@ -806,6 +806,7 @@ Since then, shipped (§2.33 to §2.44):
 - **v1.52.0** (December 13, 2026): lint decides whether a rule with arguments can fire.
 - **v1.53.0** (December 2026), after this edition: an approval binds an argument its rule doesn't decide on (`arg POINTER bind`), the proposal naming its value and the grant allowing that value alone, with no decision changed; and an approval's allow line must be its proposal's.
 - **v1.54.0** (December 2026), after this edition: a rule compares two arguments (`arg P OP Q`), or an argument with the Warden's clock (`arg P within now..now+7d`), the time written into the call's object as `@now` for the decision, the certificate and the audit; and a grant keeps its rule's time bound.
+- **v1.55.0** (December 2026), after this edition: Claude Enterprise's tool calls, decided by VAREK (a preview). Claude Enterprise's inference hook posts each request Claude is about to act on, signed, to a URL the organization's Owner sets, and waits for allow or deny. `varek hooks serve` checks its signature and time, and `warden POLICY --decide-hooks SOCKET`, with no agent, decides each call by the policy's `mcp` rules on an address its `tool_info` gives (`https://platform.hooks.invalid/` for Anthropic's tools, a verified connector's own origin), under `hook claude tenant=UUID`. A request is allowed only when every call is; each call is certified and recorded with the person and application, and the audit and the OCSF export read the stream. Labeled a preview until a live run in an Enterprise organization passes.
 
 Next, stated as direction and not claimed as shipped:
 
@@ -902,6 +903,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | **v1.52.0 (Dec 13, 2026)** | **Lint and the load-time analysis decide whether each rule with arguments can fire: REACHABLE with a witness call, DEAD, or not decided past a budget.** |
 | v1.53.0 (Dec 2026) | An approval binds an argument its rule doesn't decide on, with no decision changed; an approval's allow line must be its proposal's (after this edition). |
 | v1.54.0 (Dec 2026) | A rule compares two arguments, or an argument with the Warden's clock, the time in the call's object as `@now` (after this edition). |
+| v1.55.0 (Dec 2026) | Claude Enterprise's tool calls decided by VAREK through its inference hook: `--decide-hooks` with no agent, the front `varek hooks serve`, a request allowed only when every call is (a preview, after this edition). |
 | Sequence fragment (research candidate) | Bounded sequence fragment for cross-action data flow. |
 
 ---

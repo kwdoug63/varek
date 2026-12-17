@@ -439,6 +439,8 @@ class Exporter:
             ev["http_request"] = {"http_method": meth or "UNKNOWN", "url": uo}
             ev["dst_endpoint"] = _endpoint(f"{u.group(2)}:{u.group(3)}" if u else url)
             ev["src_endpoint"] = {"name": self.device["name"]}
+        elif a == "net.mcp" and rec.get("hook") == "claude":           # v1.55 step 3 (D9): a hook's call
+            ev = self._hook_call(rec, obj, uid)
         elif a == "net.mcp":
             meth = str(rec.get("mcp_method") or "")
             act = 2 if (meth.endswith("/list") or meth in ("resources/read", "prompts/get")) else 99
@@ -476,7 +478,92 @@ class Exporter:
                              "uid": f"{(self.rs or {}).get('run', '')}/{rec.get('agent_pid')}"}
             ev["unmapped"]["varek"]["syscall"] = rec.get("target")
         self._who(ev, rec)
+        if rec.get("hook") == "claude":
+            self._hook_who(ev, rec)
         self._decision(ev, rec)
+        if rec.get("hook") == "claude" and rec.get("hook_why") and rec.get("decision_final") != "ALLOW":
+            ev["status_detail"] = str(rec["hook_why"])
+        return ev
+
+    # ---- v1.55 step 3 (D9): Claude Enterprise's hooks ----
+
+    def _hook_call(self, rec, obj, uid):
+        """a call of a hook frame: API Activity, tools/call of the tool named,
+        at the address the Warden decided it on (D2, D3); a call refused
+        before it had one (hook_tenant, hook_unmapped) has none"""
+        ev = self._base(API, 99, rec, rec.get("timestamp_ns"), uid)
+        m = re.fullmatch(r"(.*)#tools/call#(.*)", str(rec.get("target") or ""), re.S)
+        addr = m.group(1) if m and m.group(1) != "-" else ""
+        name = str(rec.get("hook_tool_name") or (m.group(2) if m else ""))
+        api = {"operation": "tools/call", "service": {"name": addr or str(rec.get("hook_tool_info_type") or "unknown")},
+               "request": {"uid": f"{rec.get('hook_request_id')}#{rec.get('hook_call')}"}}
+        data = {}
+        args = mcp_arguments(obj) if obj else None
+        if args is not None:
+            data.update(args)
+        if rec.get("args_hashed") is True:
+            data["arguments_sha256"] = rec.get("args_sha256")
+        if data:
+            api["request"]["data"] = data
+        ev["api"] = api
+        ev["resources"] = [{"name": name, "type": "tool"}]
+        u = re.fullmatch(r"https?://([^/:]+):(\d+)/", addr)
+        if u:
+            ev["dst_endpoint"] = _endpoint(f"{u.group(1)}:{u.group(2)}")
+        ev["src_endpoint"] = {"name": self.device["name"]}
+        return ev
+
+    def _hook_who(self, ev, rec):
+        """the person the platform names, their session and application, and
+        the model: the agent is Claude's, not a process here (agent_pid 0)"""
+        actor = {}
+        if rec.get("hook_actor_id") or rec.get("hook_actor_email"):
+            user = {"type_id": 1, "type": "User"} if rec.get("hook_actor_type") == "user" else \
+                {"type_id": 99, "type": str(rec.get("hook_actor_type") or "unknown")}
+            if rec.get("hook_actor_id"):
+                user["uid"] = str(rec["hook_actor_id"])
+            if rec.get("hook_actor_email"):
+                user["email_addr"] = str(rec["hook_actor_email"])
+                user["name"] = str(rec["hook_actor_email"])
+            actor["user"] = user
+        if rec.get("hook_session_id"):
+            actor["session"] = {"uid": str(rec["hook_session_id"])}
+        if rec.get("hook_application"):
+            actor["app_name"] = str(rec["hook_application"])
+        if not actor:
+            actor["app_name"] = "claude-enterprise"
+        ev["actor"] = actor
+        ag = {"name": "claude-enterprise", "type_id": 99, "type": "Other"}
+        if rec.get("hook_session_id"):
+            ag["instance_uid"] = str(rec["hook_session_id"])
+        if rec.get("hook_model"):
+            ag["ai_model"] = {"name": str(rec["hook_model"]), "ai_provider": "Anthropic"}
+        ev["ai_agent"] = ag
+        v = ev["unmapped"]["varek"]
+        v["hook"] = {k[5:]: rec[k] for k in ("hook_frame", "hook_call", "hook_request_id", "hook_block_id",
+                                             "hook_tool_name", "hook_tool_info_type", "hook_origin",
+                                             "hook_verified_origin", "hook_why") if k in rec}
+
+    def _hook_frame_event(self, rec):
+        """a hook frame's answer (D6): allowed, or denied with its reason and
+        reference; in a dry run, what it would have been"""
+        ev = self._life(99, rec, "hook_frame")
+        dry = rec.get("enforced") is False
+        ok = rec.get("answer") == "allow" and rec.get("rule") == "hook_allowed"
+        ev["action_id"], ev["action"] = (1, "Allowed") if ok else (2, "Denied")
+        self._set(ev, 1 if ok else (None if dry else 2), 1 if ok else 2,
+                  None if ok else (rec.get("deny_reason") or rec.get("rule")), 1 if ok else 3)
+        if dry and not ok:
+            ev["disposition_id"], ev["disposition"] = 15, "Detected"
+        ev["policy"] = self._policy_obj(None)
+        v = ev["unmapped"]["varek"]
+        v["hook_frame"] = {k: rec.get(k) for k in ("frame", "type", "request_id", "tenant", "calls", "decisions",
+                                                   "answer", "rule", "deny_reason", "reference_id", "enforced")
+                           if k in rec}
+        v["decision"] = "ALLOW" if ok else "DENY"
+        ev["message"] = (f"hook frame {rec.get('frame')} ({rec.get('type')}, request {rec.get('request_id')}): "
+                         f"{'allowed' if ok else 'denied, ' + str(rec.get('rule'))}"
+                         f"{' (dry run: answered allow)' if dry and not ok else ''}")
         return ev
 
     def _life(self, act, rec, what):
@@ -904,6 +991,14 @@ class Exporter:
             self.plan_step_n[id(rec)] = self.n                 # step 9 (review): its own place, for finish()
         elif ev_name == "plan_gate":
             out_ev = self._plan_gate_event(rec)
+        elif ev_name == "hook_frame":                                    # v1.55 step 3 (D9)
+            out_ev = self._hook_frame_event(rec)
+        elif ev_name == "hook_prompts":
+            out_ev = self._life(99, rec, "hook_prompts")
+            out_ev["unmapped"]["varek"]["hook_prompts"] = {k: rec.get(k) for k in ("prompts", "config_tests",
+                                                                                   "refused")}
+            out_ev["message"] = (f"{rec.get('prompts')} prompts and {rec.get('config_tests')} configuration "
+                                 f"tests allowed, {rec.get('refused')} refused")
         elif ev_name == "exec_result":
             self._fold(("exec", rec.get("decision_seq")), "exec_result", rec)
         elif ev_name == "request_body":

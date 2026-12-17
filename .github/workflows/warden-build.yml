@@ -60,6 +60,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-cryptography
           # v1.35: test_v1350's watsonx adapter reads YAML with the system's PyYAML
           sudo apt-get install -y --no-install-recommends python3-yaml
+          # v1.55: test_v1550's section 8 runs a Warden whose clock crosses UTC
+          # midnight, for its stream's daily segment
+          sudo apt-get install -y --no-install-recommends libfaketime
       - name: Build the Warden and its tools
         run: make -C varek/v1_4 all
       - name: The adapters' framework pins install (adapters/requirements-frameworks-ci.txt, hash-pinned)

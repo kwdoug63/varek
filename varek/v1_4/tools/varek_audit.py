@@ -6272,6 +6272,407 @@ class MainLoop:
                 self.others.add(c.encode().hex() or "=", (rec.get("seq"), cr, ks, c, rec.get("_held", 0)))
 
 
+# ---------------------------------------------------------------- v1.55: hook streams
+
+HOOK_INFO_TYPES = ("platform", "application", "client", "third_party")
+HOOK_CALL_DENY_RULES = ("policy_match", "default_deny_unknown", "hook_frame", "hook_tenant", "hook_unmapped",
+                        "certificate_refused", "mcp_arguments", "revoked")
+HOOK_FRAME_RULES = ("hook_file", "hook_type", "hook_size", "hook_frame_size", "hook_unreadable", "hook_deadline",
+                    "hook_tenant")
+HOOK_RUN_FIELDS = ("exec_ruleset", "landlock", "baseline", "agent", "agent_env", "noexec", "open_as", "hold",
+                   "proxy", "credentials")
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def hook_address(rec):
+    """v1.55 (D2, D3): a hook call's address, from its tool_info as the
+    record gives it, written as a rule names it (canonical, with its port);
+    (None, why) when the call maps to none. Read here from the record, not
+    taken from its object."""
+    t = rec.get("hook_tool_info_type")
+    if t in ("platform", "application", "client"):
+        return f"https://{t}.hooks.invalid:443/", ""
+    if t != "third_party":
+        return None, "its tool_info type is missing or not one VAREK knows"
+    o = rec.get("hook_origin")
+    if not isinstance(o, str):
+        return None, "a third_party tool with no origin VAREK can read"
+    m = re.fullmatch(r"(https?)://([^:/?#]+)(?::([0-9]+))?", o, re.I if False else 0)
+    if not m:
+        return None, "its origin is not http(s)://host[:port] alone"
+    scheme, host, port = m.group(1), m.group(2), m.group(3)
+    if rec.get("hook_verified_origin") is True:
+        host = host.lower()
+        if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*", host) or \
+                (port is not None and not 0 < int(port) < 65536):
+            return None, "its verified origin is not one a rule can name"
+        return f"{scheme}://{host}:{int(port) if port else (443 if scheme == 'https' else 80)}/", ""
+    host = host.lower()
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return None, "its unverified origin's host is not a host name"
+    return f"https://{host}.unverified.hooks.invalid:443/", ""
+
+
+class HooksCheck:
+    """v1.55 (docs/security/v1.55-claude-enterprise.md, D9): a hook stream,
+    the Warden's `--decide-hooks` run. Each call's record is in a frame, on
+    the address its tool_info gives (D2, D3), with its tool's name; each
+    frame's hook_frame record lists exactly its calls' records, in order,
+    and its answer is allow exactly when every call in it was allowed (D6)
+    (in a dry run, always allow, and the refusals let through are marked);
+    a deny names the first refused call and its record (reference_id); no
+    webhook-id has two frames (D7); another organization's frame is refused
+    before any rule (D4); run_start and run_end are a hook run's. The
+    certificates are re-checked by MainLoop, the grants by GrantsCheck, the
+    refused calls and the arguments as a proxy's are."""
+
+    def __init__(self, rs, run, policy_tenant, problems, head, tail, refused, args):
+        self.rs, self.run, self.tenant = rs, run, policy_tenant
+        self.problems, self.head, self.tail = problems, head, tail
+        self.refused, self.args = refused, args
+        self.dry = rs.get("dry_run") is True
+        self.open = {}                   # frame -> [(seq, rec fields)], until its hook_frame record
+        self.frames = 0                  # hook_frame records
+        self.allowed = self.denied = self.calls = self.calls_ok = self.let_through = 0
+        self.prompts = self.tests = self.prompts_refused = 0
+        self.ids = set()                 # the webhook-ids of the frames
+        self.last_frame = 0
+        self.by_rule = {}
+        self.check_start()
+
+    def check_start(self):
+        rs, head = self.rs, self.head
+        if rs.get("platform") != "claude-enterprise":
+            head.append(f"run_start's platform {rs.get('platform')!r} is not claude-enterprise")
+        t = rs.get("tenant")
+        if not (isinstance(t, str) and UUID_RE.fullmatch(t)):
+            head.append(f"run_start's tenant {t!r} is not a UUID")
+        elif self.tenant is None:
+            head.append("the policy has no `hook claude tenant=` line, but the stream is a hook run's")
+        elif t != self.tenant:
+            head.append(f"run_start's tenant {t} is not the policy's ({self.tenant})")
+        if not (isinstance(rs.get("hooks_helper_sha256"), str) and HEX64.fullmatch(rs["hooks_helper_sha256"])):
+            head.append("run_start has no hash of the frame parser (hooks_helper_sha256)")
+        if type(rs.get("hooks_argument_pointers")) is not int or rs["hooks_argument_pointers"] < 0:
+            head.append("run_start does not count the argument pointers the parser was given")
+        if "dry_run" in rs and rs["dry_run"] is not True:
+            head.append(f"run_start's dry_run {rs['dry_run']!r} is not true (a run that enforces leaves it out)")
+        extra = [f for f in HOOK_RUN_FIELDS if f in rs]
+        if extra:
+            head.append(f"run_start of a hook run carries an agent's fields: {', '.join(extra)}")
+
+    def rec(self, rec, pos):
+        seq, problems = rec.get("seq"), self.problems
+        self.calls += 1
+        if rec.get("action") != "net.mcp" or rec.get("hook") != "claude":
+            problems.append(f"seq {seq}: a {rec.get('action')} record in a hook run, which decides only "
+                            f"Claude Enterprise's tool calls")
+            return
+        fr, call = rec.get("hook_frame"), rec.get("hook_call")
+        if type(fr) is not int or fr <= self.last_frame or type(call) is not int or call < 1:
+            problems.append(f"seq {seq}: a hook call with no place in a frame not yet recorded "
+                            f"(hook_frame {fr!r}, hook_call {call!r})")
+            return
+        if rec.get("agent_pid") != 0:
+            problems.append(f"seq {seq}: a hook call recorded with agent pid {rec.get('agent_pid')!r} (no agent runs)")
+        lst = self.open.setdefault(fr, [])
+        if call != len(lst) + 1:
+            problems.append(f"seq {seq}: call {call} of frame {fr} where call {len(lst) + 1} was expected")
+        dfin, raw, rule = rec.get("decision_final"), rec.get("decision_raw"), rec.get("rule")
+        enforced = rec.get("enforced", True)
+        self.by_rule[rule] = self.by_rule.get(rule, 0) + 1
+        lst.append({"seq": seq, "call": call, "ok": dfin == "ALLOW", "rule": rule, "name": rec.get("hook_tool_name"),
+                    "why": rec.get("hook_why"), "rid": rec.get("hook_request_id"), "enforced": enforced})
+        # the decision as a hook writes it
+        if dfin == "ALLOW":
+            if rule != "mcp_allowed" or raw != "ALLOW":
+                problems.append(f"seq {seq}: a hook call allowed by {rule!r} (raw {raw!r}): only an mcp rule allows one")
+            if "enforced" in rec:
+                problems.append(f"seq {seq}: an allowed hook call marked enforced {rec['enforced']!r}")
+            self.calls_ok += 1
+        elif dfin == "DENY":
+            if rule not in HOOK_CALL_DENY_RULES:
+                problems.append(f"seq {seq}: a hook call refused by {rule!r}, which the Warden does not write")
+            if not isinstance(rec.get("hook_why"), str) or not rec["hook_why"]:
+                problems.append(f"seq {seq}: a refused hook call without why (hook_why)")
+            if rule == "hook_frame" and raw != "ALLOW":
+                problems.append(f"seq {seq}: a hook call refused for its frame, though it was not allowed itself")
+            if any(k in rec for k in ("cert_grant", "cert_grant_use", "cert_witness")):
+                problems.append(f"seq {seq}: a refused hook call carrying a certificate or a grant's use "
+                                f"(a denied frame spends no grant, D6)")
+            if self.dry:
+                if enforced is not False:
+                    problems.append(f"seq {seq}: a hook call refused in a dry run, not marked as let through")
+                else:
+                    self.let_through += 1
+            elif enforced is not True:
+                problems.append(f"seq {seq}: a hook call refused in a run that enforces, marked enforced {enforced!r}")
+        else:
+            problems.append(f"seq {seq}: a hook call decided {dfin!r}, which the Warden does not write")
+        # its address (D2, D3), from its tool_info, and its name
+        tg, rs_ = rec.get("target"), rec.get("resolved")
+        name = rec.get("hook_tool_name")
+        if not isinstance(tg, str) or not isinstance(rs_, str) or not isinstance(name, str):
+            problems.append(f"seq {seq}: a hook call without its object, or its tool's name")
+            return
+        if rule in ("hook_unmapped", "hook_tenant"):
+            # no object decided: the call maps to no address, or its tool's
+            # name is one a rule can't name (written as it came), or the
+            # frame is another organization's (D4)
+            addr = hook_address(rec)[0]
+            if rs_ or tg not in (f"-#tools/call#{name}",) + ((f"{addr}#tools/call#{name}",) if addr else ()):
+                problems.append(f"seq {seq}: a hook call refused as {rule} with an object decided")
+            nameable = bool(name) and all(0x20 <= ord(c) <= 0x7e for c in name) and "#" not in name
+            if rule == "hook_unmapped" and addr is not None and nameable and \
+                    "a rule can name" not in str(rec.get("hook_why")):
+                problems.append(f"seq {seq}: a hook call refused as unmapped, but its tool_info maps it to {addr}")
+            return
+        want, why = hook_address(rec)
+        if want is None:
+            problems.append(f"seq {seq}: a hook call decided on {tg!r}, but its tool_info maps it to no address ({why})")
+            return
+        if tg != f"{want}#tools/call#{name}":
+            problems.append(f"seq {seq}: a hook call decided on {tg!r}, not on {want}#tools/call#{name} "
+                            f"(its tool_info's address, D2, D3)")
+            return
+        if rs_ != tg and not rs_.startswith(tg + "#"):
+            problems.append(f"seq {seq}: a hook call whose object {rs_!r} is not one of {tg!r}")
+            return
+        # a tool's arguments (v1.48) and a refused call's rule, asked of the checker as a proxy's are
+        b = mcp_base(rs_)
+        self.args.add(rs_[:b].encode().hex() or "=",
+                      {"seq": seq, "obo": rec.get("obo"), "part": rs_[b + 1:] if b < len(rs_) else None,
+                       "hashed": rec.get("args_hashed"), "sha": rec.get("args_sha256"), "rule": rule,
+                       "obj": rs_, "ts": rec.get("timestamp_ns"), "line": rec.get("policy_line")})
+        if dfin == "DENY" and rule in ("policy_match", "default_deny_unknown") and rec.get("args_hashed") is not True:
+            self.refused.add(rs_.encode().hex(), {"seq": seq, "rule": rule, "policy_line": rec.get("policy_line"),
+                                                 "obo": rec.get("obo"), "action": "net.mcp", "_held": 0})
+
+    def ev(self, e):
+        event = e.get("event")
+        if event == "hook_prompts":
+            vals = [e.get(k) for k in ("prompts", "config_tests", "refused")]
+            if any(type(v) is not int or v < 0 for v in vals):
+                self.problems.append(f"a hook_prompts record with counts that are not whole numbers: {vals!r}")
+            else:
+                self.prompts += vals[0]
+                self.tests += vals[1]
+                self.prompts_refused += vals[2]
+            return
+        if event != "hook_frame":
+            return
+        problems = self.problems
+        fr = e.get("frame")
+        self.frames += 1
+        if type(fr) is not int or fr != self.last_frame + 1:
+            problems.append(f"frame {fr!r} where frame {self.last_frame + 1} was expected (a frame is missing or repeated)")
+            if type(fr) is not int:
+                return
+        self.last_frame = fr
+        calls = self.open.pop(fr, [])
+        for k in [k for k in self.open if k < fr]:          # calls left behind by a frame never recorded
+            problems.append(f"frame {k}: {len(self.open.pop(k))} call record(s) with no hook_frame record")
+        seqs = [c["seq"] for c in calls]
+        if e.get("decisions") != seqs or e.get("calls") != len(seqs):
+            problems.append(f"frame {fr}: lists the decisions {e.get('decisions')!r} ({e.get('calls')!r} calls), "
+                            f"but the stream holds {seqs!r} for it")
+        typ, rule, ans = e.get("type"), e.get("rule"), e.get("answer")
+        rid = e.get("request_id")
+        if isinstance(rid, str):
+            if rid in self.ids:
+                problems.append(f"frame {fr}: webhook-id {rid!r} decided a second time (D7: a retry is answered "
+                                f"from the first, and recorded once)")
+            self.ids.add(rid)
+            if any(c["rid"] != rid for c in calls):
+                problems.append(f"frame {fr}: a call record of another request than the frame's ({rid!r})")
+        elif typ != "unreadable":
+            problems.append(f"frame {fr}: a {typ!r} frame with no request id")
+        t = e.get("tenant")
+        if rule != "hook_tenant" and typ not in ("unreadable",) and rule not in ("hook_size", "hook_frame_size") and \
+                t != self.tenant:
+            problems.append(f"frame {fr}: decided under the policy, but its tenant {t!r} is not the policy's")
+        if rule == "hook_tenant" and t == self.tenant:
+            problems.append(f"frame {fr}: refused as another organization's, but its tenant is the policy's")
+        if rule == "hook_tenant" and any(c["rule"] != "hook_tenant" for c in calls):
+            problems.append(f"frame {fr}: another organization's, but a call in it was decided by a rule (D4)")
+        if ans not in ("allow", "deny"):
+            problems.append(f"frame {fr}: answered {ans!r}")
+            return
+        # what the calls call for (D6): the first call refused on its own
+        # decides; each call allowed in a refused frame is refused with it
+        # (hook_frame, naming that call), except in a dry run
+        first = next((c for c in calls if not c["ok"] and c["rule"] != "hook_frame"), None)
+        for c in calls:
+            if c["rule"] == "hook_frame" and (first is None or
+                                              c["why"] != f"allowed, but call {first['call']} of the request was refused"):
+                problems.append(f"frame {fr}: seq {c['seq']} refused for the frame, but "
+                                + ("no call in it was refused on its own" if first is None else
+                                   f"not for its first refused call (call {first['call']})"))
+        if typ == "tool_call" and rule not in HOOK_FRAME_RULES:
+            would = "allow" if first is None else "deny"
+            want_rule = "hook_allowed" if first is None else first["rule"]
+            if first is not None and not self.dry and any(c["ok"] for c in calls):
+                problems.append(f"frame {fr}: refused, but call(s) in it recorded as allowed (D6: each is refused "
+                                f"with it, and any grant use given back)")
+            if rule != want_rule:
+                problems.append(f"frame {fr}: recorded as decided by {rule!r}, but its calls say {want_rule!r}")
+        elif typ in ("tool_call", "prompt", "file", "unreadable") or rule in HOOK_FRAME_RULES:
+            would = "deny"
+            if rule not in HOOK_FRAME_RULES or calls and rule != "hook_tenant":
+                problems.append(f"frame {fr}: a {typ!r} frame recorded as {rule!r}, which the Warden does not write")
+            if (rule == "hook_file") != (typ == "file") or (rule == "hook_unreadable" and typ != "unreadable") or \
+                    (typ == "unreadable" and rule not in ("hook_unreadable", "hook_size", "hook_frame_size")):
+                problems.append(f"frame {fr}: a {typ!r} frame refused as {rule!r}")
+        else:
+            would = "deny"
+            if rule != "hook_type":
+                problems.append(f"frame {fr}: a frame of type {typ!r} recorded as {rule!r} (an unknown type is refused)")
+        if self.dry:
+            if ans != "allow" or e.get("enforced") is not False:
+                problems.append(f"frame {fr}: in a dry run, answered {ans!r} (enforced {e.get('enforced')!r}): every "
+                                f"frame is let through, and says so")
+            if "deny_reason" in e or "reference_id" in e:
+                problems.append(f"frame {fr}: in a dry run, with a deny's reason or reference")
+        else:
+            if ans != would:
+                problems.append(f"frame {fr}: answered {ans}, but its calls call for {would} (D6)")
+            if e.get("enforced") != "by_platform":
+                problems.append(f"frame {fr}: enforced {e.get('enforced')!r}; only Claude Enterprise enforces a "
+                                f"frame's answer (by_platform)")
+            if ans == "allow" and ("deny_reason" in e or "reference_id" in e):
+                problems.append(f"frame {fr}: allowed, with a deny's reason or reference")
+            if ans == "deny":
+                ref, reason = e.get("reference_id"), e.get("deny_reason")
+                if not (isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9._:/-]{1,50}", ref)) or \
+                        not (isinstance(reason, str) and 0 < len(reason) <= 500):
+                    problems.append(f"frame {fr}: a deny whose reason or reference Claude Enterprise would not take")
+                elif first is not None:
+                    if ref != f"varek:{self.run}:{first['seq']}":
+                        problems.append(f"frame {fr}: its reference {ref!r} is not its first refused call's record "
+                                        f"(varek:{self.run}:{first['seq']})")
+                    if not reason.startswith(f"VAREK refused {first['name']}"):
+                        problems.append(f"frame {fr}: its reason does not name its first refused call "
+                                        f"({first['name']!r})")
+                elif ref != f"varek:{self.run}:f{fr}":
+                    problems.append(f"frame {fr}: its reference {ref!r} is not the frame's (varek:{self.run}:f{fr})")
+        if ans == "allow":
+            self.allowed += 1
+        else:
+            self.denied += 1
+
+    def finish(self, meta, complete):
+        for k, lst in sorted(self.open.items()):
+            (self.tail if complete else self.problems).append(
+                f"frame {k}: {len(lst)} call record(s) with no hook_frame record" +
+                ("" if complete else " (the stream is incomplete)"))
+        end = meta.get("run_end")
+        if not isinstance(end, dict):
+            return
+        if end.get("mode") != "hooks":
+            self.tail.append(f"run_end's mode {end.get('mode')!r} is not the hook run's")
+        if end.get("frames") != self.frames:
+            self.tail.append(f"run_end counts {end.get('frames')!r} frames, the stream holds {self.frames}")
+        if type(end.get("helper_restarts")) is not int or end["helper_restarts"] < 0:
+            self.tail.append("run_end does not count the frame parser's restarts")
+        if self.dry:
+            if end.get("dry_run") is not True or end.get("not_enforced") != self.let_through:
+                self.tail.append(f"run_end of a dry run counts {end.get('not_enforced')!r} calls let through, the "
+                                 f"stream holds {self.let_through}")
+        elif "dry_run" in end or "not_enforced" in end:
+            self.tail.append("run_end of a run that enforces says it was a dry run")
+
+
+def hook_tenant_of(checker, policy):
+    """the policy's `hook claude tenant=` UUID as the checker reads it, or None"""
+    r = subprocess.run([checker, policy, "hook"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ValueError(r.stderr.strip() or "the checker could not read the policy's hook line")
+    f = r.stdout.split()
+    return f[2] if len(f) >= 3 and f[0] == "hook" and f[1] == "claude" else None
+
+
+def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_ports, launches_policy,
+                       openas_policy):
+    """v1.55: run_start says "mode":"hooks": the checks a hook run's records need"""
+    k = {}
+    try:
+        apv = policy_approvers(a.checker, a.policy)
+    except (OSError, ValueError) as e:
+        sec["grants"].append(f"cannot read the policy's approver keys: {e}")
+        apv = None
+    try:
+        nt = policy_notify(a.checker, a.policy)
+    except (OSError, ValueError) as e:
+        sec["grants"].append(f"cannot read the policy's notify= URLs: {e}")
+        nt = None
+    k["apv"] = apv
+    k["grants"] = GrantsCheck(run, sec["grants"], rs, apv, nt, prules)
+    k["loop"] = MainLoop(a, meta, sec["loop"], sec["cited"], res, prules, rules, names_policy, False, False, None,
+                         proxy_ports, launches_policy, openas_policy, True)
+    k["loop"].grants = k["grants"]
+    k["refused_req"], k["mcp_args"] = Spool(), Spool()
+    try:
+        tenant = hook_tenant_of(a.checker, a.policy)
+    except (OSError, ValueError) as e:
+        sec["hooks_head"].append(f"checker failed on the policy's hook line: {e}")
+        tenant = None
+    k["hooks"] = HooksCheck(rs, run, tenant, sec["hooks"], sec["hooks_head"], sec["hooks_tail"],
+                            k["refused_req"], k["mcp_args"])
+    k["recs"] = [lambda r, pos, line: k["grants"].rec(r),
+                 lambda r, pos, line: k["loop"].rec(r, pos),
+                 lambda r, pos, line: k["hooks"].rec(r, pos)]
+    k["evs"] = [lambda e, before, line: k["grants"].ev(e),
+                lambda e, before, line: k["hooks"].ev(e)]
+    return k
+
+
+def report_hooks(a, meta, sec, k, integrity, run, warden, complete, nrec, prules):
+    """v1.55: a hook run's report (main's for an agent's run is report)"""
+    k["grants"].finish(complete)
+    hk, loop = k["hooks"], k["loop"]
+    hk.finish(meta, complete)
+    checked = 0
+    if len(loop.certs) and not sec.before("certs"):
+        ok, out, n, err = loop.certs.ask(a.checker, a.policy, "batch", k["grants"].files)
+        if not ok:
+            sec["certs"].append(f"checker failed: {err.strip()}")
+        else:
+            if n != len(loop.certs):
+                sec["certs"].append("checker answered a different number of certificates")
+            for (seq, resolved), o in zip(loop.certs.contexts(), (json.loads(l) for l in out if l.strip())):
+                checked += 1
+                if o.get("check") != "ok":
+                    sec["certs"].append(f"seq {seq}: certificate for {resolved!r} refused: {o.get('why')}")
+    check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"])
+    nargs, nhashed, ncompared = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"], prules)
+    print(f"varek_audit: run {run} (Warden {warden}, hooks{', DRY RUN' if hk.dry else ''}, "
+          f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records in {hk.frames} frames "
+          f"({hk.allowed} answered allow, {hk.denied} deny), {hk.calls_ok} calls allowed, {checked} certificates "
+          f"re-checked, {len(k['refused_req'])} refusals asked of the policy again")
+    print(f"varek_audit: hooks: tenant {meta.get('run_start', {}).get('tenant')}; prompts {hk.prompts}, connection "
+          f"tests {hk.tests}, prompts refused {hk.prompts_refused}"
+          + (f"; {hk.let_through} refused call(s) let through" if hk.dry else ""))
+    if nargs or nhashed:
+        print(f"varek_audit: MCP arguments: {nargs} call(s) decided on the arguments the policy names"
+              + (f"; {nhashed} recorded as their digest" if nhashed else "")
+              + (f"; {ncompared} by a rule that compares" if ncompared else ""))
+    print(f"varek_audit: integrity: {integrity}")
+    t0 = meta.get("run_start", {}).get("timestamp_ns")
+    if isinstance(t0, int):
+        import datetime
+        when = datetime.datetime.fromtimestamp(t0 / 1e9, datetime.timezone.utc)
+        print(f"varek_audit: run started {when.isoformat(timespec='seconds')} "
+              f"(policy {meta['run_start'].get('policy_path')!r})")
+    for pr in sec.shown():
+        print(f"  PROBLEM {pr}")
+    if hk.dry and not len(sec):
+        print(f"varek_audit: VERIFIED: DRY RUN, NOT ENFORCED ({hk.let_through} call(s) the policy refuses were "
+              f"let through)")
+        return 3
+    print(f"varek_audit: {'PASS' if not len(sec) else 'FAIL'}")
+    return 0 if not len(sec) else 1
+
+
 class LabelsCheck:
     """v1.46 step 3 (docs/security/v1.46-data-flow.md): the run's labels,
     replayed from the stream. Each `label` record must follow, at once (a
@@ -6417,6 +6818,7 @@ SECTIONS = (
     "dns_head", "dns_syn", "dns_loop", "dns_tail", "dns_exc", "hostnames",
     "loop", "views", "certs", "cited", "others",
     "proxy_start", "trust", "handoff", "proxied", "dialed", "closes", "requests", "refreq",
+    "hooks_head", "hooks", "hooks_tail",                                   # v1.55: after the certificates
     "pcreds", "cred_head", "cred_time", "cred_between", "cred_expiry", "cred_unrecorded", "cred_recs",
     "cred_events", "cred_closes", "cred_dns",
     "pident", "chain_head", "chain_settled", "chain_recs", "chain_results", "chain_ended", "chain_end",
@@ -6612,10 +7014,14 @@ def main(argv=None):
                 integ.start(rs, run)
                 st["delaying"] = integ.mode == "signed" or \
                     (integ.chained and rs.get("log_pubkey") is None and bool(a.anchor))
-                checks.update(start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy,
-                                           proxy_ports, launches_policy, openas_policy, wild_policy,
-                                           passthrough, upstream, exact_hosts, pcreds, pcred_rules,
-                                           pcred_auds, cnotes, ident, confined6, forl6))
+                if rs.get("mode") == "hooks":                                  # v1.55: a hook run
+                    checks.update(hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy,
+                                                     proxy_ports, launches_policy, openas_policy))
+                else:
+                    checks.update(start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy,
+                                               proxy_ports, launches_policy, openas_policy, wild_policy,
+                                               passthrough, upstream, exact_hosts, pcreds, pcred_rules,
+                                               pcred_auds, cnotes, ident, confined6, forl6))
             elif item[0] in ("dec", "ev"):
                 if st["delaying"]:
                     delay.put(item)
@@ -6685,6 +7091,8 @@ def main(argv=None):
         sec["phash"].append("run_start has no policy_sha256 (a pre-v1.15 Warden): nothing to check against")
     elif recorded != digest:
         sec["phash"].append(f"the policy file hashes to {digest}, the Warden ran with {recorded}")
+    if "hooks" in checks:                                                         # v1.55
+        return report_hooks(a, meta, sec, checks, integrity, run, warden, complete, nrec, prules)
     return report(a, meta, sec, checks, integrity, run, warden, complete, nrec, prules, rules, proxy_ports,
                   launches_policy, openas_policy, wild_policy, names_policy, passthrough, upstream, cnotes)
 
