@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.55: the front Claude Enterprise's inference hook posts to
+# (`varek hooks serve`, docs/install/claude-enterprise-hooks.md). It checks
+# each request's signature and time and asks the Warden (varek-hooks-warden)
+# over /run/varek-hooks/warden.sock. It listens on loopback only: a reverse
+# proxy on port 443 holds the public certificate.
+#
+# Install:  install -d -m 0700 -o varek-hooks -g varek-hooks /etc/varek/hooks
+#           write the whsec_ secret to /etc/varek/hooks/current.secret,
+#           owned by varek-hooks, mode 0600
+#           cp tools/systemd/varek-hooks-front.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-hooks-front
+# Rotation: the old secret to /etc/varek/hooks/previous.secret, the new one
+# to current.secret, `systemctl reload varek-hooks-front`; two minutes later
+# remove previous.secret and reload again.
+# --deadline-ms: 1,000 under the timeout the Owner sets (4000 for the default 5,000).
+[Unit]
+Description=VAREK front for Claude Enterprise's inference hooks
+After=network.target varek-hooks-warden.service
+Wants=varek-hooks-warden.service
+
+[Service]
+Type=simple
+User=varek-hooks
+Group=varek-hooks
+LogsDirectory=varek-hooks
+LogsDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I /opt/varek/tools/varek_hooks.py serve \
+    --secret /etc/varek/hooks/current.secret --previous-secret /etc/varek/hooks/previous.secret \
+    --warden-socket /run/varek-hooks/warden.sock --listen 127.0.0.1:8550 --path /hook \
+    --deadline-ms 4000 --log /var/log/varek-hooks/front.jsonl
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=-/run/varek-hooks
+
+[Install]
+WantedBy=multi-user.target

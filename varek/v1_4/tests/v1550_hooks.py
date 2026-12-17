@@ -120,13 +120,14 @@ class Hooks:
         except OSError:
             return False
 
-    def ask(self, body, raw=False, magic=MAGIC, length=None, timeout=10):
+    def ask(self, body, raw=False, magic=MAGIC, length=None, timeout=10, deadline=0):
         b = body if raw else json.dumps(body).encode()
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(timeout)
         try:
             s.connect(self.sock)
-            s.sendall(struct.pack("<IIQ", magic, 0, len(b) if length is None else length) + (b if length is None else b""))
+            s.sendall(struct.pack("<IIQQ", magic, 0, len(b) if length is None else length, deadline) +
+                      (b if length is None else b""))
             h = b""
             while len(h) < 4:
                 c = s.recv(4 - len(h))
@@ -443,6 +444,13 @@ check("D7: a retry (the same webhook-id) gets the answer it had, and nothing is 
       and len(h.recs()) == nrec, str(a))
 a = h.ask(frame("f2b", [ws]))
 check("... another id is decided afresh", a == {"action": "allow"}, str(a))
+a = h.ask(frame("dl1", [ws]), deadline=int(time.time() * 1000) - 1)
+fr = by(h.frames(), "request_id", "dl1")
+check("D7: a frame past the front's deadline: deny unread (hook_deadline), no call decided",
+      a and a.get("deny_reason") == "VAREK could not decide in time" and fr and fr[0]["rule"] == "hook_deadline" and
+      not by(h.calls(), "hook_request_id", "dl1"), str(a))
+a = h.ask(frame("dl2", [ws]), deadline=int(time.time() * 1000) + 5000)
+check("... one within it is decided", a == {"action": "allow"}, str(a))
 
 # the parser: confined, and started again
 pids = helper_pids()

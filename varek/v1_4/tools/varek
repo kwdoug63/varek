@@ -52,6 +52,7 @@ import varek_container  # noqa: E402  (v1.32)
 import varek_mcp_tools  # noqa: E402  (v1.43)
 import varek_demo  # noqa: E402  (v1.49.0)
 import varek_plancheck  # noqa: E402  (v1.50: what the Warden said of a plan)
+import varek_hooks  # noqa: E402  (v1.55: Claude Enterprise's inference hooks)
 
 CLI_VERSION = "1.3.0"
 DEFAULT_CONFIG = "/etc/varek/varek.conf"
@@ -420,8 +421,8 @@ def summarize(recs):
          "plan_gate": None, "plan_steps": []}
     for r in recs:
         ev = r.get("event")
-        if r.get("enforced") is False and (s["run"] is None or r.get("run") == s["run"]):
-            s["not_enforced"] += 1                                   # v1.29: a dry run let it through
+        if r.get("enforced") is False and ev != "hook_frame" and (s["run"] is None or r.get("run") == s["run"]):
+            s["not_enforced"] += 1                                   # v1.29: a dry run let it through (v1.55: calls, not frames)
         # v1.28 review: only this run's records (a stream can hold lines of
         # another run, which the audit ignores too)
         if s["run"] is not None and ev != "run_start" and "run" in r and r.get("run") != s["run"]:
@@ -437,7 +438,7 @@ def summarize(recs):
             s["warden"] = r.get("warden")
             s["policy"] = r.get("policy_path")
             s["policy_sha"] = r.get("policy_sha256")
-            s["dry"] = r.get("mode") == "dry_run"                    # v1.29
+            s["dry"] = r.get("mode") == "dry_run" or r.get("dry_run") is True   # v1.29; v1.55 hooks
             ts = r.get("timestamp_ns")
             if ts:
                 s["start"] = _dt.datetime.fromtimestamp(ts / 1e9).strftime("%Y-%m-%d %H:%M:%S")
@@ -3007,6 +3008,19 @@ def cmd_refusals(args):
             hint(f"{where}; " + ("let through (dry run: not enforced)" if dry else
                                  "the agent got 403 Forbidden and the connection ended"))
             continue
+        if r.get("action") == "net.mcp" and r.get("hook") == "claude":              # v1.55: a hook frame's call
+            text = policy_line_text(policy, line) if policy and isinstance(line, int) and line > 0 else None
+            what = r.get("hook_why") or (f"policy line {line}" + (f": {text}" if text else "")
+                                         if isinstance(line, int) and line > 0 else "no mcp rule allows it")
+            url = str(r.get("target") or "?").split("#", 1)[0]
+            info(f"  {'WOULD_REFUSE' if dry else verdict_word(r):11}  {'net.mcp':13}  "
+                 f"tools/call {r.get('hook_tool_name') or '?'} at {url}")
+            who = r.get("hook_actor_email") or r.get("hook_actor_id") or "?"
+            hint(f"{what}; " + ("let through (dry run: not enforced)" if dry else
+                                f"Claude Enterprise was answered deny (reference varek:{r.get('run', '?')}:"
+                                f"{r.get('seq', '?')}; request {r.get('hook_request_id', '?')}, {who}, "
+                                f"{r.get('hook_application', '?')})"))
+            continue
         if r.get("action") == "net.mcp":                                            # v1.31: an MCP call
             rl = r.get("rule")
             text = policy_line_text(policy, line) if policy and isinstance(line, int) and line > 0 else None
@@ -4698,7 +4712,18 @@ def build_parser():
     add("version", cmd_version, "show the varek command and Warden versions")
     # v1.30: on a Mac, the Linux VM VAREK runs in
     varek_vm.add_parser(sub).set_defaults(fn=cmd_vm)
+    varek_hooks.add_parser(sub, wrap=_hooks_cmd)                           # v1.55 step 2
     return p
+
+
+def _hooks_cmd(fn):
+    """v1.55 step 2: `varek hooks serve|check` (tools/varek_hooks.py)"""
+    def run(args):
+        try:
+            return fn(args)
+        except varek_hooks.HooksError as e:
+            raise CliError(str(e), fix=e.fix)
+    return run
 
 
 def cmd_demo(args):
