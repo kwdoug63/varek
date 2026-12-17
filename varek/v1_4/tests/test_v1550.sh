@@ -67,6 +67,13 @@
 #      denied frame, a connector's origin changed, a refusal marked let
 #      through, another organization in run_start, and an actor changed
 #      (by the signatures; under the pinned key when signed again).
+#   9. step 3's cross-check (tests/v1550_cross.py, D2 and D9; section 2's
+#      item): the same tools/call calls, their arguments the same bytes,
+#      decided by a run's proxy (gateway mode, over TLS to a stand-in MCP
+#      server) and by --decide-hooks from that server's origin, verified:
+#      29 written and 60 random (SEED=N to repeat a run), each with the same
+#      object, verdict, rule and arguments' SHA-256 both ways. Needs root,
+#      warden-proxy, warden-secrets and openssl; skipped without them.
 #
 #   test_v1550.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -207,6 +214,13 @@ printf '%s\n' "$o" | grep -v '^v1550_audit:'
 k="$(sed -n 's/^v1550_audit: \([0-9]*\) checks.*/\1/p' <<<"$o")"
 n=$((n + ${k:-0}))
 [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_audit.py did not finish"; tail -5 <<<"$o"; }; }
+echo
+# 9: step 3's cross-check (tests/v1550_cross.py)
+o="$(python3 -I "$HERE/tests/v1550_cross.py" "$WARDEN" "$OUT/cross" 2>&1)"; r=$?
+printf '%s\n' "$o" | grep -v '^v1550_cross:'
+k="$(sed -n 's/^v1550_cross: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+n=$((n + ${k:-0}))
+[ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1550_cross.py did not finish"; tail -5 <<<"$o"; }; }
 o="$(python3 -I "$HERE/tests/fuzz_v1550_front.py" --iterations 5000 --requests 300 2>&1)"
 grep -q "fuzz_v1550_front: PASS" <<<"$o" &&
   pass "the front fuzzed: $(sed -n 's/^  verify: //p' <<<"$o" | cut -c1-60); $(sed -n 's/^  framing: \(.*the Warden handed [0-9]*\).*/\1/p' <<<"$o")" ||
