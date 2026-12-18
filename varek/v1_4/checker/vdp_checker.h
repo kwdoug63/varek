@@ -87,14 +87,15 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 55     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 56     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
                                    * approver-issuer, approvers=idp:GROUP, a grant's approver line;
                                    * v1.48 step 1: an mcp rule's arg, only, record-args=hash;
                                    * v1.51 step 1: max_count= and single_use on grantable lines;
                                    * v1.53 step 1: arg POINTER bind on step_up and defer rules;
                                    * v1.54 step 1: arg P OP Q, and before, after, within;
-                                   * v1.55 step 1: hook claude tenant=UUID */
+                                   * v1.55 step 1: hook claude tenant=UUID;
+                                   * v1.56 step 1: hook copilot tenant= app= audience= */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -203,6 +204,13 @@ typedef struct {
     /* v1.55 step 1: `hook claude tenant=UUID` (hook_line 0: none) */
     char          hook_tenant[37];
     int           hook_line;
+    /* v1.56 step 1: `hook copilot tenant= app= audience= [environments=]
+     * [agents=]` (hook_copilot; the lists as written, "" : not given) */
+    int           hook_copilot;
+    char          hook_app[37];
+    char          hook_aud[513];
+    char          hook_envs[4128];
+    char          hook_agents[4128];
 } vdpc_policy_t;
 
 typedef struct {

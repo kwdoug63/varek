@@ -91,6 +91,8 @@
 #include <stdint.h>
 
 #define VDP_STR_MAX        4095     /* bound on s, bytes (PATH_LIMIT - 1) */
+#define VDP_HOOK_AUD_MAX  512    /* v1.56 step 1: a `hook copilot` line's audience= */
+#define VDP_HOOK_LIST_MAX 4127   /* v1.56 step 1: its environments= or agents=, 32 IDs of 128 and their commas */
 #define VDP_MAX_RULES      512      /* v1.31: 256 until 1.31 (room for confined subjects' own rules) */
 #define VDP_MAX_ENUM_BITS  16       /* bounded bitvector enumeration */
 #define VDP_GLOB_MAX_WILD  32       // wildcards per glob (* ** ? [...] and the /**/ unit)
@@ -531,6 +533,16 @@ typedef struct {
      * run with an agent, and one with the line is for --decide-hooks) */
     char          hook_tenant[37];
     int           hook_line;
+    /* v1.56 step 1 (docs/security/v1.56-copilot-studio.md, D4, D11): `hook
+     * copilot tenant=UUID app=UUID audience=AUD [environments=LIST]
+     * [agents=LIST]`, Copilot Studio's tool calls (hook_copilot; hook_tenant
+     * and hook_line as above). The lists are kept as written, comma-separated
+     * ("" : not given). */
+    bool          hook_copilot;
+    char          hook_app[37];
+    char          hook_aud[VDP_HOOK_AUD_MAX + 1];
+    char          hook_envs[VDP_HOOK_LIST_MAX + 1];
+    char          hook_agents[VDP_HOOK_LIST_MAX + 1];
 } vdp_policy_t;
 
 #define VDP_MAX_HELD_DEFAULT    8
@@ -1166,6 +1178,16 @@ bool vdp_host_rule_ok(const vdp_rule_t *r, char *why, size_t wn);
  * reason in why; false for a wildcard host or one some host rule allows. */
 bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t wn);
 
+/* v1.56 step 1 (docs/security/v1.56-copilot-studio.md, D3): the address a
+ * Copilot Studio tool of type TYPE (toolDefinition.type) is decided on:
+ * TYPE is 1 to 128 of A-Z a-z 0-9; lowercased, a trailing "tooldefinition"
+ * dropped (unless nothing would be left), 1 to 63 bytes are left, and the
+ * address is https://<them>.copilot.invalid/ ("PrebuiltToolDefinition":
+ * https://prebuilt.copilot.invalid/). 0 and the address in URL, or -1: the
+ * type maps to none, and its calls are refused. A pure function; the oracle
+ * (tools/smt_crosscheck.py) and the audit carry the same one. */
+int vdp_copilot_tool_url(const char *type, char *url, size_t un);
+
 /* The Warden version this procedure implements, for `require warden X.Y`.
  * v1.21: host rules take effect (decided connections), and a bracketed IPv6
  * constant without a port ("[::1]") matches every port.
@@ -1192,7 +1214,7 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 55     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 56     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1208,7 +1230,9 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
                                  * step_up and defer rules; v1.54 step 1: arg P OP Q and the
                                  * time matchers before, after and within; v1.55 step 1: hook
                                  * claude tenant=UUID, a policy for Claude Enterprise's
-                                 * inference hooks, which a Warden running an agent refuses) */
+                                 * inference hooks, which a Warden running an agent refuses;
+                                 * v1.56 step 1: hook copilot tenant= app= audience=, one for
+                                 * Copilot Studio's tool calls) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
@@ -1244,8 +1268,9 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * one argument compared with another (arg P OP Q) and times against the
  * clock (before, after, within), the grammar 1.54 with it; v1.55.0: Claude
  * Enterprise's inference hooks decided (hook claude tenant=), the grammar
- * 1.55 with it) */
-#define VDP_WARDEN_REL_MINOR 55
+ * 1.55 with it; v1.56.0: Copilot Studio's tool calls decided (hook copilot),
+ * the grammar 1.56 with it) */
+#define VDP_WARDEN_REL_MINOR 56
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test

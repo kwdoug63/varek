@@ -1537,12 +1537,12 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 55):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                if v > (1, 56):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
                     # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use;
                     # v1.53 step 1: arg POINTER bind (step 2 reads it; until then a policy naming it differs);
                     # v1.54 step 1: arg P OP Q, before, after, within (step 2 reads them; until then a
                     # policy naming them differs, and the fuzzers here write none);
-                    # v1.55 step 1: hook claude tenant=UUID
+                    # v1.55 step 1: hook claude tenant=UUID; v1.56 step 1: hook copilot
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -1606,6 +1606,14 @@ def parse_lines(raw_lines, path):
                     toks = toks[:4]
                 creds.append(credential_parse(toks, [c[0] for c in creds], f"{path}:{lineno}"))
                 cred_aud.append((aud, opq))
+                continue
+            if toks[0] == "hook" and len(toks) >= 2 and toks[1] == "copilot":
+                # v1.56 step 1: hook copilot tenant=UUID app=UUID audience=AUD [environments=L] [agents=L]
+                if req < (1, 56):
+                    raise PolicyError(f"{path}:{lineno}: hook copilot needs require warden 1.56")
+                if hook is not None:
+                    raise PolicyError(f"{path}:{lineno}: hook twice")
+                hook = copilot_hook_parse(toks, path, lineno)
                 continue
             if toks[0] == "hook":
                 # v1.55 step 1: hook claude tenant=UUID, the UUID lowercase 8-4-4-4-12 hex
@@ -4017,6 +4025,61 @@ V155_URLS = ["https://platform.hooks.invalid/", "https://application.hooks.inval
              "https://evil.example.unverified.hooks.invalid/"]
 
 
+HOOK_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+def copilot_hook_parse(toks, path, lineno):
+    """v1.56 step 1 (docs/security/v1.56-copilot-studio.md, D2, D4, D11):
+    `hook copilot tenant=UUID app=UUID audience=AUD [environments=L]
+    [agents=L]`, written here from the doc: the UUIDs lowercase 8-4-4-4-12
+    hex; AUD such a UUID or https://HOST[/PATH] (HOST two or more lowercase
+    labels of a-z 0-9 -, each 1 to 63, 253 bytes at most, no port; PATH of
+    A-Z a-z 0-9 . _ ~ / -; 512 bytes in all); a list 1 to 32 distinct IDs of
+    1 to 128 of A-Z a-z 0-9 . _ -, comma-separated. Its tuple: (tenant, line,
+    app, audience, environments, agents), the lists as written or "" """
+    rest = toks[5:]
+    envs = agents = None
+    if rest and rest[0].startswith("environments="):
+        envs = rest.pop(0)[13:]
+    if rest and rest[0].startswith("agents="):
+        agents = rest.pop(0)[7:]
+
+    def ids(l):
+        parts = l.split(",")
+        return 1 <= len(parts) <= 32 and len(set(parts)) == len(parts) and \
+            all(re.fullmatch(r"[A-Za-z0-9._-]{1,128}", x) for x in parts)
+
+    def aud(a):
+        if re.fullmatch(HOOK_UUID, a):
+            return True
+        m = re.fullmatch(r"https://([^/]*)(/[A-Za-z0-9._~/-]*)?", a)
+        if not m or len(a) > 512:
+            return False
+        host = m.group(1)
+        labels = host.split(".")
+        return len(host) <= 253 and len(labels) >= 2 and \
+            all(re.fullmatch(r"[a-z0-9-]{1,63}", x) for x in labels)
+
+    ok = len(toks) >= 5 and not rest and toks[2].startswith("tenant=") and toks[3].startswith("app=") and \
+        toks[4].startswith("audience=") and re.fullmatch(HOOK_UUID, toks[2][7:]) is not None and \
+        re.fullmatch(HOOK_UUID, toks[3][4:]) is not None and aud(toks[4][9:]) and \
+        (envs is None or ids(envs)) and (agents is None or ids(agents))
+    if not ok:
+        raise PolicyError(f"{path}:{lineno}: bad hook copilot")
+    return (toks[2][7:], lineno, toks[3][4:], toks[4][9:], envs or "", agents or "")
+
+
+def copilot_tool_url(t):
+    """v1.56 step 1 (D3): a Copilot Studio tool type's address, or None,
+    written here from the doc (smt_decide.h's vdp_copilot_tool_url)"""
+    if not re.fullmatch(r"[A-Za-z0-9]{1,128}", t):
+        return None
+    k = t.lower()
+    if len(k) > len("tooldefinition") and k.endswith("tooldefinition"):
+        k = k[:-len("tooldefinition")]
+    return f"https://{k}.copilot.invalid/" if len(k) <= 63 else None
+
+
 def fuzz_v155_policy(rng, path):
     """v1.55 step 1 (D11): a random policy with `hook` lines, good and bad
     (another vendor, a malformed or uppercase UUID, twice, before require
@@ -4070,14 +4133,104 @@ def check_hook_line(vdp, checker, policy, stats):
         parse_policy.hook = None                      # not this policy's: nothing more to check
         return []
     h = parse_policy.hook
-    want = [f"hook claude {h[0]} {h[1]}" if h else "none"]
+    want = ["none" if not h else f"hook claude {h[0]} {h[1]}" if len(h) == 2 else
+            f"hook copilot {h[0]} {h[2]} {h[3]} {h[4] or '-'} {h[5] or '-'} {h[1]}"]
     fails = []
     for who, got in (("procedure", out.splitlines()), ("checker", k.stdout.splitlines())):
         if got != want:
             fails.append(f"{policy}: hook disagreement ({who} {got}, oracle {want})")
     stats["v155_policies"] = stats.get("v155_policies", 0) + 1
     stats["v155_hook"] = stats.get("v155_hook", 0) + bool(h)
+    stats["v156_copilot"] = stats.get("v156_copilot", 0) + bool(h and len(h) > 2)
     return fails
+
+
+V156_TENANT = "0b6c2f1e-4a1d-4c5e-9f00-1234567890ab"
+V156_UUIDS = [V156_TENANT, "11111111-2222-3333-4444-555555555555", "0B6C2F1E-4A1D-4C5E-9F00-1234567890AB",
+              "0b6c2f1e4a1d4c5e9f001234567890ab", "{0b6c2f1e-4a1d-4c5e-9f00-1234567890ab}", ""]
+V156_AUDS = ["https://security.contoso.com", "https://security.contoso.com/", "https://varek.example.org/copilot/v1",
+             "https://a-b.c-d.example", "11111111-2222-3333-4444-555555555555", "api://11111111-2222-3333-4444-555555555555",
+             "https://Security.contoso.com", "https://security.contoso.com:443", "https://localhost",
+             "https://security..contoso.com", "https://.contoso.com", "https://contoso.com.", "http://contoso.com",
+             "https://contoso.com/a?b", "https://contoso.com/%20", "https://" + "a" * 64 + ".com",
+             "https://" + "a" * 63 + ".com/" + "p" * 300, "https://" + ".".join(["a" * 60] * 5), "https://",
+             "https://x.y/" + "z" * 520, ""]
+V156_IDS = ["Default-0b6c2f1e-4a1d-4c5e-9f00-1234567890ab", "abc", "env.1_x", "a", "A" * 128, "A" * 129, "a b",
+            "a,a", "a,,b", ",a", "a,", "", "a/b", "é"]
+V156_URLS = ["https://prebuilt.copilot.invalid/", "https://connector.copilot.invalid/", "https://flow.copilot.invalid/",
+             "https://a.b.copilot.invalid/", "https://prebuilt.copilot.invalid:8443/", "https://prebuilt.copilot.invalid/v1",
+             "https://platform.hooks.invalid/", "https://mcp.example.com/"]
+V156_TYPES = ["PrebuiltToolDefinition", "ConnectorToolDefinition", "FlowToolDefinition", "McpToolDefinition",
+              "ToolDefinition", "tooldefinition", "TOOLDEFINITION", "x", "Prebuilt", "PrebuiltToolDefinitionX",
+              "Prebuilt-ToolDefinition", "Prebuilt ToolDefinition", "PrebuiltToolDefinition ", "", "a" * 63,
+              "a" * 64, "a" * 63 + "ToolDefinition", "a" * 64 + "ToolDefinition", "a" * 128, "a" * 129,
+              "Ünïcode", "tab\there", "0", "123ToolDefinition"]
+
+
+def fuzz_v156_policy(rng, path):
+    """v1.56 step 1 (D11): a random policy with a `hook copilot` line, good
+    and bad (each value malformed in turn, out of order, twice, a claude
+    line as well, before require warden 1.56), and mcp rules on the copilot
+    addresses (D3) and others"""
+    lines = [rng.choice(["require warden 1.56"] * 4 + ["require warden 1.55"])]
+    for _ in range(rng.choice([0, 1, 1, 1, 1, 1, 2])):
+        if rng.random() < 0.1:
+            lines.append(f"hook claude tenant={V156_TENANT}")
+            continue
+        good = rng.random() < 0.6
+        pick = (lambda xs, n: xs[rng.randrange(n)] if good else rng.choice(xs))
+        words = [f"tenant={pick(V156_UUIDS, 2)}", f"app={pick(V156_UUIDS, 2)}", f"audience={pick(V156_AUDS, 5)}"]
+        if rng.random() < 0.5:
+            words.append("environments=" + ",".join(rng.sample(V156_IDS[:5] if good else V156_IDS,
+                                                               rng.randint(1, 3))))
+        if rng.random() < 0.4:
+            words.append("agents=" + ",".join(rng.sample(V156_IDS[:5] if good else V156_IDS, rng.randint(1, 3))))
+        if rng.random() < 0.05:
+            words.append(f"agents={','.join(['a%d' % i for i in range(rng.choice([32, 33]))])}")
+        if rng.random() < 0.08:
+            rng.shuffle(words)
+        if rng.random() < 0.04:
+            words.pop(rng.randrange(len(words)))
+        if rng.random() < 0.03:
+            words.append("extra")
+        lines.append("hook copilot " + " ".join(words))
+    for _ in range(rng.randint(1, 5)):
+        verb = rng.choice(["allow", "allow", "deny"])
+        name = rng.choice(["tool-123", "*", "send_*", "cr123_flow"])
+        lines.append(f"{verb} mcp {rng.choice(V156_URLS)} tools/call {name}")
+    if rng.random() < 0.3 and len(lines) > 2:
+        i = next((k for k, l in enumerate(lines) if l.startswith("hook ")), None)
+        if i is not None:
+            lines.append(lines.pop(i))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def check_copilot_map(vdp, td, rng, n, stats):
+    """v1.56 step 1 (D3): the procedure's address for each tool type is the
+    oracle's (written types, then N random ones)"""
+    pol = os.path.join(td, "copilot_map.txt")
+    with open(pol, "w") as fh:
+        fh.write("require warden 1.56\nallow path /usr/ readonly\n")
+    alpha = "AaBbZz09ToolDefinition-_ .é"
+    types = list(V156_TYPES)
+    for _ in range(n):
+        t = "".join(rng.choice(alpha) for _ in range(rng.randint(0, 140)))
+        if rng.random() < 0.3:
+            t += rng.choice(["ToolDefinition", "tooldefinition", "TOOLDEFINITION"])
+        types.append(t)
+    types = [t for t in types if "\n" not in t]
+    k = subprocess.run([vdp, pol, "copilot-map"], input="\n".join(types) + "\n", capture_output=True,
+                       text=True, encoding="utf-8")
+    got = k.stdout.splitlines()
+    want = [copilot_tool_url(t) or "unmapped" for t in types]
+    stats["v156_types"] = len(types)
+    stats["v156_mapped"] = sum(w != "unmapped" for w in want)
+    if k.returncode != 0 or got != want:
+        bad = next((f"{t!r}: procedure {g!r}, oracle {w!r}" for t, g, w in zip(types, got, want) if g != w),
+                   f"{len(got)} answers for {len(types)} types; {k.stderr.strip()[:200]}")
+        return [f"copilot-map disagreement ({bad})"]
+    return []
 
 
 V152_PTRS = ["/a", "/b", "/a/x", "/a/y", "/c", "/c/d/e"]
@@ -4640,6 +4793,10 @@ def main():
     ap.add_argument("--fuzz-v155", type=int, default=0,
                     help="v1.55 step 1: random policies with `hook` lines, good and bad, each read alike by "
                          "the oracle, the procedure and the checker, and decided alike (needs --cert)")
+    ap.add_argument("--fuzz-v156", type=int, default=0,
+                    help="v1.56 step 1: random policies with `hook copilot` lines, good and bad, each read alike "
+                         "by the oracle, the procedure and the checker, and decided alike; and as many random "
+                         "tool types mapped alike (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -4763,6 +4920,24 @@ def main():
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
+        # v1.56 step 1: policies with hook copilot lines, and tool types, from their own stream
+        rng9 = random.Random(a.seed * 7919 + 156)
+        if a.fuzz_v156 and not a.cert:
+            ap.error("--fuzz-v156 needs --cert")
+        for k in range(a.fuzz_v156 if not fails else 0):
+            p = os.path.join(td, f"fuzz156_{k}.txt")
+            fuzz_v156_policy(rng9, p)
+            fails += check_hook_line(a.vdp, a.cert, p, stats)
+            if not fails and parse_policy.hook is not None:
+                fails += check_policy(a.vdp, p, rng9, a.queries, stats, a.verbose, a.cert)
+            if fails and not a.verbose:
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_156_{k}.txt")
+                with open(p, encoding="latin-1") as src, open(keep, "w", encoding="latin-1") as dst:
+                    dst.write(src.read())
+                fails.append(f"(failing fuzz policy saved to {keep})")
+                break
+        if a.fuzz_v156 and not fails:
+            fails += check_copilot_map(a.vdp, td, rng9, a.fuzz_v156, stats)
         # v1.51 step 1: policies with max_count= and single_use, from their own stream
         rng6 = random.Random(a.seed * 7919 + 150)
         if a.fuzz_v151 and not a.cert:
@@ -4858,6 +5033,11 @@ def main():
         print(f"smt_crosscheck: v1.55 hook lines: {g('v155_policies', 0)} policies ({g('v155_rejected', 0)} "
               f"rejected by all three parsers), {g('v155_hook', 0)} with a hook line read alike by all three "
               f"and decided alike")
+    if a.fuzz_v156:
+        g = stats.get
+        print(f"smt_crosscheck: v1.56 hook copilot lines: {g('v156_copilot', 0)} read alike by all three and "
+              f"decided alike ({g('v155_rejected', 0)} policies rejected by all three); {g('v156_types', 0)} tool "
+              f"types mapped alike ({g('v156_mapped', 0)} to an address)")
     for fl in fails[:40]:
         print("  DISAGREE", fl)
     print(f"smt_crosscheck: {'PASS' if not fails else 'FAIL'} "

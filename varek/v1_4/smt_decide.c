@@ -735,6 +735,83 @@ void vdp_policy_free(vdp_policy_t *p) {
 
 static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, char *err, size_t errlen);
 
+/* v1.55, v1.56 step 1: a `hook` line's values. A UUID in lowercase 8-4-4-4-12
+ * hex (Claude Enterprise's tenant_id; Entra's tid and appid as Microsoft
+ * writes them in a token). */
+static bool hook_uuid_ok(const char *u) {
+    if (strlen(u) != 36) return false;
+    for (int k = 0; k < 36; k++)
+        if (!((k == 8 || k == 13 || k == 18 || k == 23) ? u[k] == '-'
+              : ((u[k] >= '0' && u[k] <= '9') || (u[k] >= 'a' && u[k] <= 'f'))))
+            return false;
+    return true;
+}
+
+/* v1.56 step 1 (D2): an audience= is a UUID as above, or https://HOST[/PATH]:
+ * HOST lowercase labels of a-z 0-9 '-', 1 to 63 each, at least two, at most
+ * 253 bytes, no port; PATH '/' and A-Z a-z 0-9 '.' '_' '~' '/' '-'; at most
+ * VDP_HOOK_AUD_MAX bytes in all. Compared with a token's aud byte for byte. */
+static bool hook_aud_ok(const char *a) {
+    if (hook_uuid_ok(a)) return true;
+    if (strlen(a) > VDP_HOOK_AUD_MAX || strncmp(a, "https://", 8)) return false;
+    const char *h = a + 8, *e = h;
+    while (*e && *e != '/') e++;
+    if (e - h < 1 || e - h > 253) return false;
+    size_t ll = 0;
+    int labels = 1;
+    for (const char *q = h; q < e; q++) {
+        if (*q == '.') { if (!ll) return false; ll = 0; labels++; continue; }
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '-') || ++ll > 63) return false;
+    }
+    if (!ll || labels < 2) return false;
+    for (const char *q = e; *q; q++)
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
+              *q == '.' || *q == '_' || *q == '~' || *q == '/' || *q == '-'))
+            return false;
+    return true;
+}
+
+/* v1.56 step 1 (D4): environments= and agents=: 1 to 32 IDs, each 1 to 128
+ * of A-Z a-z 0-9 '.' '_' '-', separated by commas, none twice */
+static bool hook_list_ok(const char *l) {
+    const char *id[32];
+    size_t len[32], n = 0;
+    const char *q = l;
+    for (;;) {
+        const char *b = q;
+        while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
+               *q == '.' || *q == '_' || *q == '-')
+            q++;
+        size_t m = (size_t)(q - b);
+        if (m < 1 || m > 128 || n == 32 || (*q && *q != ',')) return false;
+        for (size_t i = 0; i < n; i++)
+            if (len[i] == m && !memcmp(id[i], b, m)) return false;
+        id[n] = b; len[n] = m; n++;
+        if (!*q) return true;
+        q++;
+    }
+}
+
+/* v1.56 step 1 (D3): see smt_decide.h */
+int vdp_copilot_tool_url(const char *type, char *url, size_t un) {
+    char k[129];
+    size_t n = strlen(type);
+    if (n < 1 || n > 128) return -1;
+    for (size_t i = 0; i < n; i++) {
+        char c = type[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return -1;
+        k[i] = c;
+    }
+    k[n] = '\0';
+    static const char sfx[] = "tooldefinition";
+    size_t sl = sizeof sfx - 1;
+    if (n > sl && !strcmp(k + n - sl, sfx)) k[n -= sl] = '\0';
+    if (n > 63) return -1;
+    int w = snprintf(url, un, "https://%s.copilot.invalid/", k);
+    return w < 0 || (size_t)w >= un ? -1 : 0;
+}
+
 static int perr(char *err, size_t errlen, const char *path, int line,
                 const char *fmt, ...) {
     if (err && errlen) {
@@ -2489,14 +2566,60 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
          * enterprise.md, D4, D11): the one organization whose inference-hook
          * frames this policy decides. The UUID is lowercase 8-4-4-4-12 hex,
          * as Claude Enterprise sends tenant_id; any other form is refused, so
-         * a frame's tenant is compared byte for byte. */
+         * a frame's tenant is compared byte for byte.
+         * v1.56 step 1: hook copilot tenant=UUID app=UUID audience=AUD
+         * [environments=LIST] [agents=LIST] (docs/security/v1.56-copilot-
+         * studio.md, D2, D4, D11): the Entra tenant and application whose
+         * tokens the Warden accepts, the audience they name, and the
+         * environments and agents whose calls it decides, in that order. */
+        if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "copilot")) {
+            if (!(req_maj > 1 || (req_maj == 1 && req_min >= 56))) {
+                rc = perr(err, errlen, path, lineno, "`hook copilot` needs `require warden 1.56` before it");
+                break;
+            }
+            int k = 5;
+            const char *envs = NULL, *agents = NULL;
+            if (nt >= 5 && k < nt && !strncmp(tok[k], "environments=", 13)) envs = tok[k++] + 13;
+            if (nt >= 5 && k < nt && !strncmp(tok[k], "agents=", 7)) agents = tok[k++] + 7;
+            if (nt < 5 || k != nt || strncmp(tok[2], "tenant=", 7) || strncmp(tok[3], "app=", 4) ||
+                strncmp(tok[4], "audience=", 9)) {
+                rc = perr(err, errlen, path, lineno, "need: hook copilot tenant=<Entra tenant UUID> app=<application "
+                          "UUID> audience=<URL or UUID> [environments=ID,...] [agents=ID,...]");
+                break;
+            }
+            if (p->hook_line) {
+                rc = perr(err, errlen, path, lineno, "`hook` given twice (line %d)", p->hook_line);
+                break;
+            }
+            const char *why = !hook_uuid_ok(tok[2] + 7) ? "a tenant is a UUID in lowercase hex, "
+                                                            "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            : !hook_uuid_ok(tok[3] + 4) ? "an app is a UUID in lowercase hex, "
+                                                          "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            : !hook_aud_ok(tok[4] + 9) ? "an audience is https://HOST[/PATH], HOST in lowercase "
+                                                         "with a dot and no port, or a UUID in lowercase hex"
+                            : envs && !hook_list_ok(envs) ? "environments= is 1 to 32 IDs, each 1 to 128 of A-Z a-z "
+                                                            "0-9 '.' '_' '-', separated by commas and each named once"
+                            : agents && !hook_list_ok(agents) ? "agents= is 1 to 32 IDs, each 1 to 128 of A-Z a-z 0-9 "
+                                                                "'.' '_' '-', separated by commas and each named once"
+                            : NULL;
+            if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
+            memcpy(p->hook_tenant, tok[2] + 7, 37);
+            memcpy(p->hook_app, tok[3] + 4, 37);
+            snprintf(p->hook_aud, sizeof p->hook_aud, "%s", tok[4] + 9);
+            snprintf(p->hook_envs, sizeof p->hook_envs, "%s", envs ? envs : "");
+            snprintf(p->hook_agents, sizeof p->hook_agents, "%s", agents ? agents : "");
+            p->hook_copilot = true;
+            p->hook_line = lineno;
+            continue;
+        }
         if (!strcmp(tok[0], "hook")) {
             if (!(req_maj > 1 || (req_maj == 1 && req_min >= 55))) {
                 rc = perr(err, errlen, path, lineno, "`hook` needs `require warden 1.55` before it");
                 break;
             }
             if (nt != 3 || strcmp(tok[1], "claude") || strncmp(tok[2], "tenant=", 7)) {
-                rc = perr(err, errlen, path, lineno, "need: hook claude tenant=<organization UUID>");
+                rc = perr(err, errlen, path, lineno, "need: hook claude tenant=<organization UUID> (or, from "
+                          "1.56, hook copilot tenant=<Entra tenant UUID> app=<application UUID> audience=<URL or UUID>)");
                 break;
             }
             if (p->hook_line) {
@@ -2504,11 +2627,7 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 break;
             }
             const char *u = tok[2] + 7;
-            bool ok = strlen(u) == 36;
-            for (int k = 0; ok && k < 36; k++)
-                ok = (k == 8 || k == 13 || k == 18 || k == 23) ? u[k] == '-'
-                     : ((u[k] >= '0' && u[k] <= '9') || (u[k] >= 'a' && u[k] <= 'f'));
-            if (!ok) {
+            if (!hook_uuid_ok(u)) {
                 rc = perr(err, errlen, path, lineno, "a tenant is a UUID in lowercase hex, "
                           "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
                 break;
@@ -4305,7 +4424,8 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
      * distance (hdr). */
     size_t cap = len + 64 + 32 + (size_t)VDP_PROXY_MAX_PORTS * 8 + (size_t)VDP_PROXY_MAX_PASS * 280 +
                  (size_t)VDP_MAX_GATEWAYS * (VDP_STR_MAX + 16) + 2 +     /* v1.43: the gateways */
-                 64;                                                     /* v1.55 step 1: the hook line */
+                 64 +                                                    /* v1.55 step 1: the hook line */
+                 2 * VDP_HOOK_LIST_MAX + VDP_HOOK_AUD_MAX + 256;         /* v1.56 step 1: a copilot one */
     char *mini = malloc(cap);
     vdp_policy_t *tmp = NULL;
     if (!mini) return perr(err, errlen, "grant", 0, "out of memory");
@@ -4316,7 +4436,14 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     MADD("require warden %d.%d\n", VDP_WARDEN_MAJOR, VDP_WARDEN_MINOR); hdr++;
     if (p->proxy) { MADD(p->proxy_inspect ? "proxy inspect\n" : "proxy on\n"); hdr++; }
     for (size_t g = 0; g < p->ngw; g++) { MADD("mcp gateway %s\n", p->gw_url[g]); hdr++; }  /* v1.43 */
-    if (p->hook_line) { MADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; }    /* v1.55 step 1 */
+    if (p->hook_line && !p->hook_copilot) { MADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; }  /* v1.55 step 1 */
+    if (p->hook_copilot) {                                                        /* v1.56 step 1 */
+        MADD("hook copilot tenant=%s app=%s audience=%s", p->hook_tenant, p->hook_app, p->hook_aud);
+        if (p->hook_envs[0]) MADD(" environments=%s", p->hook_envs);
+        if (p->hook_agents[0]) MADD(" agents=%s", p->hook_agents);
+        MADD("\n");
+        hdr++;
+    }
     if (p->proxy_nports) {
         MADD("proxy ports");
         for (size_t i = 0; i < p->proxy_nports; i++) MADD(" %u", p->proxy_ports[i]);
