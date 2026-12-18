@@ -7,6 +7,81 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.56.0] - 2026-12-18 — Copilot Studio's tool calls, decided by VAREK (preview)
+
+Copilot Studio's external threat detection sends each tool call a generative
+agent is about to make to an outside service, with an Entra access token,
+and waits for `blockAction`; VAREK is now that service. `varek hooks serve
+--platform copilot` answers its two endpoints, and `warden POLICY
+--decide-hooks SOCKET` checks the token before the body is read, then
+decides the call by the policy's `mcp` rules, certifies it and records it
+in a signed stream the audit reads. A preview until a live run in a Power
+Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
+`docs/security/v1.56-copilot-studio.md` and
+`docs/install/copilot-studio-hooks.md`.
+
+### Added
+
+- `hook copilot tenant=UUID app=UUID audience=URL [environments=LIST]
+  [agents=LIST]` (D4, D11), under `require warden 1.56`, in both parsers and
+  the oracle. `audience=` may be a URL or the application's UUID. A policy
+  has one `hook` line, `claude` or `copilot`.
+- The Entra token (D2): `warden-secrets` checks it (`WS_MSG_BEARER`, v1.47's
+  `verify_jwt`) against the tenant's keys, fetched at the start and again on
+  an unknown `kid`; the Warden checks `tid`, the application (`azp` or
+  `appid`) and the version. `--entra-authority` and `--entra-sts` name
+  another cloud or a stand-in. A bad token gets 401 and a `hook_token`
+  record, with nothing of the body read. The Warden runs as root for a
+  Copilot policy.
+- The Warden decides Copilot requests (D3, D5, D6): `warden-hooks` parses
+  the body in its Copilot mode, skipping `plannerContext` unread; the tool's
+  `id` is called on `https://TYPE.copilot.invalid:443/`
+  (`vdp_copilot_tool_url`), its `inputValues` as arguments; another tenant,
+  environment or agent is refused before any rule (`hook_tenant`,
+  `hook_scope`); a body over 1 MiB or one it can't read strictly is blocked
+  (`hook_size`, `hook_unreadable`). The answer is `blockAction` with
+  `reasonCode` 1 to 6, the reason and the call's reference.
+  `/validate` answers OK for a good token.
+- `varek hooks serve --platform copilot` (D1, D7): both endpoints, the
+  bearer token passed through, `api-version` and `x-ms-correlation-id`
+  recorded, block at `--deadline-ms` (default 700). Two systemd units,
+  `tools/systemd/varek-copilot-{warden,front}.service`.
+- `varek hooks check --platform copilot URL [--token FILE]` (D8).
+- Records (D9): `copilot_*` fields on each call, a `hook_frame` per request,
+  `run_start` with `"platform":"copilot-studio"`, the hook line's values and
+  the Entra issuers and keys; `run_end` counts validations and unauthorized
+  requests. `varek policy suggest` names each tool in a comment, and
+  `varek refusals` the agent, environment and user.
+- The audit reads Copilot streams (D9): run_start against the policy's line,
+  each call's address read again from its type, the tenant and scope, the
+  token's application, each answer, reason and reference, the requests'
+  numbering, bad tokens' requests with nothing of their body, the planner's
+  context never kept, run_end's counts; it notes a plan step decided twice.
+- The OCSF export maps each Copilot call to an API Activity event with the
+  Entra user as its actor and the agent as `ai_agent`, Microsoft its
+  provider; each request to an event of its own.
+- `docs/install/copilot-studio-hooks.md`: the coverage table (D12), the
+  Entra application and its federated credential, the policy, the units,
+  nginx and Caddy, the check, "Block the query", the three stages.
+- `make test-v1560` (`tests/test_v1560.sh`, 203 checks, nine sections), in
+  CI; `tests/v1560_standins.py`, a stand-in Entra and Copilot Studio; the
+  cross-check's `--fuzz-v156` and `tests/v1560_cross.py`; the shared soak's
+  run I (`tests/soak_shared/soak_i.sh`, `agent_i.py`, `soak_check_i.py`,
+  D13).
+
+### Changed
+
+- Lint (D3, D11): an `mcp` rule on a `.copilot.invalid` address in a policy
+  without `hook copilot`, on any other address in a policy with it, or on a
+  `.copilot.invalid` address no type maps to, can never fire.
+- The grammar is 1.56; the Warden reports 1.56.0. The charts, the images,
+  the plan adapter, funding.json, the RHEL 9 guide and SECURITY.md's table
+  name 1.56.
+- `tests/v1550_cross.py` writes its calls and rules to `$V1550_CROSS_CALLS`
+  when set, for v1.56's cross-check.
+
+---
+
 ## [1.55.0] - 2026-12-17 — Claude Enterprise's tool calls, decided by VAREK (preview)
 
 Claude Enterprise's inference hook sends each tool call Claude is about to

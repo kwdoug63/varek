@@ -216,6 +216,9 @@ try:
             pass
         time.sleep(0.1)
     U = f"https://omcp.example.com:{ps}/"
+    if os.environ.get("V1550_CROSS_CALLS"):       # v1.56 step 4: tests/v1560_cross.py decides them too
+        with open(os.environ["V1550_CROSS_CALLS"], "w") as f:
+            json.dump({"calls": CALLS, "rules": RULES, "url": U, "seed": SEED}, f)
 
     # the proxy's run: the v1.48 agent, posting to / instead of /mcp/app1
     agent = open(os.path.join(HERE, "tests", "v1480_args_agent.py")).read()

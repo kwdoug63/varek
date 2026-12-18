@@ -262,7 +262,15 @@ Add the other environments to `environments=`, or remove the list, and set each 
 - **The token's checks** are in the Warden's stream: each refused token has a `hook_frame` record with answer `unauthorized`, rule `hook_token`, and the check that failed as its `deny_reason`. The token itself is never written. Each decided call's record names its token by its SHA-256, with its version, application and subject.
 - **Retries.** Microsoft sends no request ID and states no retries *(to confirm)*. Each request is decided as it comes, and its correlation ID and plan step are recorded.
 - **Entra's keys.** Entra rolls its signing keys. A token signed with a new key fetches the keys again, at most once a minute. Nothing needs restarting.
-- **The audit and the SIEM** come in step 4 of v1.56: `varek_audit.py` and `varek_ocsf.py` learn Copilot Studio's records then.
+- **The audit.** Give the audit the policy, the key the stream is signed with, and the stream's segments in order (`hooks.PID.jsonl`, then `.jsonl.2`, `.jsonl.3`, a segment each UTC day):
+
+  ```
+  python3 /opt/varek/tools/varek_audit.py --policy /etc/varek/copilot.policy --checker /opt/varek/tools/vdp_cert_check \
+      --pubkey /etc/varek/stream.key.pub /var/lib/varek/copilot/hooks.PID.jsonl /var/lib/varek/copilot/hooks.PID.jsonl.2
+  ```
+
+  It checks each call's certificate, each grant's use and each refusal, as for any run. It also checks `run_start` against the policy's `hook copilot` line, reads each call's address again from its tool type, checks the tenant and scope refusals, each token's application, each answer, reason and reference against its call, that no request is missing, and that no record holds the planner's context. A plan step decided more than once is a NOTE: Microsoft sends no idempotency key, so a retry is decided again. It ends `varek_audit: PASS`, or, for a dry run, `VERIFIED: DRY RUN, NOT ENFORCED` (exit 3).
+- **To a SIEM.** `varek_ocsf.py --follow /var/lib/varek/copilot/hooks.PID.jsonl --policy ... --checker ... -o events.jsonl` follows the stream across its segments. Each call becomes an OCSF API Activity event, with the Entra user as its actor and the agent as its AI agent.
 
 ## Trying it on one host, without Microsoft
 
@@ -278,5 +286,4 @@ Add the other environments to `environments=`, or remove the list, and set each 
 - Rules don't decide by user or agent in v1.56; `agents=` and `environments=` only scope the whole hook.
 - The planner's context is never read. A body over 1 MiB is blocked.
 - Tool `type`s, `id`s and names are Microsoft's, and can change. A type VAREK can't map is blocked, not passed.
-- The audit and OCSF export of Copilot Studio's records come in step 4.
 - Preview until the live run passes in a Power Platform environment (D13). Microsoft's side is a preview too.

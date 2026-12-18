@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """soak_check.py — judge a shared soak (soak.sh) of v1.28.1, v1.29.0,
 v1.31.0, v1.42.0's approvals, v1.46.0's data flow, v1.47.0's approvals
-from an identity provider, v1.48.0's MCP arguments and (soak_check_h.py)
-v1.55.0's Claude Enterprise hooks. Eight runs side by side:
+from an identity provider, v1.48.0's MCP arguments, (soak_check_h.py)
+v1.55.0's Claude Enterprise hooks and (soak_check_i.py) v1.56.0's Copilot
+Studio threat detection. Nine runs side by side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -925,6 +926,8 @@ def main():
     check_g(a, say, problems, D)
     import soak_check_h                              # v1.55.0: run H, Claude Enterprise's hooks (D13)
     soak_check_h.check_h(a, say, problems, D, a.pubkey)
+    import soak_check_i                              # v1.56.0: run I, Copilot Studio's threat detection (D13)
+    soak_check_i.check_i(a, say, problems, D, a.pubkey)
     try:
         lines = open(os.path.join(D, "rss.tsv")).read().splitlines()
         head = lines[0].split("\t")

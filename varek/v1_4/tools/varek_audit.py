@@ -6582,13 +6582,385 @@ class HooksCheck:
             self.tail.append("run_end of a run that enforces says it was a dry run")
 
 
-def hook_tenant_of(checker, policy):
-    """the policy's `hook claude tenant=` UUID as the checker reads it, or None"""
+def hook_line_of(checker, policy):
+    """the policy's hook line as the checker reads it (`hook claude TENANT
+    LINE` or `hook copilot TENANT APP AUDIENCE ENVS AGENTS LINE`), as its
+    words, or None when it has none"""
     r = subprocess.run([checker, policy, "hook"], capture_output=True, text=True)
     if r.returncode != 0:
         raise ValueError(r.stderr.strip() or "the checker could not read the policy's hook line")
     f = r.stdout.split()
-    return f[2] if len(f) >= 3 and f[0] == "hook" and f[1] == "claude" else None
+    return f if len(f) >= 3 and f[0] == "hook" else None
+
+
+def hook_tenant_of(checker, policy):
+    """the policy's `hook claude tenant=` UUID as the checker reads it, or None"""
+    f = hook_line_of(checker, policy)
+    return f[2] if f and f[1] == "claude" else None
+
+
+# ---------------------------------------------------------------- v1.56: Copilot Studio's streams
+
+COPILOT_CALL_DENY_RULES = ("policy_match", "default_deny_unknown", "hook_tenant", "hook_scope", "hook_unmapped",
+                           "hook_unreadable", "certificate_refused", "mcp_arguments", "revoked")
+COPILOT_FRAME_RULES = ("hook_size", "hook_deadline")      # a tool call refused with no call decided
+# the fields a request's records carry about it (each call's and its hook_frame alike)
+COPILOT_REQ_FIELDS = ("copilot_correlation_id", "copilot_api_version", "copilot_token_sha256", "copilot_token_version",
+                      "copilot_token_app", "copilot_token_sub")
+COPILOT_BODY_FIELDS = ("copilot_tool_id", "copilot_tool_type", "copilot_tool_name", "copilot_agent_id",
+                       "copilot_agent_tenant", "copilot_environment", "copilot_agent_version", "copilot_published",
+                       "copilot_user_id", "copilot_user_tenant", "copilot_trigger_id", "copilot_trigger_schema",
+                       "copilot_conversation_id", "copilot_plan_id", "copilot_plan_step_id",
+                       "copilot_parent_component_id", "copilot_planner_context_bytes",
+                       "copilot_planner_context_sha256")
+# D5: what a record may never hold of the planner's context
+COPILOT_PLANNER_WORDS = ("userMessage", "thought", "chatHistory", "previousToolOutputs", "plannerContext",
+                         "copilot_user_message", "copilot_thought", "copilot_chat_history")
+
+
+def copilot_address(tool_type):
+    """v1.56 (D3): a Copilot Studio tool type's address, as a rule names it
+    (canonical, with its port), read here apart from the Warden's
+    vdp_copilot_tool_url: the type lowercased, a trailing "tooldefinition"
+    dropped, under .copilot.invalid; None when it maps to none"""
+    if not isinstance(tool_type, str) or not 1 <= len(tool_type) <= 128 or \
+            not re.fullmatch(r"[A-Za-z0-9]+", tool_type):
+        return None
+    k = tool_type.lower()
+    if len(k) > 14 and k.endswith("tooldefinition"):
+        k = k[:-14]
+    return f"https://{k}.copilot.invalid:443/" if len(k) <= 63 else None
+
+
+class CopilotCheck:
+    """v1.56 (docs/security/v1.56-copilot-studio.md, D9): a Copilot Studio
+    stream, the Warden's `--decide-hooks` run under a `hook copilot` line.
+    Each request is one hook_frame record, numbered in order. A tool call's
+    request decided under the policy has exactly one call record before it,
+    on the address its toolDefinition.type gives (D3, read again here), by
+    its id, with its token's application the policy's (D2) and its agent in
+    the policy's tenant, environments and agents unless refused for them
+    before any rule (D4). The frame's answer is allow exactly when its call
+    was allowed (D6; in a dry run, always allow, and the refusals let
+    through are marked); a block names the call by its tool's name and
+    references its record. A request whose token failed is answered
+    unauthorized, with no call and nothing of its body (D2); /validate is
+    answered ok only with a good token (D1). No record holds the planner's
+    context, only its size and digest (D5). Two decisions of one correlation
+    ID and plan step are reported (D7). run_start and run_end are a Copilot
+    hook run's."""
+
+    def __init__(self, rs, run, line, problems, head, tail, refused, args):
+        self.rs, self.run = rs, run
+        self.problems, self.head, self.tail = problems, head, tail
+        self.refused, self.args = refused, args
+        f = line if line and line[1] == "copilot" and len(line) >= 7 else None
+        self.tenant, self.app, self.aud = (f[2], f[3], f[4]) if f else (None, None, None)
+        self.envs = f[5].split(",") if f and f[5] != "-" else []
+        self.agents = f[6].split(",") if f and f[6] != "-" else []
+        self.line = f
+        self.dry = rs.get("dry_run") is True
+        self.pending = []                # the call record(s) not yet in a frame: [(seq, rec)]
+        self.frames = self.last_frame = 0
+        self.allowed = self.denied = self.calls = self.calls_ok = self.let_through = 0
+        self.validates = self.unauthorized = 0
+        self.by_rule = {}
+        self.steps = {}                  # (correlation ID, plan ID, plan step) -> frames decided
+        self.check_start()
+
+    def check_start(self):
+        rs, head = self.rs, self.head
+        if rs.get("platform") != "copilot-studio":
+            head.append(f"run_start's platform {rs.get('platform')!r} is not copilot-studio")
+        if self.line is None:
+            head.append("the policy has no `hook copilot` line, but the stream is a Copilot Studio hook run's")
+            return
+        for k, want in (("tenant", self.tenant), ("app", self.app), ("audience", self.aud)):
+            if rs.get(k) != want:
+                head.append(f"run_start's {k} {rs.get(k)!r} is not the policy's ({want})")
+        for k, want in (("environments", self.envs), ("agents", self.agents)):
+            got = rs.get(k)
+            if (got.split(",") if isinstance(got, str) else [] if got is None else None) != want:
+                head.append(f"run_start's {k} {got!r} is not the policy's ({','.join(want) or 'none'})")
+        iss, keys = rs.get("entra_issuers"), rs.get("entra_keys")
+        t = self.tenant
+        if not (isinstance(iss, list) and len(iss) == 2 and all(isinstance(x, str) and x.startswith("https://")
+                                                                 for x in iss) and
+                iss[0].endswith(f"/{t}/v2.0") and iss[1].endswith(f"/{t}/")):
+            head.append(f"run_start's Entra issuers {iss!r} are not the tenant's (AUTHORITY/{t}/v2.0 and STS/{t}/)")
+        elif not (isinstance(keys, str) and keys == iss[0][:-len("/v2.0")] + "/discovery/v2.0/keys"):
+            head.append(f"run_start's Entra keys {keys!r} are not the v2.0 issuer's tenant's keys")
+        for k, what in (("hooks_helper_sha256", "the body parser"), ("secrets_binary_sha256", "warden-secrets")):
+            if not (isinstance(rs.get(k), str) and HEX64.fullmatch(rs[k])):
+                head.append(f"run_start has no hash of {what} ({k})")
+        if type(rs.get("hooks_argument_pointers")) is not int or rs["hooks_argument_pointers"] < 0:
+            head.append("run_start does not count the argument pointers the parser was given")
+        if "dry_run" in rs and rs["dry_run"] is not True:
+            head.append(f"run_start's dry_run {rs['dry_run']!r} is not true (a run that enforces leaves it out)")
+        extra = [f for f in HOOK_RUN_FIELDS if f in rs]
+        if extra:
+            head.append(f"run_start of a hook run carries an agent's fields: {', '.join(extra)}")
+
+    def planner(self, where, r):
+        """D5: the planner's context, never in a record"""
+        bad = [k for k in r if k in COPILOT_PLANNER_WORDS]
+        if bad:
+            self.problems.append(f"{where}: holds the planner's context ({', '.join(bad)}), which is never kept (D5)")
+        if ("copilot_planner_context_bytes" in r) != ("copilot_planner_context_sha256" in r) or \
+                ("copilot_planner_context_sha256" in r and
+                 not (isinstance(r["copilot_planner_context_sha256"], str) and
+                      HEX64.fullmatch(r["copilot_planner_context_sha256"]) and
+                      type(r.get("copilot_planner_context_bytes")) is int and r["copilot_planner_context_bytes"] >= 0)):
+            self.problems.append(f"{where}: the planner's context without its size and SHA-256 together (D5)")
+
+    def token(self, where, r):
+        """D2: a request decided past its token: the token's hash, version
+        and application, the policy's"""
+        sha, ver, app = r.get("copilot_token_sha256"), r.get("copilot_token_version"), r.get("copilot_token_app")
+        if not (isinstance(sha, str) and HEX64.fullmatch(sha)) or ver not in ("1.0", "2.0"):
+            self.problems.append(f"{where}: decided without its token's SHA-256 and version (D2)")
+        elif not isinstance(app, str) or app.lower() != str(self.app).lower():
+            self.problems.append(f"{where}: decided under a token of the application {app!r}, not the policy's "
+                                 f"({self.app}) (D2)")
+
+    def rec(self, rec, pos):
+        seq, problems = rec.get("seq"), self.problems
+        self.calls += 1
+        if rec.get("action") != "net.mcp" or rec.get("hook") != "copilot":
+            problems.append(f"seq {seq}: a {rec.get('action')} record in a Copilot Studio hook run, which decides "
+                            f"only Copilot Studio's tool calls")
+            return
+        fr = rec.get("hook_frame")
+        if type(fr) is not int or fr <= self.last_frame or "hook_call" in rec or "hook_request_id" in rec:
+            problems.append(f"seq {seq}: a Copilot call with no place in a request not yet recorded "
+                            f"(hook_frame {fr!r})")
+            return
+        if self.pending:
+            problems.append(f"seq {seq}: a second call record before request {fr}'s hook_frame record (one "
+                            f"request, one call, D6)")
+        self.pending.append((seq, rec))
+        if rec.get("agent_pid") != 0:
+            problems.append(f"seq {seq}: a hook call recorded with agent pid {rec.get('agent_pid')!r} (no agent runs)")
+        self.planner(f"seq {seq}", rec)
+        self.token(f"seq {seq}", rec)
+        dfin, raw, rule = rec.get("decision_final"), rec.get("decision_raw"), rec.get("rule")
+        enforced = rec.get("enforced", True)
+        self.by_rule[rule] = self.by_rule.get(rule, 0) + 1
+        if dfin == "ALLOW":
+            if rule != "mcp_allowed" or raw != "ALLOW":
+                problems.append(f"seq {seq}: a Copilot call allowed by {rule!r} (raw {raw!r}): only an mcp rule "
+                                f"allows one")
+            if "enforced" in rec:
+                problems.append(f"seq {seq}: an allowed hook call marked enforced {rec['enforced']!r}")
+            self.calls_ok += 1
+        elif dfin == "DENY":
+            if rule not in COPILOT_CALL_DENY_RULES:
+                problems.append(f"seq {seq}: a Copilot call refused by {rule!r}, which the Warden does not write")
+            if not isinstance(rec.get("hook_why"), str) or not rec["hook_why"]:
+                problems.append(f"seq {seq}: a refused hook call without why (hook_why)")
+            if any(k in rec for k in ("cert_grant", "cert_grant_use", "cert_witness")):
+                problems.append(f"seq {seq}: a refused hook call carrying a certificate or a grant's use")
+            if self.dry:
+                if enforced is not False:
+                    problems.append(f"seq {seq}: a hook call refused in a dry run, not marked as let through")
+                else:
+                    self.let_through += 1
+            elif enforced is not True:
+                problems.append(f"seq {seq}: a hook call refused in a run that enforces, marked enforced {enforced!r}")
+        else:
+            problems.append(f"seq {seq}: a hook call decided {dfin!r}, which the Warden does not write")
+        # D4: the agent's tenant, environment and agent, before any rule
+        at, env, ag = rec.get("copilot_agent_tenant"), rec.get("copilot_environment"), rec.get("copilot_agent_id")
+        in_tenant = isinstance(at, str) and at.lower() == str(self.tenant).lower()
+        in_scope = (not self.envs or env in self.envs) and (not self.agents or ag in self.agents)
+        if rule == "hook_tenant" and in_tenant:
+            problems.append(f"seq {seq}: refused as another tenant's, but its agent's tenant is the policy's")
+        elif rule == "hook_scope" and (not in_tenant or in_scope):
+            problems.append(f"seq {seq}: refused as out of scope, but its agent and environment are in the "
+                            f"policy's lists" if in_scope else f"seq {seq}: refused as out of scope, but its "
+                            f"agent's tenant is not the policy's (hook_tenant comes first)")
+        elif rule not in ("hook_tenant", "hook_scope", "hook_unreadable") and not in_tenant:
+            problems.append(f"seq {seq}: decided under the policy, but its agent's tenant {at!r} is not the "
+                            f"policy's (D4)")
+        elif rule not in ("hook_tenant", "hook_scope", "hook_unreadable") and not in_scope:
+            problems.append(f"seq {seq}: decided under the policy, but its agent {ag!r} or environment {env!r} is "
+                            f"not in the policy's lists (D4)")
+        # D3: its address, from its type, and its id
+        tg, rs_ = rec.get("target"), rec.get("resolved")
+        tid, ttype = rec.get("copilot_tool_id"), rec.get("copilot_tool_type")
+        if not isinstance(tg, str) or not isinstance(rs_, str):
+            problems.append(f"seq {seq}: a hook call without its object")
+            return
+        addr = copilot_address(ttype)
+        if rule in ("hook_unmapped", "hook_tenant", "hook_scope", "hook_unreadable"):
+            # no object decided
+            if rs_ or tg != f"-#tools/call#{tid if isinstance(tid, str) else ''}":
+                problems.append(f"seq {seq}: a Copilot call refused as {rule} with an object decided")
+            if rule == "hook_unmapped" and addr is not None and isinstance(tid, str) and tid and \
+                    all(0x20 < ord(c) < 0x7f for c in tid) and "#" not in tid and \
+                    "a rule can name" not in str(rec.get("hook_why")):
+                problems.append(f"seq {seq}: a Copilot call refused as unmapped, but its type {ttype!r} maps it "
+                                f"to {addr}")
+            if rule == "hook_unreadable" and isinstance(tid, str) and tid:
+                problems.append(f"seq {seq}: a Copilot call refused as unreadable, though it has an id")
+            return
+        if addr is None:
+            problems.append(f"seq {seq}: a Copilot call decided on {tg!r}, but its type {ttype!r} maps it to no "
+                            f"address (D3)")
+            return
+        if not isinstance(tid, str) or tg != f"{addr}#tools/call#{tid}":
+            problems.append(f"seq {seq}: a Copilot call decided on {tg!r}, not on {addr}#tools/call#{tid} "
+                            f"(its type's address and its id, D3)")
+            return
+        if rs_ != tg and not rs_.startswith(tg + "#"):
+            problems.append(f"seq {seq}: a hook call whose object {rs_!r} is not one of {tg!r}")
+            return
+        b = mcp_base(rs_)
+        self.args.add(rs_[:b].encode().hex() or "=",
+                      {"seq": seq, "obo": rec.get("obo"), "part": rs_[b + 1:] if b < len(rs_) else None,
+                       "hashed": rec.get("args_hashed"), "sha": rec.get("args_sha256"), "rule": rule,
+                       "obj": rs_, "ts": rec.get("timestamp_ns"), "line": rec.get("policy_line")})
+        if dfin == "DENY" and rule in ("policy_match", "default_deny_unknown") and rec.get("args_hashed") is not True:
+            self.refused.add(rs_.encode().hex(), {"seq": seq, "rule": rule, "policy_line": rec.get("policy_line"),
+                                                 "obo": rec.get("obo"), "action": "net.mcp", "_held": 0})
+
+    def ev(self, e):
+        if e.get("event") != "hook_frame":
+            return
+        problems = self.problems
+        fr = e.get("frame")
+        self.frames += 1
+        if type(fr) is not int or fr != self.last_frame + 1:
+            problems.append(f"request {fr!r} where request {self.last_frame + 1} was expected (a request is missing "
+                            f"or repeated)")
+            if type(fr) is not int:
+                return
+        self.last_frame = fr
+        calls, self.pending = self.pending, []
+        where = f"request {fr}"
+        if e.get("hook") != "copilot":
+            problems.append(f"{where}: a hook_frame record of hook {e.get('hook')!r} in a Copilot Studio run")
+        if any(r.get("hook_frame") != fr for _, r in calls):
+            problems.append(f"{where}: a call record of another request before it")
+        seqs = [s for s, _ in calls]
+        if e.get("decisions") != seqs or e.get("calls") != len(seqs):
+            problems.append(f"{where}: lists the decisions {e.get('decisions')!r} ({e.get('calls')!r} calls), but "
+                            f"the stream holds {seqs!r} for it")
+        self.planner(where, e)
+        typ, rule, ans = e.get("type"), e.get("rule"), e.get("answer")
+        ref, reason = e.get("reference_id"), e.get("deny_reason")
+        fref = f"varek:{self.run}:f{fr}"
+        want_enf = False if self.dry else "by_platform"
+        if e.get("enforced") != want_enf:
+            problems.append(f"{where}: enforced {e.get('enforced')!r}, not {want_enf!r}"
+                            + (" (a dry run enforces nothing)" if self.dry else " (only Copilot Studio enforces an "
+                                                                              "answer)"))
+        # D2: a request whose token failed: 401, nothing of its body, nothing decided
+        if rule == "hook_token":
+            self.unauthorized += 1
+            if ans != "unauthorized" or typ not in ("validate", "tool_call") or calls:
+                problems.append(f"{where}: refused for its token, but answered {ans!r} ({typ!r}, {len(calls)} "
+                                f"call(s) decided)")
+            body = [k for k in COPILOT_BODY_FIELDS + COPILOT_REQ_FIELDS[2:] if k in e]
+            if body:
+                problems.append(f"{where}: refused for its token, but its record holds {', '.join(body)}: a request "
+                                f"whose token fails is not read (D2)")
+            if ref != fref or not (isinstance(reason, str) and reason.startswith("VAREK refused the request: ")):
+                problems.append(f"{where}: refused for its token, without its reason and its reference ({fref})")
+            return
+        if ans == "unauthorized":
+            problems.append(f"{where}: answered unauthorized by {rule!r} (only hook_token is)")
+            return
+        self.token(where, e)
+        for k in COPILOT_REQ_FIELDS + COPILOT_BODY_FIELDS:
+            for s, r in calls:
+                if r.get(k) != e.get(k):
+                    problems.append(f"{where}: its {k} {e.get(k)!r} is not its call's (seq {s}: {r.get(k)!r})")
+        if typ == "validate":
+            if rule != "hook_validate" or ans != "ok" or calls:
+                problems.append(f"{where}: a /validate answered {ans!r} by {rule!r} (D1: ok, by hook_validate, with "
+                                f"a good token)")
+            else:
+                self.validates += 1
+            return
+        if rule == "hook_validate" or ans == "ok":
+            problems.append(f"{where}: a {typ!r} request answered {ans!r} by {rule!r}")
+            return
+        if ans not in ("allow", "block"):
+            problems.append(f"{where}: answered {ans!r}")
+            return
+        if typ == "unreadable":
+            would, name = "block", None
+            if rule != "hook_unreadable" or calls:
+                problems.append(f"{where}: an unreadable request refused as {rule!r}, or with a call decided")
+        elif typ != "tool_call":
+            problems.append(f"{where}: a request of type {typ!r}")
+            return
+        elif rule in COPILOT_FRAME_RULES:
+            would, name = "block", None
+            if calls:
+                problems.append(f"{where}: refused as {rule}, which decides nothing, with a call decided")
+        else:
+            if len(calls) != 1:
+                problems.append(f"{where}: a tool call answered by {rule!r} with {len(calls)} calls decided (one "
+                                f"request, one call)")
+                return
+            c = calls[0][1]
+            ok = c.get("decision_final") == "ALLOW"
+            would = "allow" if ok else "block"
+            want_rule = "hook_allowed" if ok else c.get("rule")
+            if rule != want_rule:
+                problems.append(f"{where}: recorded as decided by {rule!r}, but its call says {want_rule!r}")
+            tn, ti = c.get("copilot_tool_name"), c.get("copilot_tool_id")
+            name = tn if isinstance(tn, str) and tn else ti if isinstance(ti, str) else "a tool call"
+            k = (e.get("copilot_correlation_id"), e.get("copilot_plan_id"), e.get("copilot_plan_step_id"))
+            if k[0] or k[2]:
+                self.steps.setdefault(k, []).append(fr)
+        if self.dry:
+            if ans != "allow":
+                problems.append(f"{where}: in a dry run, answered {ans!r}: every request with a good token is let "
+                                f"through")
+        elif ans != would:
+            problems.append(f"{where}: answered {ans}, but its call calls for {would} (D6)")
+        if would == "allow":
+            if "deny_reason" in e or "reference_id" in e:
+                problems.append(f"{where}: allowed, with a block's reason or reference")
+        else:
+            want_ref = f"varek:{self.run}:{calls[0][0]}" if calls else fref
+            if ref != want_ref:
+                problems.append(f"{where}: its reference {ref!r} is not {'its call' if calls else 'the request'}'s "
+                                f"record ({want_ref})")
+            if not (isinstance(reason, str) and 0 < len(reason) <= 700):
+                problems.append(f"{where}: a block without its reason")
+            elif name is not None and not reason.startswith(f"VAREK refused {name[:200]}: "):
+                problems.append(f"{where}: its reason does not name its tool ({name!r})")
+        if ans == "allow":
+            self.allowed += 1
+        else:
+            self.denied += 1
+
+    def finish(self, meta, complete):
+        if self.pending:
+            (self.tail if complete else self.problems).append(
+                f"{len(self.pending)} call record(s) with no hook_frame record" +
+                ("" if complete else " (the stream is incomplete)"))
+        self.twice = {k: v for k, v in self.steps.items() if len(v) > 1}
+        end = meta.get("run_end")
+        if not isinstance(end, dict):
+            return
+        if end.get("mode") != "hooks":
+            self.tail.append(f"run_end's mode {end.get('mode')!r} is not the hook run's")
+        for k, have in (("frames", self.frames), ("validates", self.validates), ("unauthorized", self.unauthorized)):
+            if end.get(k) != have:
+                self.tail.append(f"run_end counts {end.get(k)!r} {k}, the stream holds {have}")
+        if type(end.get("helper_restarts")) is not int or end["helper_restarts"] < 0:
+            self.tail.append("run_end does not count the body parser's restarts")
+        if self.dry:
+            if end.get("dry_run") is not True or end.get("not_enforced") != self.let_through:
+                self.tail.append(f"run_end of a dry run counts {end.get('not_enforced')!r} calls let through, the "
+                                 f"stream holds {self.let_through}")
+        elif "dry_run" in end or "not_enforced" in end:
+            self.tail.append("run_end of a run that enforces says it was a dry run")
 
 
 def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_ports, launches_policy,
@@ -6612,12 +6984,16 @@ def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, 
     k["loop"].grants = k["grants"]
     k["refused_req"], k["mcp_args"] = Spool(), Spool()
     try:
-        tenant = hook_tenant_of(a.checker, a.policy)
+        line = hook_line_of(a.checker, a.policy)
     except (OSError, ValueError) as e:
         sec["hooks_head"].append(f"checker failed on the policy's hook line: {e}")
-        tenant = None
-    k["hooks"] = HooksCheck(rs, run, tenant, sec["hooks"], sec["hooks_head"], sec["hooks_tail"],
-                            k["refused_req"], k["mcp_args"])
+        line = None
+    if rs.get("platform") == "copilot-studio":                     # v1.56
+        k["hooks"] = CopilotCheck(rs, run, line, sec["hooks"], sec["hooks_head"], sec["hooks_tail"],
+                                  k["refused_req"], k["mcp_args"])
+    else:
+        k["hooks"] = HooksCheck(rs, run, line[2] if line and line[1] == "claude" else None, sec["hooks"],
+                                sec["hooks_head"], sec["hooks_tail"], k["refused_req"], k["mcp_args"])
     k["recs"] = [lambda r, pos, line: k["grants"].rec(r),
                  lambda r, pos, line: k["loop"].rec(r, pos),
                  lambda r, pos, line: k["hooks"].rec(r, pos)]
@@ -6645,13 +7021,28 @@ def report_hooks(a, meta, sec, k, integrity, run, warden, complete, nrec, prules
                     sec["certs"].append(f"seq {seq}: certificate for {resolved!r} refused: {o.get('why')}")
     check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"])
     nargs, nhashed, ncompared = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"], prules)
-    print(f"varek_audit: run {run} (Warden {warden}, hooks{', DRY RUN' if hk.dry else ''}, "
-          f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records in {hk.frames} frames "
-          f"({hk.allowed} answered allow, {hk.denied} deny), {hk.calls_ok} calls allowed, {checked} certificates "
-          f"re-checked, {len(k['refused_req'])} refusals asked of the policy again")
-    print(f"varek_audit: hooks: tenant {meta.get('run_start', {}).get('tenant')}; prompts {hk.prompts}, connection "
-          f"tests {hk.tests}, prompts refused {hk.prompts_refused}"
-          + (f"; {hk.let_through} refused call(s) let through" if hk.dry else ""))
+    if isinstance(hk, CopilotCheck):                                # v1.56
+        print(f"varek_audit: run {run} (Warden {warden}, Copilot Studio hooks{', DRY RUN' if hk.dry else ''}, "
+              f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records in {hk.frames} requests "
+              f"({hk.allowed} answered allow, {hk.denied} block, {hk.validates} validations, {hk.unauthorized} "
+              f"unauthorized), {hk.calls_ok} calls allowed, {checked} certificates re-checked, "
+              f"{len(k['refused_req'])} refusals asked of the policy again")
+        print(f"varek_audit: hooks: tenant {hk.tenant}, app {hk.app}, audience {hk.aud}"
+              + (f", environments {','.join(hk.envs)}" if hk.envs else "")
+              + (f", agents {','.join(hk.agents)}" if hk.agents else "")
+              + (f"; {hk.let_through} refused call(s) let through" if hk.dry else ""))
+        if hk.twice:                                                    # D7: reported, not refused
+            print(f"varek_audit: NOTE {len(hk.twice)} plan step(s) decided more than once (one correlation ID and "
+                  f"plan step): " + "; ".join(f"{c} {p}/{s}: requests {', '.join(map(str, v))}"
+                                              for (c, p, s), v in list(hk.twice.items())[:5]))
+    else:
+        print(f"varek_audit: run {run} (Warden {warden}, hooks{', DRY RUN' if hk.dry else ''}, "
+              f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records in {hk.frames} frames "
+              f"({hk.allowed} answered allow, {hk.denied} deny), {hk.calls_ok} calls allowed, {checked} certificates "
+              f"re-checked, {len(k['refused_req'])} refusals asked of the policy again")
+        print(f"varek_audit: hooks: tenant {meta.get('run_start', {}).get('tenant')}; prompts {hk.prompts}, "
+              f"connection tests {hk.tests}, prompts refused {hk.prompts_refused}"
+              + (f"; {hk.let_through} refused call(s) let through" if hk.dry else ""))
     if nargs or nhashed:
         print(f"varek_audit: MCP arguments: {nargs} call(s) decided on the arguments the policy names"
               + (f"; {nhashed} recorded as their digest" if nhashed else "")
