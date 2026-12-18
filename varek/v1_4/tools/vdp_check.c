@@ -213,7 +213,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow|propose\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow|propose|hook\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -443,6 +443,13 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    /* v1.55 step 1: the policy's `hook` line, as this parser read it
+     * (vdp_cert_check and the oracle print the same line) */
+    if (!strcmp(argv[2], "hook")) {
+        if (g_pol.hook_line) printf("hook claude %s %d\n", g_pol.hook_tenant, g_pol.hook_line);
+        else printf("none\n");
+        return 0;
+    }
     /* v1.46 step 1: the labels and the rules that name them, as this parser
      * read them (vdp_cert_check and the oracle print the same lines) */
     if (!strcmp(argv[2], "labels")) {
@@ -583,6 +590,27 @@ int main(int argc, char **argv) {
             if (g_pol.rules[i].kind == VDP_KIND_HOST &&
                 !vdp_host_rule_ok(&g_pol.rules[i], hw, sizeof hw))
                 hostnever++;
+            /* v1.55 step 1 (D11): the .hooks.invalid addresses are a hook
+             * policy's (D2, D3), and no connection reaches one (RFC 6761);
+             * without the policy's `hook` line no frame does either. And a
+             * hook policy decides only mcp rules: frames carry no file,
+             * launch or connection. */
+            const vdp_rule_t *hr = &g_pol.rules[i];
+            size_t hhl = strlen(hr->req_host), hsl = sizeof ".hooks.invalid" - 1;
+            if (!g_pol.hook_line && hr->kind == VDP_KIND_MCP &&
+                (!strcmp(hr->req_host, "hooks.invalid") ||
+                 (hhl > hsl && !strcmp(hr->req_host + hhl - hsl, ".hooks.invalid")))) {
+                printf("%s:%d: mcp rule can never fire: %s is a Claude Enterprise hook address, and the "
+                       "policy has no `hook claude` line\n", argv[1], hr->line, hr->req_host);
+                dead++;
+                continue;
+            }
+            if (g_pol.hook_line && hr->kind != VDP_KIND_MCP) {
+                printf("%s:%d: %s rule can never fire: a policy with a `hook` line decides only mcp rules\n",
+                       argv[1], hr->line, vdp_kind_name(hr->kind));
+                dead++;
+                continue;
+            }
             /* v1.26.1: a request rule whose exact host no host rule allows on
              * its port is never reached: the connection is refused first */
             if ((g_pol.rules[i].kind == VDP_KIND_REQUEST || g_pol.rules[i].kind == VDP_KIND_MCP) &&

@@ -2122,6 +2122,17 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                     rc = fail(err, en, name, ln, "credential before require warden 1.28");
                 else
                     rc = parse_credential(name, ln, tok, nt, p, err, en, req_maj, req_min);
+            } else if (!strcmp(tok[0], "hook")) {
+                /* v1.55 step 1: hook claude tenant=UUID, a lowercase 8-4-4-4-12 UUID */
+                const char *u = nt == 3 && !strncmp(tok[2], "tenant=", 7) ? tok[2] + 7 : "";
+                int ok = nt == 3 && !strcmp(tok[1], "claude") && strlen(u) == 36;
+                for (int k = 0; ok && k < 36; k++)
+                    ok = (k == 8 || k == 13 || k == 18 || k == 23) ? u[k] == '-'
+                         : ((u[k] >= '0' && u[k] <= '9') || (u[k] >= 'a' && u[k] <= 'f'));
+                if (!ver_ge(req_maj, req_min, 1, 55)) rc = fail(err, en, name, ln, "hook before 1.55");
+                else if (!ok) rc = fail(err, en, name, ln, "bad hook");
+                else if (p->hook_line) rc = fail(err, en, name, ln, "hook twice");
+                else { memcpy(p->hook_tenant, u, 37); p->hook_line = ln; }
             } else if (!strcmp(tok[0], "mcp") && nt >= 2 && !strcmp(tok[1], "gateway")) {
                 /* v1.43: mcp gateway URL (https, a host name) */
                 char cu[4096], gh[254];
@@ -2218,7 +2229,8 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
             size_t ul = strlen(p->gw_url[g]);
             if (r->clen > ul && !strncmp(r->c, p->gw_url[g], ul) && r->c[ul] == '#') via_gw = true;
         }
-        if (via_gw) continue;
+        /* v1.55 step 1: a hook policy's mcp rules are read from its frames */
+        if (via_gw || (p->hook_line && r->kind == VDPC_MCP)) continue;
         int bad = !p->proxy_inspect;
         bool on = false;
         if (p->proxy_nports == 0) on = r->rport == 80 || r->rport == 443;
@@ -3355,7 +3367,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     if (memchr(text, '\0', len)) return fail(err, en, "grant", 0, "NUL byte in grant");
     /* The grant's allow lines, read as a policy's (with the policy's proxy
      * settings, which request and mcp rules need), the other lines blank. */
-    size_t cap = len + 64 + 16 * 8 + 64 * 280 + 16 * 4112 + 64;    /* v1.43: and the gateways */
+    size_t cap = len + 64 + 16 * 8 + 64 * 280 + 16 * 4112 + 64 + 64; /* v1.43: and the gateways; v1.55: the hook line */
     char *buf = malloc(cap);
     if (!buf) return fail(err, en, "grant", 0, "out of memory");
     size_t bl = 0;
@@ -3365,6 +3377,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     BADD("require warden %d.%d\n", VDPC_GRAMMAR_MAJOR, VDPC_GRAMMAR_MINOR); hdr++;
     if (p->proxy) { BADD("%s\n", p->proxy_inspect ? "proxy inspect" : "proxy on"); hdr++; }
     for (size_t i = 0; i < p->ngw; i++) { BADD("mcp gateway %s\n", p->gw_url[i]); hdr++; }   /* v1.43 */
+    if (p->hook_line) { BADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; }     /* v1.55 step 1 */
     if (p->proxy_nports) {
         BADD("proxy ports");
         for (size_t i = 0; i < p->proxy_nports; i++) BADD(" %u", p->proxy_ports[i]);

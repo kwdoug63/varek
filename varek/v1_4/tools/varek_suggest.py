@@ -290,7 +290,7 @@ def collect(records, keep=None, sticky=frozenset()):
                                     "deny_line": None, "action": set(), "held": held})
         it["n"] += 1
         it["action"].add(act)
-        if isinstance(r.get("agent_pid"), int):
+        if isinstance(r.get("agent_pid"), int) and r["agent_pid"] > 0:   # v1.55: a hook frame's is 0
             it["pids"].add(r["agent_pid"])
         obo = r.get("obo")
         if isinstance(obo, list) and obo and isinstance(obo[-1], str) and obo[-1].startswith("subagent:"):
@@ -431,12 +431,21 @@ def _comment(it):
 
 def _header(rs, policy_path, policy_sha):
     run = rs.get("run", "?") if isinstance(rs, dict) else "?"
-    mode = "dry run (not enforcing)" if isinstance(rs, dict) and rs.get("mode") == "dry_run" else "enforcing"
+    rs = rs if isinstance(rs, dict) else {}
+    # v1.55 step 2: a hooks Warden's run_start says "mode":"hooks" and marks
+    # a dry run "dry_run":true (D9)
+    dry = rs.get("mode") == "dry_run" or rs.get("dry_run") is True
+    mode = "dry run (not enforcing)" if dry else "enforcing"
+    hooks = rs.get("mode") == "hooks"
+    if hooks:
+        mode = "Claude Enterprise hooks, " + mode
+    check = ("`varek hooks serve --dry-run --policy FILE --streams DIR ...`" if hooks
+             else "`varek run --dry-run --policy FILE -- <agent>`")
     return [
         "# DRAFT POLICY written by `varek policy suggest` from ONE run. It is not a reviewed policy:",
         "# it writes down what the agent did, not whether it should have done it. Read every",
         "# suggested rule (below the policy as it was) before installing it with `varek policy use`,",
-        "# and check it with a dry run: `varek run --dry-run --policy FILE -- <agent>`.",
+        f"# and check it with a dry run: {check}.",
         f"# run {run}, {mode}; policy {policy_path} (sha256 {policy_sha})",
     ]
 

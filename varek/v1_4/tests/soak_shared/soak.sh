@@ -62,6 +62,14 @@
 #      before it. The status rule compares the new status with the prior
 #      one (arg /status ne /prior_status) in place of setting it, and drops
 #      the note: a change to the same status is refused.
+#   H  (v1.55.0) Claude Enterprise's hooks (soak_h.sh): the front (`varek
+#      hooks serve`) and `warden --decide-hooks`, its stream signed and in a
+#      segment a UTC day; agent_h.py, a stand-in for Anthropic's sender, posts
+#      signed frames each turn: a tool-call frame in a rotation of five, the
+#      same again (a retry), a bad signature, prompts; every tenth turn a
+#      stale one, a config-test and a step_up call soak_approver.py approves;
+#      every hundredth a file frame and another organization's; the secret
+#      rotated half-way through. The OCSF export follows its stream.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -80,7 +88,7 @@
 # --check-only redoes the steps after the runs (C's draft, then soak_check.py)
 # on a finished soak's DIR.
 #
-# It writes DIR/{a,b,c,d,e,f,g}/ and, at the end, DIR/report.txt. It holds the
+# It writes DIR/{a,b,c,d,e,f,g,h}/ and, at the end, DIR/report.txt. It holds the
 # terminal for the whole run: start it with setsid nohup (see README.md).
 set -u
 
@@ -100,7 +108,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ "$(id -u)" = 0 ] || { echo "soak.sh: run as root (the Warden, its proxy and warden-secrets need it)"; exit 2; }
-for b in warden warden-proxy warden-secrets warden-notify tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
+for b in warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
     [ -x "$V14/$b" ] || { echo "soak.sh: build first: make -C $V14 all tests/v1281_sub"; exit 2; }
 done
 python3 -c 'import cryptography' 2>/dev/null || { echo "soak.sh: needs python3-cryptography (apt-get install -y python3-cryptography)"; exit 2; }
@@ -147,7 +155,7 @@ finish() {
 if [ "$CHECK_ONLY" = 1 ]; then
     [ -n "$OUT" ] && [ -s "$OUT/a/verdicts.log" ] && [ -s "$OUT/b/verdicts.log" ] && [ -s "$OUT/c/verdicts.log" ] &&
         [ -s "$OUT/d/verdicts.log" ] && [ -s "$OUT/e/verdicts.log" ] && [ -s "$OUT/f/verdicts.log" ] &&
-        [ -s "$OUT/g/verdicts.log" ] ||
+        [ -s "$OUT/g/verdicts.log" ] && [ -s "$OUT/h/agent.jsonl" ] ||
         { echo "soak.sh: --check-only needs --out DIR of a soak whose runs finished"; exit 2; }
     echo "soak.sh: the steps after the runs again, on $OUT (--check-only)"
     rm -f "$OUT/c/draft.txt" "$OUT/c/draft.log" "$OUT/c/draft.jsonl" "$OUT/c/draft.err"
@@ -508,9 +516,13 @@ GOPTS=(--dns-server "127.0.0.1:$DP" --trust-bundle "$OUT/a/bundle.pem")
 "$V14/warden" "$POLG" "${GOPTS[@]}" --check-startup > "$OUT/g/check.out" 2>&1 ||
     { cat "$OUT/g/check.out"; echo "soak.sh: run G's Warden would not start"; exit 1; }
 
-# --- the seven runs ------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- the eight runs ------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G and H), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
+# run H (v1.55.0): its own script, which can also run alone (soak_h.sh)
+"$HERE/soak_h.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/h" ${KEY:+--sign-key "$KEY"} \
+    > "$OUT/h.out" 2>&1 &
+WH=$!
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
     > "$OUT/a/agent.jsonl" 2> "$OUT/a/verdicts.log" &
@@ -583,8 +595,9 @@ wait "$WD"; RD=$?
 wait "$WE"; RE=$?
 wait "$WF"; RF=$?
 wait "$WG"; RG=$?
+wait "$WH"; RH=$?
 wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG)"
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH)"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 

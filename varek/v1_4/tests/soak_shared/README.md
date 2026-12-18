@@ -1,10 +1,11 @@
-# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0 and v1.51.0
+# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.51.0 and v1.55.0
 
 One 24-hour soak, first for the three releases after v1.28.0 (run from the
 v1.31 branch, its Warden all three), since run for each release; v1.42.0
 adds run D, its approvals, v1.46.0 run E, data flow, v1.47.0 run F,
 approvals from an identity provider through the relay, and v1.48.0 run G,
-an MCP call's arguments; v1.51.0 puts run D's approvals under caps. Seven runs side by side, each a turn a minute,
+an MCP call's arguments; v1.51.0 puts run D's approvals under caps; v1.55.0 adds run H, Claude
+Enterprise's hooks. Eight runs side by side, each a turn a minute,
 every tenth turn a probe; then `soak_check.py` judges them and writes
 `report.txt`. Everything they talk to runs on the same host, so what
 each run let through can be checked where it arrives.
@@ -18,6 +19,7 @@ each run let through can be checked where it arrives.
 | E | v1.46.0 | Data flow (`docs/security/v1.46-data-flow.md`). Each turn the agent (`agent_e.py`) reads a file a `label=phi` rule allows, so the run holds `phi` from its first turn, then connects to a host an `allow host` rule naming no label allows: refused while `phi` is held (D4). Every tenth turn it connects to a host a `step_up host ... holding=phi mode=hold` rule names: held until `soak_approver.py` approves the grant it proposes, whose `holding phi` line releases `phi` for that one send. Both hosts are listeners on the soak's own address, so a refused send is the Warden's. |
 | F | v1.47.0 | Approvers from an identity provider (`docs/security/v1.47-approver-identity.md`), every approval through the approval relay. Each turn the agent (`agent_f.py`) reads a file a `step_up` rule (`approvers=idp:leads`, `mode=hold`, `notify=` to the relay) holds. The relay (`tools/varek_approval_relay.py`, as its own user `varek-soak-relay`: the agents run as `nobody`, whom a Warden never takes as an approver) posts its card to a Slack stand-in; `soak_relay_approver.py` presses Approve, follows the sign-in link through the stand-in IdP (`tests/v1470_standins.py`), and the relay brings the ID token to the run's socket. Every tenth turn the agent reads a second held file, whose card gets Deny: refused. |
 | G | v1.48.0 | An MCP call's arguments (`docs/security/v1.48-mcp-arguments.md`), through the Warden's MCP gateway to the Ontology MCP stand-in (`tests/v1430_omcp_server.py`, over TLS as `omcp.example.com`, with run A's CA and DNS stand-in). Each turn the agent (`agent_g.py`) creates a task with arguments a rule allows (`in`, `prefix`, `only`), is refused one whose `project_id` the rule's `in` does not name, and changes the task's status, a call its rule narrows (`set "closed"`, the note `drop`ped). Every tenth turn it deletes the task, a call a `step_up ... arg /task_id prefix "t" only mode=hold` rule holds until `soak_approver.py` approves the grant it proposes, which names that task's id and (v1.53.0) the deletion's reason, an argument the rule binds without deciding on it (`arg /reason bind`, under `require warden 1.53`). From v1.54.0 (`docs/security/v1.54-arg-compare.md`, under `require warden 1.54`) the create rule also takes a due date within 30 days of the Warden's clock (`arg /due within now..now+30d`), so each create's object carries `@now`; the agent sends due dates from its own clock, and its refused creates take turns between `p9`, a due date 31 days on and one an hour ago. The status rule compares the new status with the prior one (`arg /status ne /prior_status`, in place of `set "closed"`, which a rule may not write on a pointer its comparison reads) and still drops the note; each turn a change to the same status is refused. |
+| H | v1.55.0 | Claude Enterprise's inference hooks (`docs/security/v1.55-claude-enterprise.md`, D13), in `soak_h.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve`) starts `warden --decide-hooks`, its stream signed and in a new segment each UTC day. `agent_h.py`, a stand-in for Anthropic's sender (`tests/v1550_sender.py`), posts signed frames to it. Each turn: a tool-call frame in a fixed rotation of five (every call allowed, one to four of them; one refused among allowed ones; a connector's call from an unverified origin; `web_fetch` of an `http://` URL; a call decided by a comparison and a time matcher, refused on alternate rounds), then the same frame with the same `webhook-id` (a retry), a frame with a bad signature, and three prompts. Every tenth turn: a frame 6 minutes old, a `config-test` prompt, and a `step_up` call, refused and its grant proposed; `soak_approver.py` approves it, and then a frame with the call and a refused one is denied without spending the grant, and the call alone is allowed under it. Every hundredth turn: a file frame and another organization's frame. Half-way through, the secret is rotated, the old one kept for `--previous-secret` for a tenth of the run (at most 2 minutes), and the sender also posts a frame signed with the old one each turn. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -95,6 +97,33 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
   passing (each object, narrowing and proposal checked again, and
   (v1.54.0) each `@now` against its record's time and each comparison and
   time matcher read again).
+- H (`soak_check_h.py`, each point read from the stream and from the
+  sender's log separately; D13's points):
+  1. the turns asked; one `run_start` (`mode` hooks, the policy's tenant and
+     hash) and a `run_end`; a segment for each UTC day the run touched, each
+     after the first beginning with its checkpoint; the stream signed.
+  2. each rotation frame answered `allow` exactly when every call's record
+     is ALLOW; a deny names the first refused call (and its policy line where
+     a rule refused it), its `reference_id` that call's record; one record a
+     call and one `hook_frame` a frame, none the sender doesn't explain.
+  3. one proposal, one approval, one grant and one approved ending for each
+     `step_up` frame; the frame with a refused call beside it carrying no
+     grant use; each grant used once, by the frame after it.
+  4. each retry answered the same, with one set of records.
+  5. each bad signature, stale frame and frame signed with the old secret
+     after the window answered 401, none in the stream; the front's log
+     counting the same.
+  6. the old secret answered in the window and refused after it, the new
+     one answered throughout, the front reloading 2 keys then 1.
+  7. the Warden's `hook_prompts`, summed, equal to the prompts and
+     config-tests the sender had answered; each file frame denied as
+     `hook_file`, each other organization's frame as `hook_tenant`.
+  8. no answer the front's own (its deadline); p50 and p99, front to
+     answer, reported and under the deadline.
+  9. the audit passing the stream's segments together, signed under the
+     key; the OCSF export, followed the whole run, matching the stream
+     (`--verify`) and valid OCSF 1.9.0, an API Activity event a call.
+  10. the front's and the Warden's memory, reported (`h/rss.tsv`).
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run
@@ -112,7 +141,8 @@ two MCP servers).
 | `agent_d.py`, `soak_approver.py` | Run D's agent, and its approver (as root, on the run's approvers' socket). |
 | `agent_e.py` | Run E's agent; `soak_approver.py` approves its granted sends, as D's. |
 | `agent_f.py`, `soak_relay_approver.py` | Run F's agent, and its approver: a person in the Slack stand-in signing in at the stand-in IdP (`tests/v1470_chat.py`), every answer through the relay. |
-| `soak_check.py` | Judges the runs and writes `report.txt`. |
+| `soak_h.sh`, `agent_h.py` | Run H: the front and its Warden, the approver and the OCSF export; and its sender. |
+| `soak_check.py` | Judges the runs and writes `report.txt`; run H through `soak_check_h.py`, which also judges a run H made alone. |
 
 It reuses `tests/v1310_as.py` (the user's issuer, which also mints the
 tokens), `tests/dns_test_server.py`, `tests/v1281_sub` (the sub-agents), and
@@ -154,6 +184,13 @@ On the droplet, as root.
    ps -eo pid,etime,args | grep soak_shared | grep -v grep; wc -l /var/tmp/varek-soak-shared-24h/*/agent.jsonl
    tail -60 /var/tmp/soak-shared.out
    ```
+
+**Run H alone** (v1.55.0), a 6-minute trial and its verdict:
+
+```
+varek/v1_4/tests/soak_shared/soak_h.sh --hours 0.1 --interval 3 --out /var/tmp/varek-soak-h
+python3 varek/v1_4/tests/soak_shared/soak_check_h.py --dir /var/tmp/varek-soak-h --hours 0.1 --interval 3
+```
 
 **Memory.** Over 24 hours runs B and C each write about 250 MB of
 records, and the checker and the audit read each stream whole (the audit's

@@ -57,9 +57,9 @@ FLOW_SRC  := $(V1_7_DIR)/plan_dataflow.c $(V1_7_DIR)/plan_dataflow_adapter.c \
              $(V1_7_DIR)/plan_policy_config.c $(V1_7_DIR)/plan_breaker.c \
              $(V1_7_DIR)/plan_progress.c
 
-BINS := warden warden-proxy warden-secrets warden-notify target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
+BINS := warden warden-proxy warden-secrets warden-notify warden-hooks target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 
-.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 test-v1511 test-v1520 test-v1530 test-v1540 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer fuzz-time fuzz-time-libfuzzer nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
+.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 test-v1511 test-v1520 test-v1530 test-v1540 fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer fuzz-time fuzz-time-libfuzzer fuzz-hooks-front nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
 
 all: $(BINS)
 
@@ -101,7 +101,7 @@ CHECKER := checker/vdp_checker.c checker/vdp_checker.h
 # uses the host's resolver library.
 RESOLVE := warden_resolve.c warden_resolve.h warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c shared_domains.c shared_domains.h warden_proxy.c warden_proxy.h proxy_parse.h warden_secrets.c warden_secrets.h warden_revoke.inc.c
 
-warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c warden_exec.inc.c warden_noexec.inc.c warden_subagent.inc.c warden_revoke.inc.c warden_grant.inc.c warden_signed.inc.c varek_approval.h warden_notify.inc.c warden_notify.h warden_asagent.inc.c warden_change.inc.c warden_hold.inc.c warden_credfile.inc.c warden_hwkey.inc.c warden_signer.inc.c warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
+warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c warden_exec.inc.c warden_noexec.inc.c warden_subagent.inc.c warden_revoke.inc.c warden_grant.inc.c warden_signed.inc.c varek_approval.h warden_notify.inc.c warden_notify.h warden_asagent.inc.c warden_change.inc.c warden_hold.inc.c warden_credfile.inc.c warden_hwkey.inc.c warden_signer.inc.c warden_hooks.inc.c warden_hooks.h warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
 	@$(MAKE) -s --no-print-directory deps-check
 	@# v1.27: Landlock does not govern a memfd, so the agent must never make one
 	@# (docs/security/v1.27-program-launches.md): memfd_create stays hard-denied
@@ -125,6 +125,11 @@ warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_js
 warden-proxy: warden_proxy_helper.c warden_proxy_mcp.inc.c warden_proxy.h proxy_parse.c proxy_parse.h proxy_ca.c proxy_ca.h mcp_json.c mcp_json.h mcp_args.c mcp_args.h mcp_nfc.c mcp_nfc.h mcp_nfc_tables.h $(CRYPTO)
 	@[ "$(DEFENSE)" = 1 ] || $(MAKE) -s --no-print-directory deps-check-ssl
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(PROXY_SRC) $(PROXY_LIBS)
+
+# v1.55 step 1b: warden-hooks, the parser of Claude Enterprise's hook
+# frames for warden --decide-hooks (warden_hooks.h); seccomp-confined
+warden-hooks: warden_hooks_helper.c warden_hooks.h node_json.c node_json.h mcp_args.c mcp_args.h mcp_nfc.c mcp_nfc.h mcp_nfc_tables.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ warden_hooks_helper.c node_json.c mcp_args.c mcp_nfc.c -lseccomp
 
 # v1.28: warden-secrets, the helper that fetches the credentials a policy
 # names (file, HashiCorp Vault, AWS Secrets Manager). Its own program, as
@@ -410,6 +415,13 @@ test-v1530: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_ch
 # release, proposals and grants, lint
 test-v1540: warden warden-proxy warden-secrets tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1540.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
+
+# v1.55.0 (docs/security/v1.55-claude-enterprise.md): Claude Enterprise's
+# inference hooks; step 1a: the grammar (hook claude tenant=UUID), lint, the
+# Warden's refusal of a hook policy with an agent, the cross-check's stream;
+# step 1b: warden --decide-hooks (tests/v1550_hooks.py)
+test-v1550: warden warden-hooks tools/vdp_check tools/vdp_cert_check tools/varek_keygen
+	@sudo ./tests/test_v1550.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.
@@ -759,6 +771,15 @@ fuzz-time-libfuzzer: $(TF_SRC)
 	clang -O1 -g -DTF_LIBFUZZER -D_GNU_SOURCE -I../../v1_6 -I../../v1_7 -fsanitize=fuzzer,address,undefined -o tests/time_fuzzer $(TF_SRC) -lcrypto
 	./tests/time_fuzzer -max_total_time=$(FUZZ_S) -max_len=64
 
+# v1.55 step 2 (docs/security/v1.55-claude-enterprise.md, D7): the front's
+# signature check on HF_N signed and changed cases, then HF_REQ raw HTTP
+# requests against a live front whose Warden is a stand-in; only the
+# well-formed, signed bodies may reach it (make fuzz-hooks-front HF_N=500000)
+HF_N ?= 100000
+HF_REQ ?= 3000
+fuzz-hooks-front:
+	python3 tests/fuzz_v1550_front.py --iterations $(HF_N) --requests $(HF_REQ)
+
 # v1.48 step 2: the NFC tables, written again from this Python's unicodedata
 nfc-tables:
 	python3 tools/gen_nfc_tables.py > mcp_nfc_tables.h
@@ -799,7 +820,7 @@ crosscheck: tools/vdp_check tools/vdp_cert_check
 	@python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --queries 60 \
 	    policy.txt conformance_policy.txt policies/*.txt tests/*policy*.txt
 	@for seed in 1 2 3; do \
-	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --seed $$seed --queries 60 || exit 1; \
+	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --fuzz-v155 100 --seed $$seed --queries 60 || exit 1; \
 	done
 
 # v1.29 (step 7): the baseline and every shipped profile, as varek run
@@ -842,13 +863,13 @@ INSTALL_TOOLS := tools/varek tools/vdp_check tools/vdp_cert_check tools/varek_ke
 	tools/varek_preflight.sh tools/varek_anchor_forward.py tools/varek_anchor_receiver.sh \
 	tools/varek_license.py tools/varek_vm.py tools/varek_bench.py tools/varek_bench_proxy.py tools/bench_proxy_client.py tools/varek_bench_launch.py \
 	tools/varek_baseline.py tools/varek_suggest.py tools/varek_container.py tools/varek_node_export.py tools/varek_mcp_tools.py \
-	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py tools/varek_plancheck.py \
+	tools/varek_approval_relay.py tools/varek_relay_bridge.py tools/varek_demo.py tools/varek_cvm_check.py tools/varek_plancheck.py tools/varek_hooks.py \
 	tools/bench_workload
 
-install: warden warden-proxy warden-secrets warden-notify tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
+install: warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/tools $(DESTDIR)$(PREFIX)/policies $(DESTDIR)$(PREFIX)/data $(DESTDIR)$(BINDIR)
 	install -m 0644 data/public_suffix_list.dat data/varek_shared_domains.txt $(DESTDIR)$(PREFIX)/data/
-	install -m 0755 warden warden-proxy warden-secrets warden-notify $(DESTDIR)$(PREFIX)/
+	install -m 0755 warden warden-proxy warden-secrets warden-notify warden-hooks $(DESTDIR)$(PREFIX)/
 	install -m 0755 $(INSTALL_TOOLS) $(DESTDIR)$(PREFIX)/tools/
 	install -m 0644 policies/*.policy.txt $(DESTDIR)$(PREFIX)/policies/
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/policies/agents

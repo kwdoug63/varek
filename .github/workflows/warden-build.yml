@@ -60,6 +60,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-cryptography
           # v1.35: test_v1350's watsonx adapter reads YAML with the system's PyYAML
           sudo apt-get install -y --no-install-recommends python3-yaml
+          # v1.55: test_v1550's section 8 runs a Warden whose clock crosses UTC
+          # midnight, for its stream's daily segment
+          sudo apt-get install -y --no-install-recommends libfaketime
       - name: Build the Warden and its tools
         run: make -C varek/v1_4 all
       - name: The adapters' framework pins install (adapters/requirements-frameworks-ci.txt, hash-pinned)
@@ -162,10 +165,14 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1530
       - name: v1.54 one argument compared with another, and with the time (arg P OP Q, before, after, within in both parsers; the procedure against the checker; @now and the record's time, a held call decided again at its release, live under a Warden; proposals and grants; lint not decided)
         run: sudo make -C varek/v1_4 test-v1540
+      - name: v1.55 Claude Enterprise's inference hooks (hook claude tenant=UUID in both parsers and the oracle; the Warden's --decide-hooks on frames, records, grants and dry runs; the front's signatures, time, deadline, sizes and varek hooks check against the stand-in)
+        run: sudo make -C varek/v1_4 test-v1550
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.54 the RFC 3339 readers on 1,000,000 near-times and mutated times (the procedure's and the checker's under ASan and UBSan; the audit's and the oracle's against them on 200,000)
         run: make -C varek/v1_4 fuzz-time
+      - name: v1.55 the hooks front's signature check on 100,000 signed and changed cases, then 3,000 raw HTTP requests against a live front (only the well-formed, signed bodies reach its Warden)
+        run: make -C varek/v1_4 fuzz-hooks-front
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)
         timeout-minutes: 20
         run: |
