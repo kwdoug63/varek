@@ -1873,6 +1873,58 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
     return 0;
 }
 
+/* v1.55, v1.56 step 1: a hook line's values, read here on their own: a
+ * lowercase 8-4-4-4-12 UUID; https://HOST[/PATH] (lowercase labels, two or
+ * more, of 1 to 63 of a-z 0-9 -, 253 bytes at most, no port; PATH of A-Z a-z
+ * 0-9 . _ ~ / -; 512 bytes in all); 1 to 32 distinct IDs of 1 to 128 of
+ * A-Z a-z 0-9 . _ -, separated by commas. */
+static int hk_uuid(const char *u) {
+    static const char form[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+    size_t i = 0;
+    for (; u[i] && form[i]; i++)
+        if (form[i] == '-' ? u[i] != '-' : !strchr("0123456789abcdef", u[i])) return 0;
+    return !u[i] && !form[i];
+}
+
+static int hk_https(const char *a) {
+    size_t n = strlen(a);
+    if (n > 512 || n < 9 || memcmp(a, "https://", 8)) return 0;
+    const char *slash = strchr(a + 8, '/');
+    size_t hl = slash ? (size_t)(slash - (a + 8)) : n - 8;
+    if (hl == 0 || hl > 253) return 0;
+    char host[254];
+    memcpy(host, a + 8, hl);
+    host[hl] = '\0';
+    if (host[0] == '.' || host[hl - 1] == '.' || strstr(host, "..") || !strchr(host, '.')) return 0;
+    if (strspn(host, "abcdefghijklmnopqrstuvwxyz0123456789-.") != hl) return 0;
+    for (char *lb = host; *lb;) {
+        size_t m = strcspn(lb, ".");
+        if (m > 63) return 0;
+        lb += m;
+        if (*lb) lb++;
+    }
+    if (slash && strspn(slash, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~/-") != strlen(slash))
+        return 0;
+    return 1;
+}
+
+static int hk_ids(const char *l) {
+    static const char idc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+    size_t n = 0, at[32], ln[32];
+    size_t i = 0, total = strlen(l);
+    for (;;) {
+        size_t m = strspn(l + i, idc);
+        if (m == 0 || m > 128 || n == 32) return 0;
+        for (size_t j = 0; j < n; j++)
+            if (ln[j] == m && !strncmp(l + at[j], l + i, m)) return 0;
+        at[n] = i; ln[n] = m; n++;
+        i += m;
+        if (i == total) return 1;
+        if (l[i] != ',') return 0;
+        i++;
+    }
+}
+
 int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
               char *err, size_t en) {
     memset(p, 0, sizeof *p);
@@ -2122,13 +2174,32 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                     rc = fail(err, en, name, ln, "credential before require warden 1.28");
                 else
                     rc = parse_credential(name, ln, tok, nt, p, err, en, req_maj, req_min);
+            } else if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "copilot")) {
+                /* v1.56 step 1: hook copilot tenant=UUID app=UUID audience=AUD
+                 * [environments=LIST] [agents=LIST], in that order */
+                int k = 5;
+                const char *ev = NULL, *ag = NULL;
+                if (nt > k && !strncmp(tok[k], "environments=", 13)) ev = tok[k++] + 13;
+                if (nt > k && !strncmp(tok[k], "agents=", 7)) ag = tok[k++] + 7;
+                int ok = nt >= 5 && k == nt && !strncmp(tok[2], "tenant=", 7) && !strncmp(tok[3], "app=", 4) &&
+                         !strncmp(tok[4], "audience=", 9) && hk_uuid(tok[2] + 7) && hk_uuid(tok[3] + 4) &&
+                         (hk_uuid(tok[4] + 9) || hk_https(tok[4] + 9)) && (!ev || hk_ids(ev)) && (!ag || hk_ids(ag));
+                if (!ver_ge(req_maj, req_min, 1, 56)) rc = fail(err, en, name, ln, "hook copilot before 1.56");
+                else if (p->hook_line) rc = fail(err, en, name, ln, "hook twice");
+                else if (!ok) rc = fail(err, en, name, ln, "bad hook copilot");
+                else {
+                    memcpy(p->hook_tenant, tok[2] + 7, 37);
+                    memcpy(p->hook_app, tok[3] + 4, 37);
+                    snprintf(p->hook_aud, sizeof p->hook_aud, "%s", tok[4] + 9);
+                    snprintf(p->hook_envs, sizeof p->hook_envs, "%s", ev ? ev : "");
+                    snprintf(p->hook_agents, sizeof p->hook_agents, "%s", ag ? ag : "");
+                    p->hook_copilot = 1;
+                    p->hook_line = ln;
+                }
             } else if (!strcmp(tok[0], "hook")) {
                 /* v1.55 step 1: hook claude tenant=UUID, a lowercase 8-4-4-4-12 UUID */
                 const char *u = nt == 3 && !strncmp(tok[2], "tenant=", 7) ? tok[2] + 7 : "";
-                int ok = nt == 3 && !strcmp(tok[1], "claude") && strlen(u) == 36;
-                for (int k = 0; ok && k < 36; k++)
-                    ok = (k == 8 || k == 13 || k == 18 || k == 23) ? u[k] == '-'
-                         : ((u[k] >= '0' && u[k] <= '9') || (u[k] >= 'a' && u[k] <= 'f'));
+                int ok = nt == 3 && !strcmp(tok[1], "claude") && hk_uuid(u);
                 if (!ver_ge(req_maj, req_min, 1, 55)) rc = fail(err, en, name, ln, "hook before 1.55");
                 else if (!ok) rc = fail(err, en, name, ln, "bad hook");
                 else if (p->hook_line) rc = fail(err, en, name, ln, "hook twice");
@@ -3367,7 +3438,8 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     if (memchr(text, '\0', len)) return fail(err, en, "grant", 0, "NUL byte in grant");
     /* The grant's allow lines, read as a policy's (with the policy's proxy
      * settings, which request and mcp rules need), the other lines blank. */
-    size_t cap = len + 64 + 16 * 8 + 64 * 280 + 16 * 4112 + 64 + 64; /* v1.43: and the gateways; v1.55: the hook line */
+    size_t cap = len + 64 + 16 * 8 + 64 * 280 + 16 * 4112 + 64 + 64 + /* v1.43: and the gateways; v1.55: the hook line */
+                 2 * 4128 + 513 + 256;                               /* v1.56: a copilot one */
     char *buf = malloc(cap);
     if (!buf) return fail(err, en, "grant", 0, "out of memory");
     size_t bl = 0;
@@ -3377,7 +3449,14 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     BADD("require warden %d.%d\n", VDPC_GRAMMAR_MAJOR, VDPC_GRAMMAR_MINOR); hdr++;
     if (p->proxy) { BADD("%s\n", p->proxy_inspect ? "proxy inspect" : "proxy on"); hdr++; }
     for (size_t i = 0; i < p->ngw; i++) { BADD("mcp gateway %s\n", p->gw_url[i]); hdr++; }   /* v1.43 */
-    if (p->hook_line) { BADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; }     /* v1.55 step 1 */
+    if (p->hook_line && !p->hook_copilot) { BADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; } /* v1.55 step 1 */
+    if (p->hook_copilot) {                                                        /* v1.56 step 1 */
+        BADD("hook copilot tenant=%s app=%s audience=%s", p->hook_tenant, p->hook_app, p->hook_aud);
+        if (p->hook_envs[0]) BADD(" environments=%s", p->hook_envs);
+        if (p->hook_agents[0]) BADD(" agents=%s", p->hook_agents);
+        BADD("\n");
+        hdr++;
+    }
     if (p->proxy_nports) {
         BADD("proxy ports");
         for (size_t i = 0; i < p->proxy_nports; i++) BADD(" %u", p->proxy_ports[i]);

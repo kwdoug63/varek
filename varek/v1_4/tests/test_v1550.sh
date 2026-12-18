@@ -5,7 +5,7 @@
 # by the Warden (docs/security/v1.55-claude-enterprise.md).
 #
 #   1. the grammar (D4, D11), step 1a: the Warden reports 1.55.0 or later,
-#      require warden 1.55 loads and 1.56 is refused; `hook claude
+#      require warden 1.55 loads and 1.57 is refused (1.56 from v1.56.0); `hook claude
 #      tenant=UUID` read alike by both parsers and printed back by each,
 #      before or after the rules; refused by both before 1.55, twice, with a
 #      UUID in uppercase, without its dashes, a digit short or long, in
@@ -111,8 +111,8 @@ v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 55, 0) else 1)' "$v" &&
   pass "the Warden reports 1.55.0 or later" || flunk "version: $v"
 both g155 1.55 'allow path /usr/ readonly\n' none && pass "require warden 1.55 loads" || flunk "require warden 1.55: $(lint g155)"
-both g156 1.56 'allow path /usr/ readonly\n' 2 "requires Warden 1.56; this is 1.55" &&
-  pass "require warden 1.56 is refused (the grammar is 1.55)" || flunk "require warden 1.56: $(lint g156)"
+both g157 1.57 'allow path /usr/ readonly\n' 2 "requires Warden 1.57; this is 1.56" &&
+  pass "require warden 1.57 is refused (the grammar is 1.56 from v1.56.0)" || flunk "require warden 1.57: $(lint g157)"
 
 both h1 1.55 "hook claude tenant=$T\n$A\n" "hook claude $T 2" &&
   pass "hook claude tenant= read alike by both parsers, and printed back" || flunk "h1: $("$VDP" "$OUT/h1.txt" hook 2>&1) / $("$CERT" "$OUT/h1.txt" hook 2>&1)"

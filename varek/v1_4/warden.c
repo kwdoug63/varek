@@ -748,9 +748,25 @@ static int policy_load(const char *path, struct policy *p) {
      * hooks, with no agent (warden --decide-hooks, step 1b); a Warden running
      * an agent, under the node agent, or writing its filter refuses it, so
      * such a policy fails closed anywhere but there. */
-    if (p->v.hook_line != p->c.hook_line || strcmp(p->v.hook_tenant, p->c.hook_tenant)) {
+    if (p->v.hook_line != p->c.hook_line || strcmp(p->v.hook_tenant, p->c.hook_tenant) ||
+        /* v1.56 step 1: and a `hook copilot` line's values */
+        p->v.hook_copilot != (p->c.hook_copilot != 0) || strcmp(p->v.hook_app, p->c.hook_app) ||
+        strcmp(p->v.hook_aud, p->c.hook_aud) || strcmp(p->v.hook_envs, p->c.hook_envs) ||
+        strcmp(p->v.hook_agents, p->c.hook_agents)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
                 "the `hook` line differently; refusing to start\n", path);
+        return -1;
+    }
+    /* v1.56 step 1 (docs/security/v1.56-copilot-studio.md, D1, D11): a
+     * `hook copilot` policy is for Copilot Studio's tool calls, decided by
+     * --decide-hooks from step 2; until then every mode refuses it, so it
+     * fails closed */
+    if (p->v.hook_copilot) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook copilot` makes this a policy for Copilot Studio's tool "
+                "calls, decided with no agent; %s; refusing to start\n", path, p->v.hook_line,
+                g_decide_hooks ? "this Warden's --decide-hooks decides Claude Enterprise's frames only (Copilot "
+                                 "Studio's come in v1.56 step 2)"
+                               : "a Warden running an agent refuses it");
         return -1;
     }
     if (p->v.hook_line && !g_decide_hooks) {
