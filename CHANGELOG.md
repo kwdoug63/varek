@@ -29,7 +29,8 @@ passes. The grammar is 1.55. See `RELEASE-v1.55.0.md`,
   the Warden maps each `tool_use` block to an MCP object by its `tool_info`
   (D2, D3: `https://{platform,application,client}.hooks.invalid:443/`, a
   verified origin's own, an unverified one under `.unverified.hooks.invalid`),
-  decides it, certifies it and records it. It refuses a hook policy with any
+  decides it, certifies it and records it. SOCKET must be in a directory no
+  one but root or the Warden's user may write to. It refuses a hook policy with any
   rule but an `mcp` rule, an argument rule that narrows (`drop`, `set`),
   the proxy, credentials, labels or plans.
 - A request is allowed only when every call is (D6). A deny names the first
@@ -68,7 +69,7 @@ passes. The grammar is 1.55. See `RELEASE-v1.55.0.md`,
 - `docs/install/claude-enterprise-hooks.md`: the coverage table (D12), the
   users and the secret, the policy, the units, nginx and Caddy, the settings
   in D8, the three stages, rotation.
-- `make test-v1550` (`tests/test_v1550.sh`, 189 checks, nine sections), in
+- `make test-v1550` (`tests/test_v1550.sh`, 191 checks, nine sections), in
   CI; `make fuzz-hooks-front` (`tests/fuzz_v1550_front.py`), in CI;
   `tests/v1550_sender.py`, a stand-in for Anthropic's sender; the
   cross-check's `--fuzz-v155`; the shared soak's run H

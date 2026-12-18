@@ -701,15 +701,44 @@ done:
 
 /* ---- the front's socket ---- */
 
+static const char *g_hk_listen_why;           /* why hk_listen_open refused, beyond errno */
+
+/* The socket's directory must be the Warden's user's or root's and writable
+ * by no one else, so no other user can put a file at the path between the
+ * check and the bind. A stale socket there is replaced, by name in the
+ * directory opened and checked; any other file is left alone. */
 static int hk_listen_open(const char *path) {
     struct sockaddr_un sa = { .sun_family = AF_UNIX };
+    g_hk_listen_why = NULL;
     if (strlen(path) >= sizeof sa.sun_path) { errno = ENAMETOOLONG; return -1; }
     snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path);
-    struct stat st;
-    if (lstat(path, &st) == 0) {
-        if (!S_ISSOCK(st.st_mode)) { errno = EEXIST; return -1; }   /* only a stale socket is replaced */
-        unlink(path);
+    char dir[sizeof sa.sun_path];
+    const char *sl = strrchr(path, '/'), *base = sl ? sl + 1 : path;
+    if (!sl) snprintf(dir, sizeof dir, ".");
+    else if (sl == path) snprintf(dir, sizeof dir, "/");
+    else snprintf(dir, sizeof dir, "%.*s", (int)(sl - path), path);
+    if (!*base || !strcmp(base, ".") || !strcmp(base, "..")) { errno = EINVAL; return -1; }
+    int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (d < 0) return -1;
+    struct stat ds;
+    if (fstat(d, &ds) < 0) { int e = errno; close(d); errno = e; return -1; }
+    if ((ds.st_uid != 0 && ds.st_uid != geteuid()) || (ds.st_mode & 022)) {
+        close(d);
+        g_hk_listen_why = "its directory must belong to the Warden's user or root and be writable by no one else";
+        errno = EPERM;
+        return -1;
     }
+    struct stat fs;
+    if (fstatat(d, base, &fs, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISSOCK(fs.st_mode)) {             /* only a stale socket is replaced */
+            close(d);
+            g_hk_listen_why = "there is a file there that is not a socket";
+            errno = EEXIST;
+            return -1;
+        }
+        if (unlinkat(d, base, 0) < 0 && errno != ENOENT) { int e = errno; close(d); errno = e; return -1; }
+    }
+    close(d);
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0) return -1;
     mode_t old = umask(0111);                    /* who may connect is decided by SO_PEERCRED */
@@ -779,7 +808,7 @@ static int hk_open(void) {
     g_hk_listen = hk_listen_open(g_hk_sock_path);
     if (g_hk_listen < 0) {
         fprintf(stderr, "[warden] --decide-hooks %s: %s; refusing to start\n", g_hk_sock_path,
-                errno == EEXIST ? "there is a file there that is not a socket" : strerror(errno));
+                g_hk_listen_why ? g_hk_listen_why : strerror(errno));
         return -1;
     }
     if (hk_helper_start() < 0) {

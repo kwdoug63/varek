@@ -72,9 +72,9 @@ Policies that ran under 1.54.0 run the same, and decide the same. To decide Clau
 
 ## Tested
 
-- **`make test-v1550`** (`tests/test_v1550.sh`, 189 checks, in CI). Each section:
+- **`make test-v1550`** (`tests/test_v1550.sh`, 191 checks, in CI). Each section:
   1. The grammar in both parsers and the oracle; the Warden refusing a hook policy outside `--decide-hooks`.
-  2. The mapping, from each `tool_info` type to its address.
+  2. The start, with the socket only in a directory no one else may write to, and the mapping, from each `tool_info` type to its address.
   3. Requests of one to four calls: the deny, its reason and reference; grants, `step_up` and `defer`.
   4. The tenant and the records.
   5. The front: signatures, rotation, time, retries, the deadline, sizes and framing.

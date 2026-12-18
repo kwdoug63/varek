@@ -271,6 +271,12 @@ with open(os.path.join(OUT, "notsock"), "w") as f:
 refused("a file (not a socket) at SOCKET is not replaced, and no stream is begun", base,
         "there is a file there that is not a socket", "--decide-hooks", os.path.join(OUT, "notsock"))
 check("... and is left as it was", open(os.path.join(OUT, "notsock")).read() == "keep\n")
+wd = os.path.join(OUT, "openperm")
+os.makedirs(wd, exist_ok=True)
+os.chmod(wd, 0o1777)                     # as /tmp: another user could put a file at SOCKET
+refused("SOCKET in a directory others may write to is refused (no one else may put a file at it)", base,
+        "writable by no one else", "--decide-hooks", os.path.join(wd, "x.sock"))
+check("... and nothing is made there", os.listdir(wd) == [], os.listdir(wd))
 
 M = pol("map", "".join([
     f"allow mcp {P} tools/call web_search\n",

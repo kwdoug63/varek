@@ -93,7 +93,7 @@ A `step_up` call is refused and its grant proposed, whatever its `mode=`: a hook
 
 `make install` puts two systemd units in `/opt/varek/tools/systemd/`:
 
-- `varek-hooks-warden.service` runs the Warden as root, in the dry run (`--dry-run`), on `/run/varek-hooks/warden.sock`. Its stream goes to `/var/lib/varek/hooks/hooks.PID.jsonl`, with a new segment (`.jsonl.2`, `.jsonl.3`, ...) each UTC day. It answers only the front's user (`--hooks-front-uid`). It runs as root so that it can start its frame parser, `warden-hooks`, as user 65534 under seccomp. To sign the stream, add `--sign-key`.
+- `varek-hooks-warden.service` runs the Warden as root, in the dry run (`--dry-run`), on `/run/varek-hooks/warden.sock`. Its stream goes to `/var/lib/varek/hooks/hooks.PID.jsonl`, with a new segment (`.jsonl.2`, `.jsonl.3`, ...) each UTC day. It answers only the front's user (`--hooks-front-uid`). The socket's directory must belong to root (or the Warden's user) and be writable by no one else, as `/run/varek-hooks` is; elsewhere, such as `/tmp`, the Warden refuses to start. It runs as root so that it can start its frame parser, `warden-hooks`, as user 65534 under seccomp. To sign the stream, add `--sign-key`.
 - `varek-hooks-front.service` runs `varek hooks serve` as `varek-hooks`, on `127.0.0.1:8550`, path `/hook`. It logs one JSON line per request to `/var/log/varek-hooks/front.jsonl`, with no body, signature or secret.
 
 ```bash
