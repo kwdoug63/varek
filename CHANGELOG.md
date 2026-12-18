@@ -15,7 +15,8 @@ service. `varek hooks serve` checks each request's signature and time, and
 `warden POLICY --decide-hooks SOCKET`, with no agent, decides each call in it
 by the policy's `mcp` rules, certifies it and records it in a signed stream
 the audit reads. A preview until a live run in an Enterprise organization
-passes. The grammar is 1.55. See `RELEASE-v1.55.0.md`,
+passes. The 24-hour soak passed on this code, December 17 to 18, 2026,
+run H's stream crossing UTC midnight. The grammar is 1.55. See `RELEASE-v1.55.0.md`,
 `docs/security/v1.55-claude-enterprise.md` and
 `docs/install/claude-enterprise-hooks.md`.
 

@@ -102,7 +102,15 @@ Policies that ran under 1.54.0 run the same, and decide the same. To decide Clau
   - The Warden counted 373 prompts and 12 connection tests, as many as the sender had answered.
   - The front answered nothing itself. Front to answer: p50 0.6 ms, p99 3.1 ms.
   - The audit passed, and the OCSF export followed the stream, matched it and was valid.
-- **The 24-hour soak:** to run on this release's commit, as D13 sets out; its result will be added here.
+- **The 24-hour soak:** `soak_check: PASS`, every run's audit passing (run C's says DRY RUN, NOT ENFORCED, exit 3, as a dry run's must). Run December 17 to 18, 2026, on a Google Cloud VM (n1-standard-4: 4 CPUs, 15 GB, kernel 7.0.0-1021-gcp) from this release's code, 6869156, after its six-minute trial passed there: 24 hours 3 minutes, 1440 turns in each of the eight runs, every one under Warden 1.55.0. The one later change to the code, ea3a0f5, is in how the Warden makes its socket at startup; `make test-v1550` and run H's six-minute trial pass with it. Run H:
+  - Its stream crossed UTC midnight: 8,278 records in 2 segments, the second beginning with its checkpoint, signed, and the audit passed across both.
+  - 1,440 rotation requests each got the answer its calls called for (432 allowed, 1,008 denied: 1,902 `hook_frame` and 3,039 call records), and 1,440 of 1,440 retries got the same answer with one set of records.
+  - 144 `step_up` calls were proposed, approved and each used once (144 of 144 allowed under their grant).
+  - 2,301 of 2,301 bad-signature, stale and old-secret requests got 401 (1,440, 144 and 717), and none reached the Warden. The rotation's old secret was answered 3 of 3 times in its window, and the new one 2,880 of 2,880; the front read its secrets again twice.
+  - 4,323 prompts and 144 connection tests, counted alike by the sender and the Warden; 15 of 15 files and 15 of 15 other organizations' requests denied.
+  - 7,809 requests answered, none by the front itself. Front to answer: p50 0.5 ms, p99 1.5 ms, at most 8.8 ms.
+  - The OCSF export followed the stream across both segments: 8,278 events for its 8,278 records, the chain intact, all valid OCSF 1.9.0.
+  - Resident memory over the day, 144 samples: the front 26,624 to 26,996 kB, the Warden 13,048 to 17,028 kB.
 
 ## Known limits
 
