@@ -37,6 +37,15 @@
 #      plannerContext hashed, never kept; a body over 1 MiB; the tenant,
 #      environments= and agents=; the deadline; the socket's framing; a
 #      step_up's grant approved and used once; the dry run.
+#   5. to 7. step 3 (tests/v1560_front.py): `varek hooks serve --platform
+#      copilot` before the Warden, driven by the stand-in Copilot Studio
+#      (tests/v1560_standins.py): both endpoints under --path, the token,
+#      api-version and correlation ID handed on, 404, 405, Authorization
+#      headers, chunked bodies, a body over 1 MiB, the deadline with a Warden
+#      that doesn't answer and with none, nothing of the token or the
+#      planner's context in the log; `varek hooks check --platform copilot`
+#      with and without a token; a dry run, `varek policy suggest` drafting
+#      rules with each tool's name, the draft enforcing, `varek refusals`.
 #
 #   test_v1560.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -215,18 +224,25 @@ else
 fi
 
 echo
-# 2 to 4: step 2 (tests/v1560_copilot.py prints its own sections; as root,
-# with a stand-in Entra over TLS)
+# 2 to 7: steps 2 and 3 (tests/v1560_copilot.py and tests/v1560_front.py print
+# their own sections; as root, with a stand-in Entra over TLS)
 if [ "$(id -u)" != 0 ] || [ ! -x "$WARDEN" ]; then
-    skip "sections 2 to 4 (they need root and ./warden, warden-hooks and warden-secrets built)"
+    skip "sections 2 to 7 (they need root and ./warden, warden-hooks and warden-secrets built)"
 elif ! python3 -I -c 'import cryptography' 2>/dev/null; then
-    skip "sections 2 to 4 (the cryptography package, for the stand-in Entra's tokens)"
+    skip "sections 2 to 7 (the cryptography package, for the stand-in Entra's tokens)"
 else
     o="$(python3 -I "$HERE/tests/v1560_copilot.py" "$WARDEN" "$OUT/copilot" 2>&1)"; r=$?
     printf '%s\n' "$o" | grep -v '^v1560_copilot:'
     k="$(sed -n 's/^v1560_copilot: \([0-9]*\) checks.*/\1/p' <<<"$o")"
     n=$((n + ${k:-0}))
     [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1560_copilot.py did not finish"; tail -5 <<<"$o"; }; }
+    echo
+    # 5 to 7: step 3 (tests/v1560_front.py prints its own sections)
+    o="$(python3 -I "$HERE/tests/v1560_front.py" "$WARDEN" "$OUT/front" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1560_front:'
+    k="$(sed -n 's/^v1560_front: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1560_front.py did not finish"; tail -5 <<<"$o"; }; }
 fi
 
 echo

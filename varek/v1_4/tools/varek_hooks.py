@@ -23,12 +23,25 @@ It makes no decision and parses no frame. `varek hooks check` posts a signed
 connection test to the public URL and checks the answer, the certificate and
 the time; it can't see the organization's settings, and says so.
 
+v1.56 step 3 (docs/security/v1.56-copilot-studio.md, D1, D2, D7, D8):
+`--platform copilot` answers Copilot Studio's two endpoints, POST
+{path}/validate and POST {path}/analyze-tool-execution, any api-version. It
+checks no signature: it hands the bearer token, the correlation ID, the
+api-version and the body to the Warden, which checks the Entra token before
+anything is read (401 otherwise), and answers what the Warden answers. At
+--deadline-ms (default 700, under Microsoft's 1,000 ms), or with no Warden,
+it answers blockAction true itself (reasonCode 6), and /validate an error,
+so Copilot Studio's Save fails. `varek hooks check --platform copilot`
+checks that both endpoints refuse a request with no token or a bad one, in
+time, and, given a real token, that /validate answers OK.
+
 Standard library only.
 """
 import base64
 import hashlib
 import hmac
 import http.client
+import re
 import http.server
 import ipaddress
 import json
@@ -51,6 +64,14 @@ ANSWER_MAX = 64 << 10               # Anthropic: an answer over 64 KiB is a fail
 TOLERANCE_S = 300                   # D7: a timestamp more than 5 minutes off is refused
 DEADLINE_MS = 4000                  # D7: under Anthropic's default timeout of 5,000 ms
 ID_MAX = 256
+# v1.56 step 3: Copilot Studio (warden_hooks.h WH_F_CP_*, struct wh_cp_meta)
+CP_VALIDATE, CP_ANALYZE = 1, 2
+CP_BODY_MAX = 1 << 20               # D5: the Warden refuses a body over 1 MiB unread
+CP_TOKEN_MAX = 16384                # WH_CP_TOKEN_MAX
+CP_DEADLINE_MS = 700                # D7: under Microsoft's 1,000 ms, 300 ms for the network
+CP_LIMIT_MS = 1000                  # Microsoft: "less than 1,000 ms"
+CP_API_VERSION = "2025-05-01"
+CP_ENDPOINTS = {"validate": CP_VALIDATE, "analyze-tool-execution": CP_ANALYZE}
 
 
 class HooksError(Exception):
@@ -142,10 +163,11 @@ def verify(keys, msg_id, ts, sigs, body, now=None):
 
 # ---------------------------------------------------------------- the Warden
 
-def ask_warden(path, body, deadline, margin_s):
+def ask_warden(path, body, deadline, margin_s, flags=0):
     """The Warden's answer (bytes) to body, by deadline (time.time()); the
     Warden is told deadline - margin_s, so it refuses unread a frame that
-    waited past it. Raises socket.timeout or OSError or ValueError."""
+    waited past it. Raises socket.timeout or OSError or ValueError. v1.56:
+    flags CP_VALIDATE or CP_ANALYZE, body then cp_payload's."""
     left = deadline - time.time()
     if left <= 0:
         raise socket.timeout("past the deadline before the Warden was asked")
@@ -154,7 +176,7 @@ def ask_warden(path, body, deadline, margin_s):
         s.settimeout(left)
         s.connect(path)
         wd = int((deadline - margin_s) * 1000)
-        s.sendall(struct.pack("<IIQQ", MAGIC, 0, len(body), wd) + body)
+        s.sendall(struct.pack("<IIQQ", MAGIC, flags, len(body), wd) + body)
         h = b""
         while len(h) < 4:
             s.settimeout(max(0.001, deadline - time.time()))
@@ -200,6 +222,74 @@ def front_deny(reason, msg_id):
     return {"action": "deny", "deny_reason": reason, "reference_id": ref}
 
 
+# ---------------------------------------------------------------- Copilot Studio (v1.56 step 3)
+
+def _printable(s, n):
+    """s with anything but printable ASCII as '?', at most n characters"""
+    return "".join(c if 0x20 <= ord(c) <= 0x7E else "?" for c in (s or "")[:n])
+
+
+def cp_payload(token, corr, api, body):
+    """struct wh_cp_meta, the token, the body: what the Warden reads after
+    struct wh_front_req"""
+    return struct.pack("<II72s40s", len(token), 0, corr.encode()[:71], api.encode()[:39]) + token + body
+
+
+def cp_answer_ok(d, endpoint):
+    """(status, JSON) from the Warden's "STATUS JSON", checked as Copilot
+    Studio will read it; None if it is not one the Warden sends"""
+    try:
+        st, sp, js = d.decode("ascii").partition(" ")
+        a = json.loads(js)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not sp or st not in ("200", "401") or not isinstance(a, dict):
+        return None
+    if st == "401":
+        return (401, a) if isinstance(a.get("errorCode"), str) and isinstance(a.get("message"), str) else None
+    if endpoint == CP_VALIDATE:
+        return (200, a) if a.get("isSuccessful") is True else None
+    if not isinstance(a.get("blockAction"), bool):
+        return None
+    if a["blockAction"] and not (isinstance(a.get("reasonCode"), int) and isinstance(a.get("reason"), str) and
+                                 isinstance(a.get("diagnostics"), str)):
+        return None
+    return 200, a
+
+
+def _cp_ref(corr):
+    return "varek:front:" + hashlib.sha256((corr or "").encode()).hexdigest()[:16]
+
+
+def cp_block(reason, code, corr):
+    """D6/D7: the front's own block"""
+    return {"blockAction": True, "reasonCode": code, "reason": reason,
+            "diagnostics": json.dumps({"reference_id": _cp_ref(corr)}, separators=(",", ":"))}
+
+
+def cp_error(status, code, msg, corr):
+    """Microsoft's error shape"""
+    return {"errorCode": code, "message": msg, "httpStatus": status,
+            "diagnostics": json.dumps({"reference_id": _cp_ref(corr)}, separators=(",", ":"))}
+
+
+def bearer(values):
+    """the token in one Authorization header's values: (token bytes, why);
+    b"" when there is none (the Warden refuses it and records that), None
+    when the front must refuse it itself"""
+    if not values:
+        return b"", ""
+    if len(values) > 1:
+        return None, "more than one Authorization header"
+    m = re.fullmatch(r"[Bb][Ee][Aa][Rr][Ee][Rr] +(\S+) *", values[0])
+    if not m:
+        return b"", ""
+    tok = m.group(1).encode("latin-1", "replace")
+    if len(tok) > CP_TOKEN_MAX:
+        return None, f"a bearer token over {CP_TOKEN_MAX} bytes"
+    return tok, ""
+
+
 # ---------------------------------------------------------------- the server
 
 class Front:
@@ -207,10 +297,13 @@ class Front:
         self.a = a
         self.lock = threading.Lock()
         self.keys = []
-        self.load_keys()
+        if getattr(a, "platform", "claude") == "claude":
+            self.load_keys()
         self.log_fh = open(a.log, "a", buffering=1) if a.log else sys.stderr
         self.margin = min(0.25, a.deadline_ms / 4000.0)
         self.counts = {"answered": 0, "refused": 0, "by_front": 0}
+        if getattr(a, "platform", "claude") == "copilot":
+            self.counts["unauthorized"] = 0
 
     def load_keys(self):
         keys = [read_secret(self.a.secret)]
@@ -278,7 +371,8 @@ def make_handler(front):
             self.close_connection = True
 
         def _refuse(self, code, why, t0, msg_id=None):
-            front.log(event="refused", status=code, why=why, webhook_id=(msg_id or "")[:ID_MAX],
+            front.log(event="refused", status=code, why=why,
+                      **{"correlation_id" if a.platform == "copilot" else "webhook_id": (msg_id or "")[:ID_MAX]},
                       peer=self.client_address[0] if self.client_address else "", ms=round((time.time() - t0) * 1e3, 1))
             with front.lock:
                 front.counts["refused"] += 1
@@ -289,8 +383,115 @@ def make_handler(front):
 
         do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
 
+        def _read_body(self, t0, msg_id):
+            """the body (up to 64 MiB), or OverflowError; None when refused here"""
+            te = self.headers.get_all("Transfer-Encoding") or []
+            cl = self.headers.get_all("Content-Length") or []
+            if len(cl) > 1 or (cl and te) or len(te) > 1:
+                self._refuse(400, "a request with more than one length (Content-Length and Transfer-Encoding)",
+                             t0, msg_id)
+                return None
+            if te and te[0].strip().lower() != "chunked":
+                self._refuse(400, "a Transfer-Encoding other than chunked", t0, msg_id)
+                return None
+            try:
+                if te:
+                    return _read_chunked(self.rfile, BODY_MAX)
+                if not cl:
+                    return b""                                  # Copilot's /validate: no body
+                if not cl[0].strip().isdigit() or len(cl[0].strip()) > 12:
+                    self._refuse(400, "a Content-Length that is not a number", t0, msg_id)
+                    return None
+                n = int(cl[0])
+                if n > BODY_MAX:
+                    raise OverflowError
+                body = self.rfile.read(n)
+                if len(body) != n:
+                    self._refuse(400, "the body was cut short", t0, msg_id)
+                    return None
+                return body
+            except (ValueError, OSError) as e:
+                self._refuse(400, f"a malformed body ({e})", t0, msg_id)
+                return None
+
+        def _copilot(self, t0):
+            """v1.56 step 3 (D1, D2, D7): Copilot Studio's two endpoints"""
+            deadline = t0 + a.deadline_ms / 1000.0
+            u = urllib.parse.urlsplit(self.path)
+            base = a.path.rstrip("/")
+            ep = next((v for k, v in CP_ENDPOINTS.items() if u.path == f"{base}/{k}"), None)
+            corr = _printable(self.headers.get("x-ms-correlation-id"), 71)
+            if ep is None:
+                return self._refuse(404, "not one of Copilot Studio's endpoints (validate, analyze-tool-execution) "
+                                         "under the front's path", t0, corr)
+            name = "validate" if ep == CP_VALIDATE else "analyze-tool-execution"
+            try:
+                api = _printable(urllib.parse.parse_qs(u.query).get("api-version", [""])[0], 39)
+            except ValueError:
+                api = ""
+            tok, why = bearer(self.headers.get_all("Authorization") or [])
+            if tok is None:
+                with front.lock:
+                    front.counts["unauthorized"] += 1
+                front.log(event="unauthorized", endpoint=name, status=401, by="front", why=why,
+                          correlation_id=corr, ms=round((time.time() - t0) * 1e3, 1))
+                return self._send(401, json.dumps(cp_error(401, "Unauthorized", f"VAREK refused the request: {why}",
+                                                           corr), separators=(",", ":")).encode())
+            over = False
+            try:
+                body = self._read_body(t0, corr)
+                if body is None:
+                    return
+            except OverflowError:
+                body, over = b"", True
+            if over:
+                # D5: refused unread; a block passes nothing, so the token can wait
+                ans = cp_block("VAREK refused the request: it is over 64 MiB", 4, corr) if ep == CP_ANALYZE else \
+                    cp_error(413, "PayloadTooLarge", "VAREK refused the request: it is over 64 MiB", corr)
+                st, by = (200 if ep == CP_ANALYZE else 413), "front"
+            else:
+                # D5: no more than the Warden needs to see that it is over 1 MiB
+                payload = cp_payload(tok, corr, api, body[:CP_BODY_MAX + 1])
+                by = "warden"
+                try:
+                    r = cp_answer_ok(ask_warden(a.warden_socket, payload, deadline, front.margin, flags=ep), ep)
+                    if r is None:
+                        raise ValueError("its Warden's answer was not one VAREK sends")
+                    st, ans = r
+                except socket.timeout:
+                    by, st = "front", 200 if ep == CP_ANALYZE else 503
+                    ans = cp_block("VAREK could not decide in time", 6, corr) if ep == CP_ANALYZE else \
+                        cp_error(503, "ServiceUnavailable", "VAREK could not answer in time", corr)
+                except (OSError, ValueError) as e:
+                    w = str(e) if isinstance(e, ValueError) and "answer" in str(e) else "its Warden is not running"
+                    by, st = "front", 200 if ep == CP_ANALYZE else 503
+                    ans = cp_block(f"VAREK could not decide the request ({w})", 6, corr) if ep == CP_ANALYZE else \
+                        cp_error(503, "ServiceUnavailable", f"VAREK could not answer ({w})", corr)
+            ms = round((time.time() - t0) * 1e3, 1)
+            if st == 401:
+                with front.lock:
+                    front.counts["unauthorized"] += 1
+                front.log(event="unauthorized", endpoint=name, status=401, by=by, why=_printable(ans.get("message"), 400),
+                          correlation_id=corr, api_version=api, ms=ms)
+            else:
+                kw = {}
+                if ep == CP_ANALYZE and st == 200:
+                    kw = {"block": ans["blockAction"]}
+                    if ans["blockAction"]:
+                        kw.update(reason_code=ans.get("reasonCode"), why=_printable(ans.get("reason"), 400))
+                elif st != 200:
+                    kw = {"why": _printable(ans.get("message"), 400)}
+                front.log(event="answered", endpoint=name, status=st, by=by, correlation_id=corr, api_version=api,
+                          bytes=len(body), ms=ms, **kw)
+                with front.lock:
+                    front.counts["answered"] += 1
+                    front.counts["by_front"] += by == "front"
+            self._send(st, json.dumps(ans, separators=(",", ":")).encode())
+
         def do_POST(self):
             t0 = time.time()
+            if a.platform == "copilot":
+                return self._copilot(t0)
             deadline = t0 + a.deadline_ms / 1000.0
             if urllib.parse.urlsplit(self.path).path != a.path:
                 return self._refuse(404, "not the hook's path", t0)
@@ -387,6 +588,15 @@ def start_warden(a):
 
 
 def serve(a):
+    cp = a.platform == "copilot"
+    if a.deadline_ms is None:
+        a.deadline_ms = CP_DEADLINE_MS if cp else DEADLINE_MS
+    if cp and (a.secret or a.previous_secret):
+        raise HooksError("--platform copilot takes no --secret: Copilot Studio sends an Entra token, which the "
+                         "Warden checks against the policy's hook copilot line")
+    if not cp and not a.secret:
+        raise HooksError("--secret FILE is required: the organization's whsec_ secret (Claude Enterprise signs "
+                         "each frame with it)")
     host, _, port = a.listen.rpartition(":")
     host = host.strip("[]")
     if not port.isdigit() or not host:
@@ -395,6 +605,9 @@ def serve(a):
         raise HooksError(f"--listen {a.listen}: the front listens on loopback only",
                          fix="put a reverse proxy with the public certificate in front of it "
                              "(docs/install/claude-enterprise-hooks.md)")
+    if cp and not 100 <= a.deadline_ms <= 900:
+        raise HooksError("--deadline-ms takes 100 to 900 for Copilot Studio (it waits under 1,000 ms; keep 300 for "
+                         "the network)")
     if not 100 <= a.deadline_ms <= 9900:
         raise HooksError("--deadline-ms takes 100 to 9900 (keep it 1,000 under the timeout the Owner sets)")
     if not a.path.startswith("/"):
@@ -411,6 +624,9 @@ def serve(a):
         threading.Thread(target=srv.shutdown, daemon=True).start()
 
     def on_hup(sig, frame):
+        if cp:
+            front.log(event="secrets_reloaded", keys=0, why="Copilot Studio's front holds no secret")
+            return
         try:
             front.load_keys()
             front.log(event="secrets_reloaded", keys=len(front.keys))
@@ -420,7 +636,8 @@ def serve(a):
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
     signal.signal(signal.SIGHUP, on_hup)
-    front.log(event="listening", listen=f"{host}:{srv.server_address[1]}", path=a.path, warden=a.warden_socket,
+    front.log(event="listening", platform="copilot-studio" if cp else "claude-enterprise",
+              listen=f"{host}:{srv.server_address[1]}", path=a.path, warden=a.warden_socket,
               deadline_ms=a.deadline_ms, keys=len(front.keys), pid=os.getpid())
     try:
         srv.serve_forever(poll_interval=0.2)
@@ -468,8 +685,157 @@ def post(url, key, body, msg_id=None, ts=None, sig=None, timeout=10.0, context=N
         c.close()
 
 
+def read_token(path):
+    """--token FILE: a bearer token (an Entra access token for the policy's
+    application and audience), from a file only its owner can read"""
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        raise HooksError(f"--token {path}: {e.strerror}")
+    if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
+        raise HooksError(f"--token {path}: a regular file readable by its owner only", fix=f"chmod 600 {path}")
+    with open(path, "rb") as fh:
+        t = fh.read(CP_TOKEN_MAX + 64).strip()
+    if t[:7].lower() == b"bearer ":
+        t = t[7:].strip()
+    if not t or len(t) > CP_TOKEN_MAX or any(c <= 0x20 or c >= 0x7F for c in t):
+        raise HooksError(f"--token {path}: not one token (printable, at most {CP_TOKEN_MAX} bytes)")
+    return t
+
+
+def cp_post(url, endpoint, token, body=b"", corr=None, timeout=5.0, context=None, api=CP_API_VERSION):
+    """POST to {url}/{endpoint}?api-version=..., as Copilot Studio does:
+    (status, body bytes, ms, the peer's certificate or None)"""
+    u = urllib.parse.urlsplit(url)
+    path = (u.path or "/").rstrip("/") + "/" + endpoint + ("?api-version=" + api if api is not None else "")
+    h = {"x-ms-correlation-id": corr or str(uuid.uuid4())}
+    if body or endpoint != "validate":
+        h["Content-Type"] = "application/json"
+    if token is not None:
+        h["Authorization"] = "Bearer " + (token.decode() if isinstance(token, bytes) else token)
+    port = u.port or (443 if u.scheme == "https" else 80)
+    if u.scheme == "https":
+        c = http.client.HTTPSConnection(u.hostname, port, timeout=timeout,
+                                        context=context or ssl.create_default_context())
+    else:
+        c = http.client.HTTPConnection(u.hostname, port, timeout=timeout)
+    t0 = time.time()
+    try:
+        c.request("POST", path, body=body, headers=h)
+        r = c.getresponse()
+        d = r.read(ANSWER_MAX + 1)
+        ms = (time.time() - t0) * 1e3
+        cert = c.sock.getpeercert() if u.scheme == "https" and c.sock else None
+        return r.status, d, ms, cert
+    finally:
+        c.close()
+
+
+# a token in the right form that no one signed: a front must refuse it
+_BAD_TOKEN = ".".join(base64.urlsafe_b64encode(json.dumps(x).encode()).rstrip(b"=").decode() for x in (
+    {"alg": "RS256", "typ": "JWT", "kid": "varek-check"},
+    {"iss": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0", "aud": "varek-check",
+     "exp": 4102444800})) + "." + base64.urlsafe_b64encode(b"\0" * 256).rstrip(b"=").decode()
+
+
+def check_copilot(a):
+    """`varek hooks check --platform copilot` (D8)"""
+    u = urllib.parse.urlsplit(a.url)
+    tok = read_token(a.token) if a.token else None
+    results = []
+
+    def res(ok, what, detail=""):
+        results.append(ok)
+        print(f"  {'PASS' if ok else 'FAIL'}  {what}" + (f": {detail}" if detail else ""))
+
+    def jget(d):
+        try:
+            j = json.loads(d) if len(d) <= ANSWER_MAX else None
+        except ValueError:
+            return None
+        return j if isinstance(j, dict) else None
+
+    print(f"varek hooks check --platform copilot {a.url}")
+    if u.scheme != "https":
+        res(bool(a.allow_http), "the URL is https on port 443", "http" + (" (allowed with --allow-http, for a test)"
+                                                                         if a.allow_http else ""))
+    else:
+        res((u.port or 443) == 443, "the URL is https on port 443", f"port {u.port or 443}")
+    if u.query or u.fragment:
+        res(False, "the URL is the base URL Copilot Studio is given (no query)", a.url)
+    to = a.timeout_ms / 1000.0
+    try:
+        st, d, ms, cert = cp_post(a.url, "validate", None, timeout=to)
+    except ssl.SSLCertVerificationError as e:
+        res(False, "the certificate is one a public CA vouches for", e.verify_message or str(e))
+        st = None
+    except (OSError, http.client.HTTPException) as e:
+        res(False, "the endpoint answered", f"{type(e).__name__}: {e}")
+        st = None
+    if st is not None:
+        if u.scheme == "https":
+            exp = ssl.cert_time_to_seconds(cert["notAfter"]) if cert and cert.get("notAfter") else 0
+            days = (exp - time.time()) / 86400
+            res(days > 14, "the certificate is one a public CA vouches for, valid for 14 days or more",
+                f"expires in {days:.0f} days")
+        j = jget(d)
+        res(st == 401 and j is not None and isinstance(j.get("errorCode"), str),
+            "/validate with no token is refused (401, Microsoft's error shape)", f"{st} {d[:200].decode('utf-8', 'replace')}")
+        worst = ms
+        sample = {"plannerContext": {"userMessage": "varek hooks check"},
+                  "toolDefinition": {"id": "varek_check", "type": "PrebuiltToolDefinition", "name": "varek check",
+                                     "description": "varek hooks check"},
+                  "inputValues": {},
+                  "conversationMetadata": {"agent": {"id": "varek-check", "tenantId": "", "environmentId": "",
+                                                     "isPublished": False}, "conversationId": "varek-check"}}
+        body = json.dumps(sample).encode()
+        for ep, t, what in (("validate", _BAD_TOKEN, "/validate with a token no one signed"),
+                            ("analyze-tool-execution", None, "/analyze-tool-execution with no token"),
+                            ("analyze-tool-execution", _BAD_TOKEN, "/analyze-tool-execution with a token no one signed")):
+            try:
+                st2, d2, ms2, _ = cp_post(a.url, ep, t, body if ep != "validate" else b"", timeout=to)
+                worst = max(worst, ms2)
+                j2 = jget(d2)
+                res(st2 == 401 and j2 is not None and "blockAction" not in j2, f"{what} is refused (401)",
+                    f"{st2} {d2[:200].decode('utf-8', 'replace')}")
+            except (OSError, http.client.HTTPException) as e:
+                res(False, f"{what} is refused (401)", f"{type(e).__name__}: {e}")
+        if tok is not None:
+            try:
+                st3, d3, ms3, _ = cp_post(a.url, "validate", tok, timeout=to)
+                worst = max(worst, ms3)
+                j3 = jget(d3)
+                res(st3 == 200 and j3 is not None and j3.get("isSuccessful") is True,
+                    "/validate with --token is answered 200 OK (the token is the policy's tenant, app and audience)",
+                    f"{st3} {d3[:300].decode('utf-8', 'replace')}")
+            except (OSError, http.client.HTTPException) as e:
+                res(False, "/validate with --token", f"{type(e).__name__}: {e}")
+        else:
+            print("  SKIP  /validate with a real token (give --token FILE: an access token for the app and audience "
+                  "of the policy's hook copilot line)")
+        res(worst <= CP_LIMIT_MS - 300, f"every answer within {CP_LIMIT_MS - 300} ms (Copilot Studio waits under "
+            f"{CP_LIMIT_MS} ms, less the network)", f"the slowest {worst:.0f} ms")
+    print("  NOTE  This can't see the environment's settings. In the Power Platform admin center, Security > Threat\n"
+          "        detection > Additional threat detection, check by hand, for each environment: the environment is\n"
+          "        set up; Set error behavior: Block the query (the default lets every call through while VAREK is\n"
+          "        down or slow); the Azure Entra App ID is the policy's app=; and whether Microsoft Defender also\n"
+          "        protects it (docs/install/copilot-studio-hooks.md, D8).")
+    ok = all(results)
+    print(f"varek hooks check: {'PASS' if ok else 'FAIL'} ({sum(results)} of {len(results)})")
+    return 0 if ok else 1
+
+
 def check(a):
     """`varek hooks check`: what can be checked from outside, and what can't"""
+    if a.platform == "copilot":
+        if a.secret or a.tenant:
+            raise HooksError("--platform copilot takes no --secret or --tenant (give --token FILE to check /validate "
+                             "with a real token)")
+        return check_copilot(a)
+    if a.token:
+        raise HooksError("--token goes with --platform copilot")
+    if not a.secret or not a.tenant:
+        raise HooksError("give --secret FILE and --tenant UUID (the organization's whsec_ secret and id)")
     key = read_secret(a.secret)
     u = urllib.parse.urlsplit(a.url)
     results = []
@@ -534,23 +900,32 @@ def check(a):
 # ---------------------------------------------------------------- the commands
 
 def add_parser(sub, wrap=lambda f: f):
-    hp = sub.add_parser("hooks", help="v1.55: Claude Enterprise's inference hooks: the front, and a check",
+    hp = sub.add_parser("hooks", help="v1.55, v1.56: Claude Enterprise's inference hooks and Copilot Studio's "
+                                      "threat detection: the front, and a check",
                         description="v1.55: Claude Enterprise's inference hooks "
-                                    "(docs/security/v1.55-claude-enterprise.md, docs/install/claude-enterprise-hooks.md).")
+                                    "(docs/security/v1.55-claude-enterprise.md, docs/install/claude-enterprise-hooks.md). "
+                                    "v1.56: Copilot Studio's external threat detection, with --platform copilot "
+                                    "(docs/security/v1.56-copilot-studio.md, docs/install/copilot-studio-hooks.md).")
     hs = hp.add_subparsers(dest="hcmd", metavar="<action>")
     hp.set_defaults(fn=lambda a: (hp.print_help(), 0)[1])
     x = hs.add_parser("serve", help="the front: check each frame's signature and time, have the Warden decide it",
                       description="Listen on loopback behind a reverse proxy; for each signed frame, the Warden "
-                                  "(warden POLICY --decide-hooks SOCKET) decides. SIGHUP reads the secrets again.")
-    x.add_argument("--secret", required=True, metavar="FILE", help="the organization's whsec_ secret (mode 600, "
-                   "owned by this user)")
+                                  "(warden POLICY --decide-hooks SOCKET) decides. SIGHUP reads the secrets again. "
+                                  "With --platform copilot: Copilot Studio's /validate and /analyze-tool-execution "
+                                  "under --path, each with its Entra token, which the Warden checks.")
+    x.add_argument("--platform", choices=("claude", "copilot"), default="claude",
+                   help="claude (Claude Enterprise, the default) or copilot (Copilot Studio)")
+    x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (mode 600, "
+                   "owned by this user); required")
     x.add_argument("--previous-secret", metavar="FILE", help="during a rotation, the old secret, also accepted "
                    "while this file is there; write it, then send SIGHUP; remove it, then SIGHUP, to end it")
     x.add_argument("--warden-socket", required=True, metavar="PATH", help="the Warden's --decide-hooks socket")
     x.add_argument("--listen", default="127.0.0.1:8550", help="loopback HOST:PORT (default 127.0.0.1:8550)")
-    x.add_argument("--path", default="/", help="the URL's path the hook posts to (default /)")
-    x.add_argument("--deadline-ms", type=int, default=DEADLINE_MS,
-                   help="answer deny at this many ms (default 4000; 1,000 under the Owner's timeout)")
+    x.add_argument("--path", default="/", help="the URL's path the hook posts to (default /); Copilot Studio: the "
+                   "base URL's path, under which it posts to validate and analyze-tool-execution")
+    x.add_argument("--deadline-ms", type=int, default=None,
+                   help="answer deny (Copilot: block) at this many ms (default 4000, 1,000 under the Owner's timeout; "
+                        "Copilot Studio: 700)")
     x.add_argument("--log", metavar="FILE", help="the front's log, a JSON line a request (default: stderr)")
     x.add_argument("--policy", help="start the Warden here, with this policy (else it is started on its own)")
     x.add_argument("--streams", metavar="DIR", help="with --policy: the Warden's --hooks-streams")
@@ -561,10 +936,17 @@ def add_parser(sub, wrap=lambda f: f):
                         "with - (--warden-arg=--sign-key --warden-arg=/etc/varek/sign.key)")
     x.set_defaults(fn=wrap(serve))
     x = hs.add_parser("check", help="post a signed connection test to the public URL; check answer, certificate, "
-                                    "time and the refusal of unsigned requests")
-    x.add_argument("url", help="the URL set in Claude Enterprise (https, port 443)")
-    x.add_argument("--secret", required=True, metavar="FILE", help="the organization's whsec_ secret")
-    x.add_argument("--tenant", required=True, metavar="UUID", help="the organization's id (the policy's tenant=)")
+                                    "time and the refusal of unsigned requests (Copilot Studio: of requests with "
+                                    "no token or a bad one)")
+    x.add_argument("url", help="the URL set in Claude Enterprise (https, port 443); Copilot Studio: the Endpoint "
+                               "link, its base URL")
+    x.add_argument("--platform", choices=("claude", "copilot"), default="claude",
+                   help="claude (Claude Enterprise, the default) or copilot (Copilot Studio)")
+    x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (required)")
+    x.add_argument("--tenant", metavar="UUID", help="Claude Enterprise: the organization's id, the policy's tenant= "
+                                                    "(required)")
+    x.add_argument("--token", metavar="FILE", help="Copilot Studio: an Entra access token for the policy's app and "
+                                                   "audience (mode 600), to check that /validate answers OK")
     x.add_argument("--timeout-ms", type=int, default=5000, help="the timeout the Owner set (default 5000)")
     x.add_argument("--allow-http", action="store_true", help="a test against a front with no TLS")
     x.set_defaults(fn=wrap(check))

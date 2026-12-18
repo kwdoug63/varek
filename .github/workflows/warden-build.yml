@@ -167,7 +167,7 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1540
       - name: v1.55 Claude Enterprise's inference hooks (hook claude tenant=UUID in both parsers and the oracle; the Warden's --decide-hooks on frames, records, grants and dry runs; the front's signatures, time, deadline, sizes and varek hooks check against the stand-in)
         run: sudo make -C varek/v1_4 test-v1550
-      - name: v1.56 Copilot Studio's tool calls (hook copilot tenant= app= audience= [environments=] [agents=] in both parsers and the oracle; lint's copilot addresses; the tool-type mapping; the Warden's --decide-hooks on Copilot requests, Entra tokens checked by warden-secrets against a stand-in Entra, scope, answers, grants and dry runs)
+      - name: v1.56 Copilot Studio's tool calls (hook copilot tenant= app= audience= [environments=] [agents=] in both parsers and the oracle; lint's copilot addresses; the tool-type mapping; the Warden's --decide-hooks on Copilot requests, Entra tokens checked by warden-secrets against a stand-in Entra, scope, answers, grants and dry runs; the front, varek hooks serve and check --platform copilot, its deadline, refusals and policy suggest)
         run: sudo make -C varek/v1_4 test-v1560
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
