@@ -12,12 +12,13 @@
 #      a URL with a path or a UUID; refused by both before 1.56, twice, with
 #      a claude line too, with each value malformed in turn (the UUIDs in
 #      uppercase or without dashes; an audience over http, with a port, in
-#      uppercase, a single label, an empty label, a query, over 512 bytes; a
+#      uppercase, a single label, an empty label, a query, over 255 bytes; a
 #      list empty, with an empty ID, a space, a slash, an ID twice, 33 IDs or
 #      one of 129 bytes), out of order, missing one, or with a word after
 #      it; a copilot policy's mcp rules need no proxy, and a grant's mcp line
 #      is read under the line; the Warden refuses a copilot policy running an
-#      agent and under --decide-hooks (until step 2), and loads the same rules
+#      agent, and under --decide-hooks with no warden-secrets to check its
+#      tokens (making no socket), and loads the same rules
 #      without the line; lint: a rule on a .copilot.invalid address without
 #      the line, a rule on any other address with it, a copilot address no
 #      tool maps to (two labels, another port, another path) and a rule but
@@ -26,6 +27,16 @@
 #      cases; the cross-check's v1.56 stream (the oracle, the procedure and
 #      the checker read the line alike, decide a copilot policy's calls
 #      alike, and map tool types alike).
+#   2. to 4. step 2 (tests/v1560_copilot.py, as root, with a stand-in Entra
+#      serving the tenant's keys over TLS): the start (the Entra options, the
+#      run_start); the token on /validate and analyze, good (v2.0, v1.0, the
+#      tenant's other key) and each of 22 bad ones (401, recorded, nothing
+#      read or decided, no token in the stream); keys that can't be fetched;
+#      the mapping, inputValues and matchers, unmapped and unreadable
+#      requests, each reasonCode and its reason, diagnostics' reference;
+#      plannerContext hashed, never kept; a body over 1 MiB; the tenant,
+#      environments= and agents=; the deadline; the socket's framing; a
+#      step_up's grant approved and used once; the dry run.
 #
 #   test_v1560.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -81,6 +92,9 @@ both c4 1.56 "hook copilot tenant=$T app=$AP audience=$AP\n$A\n" "hook copilot $
 both c5 1.56 "hook copilot tenant=$T app=$AP audience=https://varek.example.org/copilot/v1_~a.b-c/\n$A\n" \
   "hook copilot $T $AP https://varek.example.org/copilot/v1_~a.b-c/ - - 2" &&
   pass "... with an audience that has a path" || flunk "c5: $(lint c5)"
+A255="https://x.y/$(printf 'z%.0s' $(seq 243))"
+both c6 1.56 "hook copilot tenant=$T app=$AP audience=$A255\n$A\n" "hook copilot $T $AP $A255 - - 2" &&
+  pass "... with an audience of 255 bytes, the most warden-secrets holds" || flunk "c6: $(lint c6)"
 L32="$(python3 -c 'print(",".join("a%d" % i for i in range(32)))')"
 I128="$(printf 'A%.0s' $(seq 128))"
 both c6 1.56 "$H environments=$L32 agents=$I128\n$A\n" "hook copilot $T $AP $AU $L32 $I128 2" &&
@@ -99,7 +113,7 @@ refused au "hook copilot tenant=$T app={$AP} audience=$AU\n$A\n" "$AA" "an app i
 refused ae "hook copilot tenant=$T app= audience=$AU\n$A\n" "$AA" "an empty app"
 for bad in http://security.contoso.com https://security.contoso.com:443 https://Security.contoso.com https://localhost \
            'https://security..contoso.com' https://.contoso.com https://contoso.com. 'https://contoso.com/a?b' \
-           'https://contoso.com/%%20' "api://$AP" https:// "https://x.y/$(printf 'z%.0s' $(seq 505))" \
+           'https://contoso.com/%%20' "api://$AP" https:// "https://x.y/$(printf 'z%.0s' $(seq 244))" \
            "https://$(printf 'a%.0s' $(seq 64)).com"; do
     refused aud "hook copilot tenant=$T app=$AP audience=$bad\n$A\n" "$AD" "an audience of ${bad:0:40}"
 done
@@ -134,10 +148,11 @@ if [ -x "$WARDEN" ]; then
       grep -qF "a Warden running an agent refuses it; refusing to start" <<<"$o" &&
       pass "a Warden running an agent refuses a copilot policy (D11)" || flunk "the Warden on a copilot policy: $o"
     mkdir -p "$OUT/sock" && chmod 755 "$OUT/sock"
-    o="$(timeout 20 "$WARDEN" "$OUT/w1.txt" --decide-hooks "$OUT/sock/h.sock" 2>&1)"; r=$?
-    [ "$r" != 0 ] && [ "$r" != 124 ] && grep -qF "decides Claude Enterprise's frames only (Copilot Studio's come in v1.56 step 2)" <<<"$o" &&
-      [ ! -e "$OUT/sock/h.sock" ] &&
-      pass "... and so does --decide-hooks, until step 2 (it fails closed), making no socket" || flunk "--decide-hooks: $r $o"
+    o="$(timeout 20 "$WARDEN" "$OUT/w1.txt" --decide-hooks "$OUT/sock/h.sock" --secrets-bin "$OUT/no-such" 2>&1)"; r=$?
+    [ "$r" != 0 ] && [ "$r" != 124 ] && grep -qF "warden-secrets: cannot open $OUT/no-such" <<<"$o" &&
+      [ ! -e "$OUT/sock/h.sock" ] && ! grep -q '"event":"run_start"' <<<"$o" &&
+      pass "--decide-hooks with a copilot policy and no warden-secrets to check its tokens refuses to start, making no socket" ||
+      flunk "--decide-hooks: $r $o"
     pol w2 1.56 "proxy inspect\nallow host prebuilt.copilot.invalid:443\n$A\nallow path /usr/ readonly\n"
     o="$("$WARDEN" "$OUT/w2.txt" --check-startup 2>&1)"
     grep -q "startup checks passed" <<<"$o" && ! grep -q "read .* differently" <<<"$o" &&
@@ -197,6 +212,21 @@ if python3 -c 'import z3' 2>/dev/null; then
       { flunk "the cross-check's v1.56 stream"; tail -20 <<<"$o" | sed 's/^/        /'; }
 else
     skip "the cross-check's v1.56 stream (its requirements not installed: pip install -r tools/requirements-crosscheck.txt)"
+fi
+
+echo
+# 2 to 4: step 2 (tests/v1560_copilot.py prints its own sections; as root,
+# with a stand-in Entra over TLS)
+if [ "$(id -u)" != 0 ] || [ ! -x "$WARDEN" ]; then
+    skip "sections 2 to 4 (they need root and ./warden, warden-hooks and warden-secrets built)"
+elif ! python3 -I -c 'import cryptography' 2>/dev/null; then
+    skip "sections 2 to 4 (the cryptography package, for the stand-in Entra's tokens)"
+else
+    o="$(python3 -I "$HERE/tests/v1560_copilot.py" "$WARDEN" "$OUT/copilot" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1560_copilot:'
+    k="$(sed -n 's/^v1560_copilot: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1560_copilot.py did not finish"; tail -5 <<<"$o"; }; }
 fi
 
 echo

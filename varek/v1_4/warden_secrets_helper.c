@@ -1852,9 +1852,17 @@ static int issuer_keys(const char *iss, const char *jwks_cfg, char **ks, size_t 
 static struct ws_apv_issuer g_apv[WS_MAX_APV];
 static struct ws_issuer g_apv_tab[WS_MAX_APV];
 static uint32_t g_napv;
-static char *g_apv_keys[WS_MAX_APV];
-static size_t g_apv_kl[WS_MAX_APV];
-static int64_t g_apv_at[WS_MAX_APV];
+/* v1.56 step 2: kept for the Entra issuers too, after the approvers'
+ * (verify_jwt's cbase: 0 for an approver issuer, WS_MAX_APV for Entra's) */
+static char *g_apv_keys[WS_MAX_APV + WS_MAX_ENTRA];
+static size_t g_apv_kl[WS_MAX_APV + WS_MAX_ENTRA];
+static int64_t g_apv_at[WS_MAX_APV + WS_MAX_ENTRA];
+/* v1.56 step 2 (D2): Copilot Studio's Entra issuers (WS_MSG_ENTRA_ISSUER),
+ * a table of their own: an approval is never checked against them, nor a
+ * bearer token against the approvers' */
+static struct ws_apv_issuer g_entra[WS_MAX_ENTRA];
+static struct ws_issuer g_entra_tab[WS_MAX_ENTRA];
+static uint32_t g_nentra;
 
 /* v1.47 step 2: a JWT from one of the issuers itab[0..nitab): the user's
  * (user: v1.28.1's, with v1.31's MCP resources, 60 s of life left at least,
@@ -1862,7 +1870,7 @@ static int64_t g_apv_at[WS_MAX_APV];
  * again for a key not among them at most once a minute; no act chain). The
  * same algorithms and checks either way. Fills id; g_pay holds its claims
  * after. 0, or -1 with why. */
-static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t nitab, bool user,
+static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t nitab, bool user, uint32_t cbase,
                       struct ws_identity *id, char *why, size_t wn) {
     char sb[128];
     size_t tl = strlen(tok);
@@ -1934,16 +1942,16 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
     const bool cached = !user;
     const int64_t tnow = (int64_t)time(NULL);
     if (cached) {
-        if (!g_apv_keys[ix]) {
-            if (g_apv_at[ix] && tnow - g_apv_at[ix] < 60) {
+        if (!g_apv_keys[cbase + ix]) {
+            if (g_apv_at[cbase + ix] && tnow - g_apv_at[cbase + ix] < 60) {
                 snprintf(why, wn, "the issuer's keys could not be fetched (tried within the last minute)");
                 return -1;
             }
-            g_apv_at[ix] = tnow;
-            if (issuer_keys(iss, itab[ix].jwks, &g_apv_keys[ix], &g_apv_kl[ix], why, wn) < 0) return -1;
+            g_apv_at[cbase + ix] = tnow;
+            if (issuer_keys(iss, itab[ix].jwks, &g_apv_keys[cbase + ix], &g_apv_kl[cbase + ix], why, wn) < 0) return -1;
         }
-        ks = g_apv_keys[ix];
-        kl = g_apv_kl[ix];
+        ks = g_apv_keys[cbase + ix];
+        kl = g_apv_kl[cbase + ix];
     } else if (issuer_keys(iss, fx >= 0 ? g_found[fx].jwks : itab[ix].jwks, &ks, &kl, why, wn) < 0) {
         return -1;
     }
@@ -1979,13 +1987,13 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
     }
     /* v1.47 step 2: a key an approver issuer has rotated in: its keys
      * fetched again, at most once a minute */
-    if (pick || !cached || attempt || !kid[0] || tnow - g_apv_at[ix] < 60) break;
-    free(g_apv_keys[ix]);
-    g_apv_keys[ix] = NULL;
-    g_apv_at[ix] = tnow;
-    if (issuer_keys(iss, itab[ix].jwks, &g_apv_keys[ix], &g_apv_kl[ix], why, wn) < 0) return -1;
-    ks = g_apv_keys[ix];
-    kl = g_apv_kl[ix];
+    if (pick || !cached || attempt || !kid[0] || tnow - g_apv_at[cbase + ix] < 60) break;
+    free(g_apv_keys[cbase + ix]);
+    g_apv_keys[cbase + ix] = NULL;
+    g_apv_at[cbase + ix] = tnow;
+    if (issuer_keys(iss, itab[ix].jwks, &g_apv_keys[cbase + ix], &g_apv_kl[cbase + ix], why, wn) < 0) return -1;
+    ks = g_apv_keys[cbase + ix];
+    kl = g_apv_kl[cbase + ix];
     }
     const char *ke = ks + kl;
     if (!kid[0] && ncompat > 1) {
@@ -2078,7 +2086,7 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
 
 /* v1.28.1: the user's token (--on-behalf-of), against the policy's issuers */
 static int verify_token_parts(char *why, size_t wn) {
-    return verify_jwt(g_user_token, g_iss, g_niss, true, &g_id, why, wn);
+    return verify_jwt(g_user_token, g_iss, g_niss, true, 0, &g_id, why, wn);
 }
 
 /* v1.47 step 2: does the claim name hold group: a string equal to it, or an
@@ -2126,7 +2134,7 @@ static void approve_one(struct ws_approve *a) {
         snprintf(why, sizeof why, "the policy trusts no approver issuer");
     else {
         g_deadline = mono_ms() + 5000;                 /* the Warden waits on this */
-        rc = verify_jwt(a->token, g_apv_tab, g_napv, false, &id, why, sizeof why);
+        rc = verify_jwt(a->token, g_apv_tab, g_napv, false, 0, &id, why, sizeof why);
         g_deadline = 0;
     }
     if (rc == 0) {
@@ -2163,6 +2171,66 @@ static void approve_one(struct ws_approve *a) {
     if (rc < 0) snprintf(r.why, sizeof r.why, "%s", why);
     for (char *c = r.why; *c; c++) if (*c < 0x20 || *c > 0x7e) *c = '?';
     OPENSSL_cleanse(a->token, sizeof a->token);
+    OPENSSL_cleanse(g_hdr, HDR_MAX);
+    OPENSSL_cleanse(g_pay, WS_MAX_TOKEN);
+    OPENSSL_cleanse(g_sig, SIG_MAX);
+    ctl_send(&r, sizeof r);
+}
+
+/* v1.56 step 2 (docs/security/v1.56-copilot-studio.md, D2): WS_MSG_BEARER:
+ * verify a Copilot Studio bearer token against the Entra issuers, answer
+ * WS_MSG_BEARER_OK with the claims the Warden checks and records (tid, the
+ * client application, ver, sub, oid), never the token. The Warden decides
+ * whether they are its policy's. */
+static void bearer_one(struct ws_bearer *b) {
+    static struct ws_bearer_ok r;
+    static struct ws_identity id;
+    char why[480] = "";
+    memset(&r, 0, sizeof r);
+    memset(&id, 0, sizeof id);
+    r.type = WS_MSG_BEARER_OK;
+    r.seq = b->seq;
+    r.iat = r.nbf = -1;
+    int rc = -1;
+    if (!memchr(b->token, '\0', sizeof b->token)) snprintf(why, sizeof why, "a malformed request");
+    else if (!g_nentra) snprintf(why, sizeof why, "no Entra issuer was given");
+    else {
+        g_deadline = mono_ms() + 5000;                 /* the Warden waits on this */
+        rc = verify_jwt(b->token, g_entra_tab, g_nentra, false, WS_MAX_APV, &id, why, sizeof why);
+        g_deadline = 0;
+    }
+    if (rc == 0) {
+        const char *pay = g_pay, *pe = g_pay + strlen(g_pay);
+        const char *appc = id.issuer == 0 ? "azp" : "appid";      /* v2.0, v1.0 */
+        if (jgets(pay, pe, "tid", r.tid, sizeof r.tid) != 1 || !printable(r.tid)) {
+            snprintf(why, sizeof why, "it has no tenant (tid)");
+            rc = -1;
+        } else if (jgets(pay, pe, appc, r.app, sizeof r.app) != 1 || !r.app[0] || !printable(r.app)) {
+            snprintf(why, sizeof why, "it names no client application (%s)", appc);
+            rc = -1;
+        } else if (jgets(pay, pe, "ver", r.ver, sizeof r.ver) != 1 || !printable(r.ver)) {
+            snprintf(why, sizeof why, "it has no version (ver)");
+            rc = -1;
+        } else if (jgets(pay, pe, "oid", r.oid, sizeof r.oid) < 0 || !printable(r.oid)) {
+            snprintf(why, sizeof why, "its oid is malformed");
+            rc = -1;
+        }
+    }
+    r.ok = rc == 0;
+    r.issuer = id.issuer;
+    r.exp = id.exp;
+    r.iat = id.iat;
+    r.nbf = id.nbf;
+    memcpy(r.sub, id.sub, sizeof r.sub);
+    memcpy(r.alg, id.alg, sizeof r.alg);
+    memcpy(r.kid, id.kid, sizeof r.kid);
+    memcpy(r.token_sha256, id.token_sha256, sizeof r.token_sha256);
+    if (rc < 0) {
+        snprintf(r.why, sizeof r.why, "%s", why);
+        r.tid[0] = r.app[0] = r.ver[0] = r.oid[0] = '\0';
+    }
+    for (char *c = r.why; *c; c++) if (*c < 0x20 || *c > 0x7e) *c = '?';
+    OPENSSL_cleanse(b->token, sizeof b->token);
     OPENSSL_cleanse(g_hdr, HDR_MAX);
     OPENSSL_cleanse(g_pay, WS_MAX_TOKEN);
     OPENSSL_cleanse(g_sig, SIG_MAX);
@@ -2475,7 +2543,8 @@ int main(int argc, char **argv) {
     if (ctl_recv(&su, sizeof su) != (ssize_t)sizeof su || su.type != WS_MSG_SETUP || su.ncreds > WS_MAX_CREDS ||
         !memchr(su.conf, '\0', sizeof su.conf) || !memchr(su.token, '\0', sizeof su.token) ||
         !memchr(su.svid, '\0', sizeof su.svid) || su.nissuers > WS_MAX_ISSUERS || su.nspiffe > WS_MAX_SPIFFE ||
-        su.nmcpres > WS_MAX_MCPRES || (su.nmcpres && !su.token[0] && !su.svid[0]) || su.napv_issuers > WS_MAX_APV)
+        su.nmcpres > WS_MAX_MCPRES || (su.nmcpres && !su.token[0] && !su.svid[0]) || su.napv_issuers > WS_MAX_APV ||
+        su.nentra > WS_MAX_ENTRA)
         return 2;
     /* v1.28.1: the trusted issuers and trust domains */
     g_niss = su.nissuers;
@@ -2507,6 +2576,17 @@ int main(int argc, char **argv) {
         memcpy(g_apv_tab[i].aud, g_apv[i].aud, sizeof g_apv_tab[i].aud);
         memcpy(g_apv_tab[i].jwks, g_apv[i].jwks, sizeof g_apv_tab[i].jwks);
     }
+    g_nentra = su.nentra;                     /* v1.56 step 2 */
+    for (uint32_t i = 0; i < g_nentra; i++) {
+        if (ctl_recv(&g_entra[i], sizeof g_entra[i]) != (ssize_t)sizeof g_entra[i] ||
+            g_entra[i].type != WS_MSG_ENTRA_ISSUER || g_entra[i].index != i ||
+            !memchr(g_entra[i].iss, '\0', sizeof g_entra[i].iss) || !memchr(g_entra[i].aud, '\0', sizeof g_entra[i].aud) ||
+            !memchr(g_entra[i].jwks, '\0', sizeof g_entra[i].jwks) || !g_entra[i].jwks[0] || !g_entra[i].aud[0])
+            return 2;
+        memcpy(g_entra_tab[i].iss, g_entra[i].iss, sizeof g_entra_tab[i].iss);
+        memcpy(g_entra_tab[i].aud, g_entra[i].aud, sizeof g_entra_tab[i].aud);
+        memcpy(g_entra_tab[i].jwks, g_entra[i].jwks, sizeof g_entra_tab[i].jwks);
+    }
     bool want_id = su.token[0] || su.svid[0];
     static struct ws_cred cr[WS_MAX_CREDS];
     bool need_vault = false, need_aws = false;
@@ -2530,7 +2610,7 @@ int main(int argc, char **argv) {
      * 2: approver issuers' tokens are verified with that CA too) */
     bool conf_failed = false;
     char idwhy_ca[512] = "";
-    if (su.conf[0] && (need_vault || need_aws || ((su.token[0] || g_napv) && access(su.conf, F_OK) == 0))) {
+    if (su.conf[0] && (need_vault || need_aws || ((su.token[0] || g_napv || g_nentra) && access(su.conf, F_OK) == 0))) {
         if (read_private(su.conf, fbuf, sizeof fbuf - 1, &fl, NULL, why, sizeof why) < 0 ||
             (fbuf[fl] = '\0', kv_parse((char *)fbuf, su.conf, conf_key, why, sizeof why) < 0)) {
             for (uint32_t i = 0; i < su.ncreds; i++)
@@ -2542,7 +2622,7 @@ int main(int argc, char **argv) {
     /* v1.28.1 review: the CA files, as root, as trusted files */
     if (!failed) {
         const char *cas[3] = { need_vault ? g_conf.vault_ca : "", need_aws ? g_conf.aws_ca : "",
-                               su.token[0] || g_napv ? g_conf.oidc_ca : "" };
+                               su.token[0] || g_napv || g_nentra ? g_conf.oidc_ca : "" };
         for (int k = 0; k < 3; k++) {
             if (!cas[k][0] || ca_load(cas[k], why, sizeof why) == 0) continue;
             if (k == 2) {
@@ -2695,6 +2775,16 @@ int main(int argc, char **argv) {
             g_apv_at[i] = 0;
         }
     }
+    for (uint32_t i = 0; !failed && i < g_nentra; i++) {                 /* v1.56 step 2: best effort too */
+        char w[480];
+        g_deadline = mono_ms() + 5000;
+        g_apv_at[WS_MAX_APV + i] = (int64_t)time(NULL);
+        if (issuer_keys(g_entra[i].iss, g_entra[i].jwks, &g_apv_keys[WS_MAX_APV + i], &g_apv_kl[WS_MAX_APV + i], w,
+                        sizeof w) < 0) {
+            g_apv_keys[WS_MAX_APV + i] = NULL;
+            g_apv_at[WS_MAX_APV + i] = 0;
+        }
+    }
     g_deadline = 0;                           /* renewals and revocations: each its own timeout */
     /* step 3: hand the values to warden-proxy, over the socket the Warden
      * gives, then clear them here; step 4: renew leases when due, revoke
@@ -2706,7 +2796,7 @@ int main(int argc, char **argv) {
         if (pr < 0) break;
         if (pr == 0) { leases_renew(); continue; }
         /* v1.47 step 2: or an approver's token to verify (struct ws_approve) */
-        static union { struct ws_ready r; struct ws_approve a; uint32_t type; } mb;
+        static union { struct ws_ready r; struct ws_approve a; struct ws_bearer b; uint32_t type; } mb;
         union { char b[CMSG_SPACE(2 * sizeof(int))]; struct cmsghdr al; } cb;
         struct iovec v = { &mb, sizeof mb };
         struct msghdr mh = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = cb.b, .msg_controllen = sizeof cb.b };
@@ -2717,7 +2807,11 @@ int main(int argc, char **argv) {
             approve_one(&mb.a);
             continue;
         }
-        if (r == (ssize_t)sizeof mb.a) OPENSSL_cleanse(&mb, sizeof mb);
+        if (r == (ssize_t)sizeof mb.b && mb.type == WS_MSG_BEARER && !(mh.msg_flags & MSG_TRUNC)) {   /* v1.56 step 2 */
+            bearer_one(&mb.b);
+            continue;
+        }
+        if (r == (ssize_t)sizeof mb.a || r == (ssize_t)sizeof mb.b) OPENSSL_cleanse(&mb, sizeof mb);
         struct ws_ready m = mb.r;
         int fd = -1, fd2 = -1;
         for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c)) {

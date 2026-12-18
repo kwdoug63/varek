@@ -426,8 +426,9 @@ test-v1550: warden warden-hooks tools/vdp_check tools/vdp_cert_check tools/varek
 # v1.56.0 (docs/security/v1.56-copilot-studio.md): Copilot Studio's tool
 # calls; step 1: the grammar (hook copilot tenant= app= audience=), lint, the
 # Warden's refusal of a copilot policy, the tool-type mapping, the
-# cross-check's stream
-test-v1560: warden tools/vdp_check tools/vdp_cert_check
+# cross-check's stream; step 2: the Warden decides them (Entra tokens by
+# warden-secrets, the body by warden-hooks), with a stand-in Entra
+test-v1560: warden warden-hooks warden-secrets tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1560.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as

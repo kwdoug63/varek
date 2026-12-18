@@ -243,12 +243,16 @@ static void ctl_service(int notify_fd) {
  * which matches its seq) */
 static struct ws_approver g_apv_reply;
 static bool g_apv_have;
+/* v1.56 step 2: and its answer to a Copilot Studio bearer token (hk_cp_token) */
+static struct ws_bearer_ok g_bearer_reply;
+static bool g_bearer_have;
 
 /* warden-secrets' reports after the start: renewals, and its answer to a
  * revocation (v1.47 step 2: and to an approver's token). -1 when it has gone. */
 static int secrets_service(const struct policy *p) {
     for (;;) {
-        static union { struct ws_revoked r; struct ws_renewed n; struct ws_result d; struct ws_approver a; uint32_t type; } m;
+        static union { struct ws_revoked r; struct ws_renewed n; struct ws_result d; struct ws_approver a;
+                       struct ws_bearer_ok b; uint32_t type; } m;
         ssize_t k = recv(g_secrets.ctl, &m, sizeof m, MSG_DONTWAIT);
         if (k < 0 && errno == EINTR) continue;
         if (k < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
@@ -256,6 +260,11 @@ static int secrets_service(const struct policy *p) {
         if (k == (ssize_t)sizeof m.a && m.type == WS_MSG_APPROVER) {                /* v1.47 step 2 */
             g_apv_reply = m.a;
             g_apv_have = true;
+            continue;
+        }
+        if (k == (ssize_t)sizeof m.b && m.type == WS_MSG_BEARER_OK) {               /* v1.56 step 2 */
+            g_bearer_reply = m.b;
+            g_bearer_have = true;
             continue;
         }
         if (k == (ssize_t)sizeof m.d && m.type == WS_MSG_REREAD_DONE) {             /* v1.43 (D4) */

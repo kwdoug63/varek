@@ -91,7 +91,7 @@
 #include <stdint.h>
 
 #define VDP_STR_MAX        4095     /* bound on s, bytes (PATH_LIMIT - 1) */
-#define VDP_HOOK_AUD_MAX  512    /* v1.56 step 1: a `hook copilot` line's audience= */
+#define VDP_HOOK_AUD_MAX  255    /* v1.56 step 1: a `hook copilot` line's audience= (step 2: as warden-secrets holds one) */
 #define VDP_HOOK_LIST_MAX 4127   /* v1.56 step 1: its environments= or agents=, 32 IDs of 128 and their commas */
 #define VDP_MAX_RULES      512      /* v1.31: 256 until 1.31 (room for confined subjects' own rules) */
 #define VDP_MAX_ENUM_BITS  16       /* bounded bitvector enumeration */

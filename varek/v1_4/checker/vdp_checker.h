@@ -208,7 +208,7 @@ typedef struct {
      * [agents=]` (hook_copilot; the lists as written, "" : not given) */
     int           hook_copilot;
     char          hook_app[37];
-    char          hook_aud[513];
+    char          hook_aud[256];
     char          hook_envs[4128];
     char          hook_agents[4128];
 } vdpc_policy_t;
