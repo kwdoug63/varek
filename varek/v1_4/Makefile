@@ -428,8 +428,9 @@ test-v1550: warden warden-hooks tools/vdp_check tools/vdp_cert_check tools/varek
 # Warden's refusal of a copilot policy, the tool-type mapping, the
 # cross-check's stream; step 2: the Warden decides them (Entra tokens by
 # warden-secrets, the body by warden-hooks), with a stand-in Entra; step 3:
-# varek hooks serve|check --platform copilot, with a stand-in Copilot Studio
-test-v1560: warden warden-hooks warden-secrets tools/vdp_check tools/vdp_cert_check
+# varek hooks serve|check --platform copilot, with a stand-in Copilot Studio;
+# step 4: the audit, the OCSF export and the cross-check against a proxy run
+test-v1560: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tools/vdp_cert_check tools/varek_keygen
 	@sudo ./tests/test_v1560.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as

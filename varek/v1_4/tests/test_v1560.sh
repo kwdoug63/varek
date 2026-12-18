@@ -46,6 +46,17 @@
 #      planner's context in the log; `varek hooks check --platform copilot`
 #      with and without a token; a dry run, `varek policy suggest` drafting
 #      rules with each tool's name, the draft enforcing, `varek refusals`.
+#   8. step 4 (tests/v1560_audit.py): `varek_audit` on the streams of
+#      sections 2 to 7 and a signed run (each call's address read again from
+#      its type, its token's application, its agent's tenant and scope, each
+#      request's answer, reason and reference, the 401s and validations, the
+#      planner's context never kept, run_end's counts; two decisions of one
+#      plan step reported), forged copies of them refused, the OCSF export
+#      (the Entra user as actor, the agent as ai_agent).
+#   9. step 4 (tests/v1560_cross.py): the cross-check. tests/v1550_cross.py's
+#      proxy run, and the same calls as Copilot Studio requests for a
+#      connector's tool: with the address set aside, the same objects byte
+#      for byte, verdicts, rules, rule texts and arguments' SHA-256.
 #
 #   test_v1560.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -227,9 +238,9 @@ echo
 # 2 to 7: steps 2 and 3 (tests/v1560_copilot.py and tests/v1560_front.py print
 # their own sections; as root, with a stand-in Entra over TLS)
 if [ "$(id -u)" != 0 ] || [ ! -x "$WARDEN" ]; then
-    skip "sections 2 to 7 (they need root and ./warden, warden-hooks and warden-secrets built)"
+    skip "sections 2 to 9 (they need root and ./warden, warden-hooks and warden-secrets built)"
 elif ! python3 -I -c 'import cryptography' 2>/dev/null; then
-    skip "sections 2 to 7 (the cryptography package, for the stand-in Entra's tokens)"
+    skip "sections 2 to 9 (the cryptography package, for the stand-in Entra's tokens)"
 else
     o="$(python3 -I "$HERE/tests/v1560_copilot.py" "$WARDEN" "$OUT/copilot" 2>&1)"; r=$?
     printf '%s\n' "$o" | grep -v '^v1560_copilot:'
@@ -243,6 +254,20 @@ else
     k="$(sed -n 's/^v1560_front: \([0-9]*\) checks.*/\1/p' <<<"$o")"
     n=$((n + ${k:-0}))
     [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1560_front.py did not finish"; tail -5 <<<"$o"; }; }
+    echo
+    # 8: step 4, the audit and the OCSF export (tests/v1560_audit.py)
+    o="$(python3 -I "$HERE/tests/v1560_audit.py" "$OUT/copilot" "$OUT/front" "$OUT/audit" "$WARDEN" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1560_audit:'
+    k="$(sed -n 's/^v1560_audit: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1560_audit.py did not finish"; tail -5 <<<"$o"; }; }
+    echo
+    # 9: step 4, the cross-check against a proxy run (tests/v1560_cross.py; SEED=N repeats one)
+    o="$(python3 -I "$HERE/tests/v1560_cross.py" "$WARDEN" "$OUT/cross" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1560_cross:'
+    k="$(sed -n 's/^v1560_cross: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1560_cross.py did not finish"; tail -5 <<<"$o"; }; }
 fi
 
 echo

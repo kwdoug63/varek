@@ -176,6 +176,21 @@ class Entra:
     def stop(self):
         self.srv.shutdown()
 
+    @classmethod
+    def load(cls, d, tenant):
+        """an Entra served by another process (`v1560_standins.py entra DIR
+        TENANT`), to mint its tokens: its keys from DIR/keys.pem, its port
+        from DIR/port"""
+        port = int(open(os.path.join(d, "port")).read())
+        keys = {}
+        for i, blk in enumerate(open(os.path.join(d, "keys.pem"), "rb").read().split(b"\n\n")):
+            if blk.strip():
+                keys[("k1", "k2", "rogue")[i]] = serialization.load_pem_private_key(blk.strip() + b"\n", None)
+        e = cls.__new__(cls)
+        e.d, e.tenant, e.keys, e.port = d, tenant, keys, port
+        e.authority, e.sts = f"https://localhost:{port}/entra", f"https://localhost:{port}/sts"
+        return e
+
 
 def request(tool_id="search_web", ttype="PrebuiltToolDefinition", name="Search the web", inputs=None,
             tenant="", env="env-a", agent="agent-a", planner=None, published=True, **kw):
@@ -267,14 +282,7 @@ def main(argv=None):
         while True:
             time.sleep(3600)
     if a.cmd == "mint":
-        port = int(open(os.path.join(a.dir, "port")).read())
-        keys = {}
-        for i, blk in enumerate(open(os.path.join(a.dir, "keys.pem"), "rb").read().split(b"\n\n")):
-            if blk.strip():
-                keys[("k1", "k2", "rogue")[i]] = serialization.load_pem_private_key(blk.strip() + b"\n", None)
-        e = Entra.__new__(Entra)
-        e.tenant, e.keys = a.tenant, keys
-        e.authority, e.sts = f"https://localhost:{port}/entra", f"https://localhost:{port}/sts"
+        e = Entra.load(a.dir, a.tenant)
         print(e.mint(a.app, a.aud, v=1 if a.v1 else 2, exp=int(time.time()) + a.exp))
         return 0
     tok = varek_hooks.read_token(a.token_file).decode()
