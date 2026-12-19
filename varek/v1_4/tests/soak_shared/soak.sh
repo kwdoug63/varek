@@ -120,6 +120,27 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ "$(id -u)" = 0 ] || { echo "soak.sh: run as root (the Warden, its proxy and warden-secrets need it)"; exit 2; }
+# one soak at a time on a host: every soak writes the same agents' files
+# (/opt/varek-soak-shared) and tokens (/etc/varek-soak-shared), so a second one
+# would change the first's under it, and both would fail for no fault of the
+# code (a run's calls sent with the other's tokens). --check-only reads them too.
+LOCK=/run/varek-soak-shared.pid
+soak_pid() {                                 # the PID in $LOCK, if a soak.sh still runs as it
+    local p; p="$(cat "$LOCK" 2>/dev/null)" || return 1
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$p" != $$ ] && kill -0 "$p" 2>/dev/null && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'soak\.sh' &&
+        echo "$p"
+}
+unlock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$$" ] && rm -f "$LOCK"; }
+if P="$(soak_pid)"; then
+    echo "soak.sh: another soak is running on this host (PID $P, $LOCK): it uses the same agents' files and tokens; wait for its report, or stop it (kill $P), then start again"
+    exit 2
+fi
+mkdir -p "$(dirname "$LOCK")"
+rm -f "$LOCK"                                # left by a soak that is gone (killed, or the host restarted)
+( set -o noclobber; echo $$ > "$LOCK" ) 2> /dev/null ||
+    { echo "soak.sh: another soak took $LOCK as this one started: wait for its report, then start again"; exit 2; }
+trap unlock EXIT
 for b in warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
     [ -x "$V14/$b" ] || { echo "soak.sh: build first: make -C $V14 all tests/v1281_sub"; exit 2; }
 done
@@ -199,7 +220,7 @@ for d in b c; do printf 'A project for the shared soak (run %s).\n' "$d" > "$OUT
 for d in b c; do runuser -u nobody -- git -c init.defaultBranch=main init -q "$OUT/$d/work" ||
     { echo "soak.sh: git init in $OUT/$d/work failed"; exit 1; }; done
 PIDS=""
-trap 'kill $PIDS 2>/dev/null' EXIT
+trap 'kill $PIDS 2>/dev/null; unlock' EXIT
 
 # --- run A's stand-ins: the user's issuer, the remote MCP server, DNS --------
 rm -f "$OUT/as/port"                         # a reused --out holds the last run's
