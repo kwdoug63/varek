@@ -39,7 +39,9 @@ Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
   (`vdp_copilot_tool_url`), its `inputValues` as arguments; another tenant,
   environment or agent is refused before any rule (`hook_tenant`,
   `hook_scope`); a body over 1 MiB or one it can't read strictly is blocked
-  (`hook_size`, `hook_unreadable`). The answer is `blockAction` with
+  (`hook_size`, `hook_unreadable`); `"inputValues": null`, like any value
+  that is not an object, is refused when a rule reads it (`mcp_arguments`),
+  as a proxy's `"arguments": null` is. The answer is `blockAction` with
   `reasonCode` 1 to 6, the reason and the call's reference.
   `/validate` answers OK for a good token.
 - `varek hooks serve --platform copilot` (D1, D7): both endpoints, the
@@ -63,7 +65,7 @@ Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
 - `docs/install/copilot-studio-hooks.md`: the coverage table (D12), the
   Entra application and its federated credential, the policy, the units,
   nginx and Caddy, the check, "Block the query", the three stages.
-- `make test-v1560` (`tests/test_v1560.sh`, 203 checks, nine sections), in
+- `make test-v1560` (`tests/test_v1560.sh`, 204 checks, nine sections), in
   CI; `tests/v1560_standins.py`, a stand-in Entra and Copilot Studio; the
   cross-check's `--fuzz-v156` and `tests/v1560_cross.py`; the shared soak's
   run I (`tests/soak_shared/soak_i.sh`, `agent_i.py`, `soak_check_i.py`,

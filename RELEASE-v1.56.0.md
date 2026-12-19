@@ -71,7 +71,7 @@ Policies that ran under 1.55.0 run the same, and decide the same. To decide Copi
 
 ## Tested
 
-- **`make test-v1560`** (`tests/test_v1560.sh`, 203 checks, in CI). Each section:
+- **`make test-v1560`** (`tests/test_v1560.sh`, 204 checks, in CI). Each section:
   1. The grammar in both parsers and the oracle, lint, and the mapping from a type to its address, cross-checked against the oracle over 150 policies.
   2. The Warden deciding Copilot requests (`tests/v1560_copilot.py`, as root, a stand-in Entra over TLS): good v2.0 and v1.0 tokens and the tenant's other key; 22 bad tokens on both endpoints, each refused for its own reason with nothing decided; keys that can't be fetched; each `reasonCode`; `arg` matchers on `inputValues`; the scope; the planner context hashed and a body over 1 MiB; the deadline; a step-up approved and used once; the dry run.
   3. to 7. The front before a Warden: both endpoints, `api-version` and the correlation ID, every front refusal, a slow Warden and a missing one; `varek hooks check --platform copilot`, passing and failing; the dry run, `varek policy suggest` with the tools' names, the draft enforcing, and `varek refusals`.
@@ -93,7 +93,7 @@ Policies that ran under 1.55.0 run the same, and decide the same. To decide Copi
      - a refused request's record removed;
      - a user changed in a signed stream (caught by the signatures);
      - the stream signed again with another key (passes unpinned, refused under the pinned key).
-  9. The cross-check (`tests/v1560_cross.py`): v1.55's 89 calls a seed (29 written, 60 random), decided by a run's proxy, and posted as Copilot requests with their arguments as `inputValues`, byte for byte. Each has the same object (but its address), verdict, rule and arguments' SHA-256 both ways, over 7 seeds.
+  9. The cross-check (`tests/v1560_cross.py`): v1.55's 89 calls a seed (29 written, 60 random), decided by a run's proxy, and posted as Copilot requests with their arguments as `inputValues`, byte for byte. Each has the same object (but its address), verdict, rule and arguments' SHA-256 both ways, over 8 seeds. It found one difference, fixed in this release: `"inputValues": null` was read as no arguments, where the proxy refuses `"arguments": null` as not an object (`mcp_arguments`, `reasonCode` 4). Both refused the call, but by different rules; Copilot's now refuses it as the proxy does.
 - **`make test-v1550`** (Claude Enterprise's hook): 191 checks, all passing.
 - **Older suites** (32: `test-v1180`, `v1260`, `v1261`, `v1270`, `v1271`, `v1280`, `v1281`, `v1290`, `v1300`, `v1310`, `v1311`, `v1320`, `v1321`, `v1340`, `v1350`, `v1410`, `v1420`, `v1430`, `v1460`, `v1470`, `v1480`, `v1490`, `v1500`, `v1510`, `v1511`, `v1520`, `v1530`, `v1540`, `test-lifecycle`, `test-mcp-json`, `test-proxy-ca` and `test-node-json`): all pass, except the two checks that need what a full CI runner has, as for v1.55.0: `test-v1180`'s CycloneDX schema validation (its validator isn't installed here) and `test-v1350`'s langgraph check (Python is under `/usr/local` here, which the plan refuses to allow). None touches what this release changes.
 - **`make test-cli`:** 429 passed, 30 skipped.

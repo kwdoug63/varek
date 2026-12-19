@@ -440,6 +440,11 @@ check("... and a refusal of a tool with no name names its id", blocked(a, 1, "VA
 a = h.ask(req("send_mail", ttype="ConnectorToolDefinition", inputValues="to=bo@contoso.com"))
 check("... inputValues not an object, under a rule with matchers: refused (4), as a proxy's call would be",
       blocked(a, 4, "its arguments are not a JSON object"), str(a))
+rq = req("send_mail", ttype="ConnectorToolDefinition")
+rq["inputValues"] = None
+a = h.ask(json.dumps(rq).encode(), raw=True)
+check("... nor null: refused (4), not read as no arguments (a proxy's \"arguments\": null is refused alike)",
+      blocked(a, 4, "its arguments are not a JSON object") and last(h.calls()).get("rule") == "mcp_arguments", str(a))
 a = h.ask(b"{\"toolDefinition\":", raw=True)
 fr = last(h.frames())
 check("a body that isn't JSON: reasonCode 4, \"could not read the request\", recorded hook_unreadable",
