@@ -81,6 +81,10 @@ Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
   name 1.56.
 - `tests/v1550_cross.py` writes its calls and rules to `$V1550_CROSS_CALLS`
   when set, for v1.56's cross-check.
+- `soak.sh` refuses to start while another soak runs on the host (it holds
+  `/run/varek-soak-shared.pid`): every soak writes the same agents' files and
+  tokens, so a second one changed the first's under it and both failed for
+  no fault of the code. `--check-only` waits its turn too.
 
 ---
 

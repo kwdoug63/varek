@@ -204,6 +204,12 @@ On the droplet, as root.
    varek/v1_4/tests/soak_shared/soak.sh --hours 0.1 --interval 3 --out /var/tmp/varek-soak-shared-trial
    ```
 
+   One soak at a time on a host: every soak writes the same agents' files
+   (`/opt/varek-soak-shared`) and tokens (`/etc/varek-soak-shared`), so a
+   second one would change the first's under it. `soak.sh` refuses to start
+   while another runs (it holds `/run/varek-soak-shared.pid`): read the
+   trial's `PASS` before the 24-hour run.
+
 4. The 24-hour run, detached from the terminal:
 
    ```
