@@ -539,7 +539,9 @@ check("D6: a step_up call: reasonCode 3, its grant proposed, the reason saying a
       f"{a} / {ps}")
 pid = ps[0]["id"] if ps else ""
 al = next((x for p_ in ps if p_["id"] == pid for x in p_["proposal"].split("\n") if x.startswith("allow ")), "")
-until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
+# inside the proposal's own 60 s (timeout=60): read a moment after it was made,
+# now+60 can fall a second past it, which the Warden refuses as wider
+until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 40))
 o = h.apv(f"approve {pid}\ngrant\nstep_up line 7\n{al}\nfor run={run}\ncount 1\nuntil {until}\n")
 check("... approved", o.startswith("approved"), o)
 a = h.ask(req("pay", ttype="FlowToolDefinition", inp={"amount": 5}))
