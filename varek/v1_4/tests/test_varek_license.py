@@ -387,3 +387,147 @@ def test_license_command_hourly_off_ec2(tmp_path, hourly_home):
     else:
         assert "IMDSv2" in out
     assert "license-manager:CheckoutLicense" not in out
+
+
+# ------------------------------- Azure: Microsoft Marketplace plan (IMDS) --
+
+AZ_PLAN = {"publisher": "soberagents", "offer": "varek-enterprise", "plan": "varek-enterprise-hourly"}
+
+
+@pytest.fixture
+def azure_home(tmp_path):
+    """A VAREK_HOME as the Azure image writes it: the Marketplace plan, no AWS settings."""
+    h = tmp_path / "home"
+    h.mkdir()
+    (h / "marketplace.json").write_text(json.dumps(
+        {"product_id": "varek-enterprise", "azure_plan": AZ_PLAN}))
+    return h
+
+
+def _vm_plan(publisher="soberagents", product="varek-enterprise", name="varek-enterprise-hourly"):
+    return lambda timeout=2.0: {"publisher": publisher, "product": product, "name": name}
+
+
+def test_azure_plan_on_the_vm_licenses_it(azure_home, monkeypatch):
+    monkeypatch.setattr(vl, "azure_instance_plan", _vm_plan())
+    monkeypatch.setattr(vl, "instance_product_codes",
+                        lambda timeout=2.0: pytest.fail("AWS metadata was asked"))
+    monkeypatch.setenv("PATH", "/nonexistent")       # no CLI, no identity, nothing else
+    r = vl.check(str(azure_home))
+    assert r.ok and r.dimension == vl.HOURLY and r.cloud == vl.AZURE
+    assert "soberagents/varek-enterprise/varek-enterprise-hourly" in r.detail
+    assert r.product_id == "varek-enterprise"
+
+
+def test_azure_plan_ids_compare_without_case(azure_home, monkeypatch):
+    monkeypatch.setattr(vl, "azure_instance_plan",
+                        _vm_plan("SoberAgents", "VAREK-Enterprise", "Varek-Enterprise-Hourly"))
+    assert vl.check(str(azure_home)).ok
+
+
+@pytest.mark.parametrize("plan, words", [
+    (_vm_plan("", "", ""), "not deployed from a Microsoft Marketplace plan"),
+    (_vm_plan(name="some-other-plan"), "soberagents/varek-enterprise/some-other-plan"),
+    (_vm_plan(publisher="someoneelse"), "not soberagents/varek-enterprise/varek-enterprise-hourly"),
+])
+def test_azure_other_or_no_plan_is_not_licensed(azure_home, monkeypatch, plan, words):
+    monkeypatch.setattr(vl, "azure_instance_plan", plan)
+    r = vl.check(str(azure_home))
+    assert r.status == vl.NOT_LICENSED and r.cloud == vl.AZURE and words in r.detail
+
+
+def test_azure_metadata_unreachable_is_unavailable(azure_home, monkeypatch):
+    monkeypatch.setattr(vl, "azure_instance_plan", lambda timeout=2.0: None)
+    r = vl.check(str(azure_home))
+    assert r.status == vl.UNAVAILABLE and "Azure instance metadata" in r.detail
+
+
+@pytest.mark.parametrize("data, words", [
+    ({"product_id": "varek-enterprise", "azure_plan": "soberagents"}, "must be an object"),
+    ({"product_id": "varek-enterprise", "azure_plan": dict(AZ_PLAN, plan="")}, "plan"),
+    ({"product_id": "varek-enterprise", "azure_plan": dict(AZ_PLAN, offer="bad offer!")}, "offer"),
+    ({"product_id": "", "azure_plan": AZ_PLAN}, "product_id"),
+    ({"product_id": "varek-enterprise", "azure_plan": AZ_PLAN, "product_code": CODE},
+     "one marketplace"),
+    ({"product_id": "varek-enterprise", "azure_plan": AZ_PLAN, "dimensions": ["x"]},
+     "one marketplace"),
+])
+def test_bad_azure_marketplace_file(tmp_path, data, words):
+    (tmp_path / "marketplace.json").write_text(json.dumps(data))
+    r = vl.check(str(tmp_path))
+    assert r.status == vl.UNAVAILABLE and words in r.detail
+
+
+def test_aws_contract_file_loads_as_aws(home):
+    h, _ = home
+    mp = vl.load_marketplace(str(h))
+    assert mp["cloud"] == vl.AWS and mp["azure_plan"] is None
+
+
+def test_aws_hourly_file_loads_as_aws(hourly_home):
+    mp = vl.load_marketplace(str(hourly_home))
+    assert mp["cloud"] == vl.AWS and mp["azure_plan"] is None
+
+
+class _FakeAzureIMDS:
+    """Stands in for urllib's opener: answers compute/plan like Azure's IMDS does."""
+
+    def __init__(self, body=None, down=False):
+        self.body, self.down, self.reqs = body, down, []
+
+    def open(self, req, timeout=None):
+        import io
+        import urllib.error
+        if self.down:
+            raise urllib.error.URLError("no route to host")
+        self.reqs.append(req)
+        assert req.get_method() == "GET"
+        assert req.headers.get("Metadata") == "true"
+        return io.BytesIO(self.body.encode())
+
+
+@pytest.mark.parametrize("fake, want", [
+    (_FakeAzureIMDS('{"name": "varek-enterprise-hourly", "product": "varek-enterprise", '
+                    '"publisher": "soberagents"}'),
+     {"publisher": "soberagents", "product": "varek-enterprise", "name": "varek-enterprise-hourly"}),
+    (_FakeAzureIMDS('{"name": "", "product": "", "publisher": ""}'),   # not a Marketplace VM
+     {"publisher": "", "product": "", "name": ""}),
+    (_FakeAzureIMDS("not json"), None),
+    (_FakeAzureIMDS("[]"), None),
+    (_FakeAzureIMDS(down=True), None),                                # not on Azure
+])
+def test_azure_instance_plan(monkeypatch, fake, want):
+    monkeypatch.setattr(vl.urllib.request, "build_opener", lambda *a: fake)
+    assert vl.azure_instance_plan() == want
+    if fake.reqs:
+        assert fake.reqs[-1].full_url == vl.IMDS + vl.AZURE_IMDS_PLAN
+
+
+def test_license_command_azure_off_azure(tmp_path, azure_home):
+    # Off Azure the metadata service doesn't answer as Azure's does: the command refuses,
+    # names the plan it looks for, and never asks for an AWS role.
+    r = varek("license", env={"VAREK_HOME": str(azure_home),
+                              "VAREK_CONFIG": str(tmp_path / "none.conf")})
+    out = r.stdout + r.stderr
+    assert r.returncode == 1
+    assert "Microsoft Marketplace offer varek-enterprise" in out
+    assert "soberagents/varek-enterprise/varek-enterprise-hourly" in out
+    assert "license-manager" not in out and "IMDSv2" not in out
+
+
+@pytest.mark.skipif(not (BUILT and ROOT), reason="needs a built runtime and root")
+def test_init_gates_enterprise_packs_on_azure(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    h.mkdir()
+    (h / "marketplace.json").write_text(json.dumps(
+        {"product_id": "varek-enterprise", "azure_plan": AZ_PLAN}))
+    h = _cli_home(tmp_path, (h, None))
+    env = {"VAREK_HOME": str(h), "VAREK_CONFIG": str(tmp_path / "etc" / "varek.conf")}
+    # The CLI runs in its own process, off Azure: the plan can't be read, so the
+    # Enterprise pack is refused with the Azure fix, and a Core pack still works.
+    r = varek("init", "--pack", "hipaa", "--log-dir", str(tmp_path / "log"), env=env)
+    assert r.returncode == 2
+    assert "VAREK Enterprise pack" in r.stderr and "Microsoft Marketplace" in r.stderr
+    assert "finance" in r.stderr or "Azure VM" in r.stderr
+    r = varek("init", "--pack", "finance", "--log-dir", str(tmp_path / "log"), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
