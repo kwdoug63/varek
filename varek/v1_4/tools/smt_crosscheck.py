@@ -4034,7 +4034,7 @@ def copilot_hook_parse(toks, path, lineno):
     [agents=L]`, written here from the doc: the UUIDs lowercase 8-4-4-4-12
     hex; AUD such a UUID or https://HOST[/PATH] (HOST two or more lowercase
     labels of a-z 0-9 -, each 1 to 63, 253 bytes at most, no port; PATH of
-    A-Z a-z 0-9 . _ ~ / -; 512 bytes in all); a list 1 to 32 distinct IDs of
+    A-Z a-z 0-9 . _ ~ / -; 255 bytes in all); a list 1 to 32 distinct IDs of
     1 to 128 of A-Z a-z 0-9 . _ -, comma-separated. Its tuple: (tenant, line,
     app, audience, environments, agents), the lists as written or "" """
     rest = toks[5:]
@@ -4053,7 +4053,7 @@ def copilot_hook_parse(toks, path, lineno):
         if re.fullmatch(HOOK_UUID, a):
             return True
         m = re.fullmatch(r"https://([^/]*)(/[A-Za-z0-9._~/-]*)?", a)
-        if not m or len(a) > 512:
+        if not m or len(a) > 255:
             return False
         host = m.group(1)
         labels = host.split(".")
@@ -4154,7 +4154,7 @@ V156_AUDS = ["https://security.contoso.com", "https://security.contoso.com/", "h
              "https://security..contoso.com", "https://.contoso.com", "https://contoso.com.", "http://contoso.com",
              "https://contoso.com/a?b", "https://contoso.com/%20", "https://" + "a" * 64 + ".com",
              "https://" + "a" * 63 + ".com/" + "p" * 300, "https://" + ".".join(["a" * 60] * 5), "https://",
-             "https://x.y/" + "z" * 520, ""]
+             "https://x.y/" + "z" * 520, "https://x.y/" + "z" * 243, "https://x.y/" + "z" * 244, ""]
 V156_IDS = ["Default-0b6c2f1e-4a1d-4c5e-9f00-1234567890ab", "abc", "env.1_x", "a", "A" * 128, "A" * 129, "a b",
             "a,a", "a,,b", ",a", "a,", "", "a/b", "é"]
 V156_URLS = ["https://prebuilt.copilot.invalid/", "https://connector.copilot.invalid/", "https://flow.copilot.invalid/",

@@ -134,7 +134,7 @@ int ws_fetch_id(ws_t *w, const char *conf, size_t n, const int *store, const cha
     *nfiles = 0;
     bool want_id = idr && (idr->token || idr->svid), got_id = false;
     if (idr && (idr->nissuers > WS_MAX_ISSUERS || idr->nspiffe > WS_MAX_SPIFFE || idr->nmcpres > WS_MAX_MCPRES ||
-                idr->napv > WS_MAX_APV)) {
+                idr->napv > WS_MAX_APV || idr->nentra > WS_MAX_ENTRA)) {
         snprintf(why, wn, "too many trusted issuers or trust domains");
         return -1;
     }
@@ -157,6 +157,7 @@ int ws_fetch_id(ws_t *w, const char *conf, size_t n, const int *store, const cha
         su.nmcpres = (uint32_t)idr->nmcpres;
     }
     if (idr) su.napv_issuers = (uint32_t)idr->napv;                      /* v1.47 step 2 */
+    if (idr) su.nentra = (uint32_t)idr->nentra;                          /* v1.56 step 2 */
     if (!send_all(w->ctl, &su, sizeof su)) { snprintf(why, wn, "the helper did not take its setup"); return -1; }
     for (size_t i = 0; want_id && i < idr->nissuers; i++) {
         struct ws_issuer m = idr->issuers[i];
@@ -181,6 +182,12 @@ int ws_fetch_id(ws_t *w, const char *conf, size_t n, const int *store, const cha
         m.type = WS_MSG_APV_ISSUER;
         m.index = (uint32_t)i;
         if (!send_all(w->ctl, &m, sizeof m)) { snprintf(why, wn, "the helper did not take approver issuer %zu", i); return -1; }
+    }
+    for (size_t i = 0; idr && i < idr->nentra; i++) {                  /* v1.56 step 2 */
+        struct ws_apv_issuer m = idr->entra[i];
+        m.type = WS_MSG_ENTRA_ISSUER;
+        m.index = (uint32_t)i;
+        if (!send_all(w->ctl, &m, sizeof m)) { snprintf(why, wn, "the helper did not take Entra issuer %zu", i); return -1; }
     }
     for (size_t i = 0; i < n; i++) {
         static struct ws_cred c;
@@ -321,6 +328,20 @@ int ws_approve(ws_t *w, uint32_t seq, const char *token, const char *group) {
     m.type = WS_MSG_APPROVE;
     m.seq = seq;
     memcpy(m.group, group, gl + 1);
+    memcpy(m.token, token, tl + 1);
+    bool ok = send_all(w->ctl, &m, sizeof m);
+    memset(m.token, 0, sizeof m.token);
+    return ok ? 0 : -1;
+}
+
+int ws_bearer(ws_t *w, uint32_t seq, const char *token) {
+    if (w->ctl < 0) { errno = ENOTCONN; return -1; }
+    static struct ws_bearer m;
+    size_t tl = strlen(token);
+    if (tl > WS_MAX_TOKEN) { errno = E2BIG; return -1; }
+    memset(&m, 0, sizeof m);
+    m.type = WS_MSG_BEARER;
+    m.seq = seq;
     memcpy(m.token, token, tl + 1);
     bool ok = send_all(w->ctl, &m, sizeof m);
     memset(m.token, 0, sizeof m.token);

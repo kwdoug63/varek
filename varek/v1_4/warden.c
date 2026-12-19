@@ -757,16 +757,13 @@ static int policy_load(const char *path, struct policy *p) {
                 "the `hook` line differently; refusing to start\n", path);
         return -1;
     }
-    /* v1.56 step 1 (docs/security/v1.56-copilot-studio.md, D1, D11): a
-     * `hook copilot` policy is for Copilot Studio's tool calls, decided by
-     * --decide-hooks from step 2; until then every mode refuses it, so it
-     * fails closed */
-    if (p->v.hook_copilot) {
+    /* v1.56 (docs/security/v1.56-copilot-studio.md, D1, D11): a `hook
+     * copilot` policy is for Copilot Studio's tool calls, decided by
+     * --decide-hooks (step 2); every other mode refuses it */
+    if (p->v.hook_copilot && !g_decide_hooks) {
         fprintf(stderr, "[warden] policy %s:%d: `hook copilot` makes this a policy for Copilot Studio's tool "
-                "calls, decided with no agent; %s; refusing to start\n", path, p->v.hook_line,
-                g_decide_hooks ? "this Warden's --decide-hooks decides Claude Enterprise's frames only (Copilot "
-                                 "Studio's come in v1.56 step 2)"
-                               : "a Warden running an agent refuses it");
+                "calls, decided with no agent; a Warden running an agent refuses it; refusing to start\n",
+                path, p->v.hook_line);
         return -1;
     }
     if (p->v.hook_line && !g_decide_hooks) {
@@ -6610,6 +6607,10 @@ static void usage(const char *argv0) {
         "              [--hooks-streams <dir>]   (the stream there, hooks.<pid>.jsonl, a segment each UTC day)\n"
         "              [--hooks-front-uid <uid>]   (the front's user, if not this one) [--hooks-bin <warden-hooks>]\n"
         "              [--dry-run] [--grants <dir>] [--sign-key <key>] [--anchor <path>] [--checkpoint-every <n>]\n"
+        "              (v1.56: or `hook copilot ...`, Copilot Studio's tool calls, each with its Entra token, checked\n"
+        "              by warden-secrets: [--secrets-as <user>] [--secrets-conf <file>] [--secrets-bin <path>]\n"
+        "              [--entra-authority <https URL>] [--entra-sts <https URL>], Entra's, by default\n"
+        "              https://login.microsoftonline.com and https://sts.windows.net)\n"
         , argv0, argv0, argv0, argv0, argv0);
     fprintf(stderr,
         "\n"
@@ -6929,6 +6930,10 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--decide-hooks") == 0 && !g_hk_sock_path) {       /* v1.55 step 1b */
             g_hk_sock_path = argv[++i];
             g_decide_hooks = true;
+        } else if (strcmp(argv[i], "--entra-authority") == 0 && !g_hk_entra_auth) {   /* v1.56 step 2 */
+            g_hk_entra_auth = argv[++i];
+        } else if (strcmp(argv[i], "--entra-sts") == 0 && !g_hk_entra_sts) {
+            g_hk_entra_sts = argv[++i];
         } else if (strcmp(argv[i], "--hooks-bin") == 0 && !g_hk_bin_arg) {
             g_hk_bin_arg = argv[++i];
         } else if (strcmp(argv[i], "--hooks-streams") == 0 && !g_hk_streams) {
@@ -7138,20 +7143,35 @@ int main(int argc, char **argv) {
         key_pin_path = node_key_pin_arg;    /* v1.49 step 4b: a device key's PIN or auth value */
     }
     /* v1.55 step 1b: --decide-hooks decides frames, with no agent, plan or run's helpers */
-    if ((g_hk_bin_arg || g_hk_streams || g_hk_front_uid >= 0) && !g_decide_hooks) {
-        fprintf(stderr, "[warden] --hooks-bin, --hooks-streams and --hooks-front-uid go with --decide-hooks\n");
+    if ((g_hk_bin_arg || g_hk_streams || g_hk_front_uid >= 0 || g_hk_entra_auth || g_hk_entra_sts) && !g_decide_hooks) {
+        fprintf(stderr, "[warden] --hooks-bin, --hooks-streams, --hooks-front-uid, --entra-authority and --entra-sts "
+                "go with --decide-hooks\n");
         return 2;
+    }
+    /* v1.56 step 2 (D2): Entra's authority and v1.0 issuer, https://HOST[:PORT][/PATH], no trailing '/' */
+    for (int k = 0; k < 2; k++) {
+        const char *u = k ? g_hk_entra_sts : g_hk_entra_auth;
+        if (!u) continue;
+        size_t ul = strlen(u);
+        bool ok = ul > 8 && ul < 160 && !strncmp(u, "https://", 8) && u[ul - 1] != '/' && u[8] != '/';
+        for (const char *c = u; ok && *c; c++) ok = *c > 0x20 && *c < 0x7f && *c != '"' && *c != '\\' && *c != '?' && *c != '#';
+        if (!ok) {
+            fprintf(stderr, "[warden] %s takes an https URL with no query and no trailing '/'\n",
+                    k ? "--entra-sts" : "--entra-authority");
+            return 2;
+        }
     }
     if (g_decide_hooks &&
         (sep_idx >= 0 || g_check_only || oci_only || node_sock || plan_path || flow_path || session_arg || state_arg ||
          gstatus_arg || g_hold_req || require_apv_plan || run_as_arg || proxy_as_arg || proxy_bin_arg ||
-         secrets_bin_arg || secrets_as_arg || secrets_conf_arg || obo_arg || svid_arg || obo_exp_arg || intent_arg ||
+         obo_arg || svid_arg || obo_exp_arg || intent_arg ||
          g_writable_exec || psl_arg || shared_arg || dns_cfg.server || g_trust_bundle_arg)) {
         fprintf(stderr, "[warden] --decide-hooks SOCKET decides Claude Enterprise's hook frames, with no agent: it "
                 "takes the policy, --dry-run, --grants, --grants-strict, --sign-key (with its pin and handover), "
-                "--anchor, --checkpoint-every, --require-hardware-key, --notify-bin and --notify-as, and its own "
-                "--hooks-bin, --hooks-streams and --hooks-front-uid; not \"--\", a check, a plan, a flow policy, the "
-                "node agent, a user to run as, the proxy's, credentials' or names' options, or --intent\n");
+                "--anchor, --checkpoint-every, --require-hardware-key, --notify-bin and --notify-as, warden-secrets' "
+                "--secrets-as, --secrets-conf and --secrets-bin, and its own --hooks-bin, --hooks-streams, "
+                "--hooks-front-uid, --entra-authority and --entra-sts; not \"--\", a check, a plan, a flow policy, "
+                "the node agent, a user to run as, the proxy's or names' options, a user's token or SVID, or --intent\n");
         return 2;
     }
     if (node_sock && node_listen(node_sock, node_streams, node_launcher, &policy_path, &plan_path, &flow_path) < 0)
@@ -7501,7 +7521,8 @@ int main(int argc, char **argv) {
         if (node_creds_check(&p, g_cred_ph, why, sizeof why) < 0) node_fail(why);
     }
     /* v1.47 step 2: or approver issuers, whose tokens it verifies during the run */
-    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers) {
+    /* v1.56 step 2 (D2): or a Copilot Studio policy, whose requests' Entra tokens it verifies */
+    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers || (g_decide_hooks && p.v.hook_copilot)) {
         static const char *const kStore[] = { "", "file", "vault", "aws-sm" };
         const char *conf = secrets_conf_arg ? secrets_conf_arg : "/etc/varek/secrets.conf";
         /* v1.28 review: the helper reads absolute paths only */
@@ -7526,7 +7547,8 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "[warden] %s need the Warden to run as root (warden-secrets runs as "
                         "its own user); refusing to start\n",
                         p.v.ncreds ? "credentials" : (obo_arg || svid_arg) ? "the user's token and the agent's SVID"
-                                   : "approvers from an identity provider");
+                                   : p.v.napv_issuers ? "approvers from an identity provider"
+                                   : "Copilot Studio's Entra tokens");
                 return 2;
             }
             struct run_as sca = { .drop = false };
@@ -7604,10 +7626,27 @@ int main(int argc, char **argv) {
                 memcpy(wapv[k].jwks, p.v.apv_issuers[k].jwks, sizeof wapv[k].jwks);
                 memcpy(wapv[k].groups, p.v.apv_issuers[k].groups, sizeof wapv[k].groups);
             }
+            /* v1.56 step 2 (D2): Entra's two issuers for the policy's tenant,
+             * v2.0's and v1.0's, both with the tenant's keys and the policy's
+             * audience */
+            static struct ws_apv_issuer went[WS_MAX_ENTRA];
+            size_t nent = 0;
+            if (g_decide_hooks && p.v.hook_copilot) {
+                const char *au = g_hk_entra_auth ? g_hk_entra_auth : "https://login.microsoftonline.com";
+                const char *st = g_hk_entra_sts ? g_hk_entra_sts : "https://sts.windows.net";
+                for (int k = 0; k < 2; k++) {
+                    snprintf(went[k].iss, sizeof went[k].iss, k ? "%s/%s/" : "%s/%s/v2.0", k ? st : au, p.v.hook_tenant);
+                    snprintf(went[k].aud, sizeof went[k].aud, "%s", p.v.hook_aud);
+                    snprintf(went[k].jwks, sizeof went[k].jwks, "%s/%s/discovery/v2.0/keys", au, p.v.hook_tenant);
+                    snprintf(g_hk_entra_iss[k], sizeof g_hk_entra_iss[k], "%s", went[k].iss);
+                }
+                snprintf(g_hk_entra_jwks, sizeof g_hk_entra_jwks, "%s", went[0].jwks);
+                nent = 2;
+            }
             ws_idreq_t idr = { .token = obo_arg, .svid = svid_arg, .issuers = wiss, .nissuers = p.v.nissuers,
                                .spiffe = wspf, .nspiffe = p.v.nspiffe, .id = &g_identity, .kinds = fkind,
                                .audience = caud, .opaque = copq, .mcpres = wmr, .nmcpres = p.v.nmcpres,
-                               .apv = wapv, .napv = p.v.napv_issuers };
+                               .apv = wapv, .napv = p.v.napv_issuers, .entra = went, .nentra = nent };
             int fr = ws_fetch_id(&g_secrets, conf, p.v.ncreds, store, ref, g_cred_meta, files, &nfiles, &idr, 30000,
                                  why, sizeof why);
             /* every local file the helper read, whatever came of it: the
@@ -7678,8 +7717,9 @@ int main(int argc, char **argv) {
                         g_cred_meta[k].len, g_cred_meta[k].version);
             if (!p.v.ncreds) {
                 /* identities only: the helper's work is done (v1.47 step 2:
-                 * unless it verifies approvers' tokens during the run) */
-                if (!p.v.napv_issuers || g_check_only) ws_stop(&g_secrets);
+                 * unless it verifies approvers' tokens during the run; v1.56
+                 * step 2: or Copilot Studio's) */
+                if ((!p.v.napv_issuers && !nent) || g_check_only) ws_stop(&g_secrets);
                 if (g_check_creds) fprintf(stderr, "[warden] identities: verified\n");
             } else if (g_check_creds) {
                 /* v1.28: a check fetches and hands nothing on: the leases it

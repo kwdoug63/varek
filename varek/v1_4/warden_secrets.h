@@ -113,6 +113,11 @@ enum {
     WS_MSG_APV_ISSUER,                /* v1.47 step 2: Warden -> helper (struct ws_apv_issuer) */
     WS_MSG_APPROVE,                   /* v1.47 step 2: Warden -> helper (struct ws_approve) */
     WS_MSG_APPROVER,                  /* v1.47 step 2: helper -> Warden (struct ws_approver) */
+    /* v1.56 step 2 (docs/security/v1.56-copilot-studio.md, D2): Copilot
+     * Studio's Entra tokens, for a Warden deciding its tool calls */
+    WS_MSG_ENTRA_ISSUER,              /* Warden -> helper (struct ws_apv_issuer, groups unused) */
+    WS_MSG_BEARER,                    /* Warden -> helper (struct ws_bearer) */
+    WS_MSG_BEARER_OK,                 /* helper -> Warden (struct ws_bearer_ok) */
 };
 
 /* struct ws_file's kind: a file whose contents are secret (the agent may not
@@ -123,6 +128,7 @@ enum { WS_FILE_SECRET = 0, WS_FILE_TRUSTED = 1 };
 #define WS_MAX_SPIFFE  8              /* VDP_MAX_SPIFFE */
 #define WS_MAX_MCPRES  8              /* VDP_MAX_MCPRES */
 #define WS_MAX_APV     4              /* VDP_MAX_APV_ISSUERS (v1.47 step 2) */
+#define WS_MAX_ENTRA   2              /* v1.56 step 2: Entra's v2.0 and v1.0 issuers for one tenant */
 #define WS_MAX_ACTORS  8              /* an `act` chain nested at most 8 deep */
 #define WS_MAX_TOKEN   16384          /* the user's token file, at most */
 
@@ -141,6 +147,8 @@ struct ws_setup {
     char     svid[4096];              /* --agent-svid: the agent's X.509-SVID and key ("" : none) */
     uint32_t nmcpres;                 /* v1.31 */
     uint32_t napv_issuers;            /* v1.47 step 2 */
+    uint32_t nentra;                  /* v1.56 step 2: Entra issuers (WS_MSG_ENTRA_ISSUER) */
+    uint32_t pad56;
 };
 
 /* v1.31: an MCP server whose authorization servers the policy trusts as the
@@ -201,6 +209,37 @@ struct ws_approver {
     char     token_sha256[65];
     char     pad2[7];
     char     why[512];
+};
+
+/* v1.56 step 2 (D2): a bearer token Copilot Studio sent, to verify as from
+ * one of the Entra issuers given at setup (the same algorithms, signature,
+ * iss, aud, exp, nbf and iat checks as an approver's, the keys kept) */
+struct ws_bearer {
+    uint32_t type;                    /* WS_MSG_BEARER */
+    uint32_t seq;                     /* its answer carries it */
+    char     token[WS_MAX_TOKEN + 1];
+    char     pad[7];
+};
+
+/* v1.56 step 2: what the helper verified of it (never the token). Every
+ * string is printable ASCII ("" : absent). app is the client application
+ * the token names: azp in a v2.0 token, appid in a v1.0 one. */
+struct ws_bearer_ok {
+    uint32_t type;                    /* WS_MSG_BEARER_OK */
+    uint32_t seq;
+    uint32_t ok;                      /* 0: why says which check failed */
+    uint32_t issuer;                  /* the setup's Entra issuer (0: v2.0, 1: v1.0) */
+    int64_t  exp, iat, nbf;           /* iat, nbf: -1 when absent */
+    char     tid[64];
+    char     app[64];
+    char     ver[8];
+    char     sub[256];
+    char     oid[64];
+    char     alg[16];
+    char     kid[256];
+    char     token_sha256[65];
+    char     pad[7];
+    char     why[480];
 };
 
 /* v1.28.1: a SPIFFE trust domain the policy trusts */
@@ -361,6 +400,9 @@ typedef struct {
      * SVID is: their tokens come during the run) */
     const struct ws_apv_issuer *apv;
     size_t napv;
+    /* v1.56 step 2: the Entra issuers whose bearer tokens Copilot Studio sends */
+    const struct ws_apv_issuer *entra;
+    size_t nentra;
 } ws_idreq_t;
 
 /* ws_fetch, and the identities: a token or an SVID that fails a check makes
@@ -383,6 +425,10 @@ int ws_reread(ws_t *w, uint32_t index, int file, int px);
  * (its answer comes on the control socket: WS_MSG_APPROVER, with seq). 0,
  * or -1. */
 int ws_approve(ws_t *w, uint32_t seq, const char *token, const char *group);
+
+/* v1.56 step 2 (D2): a Copilot Studio bearer token to verify; the answer
+ * (struct ws_bearer_ok) comes on the control socket. 0, or -1. */
+int ws_bearer(ws_t *w, uint32_t seq, const char *token);
 
 /* Step 4: ask the helper to revoke the run's leases (its answer comes on
  * the control socket: WS_MSG_REVOKED). 0, or -1. */

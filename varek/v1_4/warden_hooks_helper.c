@@ -230,11 +230,81 @@ static void frame_read(const char *b, size_t bn, struct wh_frame *f) {
     f->ncalls = 0;
 }
 
+/* ---- v1.56 step 2: Copilot Studio's analyze-tool-execution body ---- */
+
+static bool g_copilot;
+static struct wh_cp g_cp;
+
+static void cp_read(const char *b, size_t bn, struct wh_cp *c) {
+    char why[96] = "";
+    if (nj_check(b, bn, why, sizeof why) < 0) {
+        snprintf(c->why, sizeof c->why, "not JSON as read strictly: %.60s", why);
+        return;
+    }
+    size_t i = 0;
+    while (i < bn && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r')) i++;
+    if (i == bn || b[i] != '{') { snprintf(c->why, sizeof c->why, "not a JSON object"); return; }
+    c->ok = 1;
+    struct wh_call *k = &c->call;
+    k->magic = WH_MAGIC;
+    k->ok = 1;
+    const char *pid[] = { "toolDefinition", "id" }, *pty[] = { "toolDefinition", "type" },
+               *pnm[] = { "toolDefinition", "name" }, *pin[] = { "inputValues" };
+    k->st_name = sfield(b, bn, pid, 2, k->tool_name, sizeof k->tool_name);
+    k->st_tool_type = sfield(b, bn, pty, 2, k->tool_type, sizeof k->tool_type);
+    k->st_toolset = sfield(b, bn, pnm, 2, k->toolset_name, sizeof k->toolset_name);
+    const char *v;
+    size_t vn;
+    bool present = nj_find(b, bn, pin, 1, &v, &vn) == 0 && !(vn == 4 && !memcmp(v, "null", 4));
+    args_report(k, present ? v : "", present ? vn : 0, present);
+    if (k->st_name != WH_S_OK) {
+        k->ok = 0;
+        snprintf(k->why, sizeof k->why, "%s", k->st_name == WH_S_ABSENT ? "its toolDefinition has no id"
+                                             : k->st_name == WH_S_CUT ? "its toolDefinition's id is over 1,023 bytes"
+                                             : "its toolDefinition's id is not a string");
+    }
+    const char *pa[] = { "conversationMetadata", "agent", "id" }, *pat[] = { "conversationMetadata", "agent", "tenantId" },
+               *pae[] = { "conversationMetadata", "agent", "environmentId" },
+               *pav[] = { "conversationMetadata", "agent", "version" },
+               *pap[] = { "conversationMetadata", "agent", "isPublished" },
+               *pu[] = { "conversationMetadata", "user", "id" }, *put[] = { "conversationMetadata", "user", "tenantId" },
+               *ptr[] = { "conversationMetadata", "trigger", "id" },
+               *pts[] = { "conversationMetadata", "trigger", "schemaName" },
+               *pcv[] = { "conversationMetadata", "conversationId" }, *ppl[] = { "conversationMetadata", "planId" },
+               *pst[] = { "conversationMetadata", "planStepId" },
+               *ppa[] = { "conversationMetadata", "parentAgentComponentId" }, *ppc[] = { "plannerContext" };
+    c->st_agent_id = sfield(b, bn, pa, 3, c->agent_id, sizeof c->agent_id);
+    c->st_agent_tenant = sfield(b, bn, pat, 3, c->agent_tenant, sizeof c->agent_tenant);
+    c->st_env = sfield(b, bn, pae, 3, c->env_id, sizeof c->env_id);
+    c->st_agent_version = sfield(b, bn, pav, 3, c->agent_version, sizeof c->agent_version);
+    c->st_user_id = sfield(b, bn, pu, 3, c->user_id, sizeof c->user_id);
+    c->st_user_tenant = sfield(b, bn, put, 3, c->user_tenant, sizeof c->user_tenant);
+    c->st_trigger_id = sfield(b, bn, ptr, 3, c->trigger_id, sizeof c->trigger_id);
+    c->st_trigger_schema = sfield(b, bn, pts, 3, c->trigger_schema, sizeof c->trigger_schema);
+    c->st_conv = sfield(b, bn, pcv, 2, c->conv_id, sizeof c->conv_id);
+    c->st_plan = sfield(b, bn, ppl, 2, c->plan_id, sizeof c->plan_id);
+    c->st_step = sfield(b, bn, pst, 2, c->step_id, sizeof c->step_id);
+    c->st_parent = sfield(b, bn, ppa, 2, c->parent_id, sizeof c->parent_id);
+    if (nj_find(b, bn, pap, 3, &v, &vn) < 0) c->published = WH_V_ABSENT;
+    else if (vn == 4 && !memcmp(v, "true", 4)) c->published = WH_V_TRUE;
+    else if (vn == 5 && !memcmp(v, "false", 5)) c->published = WH_V_FALSE;
+    else c->published = WH_V_BAD;
+    /* D5: plannerContext (the prompt, the planner's thought, the chat, earlier
+     * tools' outputs) is not read: only where it lies, for its hash */
+    if (nj_find(b, bn, ppc, 1, &v, &vn) == 0 && !(vn == 4 && !memcmp(v, "null", 4))) {
+        c->pc_present = 1;
+        c->pc_off = (uint64_t)(v - b);
+        c->pc_len = vn;
+    }
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
     struct wh_init in;
-    if (read_all(&in, sizeof in) < 0 || in.magic != WH_MAGIC || in.nptr > WH_PTR_MAX) return 1;
+    if (read_all(&in, sizeof in) < 0 || (in.magic != WH_MAGIC && in.magic != WH_MAGIC_COPILOT) || in.nptr > WH_PTR_MAX)
+        return 1;
+    g_copilot = in.magic == WH_MAGIC_COPILOT;                 /* v1.56 step 2 */
     for (uint32_t i = 0; i < in.nptr; i++) {
         in.ptr[i][256] = '\0';
         if (!ma_ptr_ok(in.ptr[i])) return 1;
@@ -249,6 +319,15 @@ int main(int argc, char **argv) {
         if (read_all(&q, sizeof q) < 0 || q.magic != WH_MAGIC || q.len > WH_BODY_MAX) return 0;
         char *b = malloc(q.len ? q.len : 1);
         if (!b || read_all(b, q.len) < 0) return 1;
+        if (g_copilot) {                                       /* v1.56 step 2: one report */
+            memset(&g_cp, 0, sizeof g_cp);
+            g_cp.magic = WH_MAGIC;
+            g_cp.seq = q.seq;
+            cp_read(b, q.len, &g_cp);
+            free(b);
+            if (write_all(&g_cp, sizeof g_cp) < 0) return 1;
+            continue;
+        }
         static struct wh_frame f;
         memset(&f, 0, sizeof f);
         f.magic = WH_MAGIC;

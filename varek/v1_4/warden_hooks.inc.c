@@ -31,6 +31,14 @@ static uint64_t    g_hk_restarts;               /* the helper started again */
 static uint64_t    g_hk_prompts, g_hk_tests, g_hk_prompt_refused;   /* D5: since the last count */
 static long long   g_hk_count_at;               /* when the last count was written (monotonic ms) */
 static int         g_hk_day = -1;               /* the UTC day the stream's segment began (D9) */
+/* v1.56 step 2 (docs/security/v1.56-copilot-studio.md): a `hook copilot`
+ * policy's Copilot Studio requests */
+static bool        g_hk_copilot;                /* the policy's hook is Copilot Studio's */
+static const char *g_hk_entra_auth;             /* --entra-authority (default https://login.microsoftonline.com) */
+static const char *g_hk_entra_sts;              /* --entra-sts (default https://sts.windows.net) */
+static char        g_hk_entra_iss[2][256];      /* the issuers warden-secrets was given: v2.0's, v1.0's */
+static char        g_hk_entra_jwks[1100];
+static uint64_t    g_hk_validates, g_hk_unauthorized;
 
 /* D7: an answer is kept for 10 minutes under its request_id (the
  * webhook-id), so a retry gets it again and nothing is decided twice */
@@ -55,7 +63,9 @@ static long long hk_now_ms(void) {
 static int hk_policy_check(const struct policy *p, const char *path) {
     const char *no = NULL;
     int line = 0;
-    if (!p->v.hook_line) no = "has no `hook claude tenant=` line: --decide-hooks decides a policy written for the hook";
+    if (!p->v.hook_line)
+        no = "has no `hook claude tenant=` line (nor a `hook copilot` one): --decide-hooks decides a policy written "
+             "for the hook";
     else if (p->v.nlabels) { no = "declares labels, which are a run's and the hook has no run"; line = p->v.labels[0].line; }
     else if (p->v.proxy || p->v.ngw) no = "names the egress proxy or a gateway, which the hook does not use";
     else if (p->v.ncreds) { no = "names a credential, which the hook can't attach to a call"; line = p->v.creds[0].line; }
@@ -102,6 +112,7 @@ static int hk_setup(const struct policy *p) {
         return -1;
     }
     g_argp_nsent = (size_t)nap;
+    g_hk_copilot = p->v.hook_copilot;                          /* v1.56 step 2 */
     return 0;
 }
 
@@ -130,14 +141,26 @@ static int hk_streams_open(void) {
 }
 
 static void hk_run_start(FILE *f, const struct policy *p) {
-    fprintf(f, "\"mode\":\"hooks\",\"platform\":\"claude-enterprise\",\"tenant\":\"%s\","
-               "\"hooks_helper_sha256\":\"%s\",\"hooks_argument_pointers\":%zu,%s",
-            p->v.hook_tenant, g_hk_bin_sha, g_argp_nsent, g_dry ? "\"dry_run\":true," : "");
+    if (p->v.hook_copilot) {                     /* v1.56 step 2 (D9): its line, and the issuers trusted */
+        fprintf(f, "\"mode\":\"hooks\",\"platform\":\"copilot-studio\",\"tenant\":\"%s\",\"app\":\"%s\","
+                   "\"audience\":\"%s\",", p->v.hook_tenant, p->v.hook_app, p->v.hook_aud);
+        if (p->v.hook_envs[0]) fprintf(f, "\"environments\":\"%s\",", p->v.hook_envs);
+        if (p->v.hook_agents[0]) fprintf(f, "\"agents\":\"%s\",", p->v.hook_agents);
+        fprintf(f, "\"entra_issuers\":[\"%s\",\"%s\"],\"entra_keys\":\"%s\",", g_hk_entra_iss[0], g_hk_entra_iss[1],
+                g_hk_entra_jwks);
+    } else {
+        fprintf(f, "\"mode\":\"hooks\",\"platform\":\"claude-enterprise\",\"tenant\":\"%s\",", p->v.hook_tenant);
+    }
+    fprintf(f, "\"hooks_helper_sha256\":\"%s\",\"hooks_argument_pointers\":%zu,%s", g_hk_bin_sha, g_argp_nsent,
+            g_dry ? "\"dry_run\":true," : "");
 }
 
 static void hk_run_end(char *b, size_t n) {
     int l = snprintf(b, n, "\"mode\":\"hooks\",\"frames\":%" PRIu64 ",\"helper_restarts\":%" PRIu64 ",",
                      g_hk_frames, g_hk_restarts);
+    if (g_hk_copilot && l > 0 && (size_t)l < n)                 /* v1.56 step 2 */
+        l += snprintf(b + l, n - (size_t)l, "\"validates\":%" PRIu64 ",\"unauthorized\":%" PRIu64 ",", g_hk_validates,
+                      g_hk_unauthorized);
     if (g_dry && l > 0 && (size_t)l < n)
         snprintf(b + l, n - (size_t)l, "\"dry_run\":true,\"not_enforced\":%" PRIu64 ",", g_dry_unenforced);
 }
@@ -193,7 +216,7 @@ static int hk_helper_start(void) {
     while (waitpid(mid, &st, 0) < 0 && errno == EINTR) { }
     static struct wh_init in;
     memset(&in, 0, sizeof in);
-    in.magic = WH_MAGIC;
+    in.magic = g_hk_copilot ? WH_MAGIC_COPILOT : WH_MAGIC;     /* v1.56 step 2 */
     in.nptr = (uint32_t)g_argp_nsent;
     for (size_t k = 0; k < g_argp_nsent; k++) snprintf(in.ptr[k], sizeof in.ptr[k], "%s", g_argp_sent[k]);
     struct wh_ready rd;
@@ -440,9 +463,15 @@ struct hk_res {
     char why[200];
     int gi;                                     /* the live grant used (-1: none) */
     bool capped;
+    int code;                                   /* v1.56 step 2 (D6): Copilot Studio's reasonCode (0: allowed) */
 };
 
-static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool tenant_ok, struct hk_res *r) {
+/* One call decided. Its address: Claude Enterprise's mapping of the call
+ * (hk_url) when curl and cwhy are NULL; v1.56 step 2: else curl, Copilot
+ * Studio's type mapped, or none (cwhy says why). pre_rule: refused before
+ * any rule (another organization, environment or agent), pre_why saying so. */
+static void hk_decide_call(const struct policy *p, const struct wh_call *k, const char *curl, const char *cwhy,
+                           const char *pre_rule, const char *pre_why, struct hk_res *r) {
     struct action *a = r->a;
     a->kind = ACT_NET_MCP;
     a->policy_line = -1;
@@ -451,7 +480,12 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
     r->gi = -1;
     r->capped = false;
     char raw[600] = "", url[VDP_STR_MAX + 1] = "", uwhy[120] = "";
-    int ur = tenant_ok && k->ok ? hk_url(k, raw, sizeof raw, uwhy, sizeof uwhy) : -1;
+    int ur = -1;
+    if (!pre_rule && k->ok) {
+        if (curl) { snprintf(raw, sizeof raw, "%s", curl); ur = 0; }
+        else if (cwhy) snprintf(uwhy, sizeof uwhy, "%s", cwhy);
+        else ur = hk_url(k, raw, sizeof raw, uwhy, sizeof uwhy);
+    }
     /* the canonical URL a rule's is compared with (scheme://host:port/path) */
     const char *cw = ur == 0 ? vdp_mcp_url(raw, false, url, sizeof url) : NULL;
     if (ur == 0 && cw) {
@@ -461,16 +495,18 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
     }
     snprintf(a->target, sizeof a->target, "%s#tools/call#%s", url[0] ? url : raw[0] ? raw : "-", k->tool_name);
     for (char *c = a->target; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) *c = '?';
-    if (!tenant_ok) {
+    if (pre_rule) {
         r->d_raw = r->d_final = DEC_DENY;
-        r->rule = "hook_tenant";
-        snprintf(r->why, sizeof r->why, "the frame is not from the organization this policy is for");
+        r->rule = pre_rule;
+        r->code = 5;
+        snprintf(r->why, sizeof r->why, "%s", pre_why);
         return;
     }
     if (!k->ok) {
         r->d_raw = DEC_UNKNOWN;
         r->d_final = DEC_DENY;
         r->rule = "hook_unreadable";
+        r->code = 4;
         snprintf(r->why, sizeof r->why, "%s", k->why);
         return;
     }
@@ -479,6 +515,7 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
         r->d_raw = DEC_UNKNOWN;
         r->d_final = DEC_DENY;
         r->rule = "hook_unmapped";
+        r->code = 4;
         snprintf(r->why, sizeof r->why, "%s", ur < 0 ? uwhy : "its tool name is outside what a rule can name (0x20 to 0x7e, no #)");
         return;
     }
@@ -498,6 +535,7 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
     if (ao < 0) {
         r->d_raw = r->d_final = DEC_DENY;
         r->rule = "mcp_arguments";
+        r->code = 4;
         const char *w = !strncmp(awhy, "the proxy", 9) ? awhy + 9 : NULL;
         if (w) snprintf(r->why, sizeof r->why, "the hook's parser%s", w);
         else snprintf(r->why, sizeof r->why, "%s", awhy);
@@ -514,6 +552,7 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
         if (!certify(p, a)) {
             r->d_final = DEC_DENY;
             r->rule = "certificate_refused";
+            r->code = 1;
             snprintf(r->why, sizeof r->why, "its certificate was refused");
             log_line_start();
             fprintf(g_log, "[warden] certificate refused (frame %" PRIu64 "): %s\n", g_hk_frames + 1, a->check_why);
@@ -527,6 +566,7 @@ static void hk_decide_call(const struct policy *p, const struct wh_call *k, bool
         return;
     }
     const vdp_rule_t *ru = a->rule_index >= 0 ? &p->v.rules[a->rule_index] : NULL;
+    r->code = ru && ru->verb == VDP_STEP_UP ? 3 : r->d_raw == DEC_DENY ? 2 : 1;      /* v1.56 step 2 (D6) */
     if (a->why && !strcmp(a->why, "revoked")) snprintf(r->why, sizeof r->why, "the hook's Warden was revoked (varek revoke)");
     else if (ru && ru->verb == VDP_STEP_UP)
         snprintf(r->why, sizeof r->why, "it needs a grant from %s (policy line %d), now proposed; ask again once "
@@ -612,7 +652,8 @@ calls:;
                 for (uint32_t j = 0; j < i; j++) free(res[j].a);
                 return hk_answer(false, "VAREK could not decide the request (out of memory)", ref);
             }
-            hk_decide_call(p, &g_hk_c[i], tenant_ok, &res[i]);
+            hk_decide_call(p, &g_hk_c[i], NULL, NULL, tenant_ok ? NULL : "hook_tenant",
+                           "the frame is not from the organization this policy is for", &res[i]);
             if (res[i].d_final != DEC_ALLOW) all = false;
         }
         /* D6: a grant use counted only for a frame that is allowed (a dry
@@ -699,6 +740,353 @@ done:
     return ans;
 }
 
+/* ---- v1.56 step 2 (docs/security/v1.56-copilot-studio.md): Copilot
+ * Studio's requests. Each carries an Entra bearer token, verified by
+ * warden-secrets (D2) before the body is read; an analyze-tool-execution is
+ * one tool call, decided as a tools/call of the tool's id on its type's
+ * address (D3), its inputValues the arguments; the answer is blockAction
+ * (D6). The front hands "STATUS JSON" back as the HTTP status and body. ---- */
+
+static struct wh_cp g_hk_cp;
+static uint32_t g_bearer_seq;
+
+/* "STATUS JSON", malloc'd */
+static char *hk_cp_out(int status, const char *json) {
+    size_t n = strlen(json) + 8;
+    char *a = malloc(n);
+    if (a) snprintf(a, n, "%d %s", status, json);
+    return a;
+}
+
+/* D6: blockAction, with VAREK's reason, its code, and the record's reference
+ * as a JSON string in diagnostics; D10: a dry run blocks nothing */
+static char *hk_cp_block(int code, const char *reason, const char *ref) {
+    if (g_dry) return hk_cp_out(200, "{\"blockAction\":false}");
+    char j[1400], r[512];
+    bool cut = false;
+    snprintf(r, sizeof r, "%s", px_json_str(reason, 480, &cut));
+    snprintf(j, sizeof j, "{\"blockAction\":true,\"reasonCode\":%d,\"reason\":\"%s\","
+             "\"diagnostics\":\"{\\\"reference_id\\\":\\\"%s\\\"}\"}", code, r, ref);
+    return hk_cp_out(200, j);
+}
+
+static char *hk_cp_error(int status, const char *code, const char *msg, const char *ref) {
+    char j[1200], m[512];
+    bool cut = false;
+    snprintf(m, sizeof m, "%s", px_json_str(msg, 400, &cut));
+    snprintf(j, sizeof j, "{\"errorCode\":\"%s\",\"message\":\"%s\",\"httpStatus\":%d,"
+             "\"diagnostics\":\"{\\\"reference_id\\\":\\\"%s\\\"}\"}", code, m, status, ref);
+    return hk_cp_out(status, j);
+}
+
+/* the request's own fields, for its hook_frame record and each call's */
+struct hk_cp_req {
+    const struct wh_cp_meta *meta;
+    const struct ws_bearer_ok *tok;             /* NULL: not verified */
+    char pc_sha[65];
+    uint64_t pc_len;
+    bool pc;
+};
+
+static void hk_cp_req_fields(char *b, size_t bn, const struct hk_cp_req *q) {
+    hk_field(b, bn, "copilot_correlation_id", q->meta->correlation_id, q->meta->correlation_id[0] ? WH_S_OK : WH_S_ABSENT, 80);
+    hk_field(b, bn, "copilot_api_version", q->meta->api_version, q->meta->api_version[0] ? WH_S_OK : WH_S_ABSENT, 40);
+    if (q->tok) {
+        size_t l = strlen(b);
+        snprintf(b + l, bn - l, "\"copilot_token_sha256\":\"%s\",\"copilot_token_version\":\"%s\",", q->tok->token_sha256,
+                 q->tok->issuer == 0 ? "2.0" : "1.0");
+        hk_field(b, bn, "copilot_token_app", q->tok->app, WH_S_OK, 64);
+        hk_field(b, bn, "copilot_token_sub", q->tok->sub, q->tok->sub[0] ? WH_S_OK : WH_S_ABSENT, 256);
+    }
+}
+
+static void hk_cp_body_fields(char *b, size_t bn, const struct wh_cp *c, const struct hk_cp_req *q) {
+    hk_field(b, bn, "copilot_tool_id", c->call.tool_name, c->call.st_name, 1024);
+    hk_field(b, bn, "copilot_tool_type", c->call.tool_type, c->call.st_tool_type, 128);
+    hk_field(b, bn, "copilot_tool_name", c->call.toolset_name, c->call.st_toolset, 256);
+    hk_field(b, bn, "copilot_agent_id", c->agent_id, c->st_agent_id, 160);
+    hk_field(b, bn, "copilot_agent_tenant", c->agent_tenant, c->st_agent_tenant, 64);
+    hk_field(b, bn, "copilot_environment", c->env_id, c->st_env, 160);
+    hk_field(b, bn, "copilot_agent_version", c->agent_version, c->st_agent_version, 64);
+    if (c->published) {
+        size_t l = strlen(b);
+        snprintf(b + l, bn - l, "\"copilot_published\":%s,",
+                 c->published == WH_V_TRUE ? "true" : c->published == WH_V_FALSE ? "false" : "null");
+    }
+    hk_field(b, bn, "copilot_user_id", c->user_id, c->st_user_id, 160);
+    hk_field(b, bn, "copilot_user_tenant", c->user_tenant, c->st_user_tenant, 64);
+    hk_field(b, bn, "copilot_trigger_id", c->trigger_id, c->st_trigger_id, 160);
+    hk_field(b, bn, "copilot_trigger_schema", c->trigger_schema, c->st_trigger_schema, 160);
+    hk_field(b, bn, "copilot_conversation_id", c->conv_id, c->st_conv, 160);
+    hk_field(b, bn, "copilot_plan_id", c->plan_id, c->st_plan, 160);
+    hk_field(b, bn, "copilot_plan_step_id", c->step_id, c->st_step, 160);
+    hk_field(b, bn, "copilot_parent_component_id", c->parent_id, c->st_parent, 160);
+    if (q->pc) {                                 /* D5: its size and digest, never its contents */
+        size_t l = strlen(b);
+        snprintf(b + l, bn - l, "\"copilot_planner_context_bytes\":%" PRIu64 ",\"copilot_planner_context_sha256\":\"%s\",",
+                 q->pc_len, q->pc_sha);
+    }
+}
+
+/* the hook_frame record of one Copilot Studio request */
+static void hk_cp_frame_record(uint64_t frame, const char *type, const char *answer, const char *rule, const char *reason,
+                               const char *ref, const uint64_t *seqs, uint32_t n, const struct hk_cp_req *q,
+                               const struct wh_cp *c, uint64_t lat_ns) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    static char x[8192];
+    x[0] = '\0';
+    hk_cp_req_fields(x, sizeof x, q);
+    if (c) hk_cp_body_fields(x, sizeof x, c, q);
+    FILE *f = rec_begin();
+    fprintf(f, "{\"event\":\"hook_frame\",\"run\":\"%s\",\"hook\":\"copilot\",\"frame\":%" PRIu64 ",\"type\":\"%s\",%s"
+               "\"calls\":%u,\"decisions\":[", g_run_id, frame, type, x, n);
+    for (uint32_t i = 0; i < n; i++) fprintf(f, "%s%" PRIu64, i ? "," : "", seqs[i]);
+    fprintf(f, "],\"answer\":\"%s\",\"rule\":\"%s\",", answer, rule);
+    if (reason && reason[0]) {
+        fputs("\"deny_reason\":\"", f);
+        json_escape(f, reason);
+        fprintf(f, "\",\"reference_id\":\"%s\",", ref);
+    }
+    fprintf(f, "\"enforced\":%s,\"latency_us\":%" PRIu64 ",\"timestamp_ns\":%lld}\n",
+            g_dry ? "false" : "\"by_platform\"", lat_ns / 1000, (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec);
+    rec_end(NULL);
+}
+
+static bool hk_lower_eq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++)
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+    return !*a && !*b;
+}
+
+/* D2: the bearer token, by warden-secrets, then its claims against the
+ * policy's line: 0, or -1 with why */
+static int hk_cp_token(const struct policy *p, const char *tok, struct ws_bearer_ok *res, long long until_ms,
+                       char *why, size_t wn) {
+    if (!tok[0]) { snprintf(why, wn, "it has no bearer token"); return -1; }
+    for (const char *c = tok; *c; c++)
+        if (*c <= 0x20 || *c >= 0x7f) { snprintf(why, wn, "its bearer token is not a token"); return -1; }
+    if (g_secrets.ctl < 0) { snprintf(why, wn, "warden-secrets is not running"); return -1; }
+    uint32_t seq = ++g_bearer_seq;
+    g_bearer_have = false;
+    if (ws_bearer(&g_secrets, seq, tok) < 0) { snprintf(why, wn, "warden-secrets did not take the token"); return -1; }
+    while (!(g_bearer_have && g_bearer_reply.seq == seq)) {
+        long long left = until_ms - hk_now_ms();
+        if (left <= 0) { snprintf(why, wn, "warden-secrets did not answer in time"); return -1; }
+        struct pollfd pf = { .fd = g_secrets.ctl, .events = POLLIN };
+        int pr = poll(&pf, 1, (int)left);
+        if (pr < 0 && errno != EINTR) { snprintf(why, wn, "cannot wait for warden-secrets"); return -1; }
+        if (pr == 1 && secrets_service(p) < 0) { snprintf(why, wn, "warden-secrets has gone"); return -1; }
+    }
+    *res = g_bearer_reply;
+    char *fs[] = { res->tid, res->app, res->ver, res->sub, res->oid, res->alg, res->kid, res->token_sha256, res->why };
+    size_t fz[] = { sizeof res->tid, sizeof res->app, sizeof res->ver, sizeof res->sub, sizeof res->oid, sizeof res->alg,
+                    sizeof res->kid, sizeof res->token_sha256, sizeof res->why };
+    for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) {
+        fs[i][fz[i] - 1] = '\0';
+        for (char *c = fs[i]; *c; c++) if (*c < 0x20 || *c > 0x7e || *c == '"' || *c == '\\') *c = '?';
+    }
+    if (!res->ok) { snprintf(why, wn, "its token: %s", res->why); return -1; }
+    if (res->issuer > 1) { snprintf(why, wn, "its token: no issuer"); return -1; }
+    if (strcmp(res->ver, res->issuer == 0 ? "2.0" : "1.0")) {
+        snprintf(why, wn, "its token's version (ver %s) is not its issuer's", res->ver);
+        return -1;
+    }
+    if (!hk_lower_eq(res->tid, p->v.hook_tenant)) {
+        snprintf(why, wn, "its token is for another tenant (tid %s)", res->tid);
+        return -1;
+    }
+    if (!hk_lower_eq(res->app, p->v.hook_app)) {
+        snprintf(why, wn, "its token names another application (%s %s)", res->issuer == 0 ? "azp" : "appid", res->app);
+        return -1;
+    }
+    return 0;
+}
+
+static bool hk_cp_ok(const struct wh_cp *c, uint64_t seq, size_t n) {
+    return c->magic == WH_MAGIC && c->seq == seq && c->ok <= 1 && hk_str_ok(c->why, sizeof c->why) &&
+           c->st_agent_id <= WH_S_BAD && c->st_agent_tenant <= WH_S_BAD && c->st_env <= WH_S_BAD &&
+           c->st_agent_version <= WH_S_BAD && c->st_user_id <= WH_S_BAD && c->st_user_tenant <= WH_S_BAD &&
+           c->st_trigger_id <= WH_S_BAD && c->st_trigger_schema <= WH_S_BAD && c->st_conv <= WH_S_BAD &&
+           c->st_plan <= WH_S_BAD && c->st_step <= WH_S_BAD && c->st_parent <= WH_S_BAD && c->published <= WH_V_BAD &&
+           c->pc_present <= 1 && c->pc_off <= n && c->pc_len <= n - c->pc_off && (c->pc_present || !c->pc_len) &&
+           hk_str_ok(c->agent_id, sizeof c->agent_id) && hk_str_ok(c->agent_tenant, sizeof c->agent_tenant) &&
+           hk_str_ok(c->env_id, sizeof c->env_id) && hk_str_ok(c->agent_version, sizeof c->agent_version) &&
+           hk_str_ok(c->user_id, sizeof c->user_id) && hk_str_ok(c->user_tenant, sizeof c->user_tenant) &&
+           hk_str_ok(c->trigger_id, sizeof c->trigger_id) && hk_str_ok(c->trigger_schema, sizeof c->trigger_schema) &&
+           hk_str_ok(c->conv_id, sizeof c->conv_id) && hk_str_ok(c->plan_id, sizeof c->plan_id) &&
+           hk_str_ok(c->step_id, sizeof c->step_id) && hk_str_ok(c->parent_id, sizeof c->parent_id) &&
+           (!c->ok || hk_call_ok(&c->call));
+}
+
+/* the body to the helper, its report back: 0, or -1 (why) */
+static int hk_cp_parse(const uint8_t *body, size_t n, char *why, size_t wn) {
+    static uint64_t seq;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (g_hk_ctl < 0) {
+            if (hk_helper_start() < 0) { snprintf(why, wn, "its parser could not be started"); return -1; }
+            g_hk_restarts++;
+        }
+        struct wh_req q = { .magic = WH_MAGIC, .seq = ++seq, .len = n };
+        if (hk_io(g_hk_ctl, &q, sizeof q, true, 3000) == 0 && hk_io(g_hk_ctl, (void *)body, n, true, 3000) == 0 &&
+            hk_io(g_hk_ctl, &g_hk_cp, sizeof g_hk_cp, false, 3000) == 0 && hk_cp_ok(&g_hk_cp, q.seq, n))
+            return 0;
+        close(g_hk_ctl);
+        g_hk_ctl = -1;
+        log_line_start();
+        fprintf(g_log, "[warden] warden-hooks failed on request %" PRIu64 "; starting it again\n", g_hk_frames + 1);
+    }
+    snprintf(why, wn, "its parser failed on it");
+    return -1;
+}
+
+/* D4: is id in the comma-separated list? */
+static bool hk_in_list(const char *list, const char *id) {
+    size_t il = strlen(id);
+    for (const char *q = list; *q;) {
+        size_t m = strcspn(q, ",");
+        if (m == il && !memcmp(q, id, il)) return true;
+        q += m;
+        if (*q) q++;
+    }
+    return false;
+}
+
+static char *hk_cp_request(const struct policy *p, uint32_t kind, const struct wh_cp_meta *meta, const char *tok,
+                           const uint8_t *body, size_t n, struct timespec *t0, long long deadline_ms) {
+    uint64_t frame = ++g_hk_frames;
+    char ref[64], why[600], reason[700];
+    struct timespec t1;
+    snprintf(ref, sizeof ref, "varek:%s:f%" PRIu64, g_run_id, frame);
+    struct hk_cp_req q = { .meta = meta };
+    static struct ws_bearer_ok tk;
+    memset(&tk, 0, sizeof tk);
+    /* D2: the token first: a request that fails it is not read, and gets 401.
+     * It has its own 3 s, whatever the deadline: a request past it is then
+     * recorded as hook_deadline only if its token is good */
+    if (hk_cp_token(p, tok, &tk, hk_now_ms() + 3000, why, sizeof why) < 0) {
+        g_hk_unauthorized++;
+        snprintf(reason, sizeof reason, "VAREK refused the request: %s", why);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, kind == WH_F_CP_VALIDATE ? "validate" : "tool_call", "unauthorized", "hook_token",
+                           reason, ref, NULL, 0, &q, NULL, ns_between(t0, &t1));
+        return hk_cp_error(401, "Unauthorized", reason, ref);
+    }
+    q.tok = &tk;
+    if (kind == WH_F_CP_VALIDATE) {              /* D1: the token is good and the Warden is deciding */
+        g_hk_validates++;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, "validate", "ok", "hook_validate", NULL, ref, NULL, 0, &q, NULL, ns_between(t0, &t1));
+        return hk_cp_out(200, "{\"isSuccessful\":true,\"status\":\"OK\"}");
+    }
+    if (deadline_ms > 0 && hk_real_ms() > deadline_ms) {       /* D7: the front has answered at its deadline */
+        const char *r = "VAREK could not decide in time";
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, "tool_call", g_dry ? "allow" : "block", "hook_deadline", r, ref, NULL, 0, &q, NULL,
+                           ns_between(t0, &t1));
+        return hk_cp_block(6, r, ref);
+    }
+    if (n > WH_CP_BODY_MAX) {                    /* D5: refused unread */
+        const char *r = "VAREK refused the request: it is over 1 MiB";
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, "tool_call", g_dry ? "allow" : "block", "hook_size", r, ref, NULL, 0, &q, NULL,
+                           ns_between(t0, &t1));
+        return hk_cp_block(4, r, ref);
+    }
+    memset(&g_hk_cp, 0, sizeof g_hk_cp);
+    if (hk_cp_parse(body, n, why, sizeof why) < 0 || !g_hk_cp.ok) {
+        if (g_hk_cp.magic == WH_MAGIC && !g_hk_cp.ok) snprintf(why, sizeof why, "%s", g_hk_cp.why);
+        snprintf(reason, sizeof reason, "VAREK could not read the request: %s", why);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, "unreadable", g_dry ? "allow" : "block", "hook_unreadable", reason, ref, NULL, 0, &q,
+                           NULL, ns_between(t0, &t1));
+        return hk_cp_block(4, reason, ref);
+    }
+    const struct wh_cp *c = &g_hk_cp;
+    if (c->pc_present) {                         /* D5 */
+        unsigned char d[VFIPS_SHA256_LEN];
+        q.pc = true;
+        q.pc_len = c->pc_len;
+        if (vfips_sha256(body + c->pc_off, c->pc_len, d) == 0) vfips_bin2hex(q.pc_sha, sizeof q.pc_sha, d, sizeof d);
+    }
+    /* D4: the agent's tenant, environment and agent, before any rule */
+    const char *pre = NULL, *pre_why = NULL;
+    if (c->st_agent_tenant != WH_S_OK || !hk_lower_eq(c->agent_tenant, p->v.hook_tenant)) {
+        pre = "hook_tenant";
+        pre_why = "its agent is not in the tenant this policy is for";
+    } else if (p->v.hook_envs[0] && (c->st_env != WH_S_OK || !hk_in_list(p->v.hook_envs, c->env_id))) {
+        pre = "hook_scope";
+        pre_why = "its agent's environment is not one this policy decides (environments=)";
+    } else if (p->v.hook_agents[0] && (c->st_agent_id != WH_S_OK || !hk_in_list(p->v.hook_agents, c->agent_id))) {
+        pre = "hook_scope";
+        pre_why = "its agent is not one this policy decides (agents=)";
+    }
+    /* D3: its type's address */
+    char curl[128] = "", cwhy[200] = "";
+    const struct wh_call *k = &c->call;
+    if (k->st_tool_type != WH_S_OK) snprintf(cwhy, sizeof cwhy, "%s", k->st_tool_type == WH_S_ABSENT ?
+                                             "its toolDefinition has no type" : "its toolDefinition's type is not one VAREK can read");
+    else if (vdp_copilot_tool_url(k->tool_type, curl, sizeof curl) < 0) {
+        bool cut = false;
+        snprintf(cwhy, sizeof cwhy, "its type %s maps to no address", px_json_str(k->tool_type, 60, &cut));
+        curl[0] = '\0';
+    }
+    static struct hk_res res;
+    memset(&res, 0, sizeof res);
+    res.a = calloc(1, sizeof *res.a);
+    if (!res.a) return hk_cp_block(1, "VAREK could not decide the request (out of memory)", ref);
+    hk_decide_call(p, k, curl[0] ? curl : NULL, curl[0] ? NULL : cwhy, pre, pre_why, &res);
+    struct action *a = res.a;
+    a->extra[0] = '\0';
+    size_t el = strlen(a->extra);
+    snprintf(a->extra, sizeof a->extra, "\"hook\":\"copilot\",\"hook_frame\":%" PRIu64 ",", frame);
+    hk_cp_req_fields(a->extra, sizeof a->extra, &q);
+    hk_cp_body_fields(a->extra, sizeof a->extra, c, &q);
+    el = strlen(a->extra);
+    bool cut = false;
+    if (res.d_final != DEC_ALLOW)
+        snprintf(a->extra + el, sizeof a->extra - el, "\"hook_why\":\"%s\",", px_json_str(res.why, 400, &cut));
+    if (a->args_hashed) {                        /* as v1.55's records (record-args=hash) */
+        size_t rl = strlen(a->resolved), bl = rl;
+        int hc = 0;
+        for (size_t i = 0; i < rl; i++)
+            if (a->resolved[i] == '#' && ++hc == 3) { bl = i; break; }
+        unsigned char ad[VFIPS_SHA256_LEN];
+        char ah[65] = "";
+        if (bl < rl && vfips_sha256(a->resolved + bl + 1, rl - bl - 1, ad) == 0) vfips_bin2hex(ah, sizeof ah, ad, sizeof ad);
+        a->resolved[bl] = '\0';
+        el = strlen(a->extra);
+        snprintf(a->extra + el, sizeof a->extra - el, "\"args_hashed\":true,\"args_sha256\":\"%s\",", ah);
+    }
+    if (g_dry && res.d_final != DEC_ALLOW) a->dry = true;
+    g_defer_unheld = "Copilot Studio can't wait for a deferral";
+    g_unheld = "Copilot Studio can't hold a call; its grant is proposed";
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    uint64_t seq = g_records;
+    bool allow = res.d_final == DEC_ALLOW;
+    if (!allow) snprintf(ref, sizeof ref, "varek:%s:%" PRIu64, g_run_id, g_records);
+    emit_pathology(g_report_seq++, 0, a, res.d_raw, res.d_final, res.rule, ns_between(t0, &t1), allow ? 0 : EACCES);
+    g_defer_unheld = NULL;
+    g_unheld = NULL;
+    char *ans;
+    if (allow) {
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, "tool_call", "allow", "hook_allowed", NULL, ref, &seq, 1, &q, c, ns_between(t0, &t1));
+        ans = hk_cp_out(200, "{\"blockAction\":false}");
+    } else {
+        /* D6: the tool's name, as the maker and the user see it, else its id */
+        snprintf(reason, sizeof reason, "VAREK refused %.200s: %s",
+                 k->st_toolset == WH_S_OK && k->toolset_name[0] ? k->toolset_name
+                 : k->st_name == WH_S_OK ? k->tool_name : "a tool call", res.why);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        hk_cp_frame_record(frame, "tool_call", g_dry ? "allow" : "block", res.rule, reason, ref, &seq, 1, &q, c,
+                           ns_between(t0, &t1));
+        ans = hk_cp_block(res.code ? res.code : 1, reason, ref);
+    }
+    free(res.a);
+    return ans;
+}
+
 /* ---- the front's socket ---- */
 
 static const char *g_hk_listen_why;           /* why hk_listen_open refused, beyond errno */
@@ -764,6 +1152,37 @@ static void hk_serve_one(const struct policy *p) {
     char *ans = NULL;
     uint8_t *body = NULL;
     if (hk_io(c, &q, sizeof q, false, 2000) < 0 || q.magic != WH_MAGIC) { close(c); return; }
+    /* v1.56 step 2: Copilot Studio's requests (flags), to a Warden whose
+     * policy is Copilot Studio's; anything else is not answered */
+    if ((q.flags != 0) != g_hk_copilot || q.flags > WH_F_CP_ANALYZE) { close(c); return; }
+    if (q.flags) {
+        static struct wh_cp_meta meta;
+        static char tok[WH_CP_TOKEN_MAX + 1];
+        if (q.body_len < sizeof meta || q.body_len > sizeof meta + WH_CP_TOKEN_MAX + (uint64_t)WH_BODY_MAX ||
+            hk_io(c, &meta, sizeof meta, false, 2000) < 0 || meta.token_len > WH_CP_TOKEN_MAX ||
+            meta.token_len > q.body_len - sizeof meta || hk_io(c, tok, meta.token_len, false, 2000) < 0) {
+            close(c);
+            return;
+        }
+        tok[meta.token_len] = '\0';
+        meta.correlation_id[sizeof meta.correlation_id - 1] = meta.api_version[sizeof meta.api_version - 1] = '\0';
+        for (char *x = meta.correlation_id; *x; x++) if (*x < 0x20 || *x > 0x7e) *x = '?';
+        for (char *x = meta.api_version; *x; x++) if (*x < 0x20 || *x > 0x7e) *x = '?';
+        if (memchr(tok, '\0', meta.token_len)) tok[0] = '\0';           /* a NUL: no token */
+        size_t bl = (size_t)(q.body_len - sizeof meta - meta.token_len);
+        body = malloc(bl ? bl : 1);
+        if (!body || hk_io(c, body, bl, false, 5000) < 0) {
+            free(body);
+            OPENSSL_cleanse(tok, sizeof tok);
+            close(c);
+            return;
+        }
+        ans = hk_cp_request(p, q.flags, &meta, tok, body, bl, &t0, (long long)q.deadline_ms);
+        OPENSSL_cleanse(tok, sizeof tok);
+        free(body);
+        body = NULL;
+        goto answer;
+    }
     if (q.body_len > WH_BODY_MAX) {
         uint64_t frame = ++g_hk_frames;
         char ref[64];
@@ -780,6 +1199,7 @@ static void hk_serve_one(const struct policy *p) {
         ans = hk_frame(p, body, q.body_len, &t0, (long long)q.deadline_ms);
         free(body);
     }
+answer:
     if (ans) {
         uint32_t l = (uint32_t)strlen(ans);
         uint8_t hdr[4] = { (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)(l >> 16), (uint8_t)(l >> 24) };
@@ -831,8 +1251,13 @@ static int hk_main(const struct policy *p) {
     g_hk_count_at = hk_now_ms();
     hk_day_check();
     log_line_start();
-    fprintf(g_log, "[warden] deciding Claude Enterprise's hook frames for organization %s on %s%s\n",
-            p->v.hook_tenant, g_hk_sock_path, g_dry ? " (DRY RUN: every frame allowed, would-be verdicts recorded)" : "");
+    if (p->v.hook_copilot)                       /* v1.56 step 2 */
+        fprintf(g_log, "[warden] deciding Copilot Studio's tool calls for tenant %s, application %s, on %s%s\n",
+                p->v.hook_tenant, p->v.hook_app, g_hk_sock_path,
+                g_dry ? " (DRY RUN: every call allowed, would-be verdicts recorded)" : "");
+    else
+        fprintf(g_log, "[warden] deciding Claude Enterprise's hook frames for organization %s on %s%s\n",
+                p->v.hook_tenant, g_hk_sock_path, g_dry ? " (DRY RUN: every frame allowed, would-be verdicts recorded)" : "");
     fflush(g_log);
     while (!g_stop && !g_log_broken) {
         sg_drain(0);

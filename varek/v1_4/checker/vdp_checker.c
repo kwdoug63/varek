@@ -1876,7 +1876,7 @@ static int parse_rule(const char *name, int ln, char **tok, int nt, int req_maj,
 /* v1.55, v1.56 step 1: a hook line's values, read here on their own: a
  * lowercase 8-4-4-4-12 UUID; https://HOST[/PATH] (lowercase labels, two or
  * more, of 1 to 63 of a-z 0-9 -, 253 bytes at most, no port; PATH of A-Z a-z
- * 0-9 . _ ~ / -; 512 bytes in all); 1 to 32 distinct IDs of 1 to 128 of
+ * 0-9 . _ ~ / -; 255 bytes in all); 1 to 32 distinct IDs of 1 to 128 of
  * A-Z a-z 0-9 . _ -, separated by commas. */
 static int hk_uuid(const char *u) {
     static const char form[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
@@ -1888,7 +1888,7 @@ static int hk_uuid(const char *u) {
 
 static int hk_https(const char *a) {
     size_t n = strlen(a);
-    if (n > 512 || n < 9 || memcmp(a, "https://", 8)) return 0;
+    if (n > 255 || n < 9 || memcmp(a, "https://", 8)) return 0;
     const char *slash = strchr(a + 8, '/');
     size_t hl = slash ? (size_t)(slash - (a + 8)) : n - 8;
     if (hl == 0 || hl > 253) return 0;

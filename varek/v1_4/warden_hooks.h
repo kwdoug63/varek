@@ -116,4 +116,64 @@ struct wh_call {
     uint8_t  argv[WH_ARGV_MAX];
 };
 
+/* ---- v1.56 step 2 (docs/security/v1.56-copilot-studio.md, D1 to D7):
+ * Copilot Studio's requests, for a Warden whose policy says `hook copilot`.
+ *
+ *   front -> Warden: struct wh_front_req with flags WH_F_CP_VALIDATE (POST
+ *     {base}/validate) or WH_F_CP_ANALYZE (POST {base}/analyze-tool-
+ *     execution), then body_len bytes: struct wh_cp_meta, token_len bytes
+ *     (the bearer token, as sent after "Bearer "), then the request's body;
+ *   Warden -> front: the 4-byte length, then "STATUS JSON": the HTTP status
+ *     (200, or 401 when the token fails D2's checks) and the JSON Copilot
+ *     Studio expects.
+ *
+ *   the Warden and warden-hooks: struct wh_init with magic WH_MAGIC_COPILOT
+ *   (the helper then reads Copilot Studio's bodies); per request struct
+ *   wh_req and the body, answered by one struct wh_cp. */
+#define WH_MAGIC_COPILOT 0x314b4357u     /* "WCK1" */
+#define WH_F_CP_VALIDATE 1u
+#define WH_F_CP_ANALYZE  2u
+#define WH_CP_BODY_MAX   (1u << 20)      /* D5: a body over 1 MiB is refused unread */
+#define WH_CP_TOKEN_MAX  16384           /* = WS_MAX_TOKEN */
+
+struct wh_cp_meta {
+    uint32_t token_len;                  /* at most WH_CP_TOKEN_MAX */
+    uint32_t pad;
+    char     correlation_id[72];         /* x-ms-correlation-id, cut to 71 bytes ("" : none) */
+    char     api_version[40];            /* ?api-version=, cut to 39 bytes ("" : none) */
+};
+/* the front packs it as "<II72s40s" */
+_Static_assert(sizeof(struct wh_cp_meta) == 120, "struct wh_cp_meta is the front's 120 bytes");
+
+/* what warden-hooks read of one analyze-tool-execution body (D3, D5). The
+ * call is in `call`, as a Claude Enterprise tool_use's would be: its
+ * tool_name is toolDefinition.id, tool_type toolDefinition.type,
+ * toolset_name toolDefinition.name (the maker's label), and its arguments
+ * inputValues at the policy's pointers. plannerContext is never reported:
+ * only where its JSON value lies in the body, for the Warden to hash. */
+struct wh_cp {
+    uint32_t magic;
+    uint32_t ok;                         /* 1: read; 0: not one JSON object (why) */
+    uint64_t seq;
+    char     why[96];
+    uint32_t st_agent_id, st_agent_tenant, st_env, st_agent_version, st_user_id, st_user_tenant,
+             st_trigger_id, st_trigger_schema, st_conv, st_plan, st_step, st_parent;
+    uint32_t published;                  /* conversationMetadata.agent.isPublished: WH_V_* */
+    uint32_t pc_present;                 /* plannerContext given (not null) */
+    uint64_t pc_off, pc_len;             /* its JSON value's bytes in the body */
+    char     agent_id[160];
+    char     agent_tenant[64];
+    char     env_id[160];
+    char     agent_version[64];
+    char     user_id[160];
+    char     user_tenant[64];
+    char     trigger_id[160];
+    char     trigger_schema[160];
+    char     conv_id[160];
+    char     plan_id[160];
+    char     step_id[160];
+    char     parent_id[160];
+    struct wh_call call;
+};
+
 #endif
