@@ -4,8 +4,8 @@
 # Build the VAREK Enterprise image on the Azure builder VM (Ubuntu Server
 # 24.04 LTS, x64, Gen2), from this checkout's HEAD. Run it over SSH:
 #
-#   sudo ./build-on-vm.sh --version 1.57.0 --packs ~/varek-packs          # listing image
-#   sudo ./build-on-vm.sh --version 1.57.0 --packs ~/varek-packs --test   # no license check
+#   sudo ./build-on-vm.sh --version 1.56.1 --packs ~/varek-packs          # listing image
+#   sudo ./build-on-vm.sh --version 1.56.1 --packs ~/varek-packs --test   # no license check
 #
 # --packs is a directory of Enterprise *.policy.txt files (hipaa, soc2). They
 # are licensed content and are never committed to this repository.
@@ -38,7 +38,7 @@ done
 die() { echo "build-on-vm.sh: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run it with sudo"
 [ -n "$version" ] || die "--version is required (the release the AWS listing carries)"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must look like 1.57.0"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must look like 1.56.1"
 [ -n "$packs" ] && [ -d "$packs" ] || die "--packs must be a directory of Enterprise *.policy.txt files"
 packs=$(cd "$packs" && pwd)
 . /etc/os-release

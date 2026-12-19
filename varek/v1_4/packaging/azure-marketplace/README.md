@@ -59,9 +59,9 @@ read the packs.
 ## Before you start
 
 - **Version.** Build the release the AWS listing carries. The Azure check
-  first ships in the release after v1.56.0, so the Azure image starts at that
-  release, and the AWS AMI is rebuilt at it too, so both clouds match.
-  `1.57.0` below stands for that release: use its real number and tag.
+  first ships in v1.56.1, so the Azure image starts there, and the AWS AMI is
+  rebuilt at v1.56.1 too, so both clouds match. For a later release, use its
+  number and tag wherever `1.56.1` appears below.
 - **The packs.** `hipaa.policy.txt` and `soc2.policy.txt`, the same two files
   the AWS build uses (from `soberagents/varek-enterprise`). They are never
   committed here: `build-on-vm.sh` refuses a pack tracked in git.
@@ -162,14 +162,14 @@ ssh -i "$HOME\.ssh\varek-builder" varekbuild@$IP
 
 ```bash
 git clone https://github.com/kwdoug63/varek.git
-cd varek && git checkout v1.57.0         # the release tag the AWS listing carries
+cd varek && git checkout v1.56.1         # the release tag the AWS listing carries
 ```
 
 ## 3. Builder VM: build
 
 ```bash
 cd ~/varek/varek/v1_4/packaging/azure-marketplace
-sudo ./build-on-vm.sh --version 1.57.0 --packs ~/varek-packs
+sudo ./build-on-vm.sh --version 1.56.1 --packs ~/varek-packs
 ```
 
 About ten minutes. It stops on the first problem:
@@ -197,7 +197,7 @@ Reconnect from the laptop (`ssh -i "$HOME\.ssh\varek-builder" varekbuild@$IP`), 
 ```bash
 cd ~/varek/varek/v1_4/packaging/azure-marketplace
 sudo ./scripts/scan.sh --out ~/scan.txt
-sudo ./scripts/certcheck.sh --version 1.57.0 | tee ~/certcheck.txt
+sudo ./scripts/certcheck.sh --version 1.56.1 | tee ~/certcheck.txt
 ```
 
 `scan.sh` is optional; Microsoft scans the image again at submission. If it
@@ -239,7 +239,7 @@ checks that no private key, `authorized_keys` or history is left.
 export PS1='varek@cloudshell:\w$ '
 az account set --subscription e9d40218-693e-4534-9088-b95d8bffba1d
 RG=rg-varek-marketplace-image; LOC=centralus; VM=vm-varek-builder
-VER=1.57.0
+VER=1.56.1
 GAL=gal_varek_marketplace; DEF=varek-enterprise
 ```
 
@@ -401,7 +401,7 @@ The checkout goes under `/opt`, because the suites run tools as `nobody`.
 sudo -i
 export PS1='varek@test:\w# '
 git clone https://github.com/kwdoug63/varek.git /opt/varek-test
-cd /opt/varek-test && git checkout v1.57.0
+cd /opt/varek-test && git checkout v1.56.1
 uname -r
 setsid nohup varek/v1_4/tests/arm64_sweep.sh --deps --out /opt/varek-sweep > /var/tmp/sweep.out 2>&1 < /dev/null &
 ```
@@ -462,7 +462,7 @@ nothing but the resource group.
 Plan `varek-enterprise-hourly`, **Technical configuration**:
 
 - Azure Compute Gallery image: subscription `SAI Pay-As-You-Go`, gallery
-  `gal_varek_marketplace`, definition `varek-enterprise`, version `1.57.0`.
+  `gal_varek_marketplace`, definition `varek-enterprise`, version `1.56.1`.
 - Generation: Gen2. Security type: Standard to start (it can be raised to
   Trusted Launch later, never lowered).
 - OS: Linux, Ubuntu, friendly name e.g. `Ubuntu Server 24.04 LTS`.

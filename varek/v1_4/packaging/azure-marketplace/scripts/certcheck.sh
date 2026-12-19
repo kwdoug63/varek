@@ -6,7 +6,7 @@
 # item, PASS, FAIL or WARN. Exit 1 if any item FAILs. Run as root, after
 # build-on-vm.sh and a reboot, and before deprovision.sh:
 #
-#   sudo ./scripts/certcheck.sh [--version 1.57.0] [--test]
+#   sudo ./scripts/certcheck.sh [--version 1.56.1] [--test]
 #
 # --test: a test image (no Marketplace plan in /opt/varek/marketplace.json).
 set -u
