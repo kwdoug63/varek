@@ -8,7 +8,7 @@ have refused the HIPAA §164.312 and SOC 2 packs. v1.56.1 lets it accept the
 Microsoft Marketplace plan the VM was deployed from, and adds the kit that
 builds the Azure image. The AWS AMI is rebuilt at this release too, so both
 clouds carry one version. The Warden decides nothing differently, and the
-policy grammar stays 1.56.
+policy grammar stays 1.56. The Warden reports 1.56.1.
 
 > Not reviewed by a human or a third party, or by a separate review pass:
 > the changes were tested as below.
@@ -110,6 +110,10 @@ readable text on the buyer's own VM.
   Warden reported the version asked for. The run was in a sandbox, not on an
   Azure VM.
 - `shellcheck -S warning`: clean on every new script.
+- After the version bump: the Warden reports 1.56.1, and `make test-v1560`
+  passes 203 of its 204 checks. The one it skips is the cross-check, whose
+  Python requirements are not installed in the sandbox. `require warden
+  1.57` is still refused: the grammar stays 1.56.
 
 ## Not yet tested
 

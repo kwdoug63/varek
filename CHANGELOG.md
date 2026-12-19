@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased]
+## [1.56.1] - 2026-12-19 — VAREK Enterprise on Microsoft Marketplace
 
 ### Added
 
@@ -35,6 +35,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   Azure): build, packs, plan settings, compiler removed, preflight, smoke run
   with the refusal shown as UNSATISFIED, audit, signed CycloneDX export
   verified, `varek bench`, version check. Not yet run on an Azure VM.
+- After the version bump: the Warden reports 1.56.1; `make test-v1560`, 203
+  passed and 1 skipped (the cross-check, its requirements not installed).
 
 ---
 

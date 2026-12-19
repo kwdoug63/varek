@@ -1271,14 +1271,16 @@ int vdp_copilot_tool_url(const char *type, char *url, size_t un);
  * 1.55 with it; v1.56.0: Copilot Studio's tool calls decided (hook copilot),
  * the grammar 1.56 with it) */
 #define VDP_WARDEN_REL_MINOR 56
-#define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
+#define VDP_WARDEN_PATCH 1      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
                                  * for varek-crds; v1.36.3: the container a
                                  * connection names, confirmed; v1.51.1: lint and
                                  * the load-time notes count the rules not
                                  * decided, and note an argument an approval
-                                 * can't bind) */
+                                 * can't bind; v1.56.1: the license check
+                                 * accepts a Microsoft Marketplace plan, and the
+                                 * Azure image's build kit) */
 
 /* v1.27: a note on exec rule i, for lint and the Warden's load-time notes,
  * in buf (empty: none); returns its length. An allow exec rule naming a shell
