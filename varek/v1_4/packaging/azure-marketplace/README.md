@@ -350,28 +350,112 @@ Copy `bench-azure.txt` to the laptop (`scp`) and record it beside the AWS
 numbers. Then, in Cloud Shell, ask before deleting:
 `az vm delete -g "$RG" -n vm-varek-verify --yes` (and its disk, NIC, IP, NSG).
 
-## 9. The test sweep and the soak on this kernel
+## 9. The test sweep and the 24-hour soak on this kernel
 
 These need a compiler, test tools and many packages, which must not be in the
-image, so they run on a **separate test VM** from the same Ubuntu 24.04 base
-(the builder VM's step 1 command with `-n vm-varek-test` and, for speed,
-`--size Standard_D4s_v5`, plus its own NSG rule). On the test VM, as root,
-from a checkout under `/opt` (the suites run tools as `nobody`):
+image, so they run on a **separate test VM** from the same Ubuntu 24.04 base.
+Standard_D4s_v5 (4 vCPU, 16 GiB) matches the host of v1.55.0's 24-hour soak
+(4 CPUs, 15 GB). The sweep runs first, then the soak: never both at once
+(`test_v1280.sh` revokes every run on the host, and one soak at a time).
+Plan on about 27 hours of the VM: an hour or two of sweep, the 6-minute
+trial, then 24 hours of soak.
+
+### Cloud Shell: the test VM
 
 ```bash
-sudo git clone https://github.com/kwdoug63/varek.git /opt/varek-test
-cd /opt/varek-test && sudo git checkout v1.57.0
-sudo varek/v1_4/tests/arm64_sweep.sh --deps --out /opt/varek-sweep
+export PS1='varek@cloudshell:\w$ '
+az account set --subscription e9d40218-693e-4534-9088-b95d8bffba1d
+RG=rg-varek-marketplace-image; LOC=centralus
+MYIP=203.0.113.10                                   # your laptop's IP
+PUBKEY='ssh-ed25519 AAAA... varek-builder'          # the same public key as step 1
 ```
 
-`arm64_sweep.sh` was written for Ubuntu 24.04 and runs every `make test-*`
-suite and the cross-check; on x86_64 it runs the same suites. Then the soak
-(24 hours, or the shortened soak agreed for an Azure-only re-check):
+```bash
+az vm create -g "$RG" -n vm-varek-test -l "$LOC" \
+  --image Canonical:ubuntu-24_04-lts:server:latest \
+  --size Standard_D4s_v5 --security-type Standard \
+  --os-disk-size-gb 64 --storage-sku StandardSSD_LRS \
+  --admin-username varektest --authentication-type ssh --ssh-key-values "$PUBKEY" \
+  --public-ip-sku Standard --nsg-rule NONE
+az network nsg rule create -g "$RG" --nsg-name vm-varek-testNSG -n ssh-from-ken \
+  --priority 100 --direction Inbound --access Allow --protocol Tcp \
+  --source-address-prefixes "$MYIP/32" --destination-port-ranges 22
+az vm show -d -g "$RG" -n vm-varek-test --query publicIps -o tsv
+```
+
+(64 GiB: the sweep's packages and the soak's logs need more room than the
+image's 30. This VM is never captured.)
+
+### Laptop: connect
+
+```powershell
+$TIP = "<the test VM's public IP>"
+ssh -i "$HOME\.ssh\varek-builder" varektest@$TIP
+```
+
+### Test VM: the sweep (as root, about an hour or two)
+
+The checkout goes under `/opt`, because the suites run tools as `nobody`.
+
+```bash
+sudo -i
+export PS1='varek@test:\w# '
+git clone https://github.com/kwdoug63/varek.git /opt/varek-test
+cd /opt/varek-test && git checkout v1.57.0
+uname -r
+setsid nohup varek/v1_4/tests/arm64_sweep.sh --deps --out /opt/varek-sweep > /var/tmp/sweep.out 2>&1 < /dev/null &
+```
+
+It keeps running if the SSH session drops. Its progress, and at the end its
+table of each suite's result:
+
+```bash
+tail -40 /var/tmp/sweep.out
+```
+
+### Test VM: the soak's trial (6 minutes)
+
+Only once the sweep's table has printed:
 
 ```bash
 cd /opt/varek-test
-sudo varek/v1_4/tests/soak_shared/soak.sh --hours 24 --out /opt/varek-soak
+make -C varek/v1_4 all tests/v1281_sub
+varek/v1_4/tests/soak_shared/soak.sh --hours 0.1 --interval 3 --out /var/tmp/varek-soak-trial
 ```
+
+It must end `soak_check: PASS`. If it doesn't, stop here and send me the output.
+
+### Test VM: the 24-hour soak
+
+```bash
+cd /opt/varek-test && setsid nohup varek/v1_4/tests/soak_shared/soak.sh --hours 24 --out /var/tmp/varek-soak-24h > /var/tmp/soak-24h.out 2>&1 < /dev/null &
+```
+
+You can close the SSH session. To check on it later (as root):
+
+```bash
+ps -eo pid,etime,args | grep soak_shared | grep -v grep; wc -l /var/tmp/varek-soak-24h/*/agent.jsonl
+tail -60 /var/tmp/soak-24h.out
+```
+
+It is done when `/var/tmp/varek-soak-24h/report.txt` exists and the output
+ends with `soak_check: PASS` (or FAIL, with the reason).
+
+### Test VM, then laptop: keep the results
+
+```bash
+tar -czf /home/varektest/varek-azure-results.tgz -C / opt/varek-sweep var/tmp/sweep.out var/tmp/varek-soak-24h/report.txt var/tmp/soak-24h.out
+chown varektest /home/varektest/varek-azure-results.tgz
+```
+
+```powershell
+scp -i "$HOME\.ssh\varek-builder" "varektest@${TIP}:~/varek-azure-results.tgz" .
+```
+
+Then, in Cloud Shell, ask before deleting the test VM:
+`az vm delete -g "$RG" -n vm-varek-test --yes` (and its disk, NIC, IP, NSG).
+The test VM can run alongside the builder and image steps, since they share
+nothing but the resource group.
 
 ## 10. Partner Center (Ken)
 
@@ -396,7 +480,8 @@ calculator for current figures.
 | Resource | While it exists |
 |---|---|
 | Builder or verify VM, Standard_D2s_v5, running | about $0.10/hour |
-| Test VM, Standard_D4s_v5, running (24 h soak: about $4.60) | about $0.19/hour |
+| Test VM, Standard_D4s_v5, running (sweep and 24 h soak, about 27 h: about $5.20) | about $0.19/hour |
+| The test VM's 64 GiB Standard SSD disk (also when deallocated) | about $0.007/hour |
 | A VM's 30 GiB Standard SSD disk (also when deallocated) | about $0.003/hour |
 | A VM's Standard public IP (also when deallocated) | about $0.005/hour |
 | Gallery image version, one Standard_LRS replica | well under $0.01/hour |
