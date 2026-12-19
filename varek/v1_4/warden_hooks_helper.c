@@ -255,7 +255,10 @@ static void cp_read(const char *b, size_t bn, struct wh_cp *c) {
     k->st_toolset = sfield(b, bn, pnm, 2, k->toolset_name, sizeof k->toolset_name);
     const char *v;
     size_t vn;
-    bool present = nj_find(b, bn, pin, 1, &v, &vn) == 0 && !(vn == 4 && !memcmp(v, "null", 4));
+    /* inputValues read as a proxy reads arguments (D3): absent is no arguments;
+     * null, like any value that is not an object, is there and refused when a
+     * rule reads it (mcp_arguments), as the proxy and Claude's input are */
+    bool present = nj_find(b, bn, pin, 1, &v, &vn) == 0;
     args_report(k, present ? v : "", present ? vn : 0, present);
     if (k->st_name != WH_S_OK) {
         k->ok = 0;

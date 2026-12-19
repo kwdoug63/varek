@@ -287,9 +287,14 @@ def collect(records, keep=None, sticky=frozenset()):
         key = (kind, subj, held)
         it = items.setdefault(key, {"kind": kind, "subj": subj, "n": 0, "pids": set(), "who": set(),
                                     "first": None, "last": None, "flags": set(), "queries": [],
-                                    "deny_line": None, "action": set(), "held": held})
+                                    "deny_line": None, "action": set(), "held": held, "names": set()})
         it["n"] += 1
         it["action"].add(act)
+        # v1.56 step 3 (D3, D10): a Copilot Studio tool's name, as its maker wrote it, for the comment
+        if r.get("hook") == "copilot" and isinstance(r.get("copilot_tool_name"), str) and len(it["names"]) < 4:
+            nm = "".join(c if 0x20 <= ord(c) <= 0x7E else "?" for c in r["copilot_tool_name"][:80])
+            if nm.strip():
+                it["names"].add(nm)
         if isinstance(r.get("agent_pid"), int) and r["agent_pid"] > 0:   # v1.55: a hook frame's is 0
             it["pids"].add(r["agent_pid"])
         obo = r.get("obo")
@@ -418,6 +423,8 @@ def _rule_text(it):
 
 def _comment(it):
     bits = [f"{it['n']} time{'s' if it['n'] != 1 else ''}"]
+    if it.get("names"):                                     # v1.56: Copilot Studio's names for the tool
+        bits.append("Copilot Studio tool " + ", ".join(repr(x) for x in sorted(it["names"])))
     if it["pids"]:
         ps = sorted(it["pids"])
         bits.append("pid " + ",".join(str(p) for p in ps[:3]) + ("..." if len(ps) > 3 else ""))
@@ -438,8 +445,11 @@ def _header(rs, policy_path, policy_sha):
     mode = "dry run (not enforcing)" if dry else "enforcing"
     hooks = rs.get("mode") == "hooks"
     if hooks:
-        mode = "Claude Enterprise hooks, " + mode
-    check = ("`varek hooks serve --dry-run --policy FILE --streams DIR ...`" if hooks
+        mode = ("Copilot Studio threat detection, " if rs.get("platform") == "copilot-studio"
+                else "Claude Enterprise hooks, ") + mode
+    check = (("`varek hooks serve --platform copilot --dry-run --policy FILE --streams DIR ...`"
+              if rs.get("platform") == "copilot-studio" else "`varek hooks serve --dry-run --policy FILE --streams DIR ...`")
+             if hooks
              else "`varek run --dry-run --policy FILE -- <agent>`")
     return [
         "# DRAFT POLICY written by `varek policy suggest` from ONE run. It is not a reviewed policy:",

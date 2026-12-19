@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.56: the front Copilot Studio posts to (`varek hooks serve
+# --platform copilot`, docs/install/copilot-studio-hooks.md). It answers
+# POST /copilot/validate and /copilot/analyze-tool-execution, and hands each
+# request, with its Entra token, to the Warden (varek-copilot-warden) over
+# /run/varek-copilot/warden.sock, which checks the token and decides. It
+# listens on loopback only: a reverse proxy on port 443 holds the public
+# certificate. It holds no secret.
+#
+# Install:  cp tools/systemd/varek-copilot-front.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-copilot-front
+# --deadline-ms: 700, the default, under Copilot Studio's 1,000 ms (D7).
+[Unit]
+Description=VAREK front for Copilot Studio's threat detection
+After=network.target varek-copilot-warden.service
+Wants=varek-copilot-warden.service
+
+[Service]
+Type=simple
+User=varek-copilot
+Group=varek-copilot
+LogsDirectory=varek-copilot
+LogsDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I /opt/varek/tools/varek_hooks.py serve --platform copilot \
+    --warden-socket /run/varek-copilot/warden.sock --listen 127.0.0.1:8551 --path /copilot \
+    --deadline-ms 700 --log /var/log/varek-copilot/front.jsonl
+Restart=always
+RestartSec=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=-/run/varek-copilot
+
+[Install]
+WantedBy=multi-user.target

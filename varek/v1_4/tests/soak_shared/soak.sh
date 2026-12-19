@@ -4,7 +4,9 @@
 # soak.sh — the shared soak of v1.28.1, v1.29.0, v1.31.0 and, from v1.42.0,
 # its approvals, from v1.46.0, data flow, from v1.47.0, approvals from an
 # identity provider through the relay, from v1.48.0, an MCP call's
-# arguments and, from v1.51.0, caps on grants (run D): seven runs of the Warden side by side for 24 hours, then
+# arguments, from v1.51.0, caps on grants (run D), from v1.55.0, Claude
+# Enterprise's hooks (run H) and, from v1.56.0, Copilot Studio's threat
+# detection (run I): nine runs of the Warden side by side for 24 hours, then
 # soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
@@ -70,6 +72,16 @@
 #      stale one, a config-test and a step_up call soak_approver.py approves;
 #      every hundredth a file frame and another organization's; the secret
 #      rotated half-way through. The OCSF export follows its stream.
+#   I  (v1.56.0) Copilot Studio's threat detection (soak_i.sh): the front
+#      (`varek hooks serve --platform copilot`) and its Warden, the tenant's
+#      tokens checked by warden-secrets against a stand-in Entra over TLS;
+#      agent_i.py, a stand-in for Copilot Studio, posts each turn a request
+#      of a rotation of five (allowed; denied; an argument refused twice; a
+#      type with no address) by tokens of the tenant's two keys, and a bad
+#      token; every tenth turn a /validate and a step_up flow
+#      soak_approver.py approves; every hundredth another tenant's agent,
+#      an environment not listed and a body that can't be read. The OCSF
+#      export follows its stream.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -516,13 +528,17 @@ GOPTS=(--dns-server "127.0.0.1:$DP" --trust-bundle "$OUT/a/bundle.pem")
 "$V14/warden" "$POLG" "${GOPTS[@]}" --check-startup > "$OUT/g/check.out" 2>&1 ||
     { cat "$OUT/g/check.out"; echo "soak.sh: run G's Warden would not start"; exit 1; }
 
-# --- the eight runs ------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G and H), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- the nine runs ------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G, H and I), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 # run H (v1.55.0): its own script, which can also run alone (soak_h.sh)
 "$HERE/soak_h.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/h" ${KEY:+--sign-key "$KEY"} \
     > "$OUT/h.out" 2>&1 &
 WH=$!
+# run I (v1.56.0): its own script too (soak_i.sh)
+"$HERE/soak_i.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/i" ${KEY:+--sign-key "$KEY"} \
+    > "$OUT/i.out" 2>&1 &
+WI=$!
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
     > "$OUT/a/agent.jsonl" 2> "$OUT/a/verdicts.log" &
@@ -596,8 +612,9 @@ wait "$WE"; RE=$?
 wait "$WF"; RF=$?
 wait "$WG"; RG=$?
 wait "$WH"; RH=$?
+wait "$WI"; RI=$?
 wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH)"
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI)"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 

@@ -441,6 +441,8 @@ class Exporter:
             ev["src_endpoint"] = {"name": self.device["name"]}
         elif a == "net.mcp" and rec.get("hook") == "claude":           # v1.55 step 3 (D9): a hook's call
             ev = self._hook_call(rec, obj, uid)
+        elif a == "net.mcp" and rec.get("hook") == "copilot":          # v1.56 step 4 (D9): Copilot Studio's
+            ev = self._copilot_call(rec, obj, uid)
         elif a == "net.mcp":
             meth = str(rec.get("mcp_method") or "")
             act = 2 if (meth.endswith("/list") or meth in ("resources/read", "prompts/get")) else 99
@@ -480,8 +482,10 @@ class Exporter:
         self._who(ev, rec)
         if rec.get("hook") == "claude":
             self._hook_who(ev, rec)
+        elif rec.get("hook") == "copilot":
+            self._copilot_who(ev, rec)
         self._decision(ev, rec)
-        if rec.get("hook") == "claude" and rec.get("hook_why") and rec.get("decision_final") != "ALLOW":
+        if rec.get("hook") in ("claude", "copilot") and rec.get("hook_why") and rec.get("decision_final") != "ALLOW":
             ev["status_detail"] = str(rec["hook_why"])
         return ev
 
@@ -544,9 +548,73 @@ class Exporter:
                                              "hook_tool_name", "hook_tool_info_type", "hook_origin",
                                              "hook_verified_origin", "hook_why") if k in rec}
 
+    # ---- v1.56 step 4 (D9): Copilot Studio's threat detection ----
+
+    def _copilot_call(self, rec, obj, uid):
+        """a Copilot Studio tool call: API Activity, tools/call of the tool's
+        id at its type's address (D3); a call refused before it had one
+        (hook_tenant, hook_scope, hook_unmapped, hook_unreadable) has none"""
+        ev = self._base(API, 99, rec, rec.get("timestamp_ns"), uid)
+        m = re.fullmatch(r"(.*)#tools/call#(.*)", str(rec.get("target") or ""), re.S)
+        addr = m.group(1) if m and m.group(1) != "-" else ""
+        tid = str(rec.get("copilot_tool_id") or (m.group(2) if m else ""))
+        api = {"operation": "tools/call",
+               "service": {"name": addr or str(rec.get("copilot_tool_type") or "unknown")},
+               "request": {"uid": f"{rec.get('copilot_correlation_id') or '-'}#{rec.get('hook_frame')}"}}
+        if rec.get("copilot_api_version"):
+            api["version"] = str(rec["copilot_api_version"])
+        data = {}
+        args = mcp_arguments(obj) if obj else None
+        if args is not None:
+            data.update(args)
+        if rec.get("args_hashed") is True:
+            data["arguments_sha256"] = rec.get("args_sha256")
+        if data:
+            api["request"]["data"] = data
+        ev["api"] = api
+        res = {"name": str(rec.get("copilot_tool_name") or tid), "type": "tool"}
+        if tid:
+            res["uid"] = tid
+        ev["resources"] = [res]
+        u = re.fullmatch(r"https?://([^/:]+):(\d+)/", addr)
+        if u:
+            ev["dst_endpoint"] = _endpoint(f"{u.group(1)}:{u.group(2)}")
+        ev["src_endpoint"] = {"name": self.device["name"]}
+        return ev
+
+    def _copilot_who(self, ev, rec):
+        """the Entra user Copilot Studio names, their conversation, the
+        application whose token it sent; the agent is Copilot Studio's, by its
+        id, with Microsoft as its provider (Microsoft names no model)"""
+        actor = {"app_name": "copilot-studio"}
+        if rec.get("copilot_token_app"):
+            actor["app_uid"] = str(rec["copilot_token_app"])
+        if rec.get("copilot_user_id"):
+            user = {"type_id": 1, "type": "User", "uid": str(rec["copilot_user_id"])}
+            if rec.get("copilot_user_tenant"):
+                user["org"] = {"uid": str(rec["copilot_user_tenant"])}
+            actor["user"] = user
+        if rec.get("copilot_conversation_id"):
+            actor["session"] = {"uid": str(rec["copilot_conversation_id"])}
+        ev["actor"] = actor
+        ag = {"name": str(rec.get("copilot_agent_id") or "copilot-studio"), "type_id": 99, "type": "Other",
+              "ai_model": {"name": "copilot-studio", "ai_provider": "Microsoft"}}
+        if rec.get("copilot_agent_id"):
+            ag["uid"] = str(rec["copilot_agent_id"])
+        if rec.get("copilot_agent_version"):
+            ag["version"] = str(rec["copilot_agent_version"])
+        if rec.get("copilot_conversation_id"):
+            ag["instance_uid"] = str(rec["copilot_conversation_id"])
+        ev["ai_agent"] = ag
+        v = ev["unmapped"]["varek"]
+        v["copilot"] = {k[8:]: rec[k] for k in rec if k.startswith("copilot_")}
+        v["copilot"].update({k[5:]: rec[k] for k in ("hook_frame", "hook_why") if k in rec})
+
     def _hook_frame_event(self, rec):
         """a hook frame's answer (D6): allowed, or denied with its reason and
         reference; in a dry run, what it would have been"""
+        if rec.get("hook") == "copilot":                                # v1.56 step 4
+            return self._copilot_frame_event(rec)
         ev = self._life(99, rec, "hook_frame")
         dry = rec.get("enforced") is False
         ok = rec.get("answer") == "allow" and rec.get("rule") == "hook_allowed"
@@ -564,6 +632,38 @@ class Exporter:
         ev["message"] = (f"hook frame {rec.get('frame')} ({rec.get('type')}, request {rec.get('request_id')}): "
                          f"{'allowed' if ok else 'denied, ' + str(rec.get('rule'))}"
                          f"{' (dry run: answered allow)' if dry and not ok else ''}")
+        return ev
+
+    def _copilot_frame_event(self, rec):
+        """a Copilot Studio request's answer (D1, D2, D6): a validation, an
+        allowed call, a block with its reason and reference, or a request
+        refused for its token (401); in a dry run, what it would have been"""
+        ev = self._life(99, rec, "hook_frame")
+        dry = rec.get("enforced") is False
+        ans, rule = rec.get("answer"), rec.get("rule")
+        ok = (ans == "allow" and rule == "hook_allowed") or (ans == "ok" and rule == "hook_validate")
+        ev["action_id"], ev["action"] = (1, "Allowed") if ok else (2, "Denied")
+        self._set(ev, 1 if ok else (None if dry and ans != "unauthorized" else 2), 1 if ok else 2,
+                  None if ok else (rec.get("deny_reason") or rule), 1 if ok else 3)
+        if dry and not ok and ans != "unauthorized":
+            ev["disposition_id"], ev["disposition"] = 15, "Detected"
+        ev["policy"] = self._policy_obj(None)
+        if rec.get("copilot_user_id"):
+            ev["actor"] = {"app_name": "copilot-studio",
+                           "user": {"type_id": 1, "type": "User", "uid": str(rec["copilot_user_id"])}}
+        v = ev["unmapped"]["varek"]
+        v["hook_frame"] = {k: rec.get(k) for k in ("frame", "type", "calls", "decisions", "answer", "rule",
+                                                   "deny_reason", "reference_id", "enforced") if k in rec}
+        v["hook_frame"]["hook"] = "copilot"
+        v["copilot"] = {k[8:]: rec[k] for k in rec if k.startswith("copilot_")}
+        v["decision"] = "ALLOW" if ok else "DENY"
+        what = {"validate": "/validate", "tool_call": "tool call", "unreadable": "unreadable request"}.get(
+            rec.get("type"), str(rec.get("type")))
+        ev["message"] = (f"Copilot Studio request {rec.get('frame')} ({what}, correlation "
+                         f"{rec.get('copilot_correlation_id') or '-'}): "
+                         + ("validated" if ans == "ok" else "allowed" if ok else
+                            "refused for its token (401)" if ans == "unauthorized" else f"blocked, {rule}")
+                         + (" (dry run: answered allow)" if dry and not ok and ans != "unauthorized" else ""))
         return ev
 
     def _life(self, act, rec, what):

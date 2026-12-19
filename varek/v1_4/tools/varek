@@ -3008,6 +3008,20 @@ def cmd_refusals(args):
             hint(f"{where}; " + ("let through (dry run: not enforced)" if dry else
                                  "the agent got 403 Forbidden and the connection ended"))
             continue
+        if r.get("action") == "net.mcp" and r.get("hook") == "copilot":             # v1.56: a Copilot Studio call
+            text = policy_line_text(policy, line) if policy and isinstance(line, int) and line > 0 else None
+            what = r.get("hook_why") or (f"policy line {line}" + (f": {text}" if text else "")
+                                         if isinstance(line, int) and line > 0 else "no mcp rule allows it")
+            url = str(r.get("target") or "?").split("#", 1)[0]
+            name = r.get("copilot_tool_name")
+            info(f"  {'WOULD_REFUSE' if dry else verdict_word(r):11}  {'net.mcp':13}  "
+                 f"tools/call {r.get('copilot_tool_id') or '?'} at {url}" + (f" ({name!r})" if name else ""))
+            hint(f"{what}; " + ("let through (dry run: not enforced)" if dry else
+                                f"Copilot Studio was answered block (reference varek:{r.get('run', '?')}:"
+                                f"{r.get('seq', '?')}; agent {r.get('copilot_agent_id', '?')} in environment "
+                                f"{r.get('copilot_environment', '?')}, user {r.get('copilot_user_id', '?')}, "
+                                f"correlation {r.get('copilot_correlation_id', '?')})"))
+            continue
         if r.get("action") == "net.mcp" and r.get("hook") == "claude":              # v1.55: a hook frame's call
             text = policy_line_text(policy, line) if policy and isinstance(line, int) and line > 0 else None
             what = r.get("hook_why") or (f"policy line {line}" + (f": {text}" if text else "")
