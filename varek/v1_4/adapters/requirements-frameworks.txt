@@ -24,14 +24,14 @@ langchain-core==1.9.4
 # v1.50: LangChain 1.x create_agent and a local model, for the tool-call gate
 # (integrations/langchain) and its demo (examples/local-llama), tested
 # December 8, 2026
-langchain==1.5.2
+langchain==1.7.0
 langchain-ollama==1.2.0
 langchain-anthropic==1.9.0
 langchain-openai==1.8.8
 langchain-aws==1.9.3
 langchain-mcp-adapters==0.3.2
 openai-agents==0.26.2
-openai==3.55.1
+openai==3.72.0
 anthropic==2.10.0
 mcp==1.30.0
 # read as data by the adapters, not imported; installed to check the specs
