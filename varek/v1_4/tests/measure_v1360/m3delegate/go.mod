@@ -3,7 +3,7 @@ module varek/m3delegate
 go 1.26.0
 
 require (
-	github.com/spiffe/spire-api-sdk v1.16.0
+	github.com/spiffe/spire-api-sdk v1.16.1
 	google.golang.org/grpc v1.85.1
 )
 
