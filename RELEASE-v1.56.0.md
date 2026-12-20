@@ -105,7 +105,17 @@ Policies that ran under 1.55.0 run the same, and decide the same. To decide Copi
   - The front answered nothing itself. Front to answer: p50 0.8 ms, p99 2.1 ms.
   - The planner's context was in none of the stream, the front's log or the OCSF events; 148 call records carry its size and SHA-256.
   - The audit passed, signed, and the OCSF export followed the stream, matched it (599 events for 599 records) and was valid.
-- **The 24-hour soak:** not run yet. Its result goes here when it has, as v1.55.0's did.
+- **The 24-hour soak:** `soak_check: PASS`, which it says only when every run had about the turns its time called for and every run's audit passed (run C's saying DRY RUN, NOT ENFORCED, exit 3, as a dry run's must). Run December 19 to 20, 2026, on a Google Cloud VM (n1-standard-4: 4 CPUs, 15 GB, kernel 7.0.0-1021-gcp) from this release's code in main, 949187f, after its six-minute trial passed there: nine runs, every one under Warden 1.56.0. The one later change, 776b625, is to the soak's harness (`soak.sh` refuses to start while another soak runs on the host), not to the code it tests. Run I:
+  - Its stream crossed UTC midnight: 7,134 records in 2 segments, signed, and the audit passed across both.
+  - 1,440 rotation requests each got the answer its call called for (288 allowed, 1,152 blocked: 3,357 `hook_frame` and 1,758 call records); 720 of 720 requests with the first key's tokens were answered, and 720 of 720 with the second's.
+  - 144 `step_up` calls were blocked and proposed, approved, and each then allowed under its grant (144 of 144).
+  - 1,440 of 1,440 bad tokens got 401 (expired, another application's, another audience's and none: 360 each), and 144 of 144 `/validate`s got OK; `run_end` counted the same.
+  - 45 of 45 were blocked before any rule: 15 other tenants' agents, 15 environments not listed, 15 unreadable bodies.
+  - 1,917 requests answered, none by the front itself. Front to answer: p50 0.9 ms, p99 1.9 ms, at most 3.9 ms.
+  - The planner's context was in none of the stream, the front's log or the OCSF events; 1,758 call records carry its size and SHA-256.
+  - The OCSF export followed the stream across both segments: 7,134 events for its 7,134 records, the chain intact, all valid OCSF 1.9.0.
+  - Resident memory over the day, 144 samples: the front 27,944 to 28,200 kB, the Warden 13,808 to 20,304 kB, its `warden-secrets` 10,740 to 10,772 kB.
+  - Runs G and H, as for v1.55.0: G's 1,440 turns each as expected (144 of 144 deletions approved; the Warden's decision on a call's arguments p99 168 µs); H's stream also in 2 segments, 8,290 records, 2,301 of 2,301 bad-signature, stale and old-secret requests refused at the front.
 
 ## Known limits
 

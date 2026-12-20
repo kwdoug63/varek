@@ -16,7 +16,9 @@ and waits for `blockAction`; VAREK is now that service. `varek hooks serve
 --decide-hooks SOCKET` checks the token before the body is read, then
 decides the call by the policy's `mcp` rules, certifies it and records it
 in a signed stream the audit reads. A preview until a live run in a Power
-Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
+Platform environment passes. The 24-hour soak passed on this code,
+December 19 to 20, 2026, run I's stream crossing UTC midnight. The grammar
+is 1.56. See `RELEASE-v1.56.0.md`,
 `docs/security/v1.56-copilot-studio.md` and
 `docs/install/copilot-studio-hooks.md`.
 
