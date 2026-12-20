@@ -797,7 +797,7 @@ nfc-tables:
 # The run CA's name constraints (proxy_ca.c), under ASan and UBSan: every
 # permitted and excluded name kept, up to PCA_MAX_NAMES of 253 characters
 tests/proxy_ca_test: tests/proxy_ca_test.c proxy_ca.c proxy_ca.h
-	$(CC) -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/proxy_ca_test.c proxy_ca.c -lssl -lcrypto
+	$(CC) -O1 -g -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/proxy_ca_test.c proxy_ca.c -lssl -lcrypto
 
 test-proxy-ca: tests/proxy_ca_test
 	@./tests/proxy_ca_test
