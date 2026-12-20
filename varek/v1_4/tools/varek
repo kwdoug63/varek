@@ -294,14 +294,25 @@ def require_entitlement(src):
     name = os.path.basename(src)
     core = ", ".join(sorted(n for n, p in builtin_packs().items()
                             if not varek_license.is_enterprise_pack(p)))
+    azure = r.cloud == varek_license.AZURE
+    if r.status == varek_license.NOT_LICENSED and azure:
+        raise CliError(f"{name} is a VAREK Enterprise pack and this VM has no "
+                       f"VAREK Enterprise subscription ({r.detail})",
+                       fix="deploy the VM from the VAREK Enterprise plan on Microsoft "
+                           f"Marketplace, or use a VAREK Core pack: {core}")
     if r.status == varek_license.NOT_LICENSED:
         raise CliError(f"{name} is a VAREK Enterprise pack and this AWS account has no "
                        f"VAREK Enterprise subscription ({r.detail})",
                        fix=f"subscribe on AWS Marketplace, or use a VAREK Core pack: {core}")
     if r.status == varek_license.NOT_MARKETPLACE:
         raise CliError(f"{name} is a VAREK Enterprise pack; it runs on the VAREK Enterprise "
-                       "AMI from AWS Marketplace",
+                       "image from AWS Marketplace or Microsoft Marketplace",
                        fix=f"use a VAREK Core pack: {core}")
+    if azure:
+        raise CliError(f"{name} is a VAREK Enterprise pack and the license could not be "
+                       f"checked: {r.detail}",
+                       fix="run it on the Azure VM deployed from the Microsoft Marketplace "
+                           "plan, where the instance metadata service answers (see `varek license`)")
     fix = ("attach an instance role allowing license-manager:CheckoutLicense "
            "and license-manager:CheckInLicense (see `varek license`), then try again")
     if "instance metadata" in r.detail:
@@ -1304,6 +1315,8 @@ def cmd_license(args):
         info("This is VAREK Core (open source). No license is needed or checked.")
         info("VAREK Enterprise, with the HIPAA and SOC 2 packs, is sold on AWS Marketplace.")
         return 0
+    if mp["azure_plan"]:
+        return _license_azure(mp)
     info(f"VAREK Enterprise, AWS Marketplace product {mp['product_id']}")
     looks = ([f"product code {mp['product_code']} (hourly listing)"] if mp["product_code"] else []) \
         + mp["dimensions"]
@@ -1337,6 +1350,29 @@ def cmd_license(args):
     hint("the instance needs an IAM role with these permissions:")
     hint('  {"Effect": "Allow", "Action": ["license-manager:CheckoutLicense",')
     hint('   "license-manager:CheckInLicense"], "Resource": "*"}')
+    return 1
+
+
+def _license_azure(mp):
+    """`varek license` on the Azure image: the VM's Marketplace plan decides."""
+    plan = mp["azure_plan"]
+    info(f"VAREK Enterprise, Microsoft Marketplace offer {plan['offer']}")
+    info(f"Checking for: plan {plan['publisher']}/{plan['offer']}/{plan['plan']} "
+         "(hourly, with the free trial)\n")
+    r = varek_license.check(varek_home())
+    if r.ok:
+        ok(f"licensed: {r.dimension}")
+        hint(r.detail)
+        return 0
+    if r.status == varek_license.NOT_LICENSED:
+        warn(f"no VAREK Enterprise subscription for this VM ({r.detail})")
+        hint("deploy the VM from the VAREK Enterprise plan on Microsoft Marketplace; "
+             "Azure records the plan on the VM")
+        hint("the Warden and the VAREK Core packs keep working; Enterprise packs can't be chosen")
+        return 1
+    fail(f"could not check the license: {r.detail}")
+    hint("the check reads the VM's plan from Azure instance metadata at 169.254.169.254 "
+         "(no identity or role needed); run it on the VM deployed from the listing")
     return 1
 
 
@@ -4722,7 +4758,7 @@ def build_parser():
     sp.add_argument("--out", default="/var/tmp/varek-demo",
                     help="where each run's evidence is kept (default /var/tmp/varek-demo)")
 
-    add("license", cmd_license, "check the VAREK Enterprise subscription (AWS Marketplace)")
+    add("license", cmd_license, "check the VAREK Enterprise subscription (AWS or Microsoft Marketplace)")
     add("version", cmd_version, "show the varek command and Warden versions")
     # v1.30: on a Mac, the Linux VM VAREK runs in
     varek_vm.add_parser(sub).set_defaults(fn=cmd_vm)
