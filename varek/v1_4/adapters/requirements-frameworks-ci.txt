@@ -336,13 +336,13 @@ charset-normalizer==3.5.2 \
     # via
     #   ibm-watsonx-orchestrate
     #   requests
-claude-agent-sdk==0.2.190 \
-    --hash=sha256:0d40e1bb81156e71863d0e1ac4ab430836d898948b7ec0e55875d9c6eede8a72 \
-    --hash=sha256:1e703ec21e9d2890115dc07a002daff5068800fa6a86582293497d2e02b501c4 \
-    --hash=sha256:6ae114d35232564380539dcea381abe961f6fac511564a334f50faa0987bcdb9 \
-    --hash=sha256:dcc13d12fa9e6eebe830bef1e880174933141cd878e0f7da5d260bb7eab8ef94 \
-    --hash=sha256:fa0a6c908f6874a0712070877d3a4ed35b9813448f1ef0e8d5c6657e9e8288e0 \
-    --hash=sha256:fc47be7d01732dbdd59cc97f9131c6fa211496e2038d6c8b6217fdc9cca48f7b
+claude-agent-sdk==0.2.198 \
+    --hash=sha256:15692ada296e5be6108db27a4609550a127c541b825348326f2366ba8c88cc56 \
+    --hash=sha256:18bb4e653182228234e43a116cbe65253a333f407c90d9cfef60c53ce9ce4ea0 \
+    --hash=sha256:2bc5cb01e7f868f4ddd700e764fd4637e4d0b953b9955cfd86ffdab54bdd4827 \
+    --hash=sha256:2e072ef04a8e21e451ad87ff3f6bf6f5beaa24cfe2a1d501885df58f80881a2f \
+    --hash=sha256:7549c4b9b8520462108b9eed9cf30b906fac504042c395193ca14621b2202908 \
+    --hash=sha256:ee025618f363dda0c7cfbfe81eac02956f4a66a10ab068c377c7620ca273dab1
     # via -r requirements-frameworks.txt
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
@@ -467,17 +467,17 @@ ibm-cloud-sdk-core==3.28.0 \
     # via
     #   ibm-watsonx-orchestrate
     #   ibm-watsonx-orchestrate-clients
-ibm-watsonx-orchestrate==2.19.1 \
-    --hash=sha256:62d41062dbec7b8e76fe5ff76d4becb4c880bac49f3b72e3db9e294fab3cd482 \
-    --hash=sha256:cafb2965653e2c83cfd5e4886858e50621794cb1ea358c49fd84d01b4c5a9db4
+ibm-watsonx-orchestrate==2.20.0 \
+    --hash=sha256:ab1ac5474f30ad8a46bb38fde67da8a5f3dbfc1f548de7d3648e9a898b4af22c \
+    --hash=sha256:b29dcf56ac360884f883996a16c0719f1dabd89247c20940d9890d093fa19c5b
     # via -r requirements-frameworks.txt
-ibm-watsonx-orchestrate-clients==2.19.1 \
-    --hash=sha256:0649d96cd4fdd9f34be52d7e4d9da27a784bdd01018ffbe6747d50a06e8147af \
-    --hash=sha256:50eb1de75a872a4fc779dc5ac74a1bcc2dd1c97ab01717c9685a667daa107690
+ibm-watsonx-orchestrate-clients==2.20.0 \
+    --hash=sha256:0843cb59d867dbd22b02519be930ff40d743f1c23360bed6f738f56c1157d3b8 \
+    --hash=sha256:41cfa99eca062c25251bad76c1967f0c1c832a1ce0f86db7c8708dda4f499a40
     # via ibm-watsonx-orchestrate
-ibm-watsonx-orchestrate-core==2.19.1 \
-    --hash=sha256:1382e3bb1534dfe12a0b563587c4f7e7de00619a850e3a71b1a72fb493275339 \
-    --hash=sha256:fecea85e9a6e57fc74fb058f47bb09017874d00b86dd2b9aa7dada0f12189878
+ibm-watsonx-orchestrate-core==2.20.0 \
+    --hash=sha256:50b3022ae054cfad238a27be40b4d091fa75cffaaabe57eaaf85ad262a0f0087 \
+    --hash=sha256:7090809fb0d88ff7a461174b3577f28115d9d16e4057f501344eb9dff4f81c3c
     # via
     #   ibm-watsonx-orchestrate
     #   ibm-watsonx-orchestrate-clients
