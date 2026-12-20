@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Language](https://img.shields.io/badge/language-v1.0%20stable-blue.svg)](https://github.com/kwdoug63/varek/releases)
-[![Runtime](https://img.shields.io/badge/runtime-v1.56.0-green.svg)](https://github.com/kwdoug63/varek/releases)
+[![Runtime](https://img.shields.io/badge/runtime-v1.56.1-green.svg)](https://github.com/kwdoug63/varek/releases)
 [![Verdict](https://img.shields.io/badge/verdict-SATISFIED%20%7C%20UNSATISFIED%20%7C%20UNKNOWN-7a5cff.svg)](#the-verdict-model)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16965/badge)](https://www.bestpractices.dev/projects/16965)
@@ -71,7 +71,7 @@ VAREK has two layers, developed in sequence:
 
 1. **The Warden runtime** — the verification and enforcement layer. It is where
    active development lives and where the verification thesis above is realized.
-   **Current release: v1.56.0.**
+   **Current release: v1.56.1.**
 2. **VAREK the language** — a statically-typed, LLVM-compiled language for AI/ML
    pipelines, where unsafe operations are not expressible in the first place.
    **Stable at v1.0.**
@@ -138,6 +138,7 @@ The runtime line has progressed well beyond simple syscall containment:
   "Never requires a human" becomes certified rather than hoped. Since v1.18.0 the
   Warden runs it on the `--flow-policy` at startup and refuses to start if it
   fails.
+- **v1.56.1 — VAREK Enterprise on Microsoft Marketplace (a patch release of v1.56.0).** The license check knew only AWS, so on an Azure VM it would have refused the HIPAA and SOC 2 packs. It now also accepts the Microsoft Marketplace plan the VM was deployed from, read from Azure's instance metadata service with no managed identity, role or credentials; nothing leaves the host. `packaging/azure-marketplace/` builds the image on Ubuntu Server 24.04 LTS, Gen2: install, hardening to Microsoft's Linux certification, a PASS/FAIL checklist, deprovisioning, and a runbook through the Azure Compute Gallery to Partner Center. AWS is unchanged; the Warden decides nothing differently. See [`RELEASE-v1.56.1.md`](./RELEASE-v1.56.1.md).
 - **v1.56.0 — Copilot Studio's tool calls, decided by VAREK (preview).** A Copilot Studio agent runs in Microsoft's cloud, and its connectors, flows and MCP tools are called from Microsoft's network, on no host VAREK could see. Copilot Studio's external threat detection posts each tool call a generative agent is about to make to an outside service, with an Entra access token, and waits for `blockAction`. `varek hooks serve --platform copilot` answers its two endpoints, and `warden POLICY --decide-hooks SOCKET`, under `hook copilot tenant=UUID app=UUID audience=URL`, checks the token first, in C (Entra's signature, the tenant, the application, the audience, the times), then decides the call by the policy's `mcp` rules: `tools/call` of the tool's `id` on an address for its type (`https://connector.copilot.invalid/`), its `inputValues` as arguments, with every argument matcher from v1.48 on. The planner's context (the user's message, the chat, earlier tools' outputs) is never read: the record keeps its size and SHA-256. Each call is certified, recorded in a signed stream with the agent, the environment and the Entra user, audited and exported to OCSF; VAREK's dry run comes first. A preview until a live run in a Power Platform environment passes. See [`RELEASE-v1.56.0.md`](./RELEASE-v1.56.0.md) and [`docs/install/copilot-studio-hooks.md`](./docs/install/copilot-studio-hooks.md).
 - **v1.55.0 — Claude Enterprise's tool calls, decided by VAREK (preview).** In Claude Enterprise the agent, its tools and its connectors run at Anthropic, on no host VAREK could see. Claude Enterprise's inference hook posts each request Claude is about to act on, signed, to a URL the organization's Owner sets, and waits for allow or deny. `varek hooks serve` checks the signature and time, and `warden POLICY --decide-hooks SOCKET`, with no agent, decides each call by the policy's `mcp` rules on an address its `tool_info` gives (`https://platform.hooks.invalid/` for Anthropic's tools, a verified connector's own origin), with every argument matcher from v1.48 on. A request is allowed only when every call is; a deny names the first refused call and its record. Each call is certified, recorded in a signed stream with the person and application, audited and exported to OCSF; a dry run and Anthropic's shadow mode come first. A preview until a live run in an Enterprise organization passes. See [`RELEASE-v1.55.0.md`](./RELEASE-v1.55.0.md) and [`docs/install/claude-enterprise-hooks.md`](./docs/install/claude-enterprise-hooks.md).
 - **v1.54.0 — A rule compares two arguments, or an argument with the time.** An `arg` matcher could compare an argument only with a constant, so a policy couldn't say that a booking's end is after its start, that a transfer's source isn't its destination, or that a job runs within the next week: it listed constants, or allowed them all. `arg /end gt /start` compares two of a call's arguments (integers as numbers, RFC 3339 times as instants, other values by their bytes for `eq` and `ne`), and `arg /run_at within now..now+7d` compares one with the Warden's clock. For a tool whose rules read the time, the Warden writes the reading into the call's object as `@now`, so the decision, its certificate and the audit read the same time, and a held call is decided again at its release. A grant keeps its rule's time bound, so a standing grant can't outlive it. A comparison is only as true as the values the call carries, and the time is the host's clock. The grammar is 1.54 ([release notes](./RELEASE-v1.54.0.md), [design](./docs/security/v1.54-arg-compare.md)).
@@ -211,7 +212,7 @@ The runtime line has progressed well beyond simple syscall containment:
   (connects: shipped in v1.21.0; launches, opt-in, in v1.27.0). See
   [`RELEASE-v1.9.1.md`](./RELEASE-v1.9.1.md).
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full v1.0–v1.56.0 history.
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full v1.0–v1.56.1 history.
 
 ### Network
 
@@ -651,6 +652,7 @@ different risks at different points in the stack.
 - [x] **v1.51.1** — A patch release of v1.51.0: lint and the Warden's load summary count the rules not decided, and note an argument an approval under a `step_up` rule can't bind; notes for policy writers on binding arguments, `until` and argument matchers ([release notes](./RELEASE-v1.51.1.md), [plan](./docs/security/v1.51.1-lint.md))
 - [ ] **v1.58.0** (planned) — Gemini Enterprise: its tool calls decided by `varek hooks serve` and `--decide-hooks`, as Claude Enterprise's are
 - [ ] **v1.57.0** (planned) — ChatGPT Enterprise: its tool calls decided by `varek hooks serve` and `--decide-hooks`
+- [x] **v1.56.1** — A patch release of v1.56.0: VAREK Enterprise on Microsoft Marketplace, the license check accepting the VM's Marketplace plan with no Azure identity, and the Azure image's build kit ([release notes](./RELEASE-v1.56.1.md))
 - [x] **v1.56.0** — Microsoft Copilot Studio's tool calls decided by VAREK: `hook copilot tenant=UUID app=UUID audience=URL`, `varek hooks serve --platform copilot` and `--decide-hooks`, each request's Entra token checked by the Warden before its body is read, each tool on an address for its type, the planner's context never read; certified, recorded, audited and exported; a preview until a live run in a Power Platform environment passes ([release notes](./RELEASE-v1.56.0.md), [design](./docs/security/v1.56-copilot-studio.md))
 - [x] **v1.55.0** — Claude Enterprise's tool calls decided by VAREK: `hook claude tenant=UUID`, `warden --decide-hooks` with no agent, the front `varek hooks serve` checking signatures and time, a request allowed only when every call is; certified, recorded, audited and exported; a preview until a live run in an Enterprise organization passes ([release notes](./RELEASE-v1.55.0.md), [design](./docs/security/v1.55-claude-enterprise.md))
 - [x] **v1.54.0** — A rule compares two arguments (`arg /end gt /start`), or an argument with the Warden's clock (`arg /run_at within now..now+7d`), the time in the call's object as `@now` for the certificate and the audit; grants keep their rule's time bound ([release notes](./RELEASE-v1.54.0.md), [plan](./docs/security/v1.54-arg-compare.md))

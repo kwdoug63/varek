@@ -738,6 +738,7 @@ VAREK is released under the **MIT license**. Three provisional patent applicatio
 | v1.54.0 (Dec 2026) | A rule compares two arguments (`arg P OP Q`), or an argument with the Warden's clock (`before`, `after`, `within`), the time in the call's object as `@now`. |
 | v1.55.0 (Dec 2026) | Claude Enterprise's tool calls decided by VAREK through its inference hook: `--decide-hooks` with no agent, the front `varek hooks serve`, a request allowed only when every call is (a preview). |
 | v1.56.0 (Dec 2026) | Copilot Studio's tool calls decided by VAREK through its external threat detection: the Entra token checked by the Warden, each tool on an address for its type, the planner's context never read (a preview). |
+| v1.56.1 (Dec 2026) | A patch release: the license check accepts a Microsoft Marketplace plan, read from Azure's instance metadata with no identity; the Azure image's build kit. The Warden decides nothing differently. |
 | v1.11 (candidate) | Bounded sequence fragment for cross-action data flow. |
 
 ---

@@ -7,6 +7,39 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.56.1] - 2026-12-19 — VAREK Enterprise on Microsoft Marketplace
+
+### Added
+
+- **VAREK Enterprise on Microsoft Marketplace (Azure).** The license check
+  (`tools/varek_license.py`) gains an Azure mode: an image whose
+  `marketplace.json` names an `azure_plan` (publisher, offer, plan) unlocks
+  the Enterprise packs when the VM was deployed from that Microsoft
+  Marketplace plan, read from Azure's instance metadata service
+  (`compute/plan`, header `Metadata: true`). No managed identity, role or
+  credentials are needed, and nothing leaves the host. A file that names an
+  `azure_plan` and AWS settings is refused. `varek license` and the refusal of
+  an Enterprise pack say what an Azure VM needs. The AWS checks are unchanged.
+- `packaging/azure-marketplace/`: builds the Azure image on an Ubuntu Server
+  24.04 LTS Gen2 builder VM (`build-on-vm.sh`, `scripts/install.sh`,
+  `scripts/harden.sh`), checks it against Microsoft's Linux certification
+  items (`scripts/certcheck.sh`), optionally scans it (`scripts/scan.sh`), and
+  deprovisions it (`scripts/deprovision.sh`). The README is the runbook, from
+  the builder VM to the Azure Compute Gallery and Partner Center's access.
+
+### Tested
+
+- `tests/test_varek_license.py`: 51 passed (21 new for Azure), as root with a
+  built runtime. `make test-cli`: 450 passed, 30 skipped.
+- `scripts/install.sh` run end to end on Ubuntu 24.04 x86_64 (a sandbox, not
+  Azure): build, packs, plan settings, compiler removed, preflight, smoke run
+  with the refusal shown as UNSATISFIED, audit, signed CycloneDX export
+  verified, `varek bench`, version check. Not yet run on an Azure VM.
+- After the version bump: the Warden reports 1.56.1; `make test-v1560`, 203
+  passed and 1 skipped (the cross-check, its requirements not installed).
+
+---
+
 ## [1.56.0] - 2026-12-18 — Copilot Studio's tool calls, decided by VAREK (preview)
 
 Copilot Studio's external threat detection sends each tool call a generative
@@ -16,7 +49,9 @@ and waits for `blockAction`; VAREK is now that service. `varek hooks serve
 --decide-hooks SOCKET` checks the token before the body is read, then
 decides the call by the policy's `mcp` rules, certifies it and records it
 in a signed stream the audit reads. A preview until a live run in a Power
-Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
+Platform environment passes. The 24-hour soak passed on this code,
+December 19 to 20, 2026, run I's stream crossing UTC midnight. The grammar
+is 1.56. See `RELEASE-v1.56.0.md`,
 `docs/security/v1.56-copilot-studio.md` and
 `docs/install/copilot-studio-hooks.md`.
 
