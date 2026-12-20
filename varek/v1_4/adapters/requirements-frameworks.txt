@@ -36,5 +36,5 @@ anthropic==2.10.0
 mcp==1.30.0
 # read as data by the adapters, not imported; installed to check the specs
 # and settings the samples hold against what the framework's own tools write
-ibm-watsonx-orchestrate==2.19.1
+ibm-watsonx-orchestrate==2.20.0
 claude-agent-sdk==0.2.190
