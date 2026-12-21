@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""v1570_chatgpt.py — test_v1570.sh sections 2 to 4: `warden POLICY
+"""v1570_chatgpt.py — test_v1570.sh sections 2 to 7: `warden POLICY
 --decide-hooks SOCKET` with a `hook chatgpt` policy
 (docs/security/v1.57-chatgpt-enterprise.md, step 2), driven as step 3's
-front will drive it: struct wh_front_req with flags WH_F_GPT, then struct
+front drives it: struct wh_front_req with flags WH_F_GPT, then struct
 wh_gpt_meta, the bearer token and the route, on the Warden's socket; its
 answer a 4-byte little-endian length (with, on 200, one end of a connection
 to warden-proxy by SCM_RIGHTS), then "STATUS JSON". On that connection this
-script writes the request as the front will ("POST PATH", "Host: HOST", no
+script writes the request as the front does ("POST PATH", "Host: HOST", no
 Authorization) and reads what comes back.
 
 A stand-in OIDC provider serves its discovery document and keys over HTTPS
@@ -22,6 +22,12 @@ headers, and which of its tokens it was given.
   3. calls (D5 to D7): decided as gateway calls, forwarded with the
      credential and the user header, never the user's token; refusals
   4. records (D6, D10)
+  5. the front, step 3 (`varek hooks serve --platform chatgpt`): its routes,
+     the protected-resource metadata, the 401 challenge, what it refuses
+  6. calls through the front: the headers written on, the answer relayed
+     byte for byte, D7's answers, the deadline and --upstream-timeout
+  7. `varek hooks check --platform chatgpt`, through a stand-in reverse
+     proxy asking for a client certificate from a stand-in OpenAI CA
 
     v1570_chatgpt.py WARDEN WORKDIR      (as root; prints PASS / FAIL / SKIP lines)
 """
@@ -237,6 +243,9 @@ def tcall(name, args=None, rid=1, meta=None):
     return rpc("tools/call", p, rid)
 
 
+LIVE = []     # every Warden and front started here, stopped at the end even if a check crashes
+
+
 class Hooks:
     """One Warden deciding ChatGPT's calls, its stream in OUT/NAME.jsonl"""
 
@@ -254,6 +263,7 @@ class Hooks:
             os.unlink(self.sock)
         self.p = subprocess.Popen([WARDEN, self.policy, "--decide-hooks", self.sock, *self.args],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.log, "w"))
+        LIVE.append(self.p)
         for _ in range(300):
             if self.ready():
                 return True
@@ -684,9 +694,543 @@ def main():
           end.get("chatgpt_requests") == 2, f"rc {rc} {json.dumps(end)[:300]}")
 
 
+# ---------------------------------------------------------------------------
+# sections 5 to 7: step 3, the front (varek hooks serve and check --platform chatgpt)
+HOOKS = os.path.join(os.path.dirname(HERE), "tools", "varek_hooks.py")
+PEM = serialization.Encoding.PEM
+
+
+def pki(d):
+    """the public name's CA and certificate (varek.example.com), and a
+    stand-in OpenAI Connectors CA with a client certificate (its SAN
+    mtls.prod.connectors.openai.com) and one from another CA"""
+    import datetime
+    os.makedirs(d, exist_ok=True)
+    out = {}
+
+    def ca(name):
+        k = ec.generate_private_key(ec.SECP256R1())
+        n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+        return k, n, cert(name, k, n, k, True)
+
+    def write(name, c, k):
+        p = os.path.join(d, name)
+        with open(p + ".pem", "wb") as f:
+            f.write(c.public_bytes(PEM))
+        with open(p + ".key", "wb") as f:
+            f.write(k.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        os.chmod(p + ".key", 0o600)
+        out[name] = (p + ".pem", p + ".key")
+
+    def client(cn, ck, cname):
+        k = ec.generate_private_key(ec.SECP256R1())
+        t = datetime.datetime.now(datetime.timezone.utc)
+        c = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
+             .issuer_name(cname).public_key(k.public_key()).serial_number(x509.random_serial_number())
+             .not_valid_before(t - datetime.timedelta(minutes=5)).not_valid_after(t + datetime.timedelta(days=2))
+             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+             .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+             .add_extension(x509.SubjectAlternativeName([x509.DNSName(cn)]), critical=False)
+             .sign(ck, hashes.SHA256()))
+        return c, k
+
+    sk_, sn, sca = ca("VAREK v1.57 public-name test CA")
+    k = ec.generate_private_key(ec.SECP256R1())
+    write("server", cert("varek.example.com", k, sn, sk_, False, san=[x509.DNSName("varek.example.com")]), k)
+    with open(os.path.join(d, "server-ca.pem"), "wb") as f:
+        f.write(sca.public_bytes(PEM))
+    ok_, on, oca = ca("Stand-in OpenAI Connectors mTLS CA")
+    with open(os.path.join(d, "openai-ca.pem"), "wb") as f:
+        f.write(oca.public_bytes(PEM))
+    write("openai-client", *client("mtls.prod.connectors.openai.com", ok_, on))
+    xk, xn, _ = ca("Another CA")
+    write("other-client", *client("mtls.prod.connectors.openai.com", xk, xn))
+    return out, os.path.join(d, "server-ca.pem"), os.path.join(d, "openai-ca.pem")
+
+
+class Rproxy:
+    """a stand-in reverse proxy: TLS for varek.example.com, asking (or not)
+    for a client certificate from the stand-in OpenAI CA, the bytes relayed
+    to the front as they come"""
+
+    def __init__(self, server, ca, to_port, mtls=True):
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(*server)
+        if mtls:
+            self.ctx.verify_mode = ssl.CERT_REQUIRED
+            self.ctx.load_verify_locations(ca)
+        self.to = to_port
+        self.ls = socket.socket()
+        self.ls.bind(("127.0.0.1", 0))
+        self.ls.listen(32)
+        self.port = self.ls.getsockname()[1]
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                c, _ = self.ls.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(c,), daemon=True).start()
+
+    def one(self, c):
+        try:
+            t = self.ctx.wrap_socket(c, server_side=True)
+        except (ssl.SSLError, OSError):
+            c.close()
+            return
+        b = socket.create_connection(("127.0.0.1", self.to))
+
+        def pump(src, dst):
+            try:
+                while True:
+                    x = src.recv(65536)
+                    if not x:
+                        break
+                    dst.sendall(x)
+            except OSError:
+                pass
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+        th = threading.Thread(target=pump, args=(b, t), daemon=True)
+        th.start()
+        pump(t, b)
+        th.join(30)
+        for x in (t, b):
+            x.close()
+
+    def stop(self):
+        self.ls.close()
+
+
+def free_port():
+    with socket.socket() as s0:
+        s0.bind(("127.0.0.1", 0))
+        return s0.getsockname()[1]
+
+
+class FrontRun:
+    """varek hooks serve --platform chatgpt, its log in OUT/NAME.front.jsonl"""
+
+    def __init__(self, name, *args, wait=True, sock=None):
+        self.port = free_port()
+        self.log = os.path.join(OUT, name + ".front.jsonl")
+        self.streams = os.path.join(OUT, name + ".streams")
+        subprocess.run(["rm", "-rf", "--", self.streams, self.log, self.log + ".err"])
+        os.makedirs(self.streams)
+        self.sock = sock or os.path.join(SD, name + ".fsock")
+        self.p = subprocess.Popen([sys.executable, HOOKS, "serve", "--platform", "chatgpt", "--listen",
+                                   f"127.0.0.1:{self.port}", "--warden-socket", self.sock, "--log", self.log,
+                                   *[x.replace("@STREAMS", self.streams) for x in args]],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=open(self.log + ".err", "w"))
+        LIVE.append(self.p)
+        self.ok = not wait or self.wait()
+
+    def wait(self):
+        for _ in range(300):
+            if self.p.poll() is not None:
+                return False
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                return True
+            except OSError:
+                time.sleep(0.05)
+        return False
+
+    def req(self, method, path, body=None, headers=None, raw=None, timeout=20):
+        """(status, headers lowercased, body)"""
+        c = socket.create_connection(("127.0.0.1", self.port), timeout)
+        try:
+            if raw is None:
+                h = {"Host": "varek.example.com", "Content-Type": "application/json",
+                     "Accept": "application/json, text/event-stream"}
+                if body is not None:
+                    h["Content-Length"] = str(len(body))
+                h.update(headers or {})
+                raw = (f"{method} {path} HTTP/1.1\r\n" + "".join(
+                    f"{k}: {v}\r\n" for k, vs in h.items() for v in (vs if isinstance(vs, list) else [vs])
+                    if v is not None) + "Connection: close\r\n\r\n").encode() + (body or b"")
+            try:
+                c.sendall(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                    # answered before the body was all sent (a 413)
+            out = b""
+            while True:
+                try:
+                    b = c.recv(65536)
+                except OSError:
+                    break
+                if not b:
+                    break
+                out += b
+        finally:
+            c.close()
+        self.raw = out
+        head, _, rest = out.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        m = re.match(r"HTTP/1\.[01] (\d{3})", lines[0]) if lines and lines[0] else None
+        hs = {}
+        for x in lines[1:]:
+            k, _, v = x.partition(":")
+            hs[k.strip().lower()] = v.strip()
+        return (int(m.group(1)) if m else None), hs, rest
+
+    def flog(self):
+        try:
+            return [json.loads(x) for x in open(self.log) if x.startswith("{")]
+        except OSError:
+            return []
+
+    def recs(self):
+        out = []
+        for f in sorted(os.listdir(self.streams)):
+            if f.startswith("hooks.") and ".jsonl" in f:
+                out += [json.loads(x) for x in open(os.path.join(self.streams, f)) if x.startswith("{")]
+        return out
+
+    def reqs(self):
+        return [r for r in self.recs() if r.get("event") == "chatgpt_request"]
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.send_signal(signal.SIGTERM)
+            try:
+                self.p.wait(20)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait()
+        return self.p.returncode
+
+
+def serve_refused(label, args, words):
+    p = subprocess.run([sys.executable, HOOKS, "serve", "--platform", "chatgpt", "--warden-socket",
+                        os.path.join(SD, "x.sock"), *args], capture_output=True, text=True, timeout=60)
+    check("serve refuses " + label, p.returncode == 2 and words in p.stderr, f"rc {p.returncode}: {p.stderr[-300:]}")
+
+
+class FakeWarden:
+    """a Warden socket that answers as told: mode silent (never), none (200
+    without a connection), stall (200 and a connection no one answers on),
+    shut (200 and a connection closed at once)"""
+
+    def __init__(self, mode):
+        self.path = os.path.join(SD, "fake-" + mode + ".sock")
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+        self.ls = socket.socket(socket.AF_UNIX)
+        self.ls.bind(self.path)
+        self.ls.listen(8)
+        self.mode = mode
+        self.keep = []
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                c, _ = self.ls.accept()
+            except OSError:
+                return
+            c.settimeout(5)
+            try:
+                c.recv(65536)
+            except OSError:
+                pass
+            if self.mode == "silent":
+                self.keep.append(c)
+                continue
+            js = json.dumps({"proxy_conn": 1, "chatgpt_request": 1, "host": "omcp.example.com",
+                             "path": "/mcp/app1"}).encode()
+            d = b"200 " + js
+            a, b = socket.socketpair()
+            if self.mode == "shut":
+                b.close()
+            else:
+                self.keep.append(b)
+            if self.mode == "none":
+                c.sendall(struct.pack("<I", len(d)) + d)
+            else:
+                socket.send_fds(c, [struct.pack("<I", len(d))], [a.fileno()])
+                c.sendall(d)
+            a.close()
+            c.close()
+
+    def stop(self):
+        self.ls.close()
+        for x in self.keep:
+            x.close()
+
+
+def front_main():
+    print("== 5. the front: its routes, metadata and challenge ==")
+    P = pol("f", STD)
+    WA = ["--warden-arg=--dns-server", f"--warden-arg=127.0.0.1:{DP}", "--warden-arg=--trust-bundle",
+          f"--warden-arg={os.path.join(X, 'bundle.pem')}", "--warden-arg=--secrets-conf", f"--warden-arg={IDP.conf}"]
+    serve_refused("--secret (ChatGPT sends users' tokens, checked by the Warden)",
+                  ["--secret", "/etc/x", "--routes-from", P], "takes no --secret")
+    serve_refused("with neither --policy nor --routes-from", [], "give --policy POLICY")
+    serve_refused("--policy and --routes-from both", ["--policy", P, "--routes-from", P, "--streams", OUT], "not both")
+    serve_refused("a policy without a hook chatgpt line", ["--routes-from", os.path.join(OUT, "claude.txt")],
+                  "not a policy with a `hook chatgpt` line")
+    serve_refused("--path (its paths are the routes)", ["--routes-from", P, "--path", "/mcp"], "takes no --path")
+    serve_refused("--upstream-timeout 0", ["--routes-from", P, "--upstream-timeout", "0"], "1 to 3600")
+    serve_refused("--deadline-ms 5000", ["--routes-from", P, "--deadline-ms", "5000"], "100 to 3000")
+    serve_refused("a listen address that isn't loopback", ["--routes-from", P, "--listen", "0.0.0.0:8550"],
+                  "loopback only")
+    p = subprocess.run([sys.executable, HOOKS, "serve", "--warden-socket", "/x", "--routes-from", P, "--secret", "/x"],
+                       capture_output=True, text=True, timeout=60)
+    check("--routes-from goes with --platform chatgpt only", p.returncode == 2 and "--platform chatgpt" in p.stderr,
+          p.stderr[-300:])
+
+    f = FrontRun("f", "--policy", P, "--streams", "@STREAMS", *WA)
+    check("the front starts its Warden (--policy) and listens", f.ok, open(f.log + ".err").read()[-500:])
+    li = next((x for x in f.flog() if x.get("event") == "listening"), {})
+    check("its log names the platform, the issuer, the base, each route and the timeouts",
+          li.get("platform") == "chatgpt" and li.get("issuer") == ISS and li.get("base") == BASE and
+          li.get("routes") == [ROUTE] and li.get("deadline_ms") == 1000 and li.get("upstream_timeout_s") == 60,
+          json.dumps(li))
+    RP = ROUTE[len(BASE):]
+    MD = f"{BASE}/.well-known/oauth-protected-resource{RP}"
+    st, hd, b = f.req("GET", "/.well-known/oauth-protected-resource" + RP)
+    j = json.loads(b) if st == 200 else {}
+    check("GET the route's protected-resource metadata (RFC 9728): the route, and the policy's issuer (D3)",
+          st == 200 and j.get("resource") == ROUTE and j.get("authorization_servers") == [ISS] and
+          j.get("bearer_methods_supported") == ["header"], f"{st} {b[:300]}")
+    for label, path in (("another path's metadata", "/.well-known/oauth-protected-resource/other/mcp"),
+                        ("the bare well-known path", "/.well-known/oauth-protected-resource"),
+                        ("the metadata with a query", "/.well-known/oauth-protected-resource" + RP + "?x=1"),
+                        ("the authorization server's metadata (that's the provider's)",
+                         "/.well-known/oauth-authorization-server")):
+        st, _, b = f.req("GET", path)
+        check(f"GET {label}: 404", st == 404, f"{st} {b[:200]}")
+    for m in ("GET", "DELETE", "PUT"):
+        st, hd, _ = f.req(m, RP)
+        check(f"{m} on a route: 405, Allow: POST (no stream of the server's own)",
+              st == 405 and hd.get("allow") == "POST", f"{st} {hd}")
+    n0 = len(f.reqs())
+    st, hd, b = f.req("POST", RP, rpc("initialize", {}))
+    q = last(f.reqs())
+    check("POST with no token: 401 and the challenge naming the route's metadata, no error code (RFC 6750)",
+          st == 401 and hd.get("www-authenticate") == f'Bearer resource_metadata="{MD}"', f"{st} {hd} {b[:200]}")
+    check("... the Warden recorded it (unauthorized, no bearer token), and nothing was forwarded",
+          len(f.reqs()) == n0 + 1 and q.get("answer") == "unauthorized" and "no bearer token" in q.get("why", ""),
+          json.dumps(q))
+    st, hd, b = f.req("POST", RP, rpc("initialize", {}),
+                      {"Authorization": "Bearer " + IDP.mint(ROUTE, exp=int(time.time()) - 400)})
+    q = last(f.reqs())
+    wa = hd.get("www-authenticate", "")
+    check("POST with an expired token: 401 invalid_token, the challenge naming the metadata",
+          st == 401 and wa.startswith(f'Bearer resource_metadata="{MD}", error="invalid_token"'), f"{st} {wa}")
+    check("... the reason kept in the Warden's record, the caller told only its number",
+          f"(chatgpt_request {q.get('chatgpt_request')})" in wa and "exp" not in wa.lower().replace("expired", "") and
+          q.get("rule") == "chatgpt_token", f"{wa} / {json.dumps(q)[:300]}")
+    n0 = len(f.reqs())
+    st, hd, b = f.req("POST", RP, rpc("initialize", {}), {"Authorization": ["Bearer a", "Bearer b"]})
+    check("two Authorization headers: 401 by the front, the Warden not asked",
+          st == 401 and 'error="invalid_request"' in hd.get("www-authenticate", "") and len(f.reqs()) == n0,
+          f"{st} {hd}")
+    st, _, b = f.req("POST", RP + "x", rpc("initialize", {}), {"Authorization": "Bearer " + IDP.mint(ROUTE)})
+    check("POST on a path that is no route: 404 by the front", st == 404 and len(f.reqs()) == n0, f"{st} {b[:200]}")
+    st, _, b = f.req("POST", RP + "?a=1", rpc("initialize", {}), {"Authorization": "Bearer " + IDP.mint(ROUTE)})
+    check("... or a route with a query: 404", st == 404 and len(f.reqs()) == n0, f"{st} {b[:200]}")
+    big = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"a":"' + \
+        b"a" * (1 << 20) + b'"}}}'
+    st, _, b = f.req("POST", RP, big, {"Authorization": "Bearer " + IDP.mint(ROUTE)})
+    check("a body over 1 MiB: 413 with a JSON-RPC error, unread, the Warden not asked (D6)",
+          st == 413 and json.loads(b).get("error", {}).get("code") == -32000 and len(f.reqs()) == n0, f"{st} {b[:200]}")
+    st, _, b = f.req("POST", RP, b"", {"Authorization": "Bearer " + IDP.mint(ROUTE)})
+    check("a POST with no body: 400", st == 400 and len(f.reqs()) == n0, f"{st} {b[:200]}")
+    st, _, b = f.req("POST", RP, rpc("initialize", {}), {"Authorization": "Bearer " + IDP.mint(ROUTE),
+                                                          "Mcp-Session-Id": ["a", "b"]})
+    check("two Mcp-Session-Id headers: 400", st == 400 and len(f.reqs()) == n0, f"{st} {b[:200]}")
+
+    print("== 6. calls through the front ==")
+    INIT = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                              "clientInfo": {"name": "openai-mcp", "version": "1"}})
+    u0 = len(got())
+    tk = IDP.mint(ROUTE)
+    st, hd, b = f.req("POST", RP, INIT, {"Authorization": "Bearer " + tk, "X-Varek-User": "mallory",
+                                         "Cookie": "s=mallory", "X-Forwarded-For": "203.0.113.9"})
+    g = got()[u0:]
+    sess = hd.get("mcp-session-id", "")
+    j = body_json(b) or {}
+    check("initialize with a good token: forwarded, the server's answer and session relayed",
+          st == 200 and j.get("result", {}).get("serverInfo", {}).get("name") == "omcp-standin" and sess and len(g) == 1,
+          f"{st} {hd} {b[:200]} {g}")
+    gh = g[0].get("headers", {}) if g else {}
+    check("... the server got the credential and the verified user's header, not the caller's own",
+          g and g[0].get("token") == 0 and gh.get("X-Varek-User") == "user-ana" and "mallory" not in json.dumps(g),
+          json.dumps(gh))
+    check("... and none of Authorization, Cookie or X-Forwarded-For (only the four MCP headers are written on)",
+          not any(k.lower() in ("authorization", "cookie", "x-forwarded-for") for k in gh) and tk not in open(GOT).read(),
+          json.dumps(gh))
+    fl = [x for x in f.flog() if x.get("event") == "answered" and x.get("by") == "warden"]
+    lf = last(fl)
+    time.sleep(0.3)
+    pc = next((x for x in f.recs() if x.get("event") == "proxy_close" and
+               x.get("chatgpt_request") == lf.get("chatgpt_request")), {})
+    check("the front's log: the request's number, its connection, and the SHA-256 of what it relayed, which is the "
+          "proxy_close's", lf.get("status") == 200 and lf.get("response_sha256") == pc.get("response_sha256") and
+          lf.get("response_sha256") == hashlib.sha256(f.raw).hexdigest() and lf.get("proxy_conn") == pc.get("proxy_conn"),
+          f"{json.dumps(lf)} / {json.dumps(pc)[:300]}")
+    check("... and never the token", tk not in open(f.log).read() and tk.split(".")[2] not in open(f.log).read())
+
+    def call(body, **kw):
+        h = {"Authorization": "Bearer " + IDP.mint(ROUTE), "Mcp-Session-Id": sess}
+        h.update(kw.pop("headers", {}))
+        return f.req("POST", RP, body, h, **kw)
+
+    st, hd, b = call(tcall("search-osdk-todo-task", {"project_id": "OPS"}, 3))
+    j = body_json(b) or {}
+    check("an allowed tools/call: its result relayed", st == 200 and "result" in j and not j["result"].get("isError"),
+          f"{st} {b[:300]}")
+    st, hd, b = call(tcall("delete-osdk-todo-task", {"id": "t1"}, 4))
+    j = body_json(b) or {}
+    txt = ((j.get("result") or {}).get("content") or [{}])[0].get("text", "")
+    check("a denied tools/call: 200, the tool's error naming why and the record (D7)",
+          st == 200 and j.get("id") == 4 and j["result"].get("isError") is True and
+          txt.startswith("VAREK refused delete-osdk-todo-task: the policy denies it"), f"{st} {b[:300]}")
+    st, hd, b = call(rpc("resources/list", {}, 5))
+    j = body_json(b) or {}
+    check("another method no rule allows: 403, -32000", st == 403 and j.get("error", {}).get("code") == -32000,
+          f"{st} {b[:300]}")
+    body = tcall("search-osdk-todo-task", {"project_id": "ENG"}, 6)
+    hx = "\r\n".join([f"POST {RP} HTTP/1.1", "Host: varek.example.com", "Content-Type: application/json",
+                      "Accept: application/json, text/event-stream", "Authorization: Bearer " + IDP.mint(ROUTE),
+                      "Mcp-Session-Id: " + sess, "Transfer-Encoding: chunked", "Connection: close"]) + "\r\n\r\n"
+    ch = hx.encode() + b"".join(b"%x\r\n%s\r\n" % (len(body[i:i + 50]), body[i:i + 50])
+                                for i in range(0, len(body), 50)) + b"0\r\n\r\n"
+    st, hd, b = f.req(None, None, raw=ch)
+    j = body_json(b) or {}
+    check("a chunked request: read whole, written on with its Content-Length, answered",
+          st == 200 and "result" in j and not j["result"].get("isError"), f"{st} {b[:300]}")
+    st, hd, b = call(INIT, headers={"Content-Type": "text/plain"})
+    check("a Content-Type the server refuses is written on as sent, the server's answer relayed",
+          st is not None and st != 200 or (body_json(b) or {}).get("result"), f"{st} {b[:200]}")
+    rc = f.stop()
+    end = last([x for x in f.flog() if x.get("event") == "stopped"])
+    check("SIGTERM stops the front and its Warden; the log counts what it did",
+          rc == 0 and end.get("forwarded", 0) >= 5 and end.get("unauthorized", 0) >= 3 and end.get("metadata") == 1 and
+          any(x.get("event") == "run_end" for x in f.recs()), f"rc {rc} {json.dumps(end)}")
+    seg = [os.path.join(f.streams, x) for x in sorted(os.listdir(f.streams)) if x.startswith("hooks.")]
+    r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HOOKS), "varek"), "policy", "suggest",
+                        seg[0]], capture_output=True, text=True, timeout=60)
+    check("varek policy suggest reads the stream: a ChatGPT run, its check command, the method refused",
+          r.returncode == 0 and "ChatGPT's custom MCP servers, enforcing" in r.stdout and
+          "varek hooks serve --platform chatgpt --dry-run" in r.stdout and
+          re.search(r"^allow mcp https://omcp\.example\.com:\d+/mcp/app1 resources/list ", r.stdout, re.M),
+          r.stdout[-600:] + r.stderr[-300:])
+    r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HOOKS), "varek"), "refusals", seg[0]],
+                       capture_output=True, text=True, timeout=60)
+    check("varek refusals: a refused tools/call as the tool's error, another method as a 403, each with its user",
+          re.search(r"delete-osdk-todo-task .*\n.*ChatGPT got the tool's error \(reference varek:\w+:\d+; "
+                    r"chatgpt_request \d+, user \S+\)", r.stdout + r.stderr) and
+          re.search(r"resources/list .*\n.*ChatGPT got a JSON-RPC error in a 403", r.stdout + r.stderr),
+          (r.stdout + r.stderr)[-800:])
+
+    # the front alone: no Warden, a slow one, a connection no one answers on, one closed
+    for label, mode, args, want in (
+            ("no Warden: 503 with a JSON-RPC error, the call not passed on", None, [], (503, "is not running")),
+            ("a Warden that doesn't answer by --deadline-ms 300: 503 in time", "silent", ["--deadline-ms", "300"],
+             (503, "could not decide in time")),
+            ("a Warden's 200 without a connection: 503", "none", [], (503, "not one VAREK sends")),
+            ("a connection no answer comes on by --upstream-timeout 1: 504", "stall", ["--upstream-timeout", "1"],
+             (504, "did not answer within 1 s")),
+            ("a connection closed with no answer: 502", "shut", [], (502, "the connection"))):
+        fw = FakeWarden(mode) if mode else None
+        sock = fw.path if fw else os.path.join(SD, "absent.sock")
+        fx = FrontRun("k-" + (mode or "none"), "--routes-from", P, *args, sock=sock)
+        t0 = time.monotonic()
+        st, hd, b = fx.req("POST", RP, INIT, {"Authorization": "Bearer " + IDP.mint(ROUTE)})
+        el = time.monotonic() - t0
+        j = body_json(b) or {}
+        check(label, st == want[0] and want[1] in j.get("error", {}).get("message", "") and el < 5,
+              f"{st} {el:.1f} s {b[:300]}")
+        fx.stop()
+        if fw:
+            fw.stop()
+
+    print("== 7. varek hooks check --platform chatgpt ==")
+    certs, sca, oca = pki(os.path.join(OUT, "pki"))
+    # as the systemd units run them: the Warden started on its own, the front reading its policy's routes
+    hw = Hooks("c-warden", P)
+    f = FrontRun("c", "--routes-from", P, sock=hw.sock)
+    check("a Warden started on its own, and a front with --routes-from on its socket",
+          hw.p.poll() is None and f.ok, open(f.log + ".err").read()[-300:])
+    rp = Rproxy(certs["server"], oca, f.port, mtls=True)
+    rn = Rproxy(certs["server"], oca, f.port, mtls=False)
+    tf = os.path.join(OUT, "user.tok")
+    with open(tf, "w") as fh:
+        fh.write(IDP.mint(ROUTE, exp=int(time.time()) + 3600) + "\n")
+    os.chmod(tf, 0o600)
+
+    def chk(*args):
+        p = subprocess.run([sys.executable, HOOKS, "check", "--platform", "chatgpt", ROUTE, "--ca-file", sca, *args],
+                           capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout + p.stderr
+
+    def lines(o, word):
+        return [x for x in o.splitlines() if x.strip().startswith(word)]
+
+    rc, o = chk("--connect", f"127.0.0.1:{rp.port}", "--client-cert", certs["openai-client"][0], "--client-key",
+                certs["openai-client"][1], "--token", tf, "--issuer", ISS, "--front", f"http://127.0.0.1:{f.port}")
+    check("check through a reverse proxy asking for OpenAI's certificate, with one, a token and --front: PASS",
+          rc == 0 and "varek hooks check: PASS" in o and not lines(o, "FAIL") and len(lines(o, "PASS")) >= 11 and
+          not lines(o, "SKIP"), o[-1500:])
+    check("... it checked the refusal without a certificate, the certificate, the metadata, both challenges and a call",
+          all(w in o for w in ("without OpenAI's client certificate, the connection is refused",
+                               "valid for 14 days or more", "protected-resource metadata", "with no token, 401",
+                               "401 invalid_token", "initialize is answered")), o[-1500:])
+    rc, o = chk("--connect", f"127.0.0.1:{rp.port}")
+    check("check with no client certificate and no --front: the refusal checked, the rest skipped, PASS",
+          rc == 0 and len(lines(o, "PASS")) == 2 and len(lines(o, "SKIP")) == 1, o[-1200:])
+    rc, o = chk("--connect", f"127.0.0.1:{rp.port}", "--client-cert", certs["other-client"][0], "--client-key",
+                certs["other-client"][1])
+    check("check with a client certificate from another CA: the reverse proxy refuses it, FAIL",
+          rc == 1 and lines(o, "FAIL"), o[-1200:])
+    rc, o = chk("--connect", f"127.0.0.1:{rn.port}", "--client-cert", certs["openai-client"][0], "--client-key",
+                certs["openai-client"][1])
+    check("check through a reverse proxy that asks for no client certificate: FAIL (D4), the rest passing",
+          rc == 1 and len(lines(o, "FAIL")) == 1 and "the connection is refused" in lines(o, "FAIL")[0], o[-1200:])
+    rc, o = chk("--connect", f"127.0.0.1:{rn.port}", "--no-mtls")
+    check("... and PASS with --no-mtls (the Secure MCP Tunnel), the refusal skipped", rc == 0 and
+          "--no-mtls" in o and not lines(o, "FAIL"), o[-1200:])
+    rc, o = chk("--front", f"http://127.0.0.1:{f.port}", "--connect", f"127.0.0.1:{rp.port}", "--issuer",
+                "https://login.example.com")
+    check("check naming another issuer: the metadata FAILs", rc == 1 and any("metadata" in x for x in lines(o, "FAIL")),
+          o[-1200:])
+    rc, o = chk("--connect", f"127.0.0.1:{rp.port}", "--client-cert", certs["openai-client"][0])
+    check("check with --client-cert but no key: refused (2)", rc == 2 and "together" in o, o[-300:])
+    rc, o = chk("--front", f"https://127.0.0.1:{f.port}")
+    check("check with an https --front: refused (2)", rc == 2 and "http://127.0.0.1:PORT" in o, o[-300:])
+    p = subprocess.run([sys.executable, HOOKS, "check", ROUTE, "--front", "http://127.0.0.1:1", "--secret", "/x",
+                        "--tenant", "x"], capture_output=True, text=True, timeout=60)
+    check("--front goes with --platform chatgpt only", p.returncode == 2 and "--platform chatgpt only" in p.stderr,
+          p.stderr[-300:])
+    rp.stop()
+    rn.stop()
+    f.stop()
+    hw.p.send_signal(signal.SIGTERM)
+    check("... the Warden decided the check's calls: its stream has them",
+          hw.p.wait(30) == 0 and any(r.get("answer") == "forwarded" for r in hw.reqs()), "")
+
+
 try:
     main()
+    if os.geteuid() == 0:
+        front_main()
 finally:
+    for p in LIVE:
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(15)
+            except subprocess.TimeoutExpired:
+                p.kill()
     for p in (SRV, DNS):
         p.terminate()
     subprocess.run(["rm", "-rf", "--", X, SD])

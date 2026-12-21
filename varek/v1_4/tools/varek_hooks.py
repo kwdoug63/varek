@@ -35,6 +35,22 @@ so Copilot Studio's Save fails. `varek hooks check --platform copilot`
 checks that both endpoints refuse a request with no token or a bad one, in
 time, and, given a real token, that /validate answers OK.
 
+v1.57 step 3 (docs/security/v1.57-chatgpt-enterprise.md, D2 to D4, D7, D8):
+`--platform chatgpt` is the MCP server ChatGPT connects to, one route a
+gateway of the policy's `hook chatgpt` line (read with vdp_check). It serves
+each route's protected-resource metadata (RFC 9728), naming the policy's
+issuer. A POST on a route goes to the Warden with its bearer token and its
+route, never its body. The Warden checks the token (401 otherwise, with the
+challenge that has ChatGPT sign the user in again), then hands back one end
+of a connection to warden-proxy. On it the front writes the call (POST, Host,
+the body, and only Content-Type, Accept, Mcp-Session-Id and
+MCP-Protocol-Version: never Authorization), and relays the answer, JSON or
+SSE, unchanged, until --upstream-timeout. A slow or absent Warden is a 503;
+the front decides nothing. `varek hooks check --platform chatgpt` checks a
+route from outside: refused without OpenAI's client certificate, its
+metadata, the 401 challenge with no token and with a bad one, and, given a
+token, an initialize answered.
+
 Standard library only.
 """
 import base64
@@ -72,6 +88,16 @@ CP_DEADLINE_MS = 700                # D7: under Microsoft's 1,000 ms, 300 ms for
 CP_LIMIT_MS = 1000                  # Microsoft: "less than 1,000 ms"
 CP_API_VERSION = "2025-05-01"
 CP_ENDPOINTS = {"validate": CP_VALIDATE, "analyze-tool-execution": CP_ANALYZE}
+# v1.57 step 3: ChatGPT (warden_hooks.h WH_F_GPT, struct wh_gpt_meta)
+GPT = 4
+GPT_BODY_MAX = 1 << 20              # D6: a request over 1 MiB is refused unread
+GPT_DEADLINE_MS = 1000              # D8: the Warden's answer (the token checked, a connection handed on)
+GPT_UPSTREAM_S = 60                 # D8: the MCP server's answer, relayed until then
+GPT_ROUTE_MAX = 4615                # WH_GPT_ROUTE_MAX - 1
+GPT_SESSION_MAX = 135
+GPT_WELL_KNOWN = "/.well-known/oauth-protected-resource"
+# the request's headers the front writes on the connection, as sent (D3: never Authorization)
+GPT_PASS = ("Content-Type", "Accept", "Mcp-Session-Id", "MCP-Protocol-Version")
 
 
 class HooksError(Exception):
@@ -199,6 +225,120 @@ def ask_warden(path, body, deadline, margin_s, flags=0):
         s.close()
 
 
+def ask_warden_fd(path, payload, deadline, margin_s):
+    """v1.57 step 3: the Warden's answer to a WH_F_GPT request: (bytes, fd or
+    None), the fd one end of a connection to warden-proxy, passed with the
+    answer's length. Raises socket.timeout or OSError or ValueError."""
+    left = deadline - time.time()
+    if left <= 0:
+        raise socket.timeout("past the deadline before the Warden was asked")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    fd = None
+    try:
+        s.settimeout(left)
+        s.connect(path)
+        wd = int((deadline - margin_s) * 1000)
+        s.sendall(struct.pack("<IIQQ", MAGIC, GPT, len(payload), wd) + payload)
+        s.settimeout(max(0.001, deadline - time.time()))
+        h, anc, _, _ = s.recvmsg(4, socket.CMSG_SPACE(struct.calcsize("i")))
+        for lvl, typ, data in anc:
+            if lvl == socket.SOL_SOCKET and typ == socket.SCM_RIGHTS:
+                for k in range(0, len(data) - len(data) % 4, 4):
+                    f = struct.unpack("i", data[k:k + 4])[0]
+                    if fd is None:
+                        fd = f
+                    else:
+                        os.close(f)                       # one connection an answer: any other is closed
+        if not h:
+            raise ValueError("the Warden closed the connection without an answer")
+        while len(h) < 4:
+            s.settimeout(max(0.001, deadline - time.time()))
+            c = s.recv(4 - len(h))
+            if not c:
+                raise ValueError("the Warden's answer was cut short")
+            h += c
+        n = struct.unpack("<I", h)[0]
+        if n > ANSWER_MAX:
+            raise ValueError(f"the Warden's answer is {n} bytes, over 64 KiB")
+        d = b""
+        while len(d) < n:
+            s.settimeout(max(0.001, deadline - time.time()))
+            c = s.recv(n - len(d))
+            if not c:
+                raise ValueError("the Warden's answer was cut short")
+            d += c
+        r, fd = (d, fd), None
+        return r
+    finally:
+        if fd is not None:
+            os.close(fd)
+        s.close()
+
+
+def gpt_payload(token, route, session):
+    """struct wh_gpt_meta, the token, the route"""
+    r = route.encode()
+    return struct.pack("<II136s", len(token), len(r), session.encode()[:GPT_SESSION_MAX]) + token + r
+
+
+def gpt_answer_ok(d, fd):
+    """(status, JSON) from the Warden's "STATUS JSON", checked: 200 only with
+    a connection and its host and path; None if not one the Warden sends"""
+    try:
+        st, sp, js = d.decode("ascii").partition(" ")
+        a = json.loads(js)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not sp or st not in ("200", "401", "404", "503") or not isinstance(a, dict):
+        return None
+    if st == "200":
+        h, p = a.get("host"), a.get("path")
+        ok = (fd is not None and isinstance(h, str) and re.fullmatch(r"[a-z0-9.-]{1,253}", h) is not None and
+              isinstance(p, str) and p.startswith("/") and len(p) < 4096 and
+              all(0x21 <= ord(c) <= 0x7E for c in p) and isinstance(a.get("chatgpt_request"), int))
+        return (200, a) if ok else None
+    return (int(st), a) if fd is None and isinstance(a.get("why"), str) else None
+
+
+def gpt_policy(vdp, policy):
+    """D12: (issuer, base, {route path: route}) from the policy's `hook
+    chatgpt` line and its routes, as vdp_check reads them"""
+    try:
+        h = subprocess.run([vdp, policy, "hook"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([vdp, policy, "chatgpt-routes"], capture_output=True, text=True, timeout=60)
+    except OSError as e:
+        raise HooksError(f"cannot run {vdp}: {e.strerror}")
+    except subprocess.TimeoutExpired:
+        raise HooksError(f"{vdp} took over 60 s to read {policy}")
+    w = h.stdout.split()
+    if h.returncode != 0 or len(w) != 7 or w[:2] != ["hook", "chatgpt"]:
+        raise HooksError(f"{policy}: not a policy with a `hook chatgpt` line" +
+                         (f" ({(h.stderr or r.stderr).strip().splitlines()[-1]})" if (h.stderr or r.stderr).strip() else ""),
+                         fix="--platform chatgpt serves the routes of a policy's `hook chatgpt issuer= base=` line")
+    issuer, base = w[2], w[3]
+    origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(base))
+    routes = {}
+    for line in r.stdout.splitlines():
+        route, _, gw = line.partition("\t")
+        if r.returncode != 0 or not route.startswith(base + "/") or not gw:
+            raise HooksError(f"{policy}: its routes could not be read ({line[:120]!r})")
+        routes[route[len(origin):]] = route
+    if not routes:
+        raise HooksError(f"{policy}: its `hook chatgpt` line has no route (no `mcp gateway` line)")
+    return issuer, base, origin, routes
+
+
+def gpt_metadata_path(route_path):
+    """RFC 9728: the well-known path between the origin and the route's path"""
+    return GPT_WELL_KNOWN + route_path
+
+
+def gpt_error(msg, rid=None, code=-32000):
+    """a JSON-RPC error the front sends itself (D7, D8)"""
+    return json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": msg}},
+                      separators=(",", ":")).encode()
+
+
 def answer_ok(d):
     """The Warden's answer, checked as Anthropic will read it: JSON, action
     allow or deny, a deny's reason within 500 characters and its reference
@@ -302,8 +442,11 @@ class Front:
         self.log_fh = open(a.log, "a", buffering=1) if a.log else sys.stderr
         self.margin = min(0.25, a.deadline_ms / 4000.0)
         self.counts = {"answered": 0, "refused": 0, "by_front": 0}
-        if getattr(a, "platform", "claude") == "copilot":
+        if getattr(a, "platform", "claude") in ("copilot", "chatgpt"):
             self.counts["unauthorized"] = 0
+        if getattr(a, "platform", "claude") == "chatgpt":                   # v1.57 step 3
+            self.counts.update(forwarded=0, metadata=0)
+            self.issuer, self.base, self.origin, self.routes = a.gpt
 
     def load_keys(self):
         keys = [read_secret(self.a.secret)]
@@ -372,19 +515,216 @@ def make_handler(front):
 
         def _refuse(self, code, why, t0, msg_id=None):
             front.log(event="refused", status=code, why=why,
-                      **{"correlation_id" if a.platform == "copilot" else "webhook_id": (msg_id or "")[:ID_MAX]},
+                      **{{"copilot": "correlation_id", "chatgpt": "path"}.get(a.platform, "webhook_id"):
+                         (msg_id or "")[:ID_MAX]},
                       peer=self.client_address[0] if self.client_address else "", ms=round((time.time() - t0) * 1e3, 1))
             with front.lock:
                 front.counts["refused"] += 1
             self._send(code, (why + "\n").encode(), "text/plain; charset=utf-8")
 
         def do_GET(self):
+            if a.platform == "chatgpt":
+                return self._gpt_get(time.time())
             self._refuse(405, "only POST", time.time())
 
-        do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_GET
+        def _other(self):
+            if a.platform == "chatgpt" and urllib.parse.urlsplit(self.path).path in front.routes:
+                return self._gpt_405(time.time())
+            self._refuse(405, "only POST", time.time())
 
-        def _read_body(self, t0, msg_id):
-            """the body (up to 64 MiB), or OverflowError; None when refused here"""
+        do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _other
+
+        # ---- v1.57 step 3: ChatGPT (D3, D4, D7, D8) ----
+
+        def _gpt_405(self, t0):
+            """a route takes POST only: no SSE stream of the server's own (MCP allows 405)"""
+            body = b"a route takes POST only\n"
+            front.log(event="refused", status=405, why="not a POST", method=self.command,
+                      path=_printable(self.path, 300), ms=round((time.time() - t0) * 1e3, 1))
+            with front.lock:
+                front.counts["refused"] += 1
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            self.close_connection = True
+
+        def _gpt_get(self, t0):
+            """RFC 9728: each route's protected-resource metadata, naming the
+            policy's issuer (D3); a GET on a route is 405"""
+            u = urllib.parse.urlsplit(self.path)
+            if u.path in front.routes:
+                return self._gpt_405(t0)
+            rp = u.path[len(GPT_WELL_KNOWN):] if u.path.startswith(GPT_WELL_KNOWN + "/") else None
+            route = front.routes.get(rp) if rp is not None and not u.query else None
+            if route is None:
+                return self._refuse(404, "not a route's protected-resource metadata", t0, _printable(self.path, 300))
+            doc = {"resource": route, "authorization_servers": [front.issuer], "bearer_methods_supported": ["header"],
+                   "resource_name": "VAREK: " + route[len(front.base) + 1:]}
+            front.log(event="metadata", status=200, path=_printable(u.path, 300), ms=round((time.time() - t0) * 1e3, 1))
+            with front.lock:
+                front.counts["metadata"] += 1
+            self._send(200, json.dumps(doc, separators=(",", ":")).encode())
+
+        def _gpt_challenge(self, route_path, why_code, desc):
+            """D3: 401 with the challenge that has ChatGPT sign the user in again"""
+            md = front.origin + gpt_metadata_path(route_path)
+            v = f'Bearer resource_metadata="{md}"' + (f', error="{why_code}", error_description="{desc}"'
+                                                       if why_code else "")
+            body = json.dumps({"error": why_code or "unauthorized", "error_description": desc},
+                              separators=(",", ":")).encode()
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", v)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def _gpt_send(self, code, body):
+            self._send(code, body)
+
+        def _chatgpt(self, t0):
+            """D2: a call on a route: the Warden checks its token and hands
+            back a connection to warden-proxy; the call is written there and
+            the answer relayed unchanged"""
+            deadline = t0 + a.deadline_ms / 1000.0
+            u = urllib.parse.urlsplit(self.path)
+            route = front.routes.get(u.path) if not u.query and not u.fragment else None
+            rp = _printable(u.path, 300)
+            if route is None:
+                return self._refuse(404, "not a route of the policy's gateways", t0, _printable(self.path, 300))
+            tok, why = bearer(self.headers.get_all("Authorization") or [])
+            if tok is None:
+                with front.lock:
+                    front.counts["unauthorized"] += 1
+                front.log(event="unauthorized", path=rp, status=401, by="front", why=why,
+                          ms=round((time.time() - t0) * 1e3, 1))
+                return self._gpt_challenge(u.path, "invalid_request", "VAREK refused the request: " + why)
+            # the headers written on the connection: printable, one each
+            hv = {}
+            for k in GPT_PASS:
+                vals = self.headers.get_all(k) or []
+                if len(vals) > 1 or any(len(v) > 1024 or any(not 0x20 <= ord(c) <= 0x7E for c in v) for v in vals):
+                    return self._refuse(400, f"a {k} header that is not one printable value of 1 KiB at most", t0, rp)
+                if vals:
+                    hv[k] = vals[0].strip()
+            sess = hv.get("Mcp-Session-Id", "")
+            try:
+                body = self._read_body(t0, rp, GPT_BODY_MAX)
+                if body is None:
+                    return
+            except OverflowError:
+                front.log(event="answered", path=rp, status=413, by="front", why="over 1 MiB",
+                          ms=round((time.time() - t0) * 1e3, 1))
+                with front.lock:
+                    front.counts["answered"] += 1
+                    front.counts["by_front"] += 1
+                return self._gpt_send(413, gpt_error("VAREK refused the request: it is over 1 MiB"))
+            if not body:
+                return self._refuse(400, "a POST with no body", t0, rp)
+            by, fd, st, ans = "warden", None, None, None
+            try:
+                d, fd = ask_warden_fd(a.warden_socket, gpt_payload(tok, route, sess[:GPT_SESSION_MAX]), deadline,
+                                      front.margin)
+                r = gpt_answer_ok(d, fd)
+                if r is None:
+                    raise ValueError("its Warden's answer was not one VAREK sends")
+                st, ans = r
+            except socket.timeout:
+                by, st = "front", 503
+                ans = {"why": "VAREK could not decide in time"}
+            except (OSError, ValueError) as e:
+                w = str(e) if isinstance(e, ValueError) and "answer" in str(e) else "its Warden is not running"
+                by, st = "front", 503
+                ans = {"why": f"VAREK could not decide the request ({w})"}
+            n = ans.get("chatgpt_request") if isinstance(ans.get("chatgpt_request"), int) else None
+            if st != 200:
+                if fd is not None:
+                    os.close(fd)
+                ms = round((time.time() - t0) * 1e3, 1)
+                ref = f" (chatgpt_request {n})" if n is not None else ""
+                if st == 401:
+                    with front.lock:
+                        front.counts["unauthorized"] += 1
+                    front.log(event="unauthorized", path=rp, status=401, by=by, chatgpt_request=n, ms=ms)
+                    # the token's reason is in the Warden's record, not told to the caller
+                    if not tok:
+                        return self._gpt_challenge(u.path, None, "VAREK: a bearer token is required" + ref)
+                    return self._gpt_challenge(u.path, "invalid_token", "VAREK refused the token" + ref)
+                front.log(event="answered", path=rp, status=st, by=by, chatgpt_request=n,
+                          why=_printable(ans.get("why"), 400), ms=ms)
+                with front.lock:
+                    front.counts["answered"] += 1
+                    front.counts["by_front"] += by == "front"
+                if st == 404:
+                    return self._gpt_send(404, gpt_error("VAREK: not a route of the policy's gateways" + ref))
+                return self._gpt_send(503, gpt_error(_printable(ans.get("why"), 400) + ref))
+            return self._gpt_relay(t0, rp, fd, ans, hv, body)
+
+        def _gpt_relay(self, t0, rp, fd, ans, hv, body):
+            """the call written on the Warden's connection, the answer relayed
+            unchanged until it closes or --upstream-timeout (D8)"""
+            c = socket.socket(fileno=fd)
+            until = t0 + a.upstream_timeout
+            head = [f"POST {ans['path']} HTTP/1.1", f"Host: {ans['host']}"]
+            hv.setdefault("Content-Type", "application/json")
+            head += [f"{k}: {v}" for k, v in hv.items()]
+            head += [f"Content-Length: {len(body)}", "Connection: close"]
+            out = hashlib.sha256()
+            sent = 0
+            status = None
+            why = ""
+            try:
+                c.settimeout(max(0.001, until - time.time()))
+                c.sendall(("\r\n".join(head) + "\r\n\r\n").encode("ascii") + body)
+                first = b""
+                while True:
+                    c.settimeout(max(0.001, until - time.time()))
+                    b = c.recv(65536)
+                    if not b:
+                        break
+                    if status is None:
+                        first += b
+                        m = re.match(rb"HTTP/1\.[01] (\d{3})", first[:16])
+                        if m:
+                            status = int(m.group(1))
+                    out.update(b)
+                    self.wfile.write(b)
+                    self.wfile.flush()
+                    sent += len(b)
+            except socket.timeout:
+                why = f"the MCP server did not answer within {a.upstream_timeout} s"
+            except OSError as e:
+                why = f"the connection failed ({e.strerror or e})"
+            finally:
+                c.close()
+            self.close_connection = True
+            by = "warden"
+            if not sent:
+                by, status = "front", 504 if why.startswith("the MCP server") else 502
+                msg = "VAREK: " + (why or "the connection closed with no answer") + \
+                    f" (chatgpt_request {ans['chatgpt_request']})"
+                try:
+                    self._gpt_send(status, gpt_error(msg))
+                except OSError:
+                    pass
+            front.log(event="answered", path=rp, status=status, by=by, chatgpt_request=ans["chatgpt_request"],
+                      proxy_conn=ans.get("proxy_conn"), bytes=len(body), bytes_out=sent,
+                      **({"response_sha256": out.hexdigest()} if sent else {}), **({"why": why} if why else {}),
+                      ms=round((time.time() - t0) * 1e3, 1))
+            with front.lock:
+                front.counts["answered"] += 1
+                front.counts["forwarded"] += by == "warden"
+                front.counts["by_front"] += by == "front"
+
+        def _read_body(self, t0, msg_id, limit=BODY_MAX):
+            """the body (up to limit, 64 MiB), or OverflowError; None when refused here"""
             te = self.headers.get_all("Transfer-Encoding") or []
             cl = self.headers.get_all("Content-Length") or []
             if len(cl) > 1 or (cl and te) or len(te) > 1:
@@ -396,14 +736,14 @@ def make_handler(front):
                 return None
             try:
                 if te:
-                    return _read_chunked(self.rfile, BODY_MAX)
+                    return _read_chunked(self.rfile, limit)
                 if not cl:
                     return b""                                  # Copilot's /validate: no body
                 if not cl[0].strip().isdigit() or len(cl[0].strip()) > 12:
                     self._refuse(400, "a Content-Length that is not a number", t0, msg_id)
                     return None
                 n = int(cl[0])
-                if n > BODY_MAX:
+                if n > limit:
                     raise OverflowError
                 body = self.rfile.read(n)
                 if len(body) != n:
@@ -492,6 +832,8 @@ def make_handler(front):
             t0 = time.time()
             if a.platform == "copilot":
                 return self._copilot(t0)
+            if a.platform == "chatgpt":
+                return self._chatgpt(t0)
             deadline = t0 + a.deadline_ms / 1000.0
             if urllib.parse.urlsplit(self.path).path != a.path:
                 return self._refuse(404, "not the hook's path", t0)
@@ -589,12 +931,33 @@ def start_warden(a):
 
 def serve(a):
     cp = a.platform == "copilot"
+    gpt = a.platform == "chatgpt"
     if a.deadline_ms is None:
-        a.deadline_ms = CP_DEADLINE_MS if cp else DEADLINE_MS
+        a.deadline_ms = CP_DEADLINE_MS if cp else GPT_DEADLINE_MS if gpt else DEADLINE_MS
     if cp and (a.secret or a.previous_secret):
         raise HooksError("--platform copilot takes no --secret: Copilot Studio sends an Entra token, which the "
                          "Warden checks against the policy's hook copilot line")
-    if not cp and not a.secret:
+    if gpt and (a.secret or a.previous_secret):
+        raise HooksError("--platform chatgpt takes no --secret: ChatGPT sends each user's token from the "
+                         "organization's identity provider, which the Warden checks against the policy's hook "
+                         "chatgpt line")
+    if not gpt and (a.routes_from or a.upstream_timeout is not None):
+        raise HooksError("--routes-from and --upstream-timeout go with --platform chatgpt")
+    if gpt:
+        if a.upstream_timeout is None:
+            a.upstream_timeout = GPT_UPSTREAM_S
+        if not 1 <= a.upstream_timeout <= 3600:
+            raise HooksError("--upstream-timeout takes 1 to 3600 s")
+        if a.policy and a.routes_from:
+            raise HooksError("give --policy (the Warden started here) or --routes-from (a Warden started on its "
+                             "own), not both")
+        if not (a.policy or a.routes_from):
+            raise HooksError("--platform chatgpt serves the routes of the policy's hook chatgpt line: give "
+                             "--policy POLICY (the Warden started here) or --routes-from POLICY (the Warden's "
+                             "policy, the Warden started on its own)")
+        vdp = a.vdp_check or os.path.join(os.path.dirname(os.path.abspath(__file__)), "vdp_check")
+        a.gpt = gpt_policy(vdp, a.policy or a.routes_from)
+    if not cp and not gpt and not a.secret:
         raise HooksError("--secret FILE is required: the organization's whsec_ secret (Claude Enterprise signs "
                          "each frame with it)")
     host, _, port = a.listen.rpartition(":")
@@ -605,6 +968,8 @@ def serve(a):
         raise HooksError(f"--listen {a.listen}: the front listens on loopback only",
                          fix="put a reverse proxy with the public certificate in front of it "
                              "(docs/install/claude-enterprise-hooks.md)")
+    if gpt and not 100 <= a.deadline_ms <= 3000:
+        raise HooksError("--deadline-ms takes 100 to 3000 for ChatGPT (the Warden checks a token within 3 s at most)")
     if cp and not 100 <= a.deadline_ms <= 900:
         raise HooksError("--deadline-ms takes 100 to 900 for Copilot Studio (it waits under 1,000 ms; keep 300 for "
                          "the network)")
@@ -612,6 +977,8 @@ def serve(a):
         raise HooksError("--deadline-ms takes 100 to 9900 (keep it 1,000 under the timeout the Owner sets)")
     if not a.path.startswith("/"):
         raise HooksError("--path is the URL's path, beginning with /")
+    if gpt and a.path != "/":
+        raise HooksError("--platform chatgpt takes no --path: its paths are the routes under the policy's base=")
     if a.policy and not a.streams:
         raise HooksError("--policy starts the Warden here, and its stream needs a directory: give --streams DIR")
     front = Front(a)
@@ -624,8 +991,9 @@ def serve(a):
         threading.Thread(target=srv.shutdown, daemon=True).start()
 
     def on_hup(sig, frame):
-        if cp:
-            front.log(event="secrets_reloaded", keys=0, why="Copilot Studio's front holds no secret")
+        if cp or gpt:
+            front.log(event="secrets_reloaded", keys=0, why=("Copilot Studio's" if cp else "ChatGPT's") +
+                      " front holds no secret")
             return
         try:
             front.load_keys()
@@ -636,9 +1004,11 @@ def serve(a):
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
     signal.signal(signal.SIGHUP, on_hup)
-    front.log(event="listening", platform="copilot-studio" if cp else "claude-enterprise",
-              listen=f"{host}:{srv.server_address[1]}", path=a.path, warden=a.warden_socket,
-              deadline_ms=a.deadline_ms, keys=len(front.keys), pid=os.getpid())
+    extra = {"issuer": front.issuer, "base": front.base, "routes": sorted(front.routes.values()),
+             "upstream_timeout_s": a.upstream_timeout} if gpt else {"path": a.path}
+    front.log(event="listening", platform="copilot-studio" if cp else "chatgpt" if gpt else "claude-enterprise",
+              listen=f"{host}:{srv.server_address[1]}", warden=a.warden_socket,
+              deadline_ms=a.deadline_ms, keys=len(front.keys), pid=os.getpid(), **extra)
     try:
         srv.serve_forever(poll_interval=0.2)
     finally:
@@ -825,8 +1195,172 @@ def check_copilot(a):
     return 0 if ok else 1
 
 
+def gpt_request(url, method, body=None, headers=None, timeout=5.0, context=None, connect=None, path=None):
+    """v1.57 step 3: one request to url (or to connect, HOST:PORT, with url's
+    name for TLS), path instead of url's if given: (status, headers with
+    lowercase names, body bytes, ms, the peer's certificate or None)"""
+    u = urllib.parse.urlsplit(url)
+    port = u.port or (443 if u.scheme == "https" else 80)
+    ch, cp_ = (connect.rpartition(":")[0].strip("[]"), int(connect.rpartition(":")[2])) if connect else \
+        (u.hostname, port)
+    t0 = time.time()
+    raw = socket.create_connection((ch, cp_), timeout=timeout)
+    try:
+        if u.scheme == "https":
+            ctx = context or ssl.create_default_context()
+            sock = ctx.wrap_socket(raw, server_hostname=u.hostname)
+            cert = sock.getpeercert()
+            c = http.client.HTTPSConnection(u.hostname, port, timeout=timeout, context=ctx)
+        else:
+            sock, cert = raw, None
+            c = http.client.HTTPConnection(u.hostname, port, timeout=timeout)
+        c.sock = sock
+        h = {"Host": u.netloc}
+        h.update(headers or {})
+        c.request(method, path or u.path or "/", body=body, headers=h)
+        r = c.getresponse()
+        d = r.read(ANSWER_MAX + 1)
+        ms = (time.time() - t0) * 1e3
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, d, ms, cert
+    finally:
+        raw.close()
+
+
+def _rpc_result(d):
+    """the JSON-RPC answer in a body, JSON or an SSE stream's data line"""
+    t = d.decode("utf-8", "replace").strip()
+    for x in [t] + [y[5:] for y in t.splitlines() if y.startswith("data:")]:
+        try:
+            j = json.loads(x)
+        except ValueError:
+            continue
+        if isinstance(j, dict):
+            return j
+    return None
+
+
+def check_chatgpt(a):
+    """`varek hooks check --platform chatgpt` (D4): a route, from outside"""
+    u = urllib.parse.urlsplit(a.url)
+    tok = read_token(a.token) if a.token else None
+    results = []
+
+    def res(ok, what, detail=""):
+        results.append(ok)
+        print(f"  {'PASS' if ok else 'FAIL'}  {what}" + (f": {detail}" if detail else ""))
+
+    def ctx(cert=False):
+        c = ssl.create_default_context(cafile=a.ca_file) if a.ca_file else ssl.create_default_context()
+        if cert:
+            c.load_cert_chain(a.client_cert, a.client_key)
+        return c
+
+    print(f"varek hooks check --platform chatgpt {a.url}")
+    if u.scheme != "https":
+        res(bool(a.allow_http), "the URL is https on port 443", "http" + (" (allowed with --allow-http, for a test)"
+                                                                         if a.allow_http else ""))
+    else:
+        res((u.port or 443) == 443, "the URL is https on port 443", f"port {u.port or 443}")
+    if u.query or u.fragment or not u.path.startswith("/") or u.path == "/":
+        res(False, "the URL is a route: the base, then a gateway's host and path, with no query", a.url)
+    to = a.timeout_ms / 1000.0
+    init = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                       "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                  "clientInfo": {"name": "varek-hooks-check", "version": "1"}}}).encode()
+    jh = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    targets = []
+    if a.no_mtls:
+        print("  SKIP  the refusal without OpenAI's client certificate (--no-mtls: the reverse proxy doesn't ask for "
+              "one, or the Secure MCP Tunnel brings the calls)")
+    elif u.scheme == "https":
+        try:
+            st, _, d, _, _ = gpt_request(a.url, "POST", init, jh, to, ctx(), a.connect)
+            res(st in (400, 403, 421, 495, 496), "without OpenAI's client certificate, the connection is refused "
+                "(D4: the reverse proxy asks for one that chains to the OpenAI Connectors CA)",
+                f"answered {st}: {d[:120].decode('utf-8', 'replace')}")
+        except ssl.SSLCertVerificationError as e:
+            res(False, "the certificate is one a public CA vouches for", e.verify_message or str(e))
+        except (ssl.SSLError, ConnectionResetError, BrokenPipeError, http.client.RemoteDisconnected) as e:
+            res(True, "without OpenAI's client certificate, the connection is refused (D4)", type(e).__name__)
+        except (OSError, http.client.HTTPException) as e:
+            res(False, "the URL answered", f"{type(e).__name__}: {e}")
+    if u.scheme != "https" or a.no_mtls or a.client_cert:
+        targets.append(("the URL", lambda m, b, h: gpt_request(a.url, m, b, h, to, ctx(bool(a.client_cert)),
+                                                                a.connect, path=pth[0])))
+    if a.front:
+        targets.append(("the front", lambda m, b, h: gpt_request(a.front, m, b, {"Host": u.netloc, **h}, to,
+                                                                  None, None, path=pth[0])))
+    if not targets:
+        print("  SKIP  the metadata and the 401 challenge (give --client-cert and --client-key that the reverse "
+              "proxy accepts, or --front http://127.0.0.1:PORT on the front's host)")
+    md = f"{u.scheme}://{u.netloc}{GPT_WELL_KNOWN}{u.path}"
+    pth = [u.path]
+    for name, go in targets:
+        try:
+            if name == "the URL" and u.scheme == "https":
+                pth[0] = u.path
+                st, _, d, _, cert = go("POST", init, jh)
+                exp = ssl.cert_time_to_seconds(cert["notAfter"]) if cert and cert.get("notAfter") else 0
+                days = (exp - time.time()) / 86400
+                res(days > 14, "the certificate is one a public CA vouches for, valid for 14 days or more",
+                    f"expires in {days:.0f} days")
+            pth[0] = GPT_WELL_KNOWN + u.path
+            st, _, d, _, _ = go("GET", None, {"Accept": "application/json"})
+            j = _rpc_result(d) if st == 200 else None
+            aus = j.get("authorization_servers") if j else None
+            ok = (j is not None and j.get("resource") == a.url and isinstance(aus, list) and aus and
+                  all(isinstance(x, str) and x.startswith("https://") for x in aus) and
+                  (not a.issuer or aus == [a.issuer]))
+            res(ok, f"{name}: the route's protected-resource metadata names it and the identity provider (RFC 9728)",
+                f"{st} {d[:300].decode('utf-8', 'replace')}")
+            pth[0] = u.path
+            st, hd, d, _, _ = go("POST", init, jh)
+            wa = hd.get("www-authenticate", "")
+            res(st == 401 and wa.startswith("Bearer ") and f'resource_metadata="{md}"' in wa,
+                f"{name}: with no token, 401 and the challenge naming the metadata (ChatGPT signs the user in)",
+                f"{st} {wa[:300]}")
+            st, hd, d, _, _ = go("POST", init, {**jh, "Authorization": "Bearer " + _BAD_TOKEN})
+            wa = hd.get("www-authenticate", "")
+            res(st == 401 and 'error="invalid_token"' in wa and f'resource_metadata="{md}"' in wa,
+                f"{name}: with a token no one signed, 401 invalid_token", f"{st} {wa[:300]}")
+            if tok is not None:
+                st, hd, d, _, _ = go("POST", init, {**jh, "Authorization": "Bearer " + tok.decode()})
+                j = _rpc_result(d)
+                res(st == 200 and j is not None and isinstance(j.get("result"), dict),
+                    f"{name}: with --token, initialize is answered by the MCP server (the token is the issuer's, "
+                    "for this route, and a rule allows initialize)", f"{st} {d[:300].decode('utf-8', 'replace')}")
+        except ssl.SSLCertVerificationError as e:
+            res(False, f"{name}: the certificate is one a public CA vouches for", e.verify_message or str(e))
+        except (OSError, http.client.HTTPException) as e:
+            res(False, f"{name} answered", f"{type(e).__name__}: {e}")
+    if tok is None and targets:
+        print("  SKIP  a call with a real token (give --token FILE: a user's access token from the identity "
+              "provider, for this route)")
+    print("  NOTE  This can't see ChatGPT's settings or your network. Check by hand: the app is connected with this\n"
+          "        URL and OAuth only; the MCP server is not also connected directly; the MCP server is reachable\n"
+          "        from VAREK's host only, and only VAREK holds its credential (docs/install/chatgpt-enterprise.md,\n"
+          "        D8, D13).")
+    ok = all(results)
+    print(f"varek hooks check: {'PASS' if ok else 'FAIL'} ({sum(results)} of {len(results)})")
+    return 0 if ok else 1
+
+
 def check(a):
     """`varek hooks check`: what can be checked from outside, and what can't"""
+    gpt_only = [o for o, v in (("--client-cert", a.client_cert), ("--client-key", a.client_key),
+                               ("--front", a.front), ("--no-mtls", a.no_mtls), ("--connect", a.connect),
+                               ("--ca-file", a.ca_file), ("--issuer", a.issuer)) if v]
+    if a.platform == "chatgpt":
+        if a.secret or a.tenant:
+            raise HooksError("--platform chatgpt takes no --secret or --tenant (give --token FILE to check a call "
+                             "with a user's token)")
+        if bool(a.client_cert) != bool(a.client_key):
+            raise HooksError("give --client-cert and --client-key together")
+        if a.front and not a.front.startswith("http://"):
+            raise HooksError("--front is the front's own URL on its host, http://127.0.0.1:PORT")
+        return check_chatgpt(a)
+    if gpt_only:
+        raise HooksError(f"{', '.join(gpt_only)}: with --platform chatgpt only")
     if a.platform == "copilot":
         if a.secret or a.tenant:
             raise HooksError("--platform copilot takes no --secret or --tenant (give --token FILE to check /validate "
@@ -900,23 +1434,33 @@ def check(a):
 # ---------------------------------------------------------------- the commands
 
 def add_parser(sub, wrap=lambda f: f):
-    hp = sub.add_parser("hooks", help="v1.55, v1.56: Claude Enterprise's inference hooks and Copilot Studio's "
-                                      "threat detection: the front, and a check",
+    hp = sub.add_parser("hooks", help="v1.55 to v1.57: Claude Enterprise's inference hooks, Copilot Studio's "
+                                      "threat detection and ChatGPT's custom MCP servers: the front, and a check",
                         description="v1.55: Claude Enterprise's inference hooks "
                                     "(docs/security/v1.55-claude-enterprise.md, docs/install/claude-enterprise-hooks.md). "
                                     "v1.56: Copilot Studio's external threat detection, with --platform copilot "
-                                    "(docs/security/v1.56-copilot-studio.md, docs/install/copilot-studio-hooks.md).")
+                                    "(docs/security/v1.56-copilot-studio.md, docs/install/copilot-studio-hooks.md). "
+                                    "v1.57: ChatGPT's custom MCP servers, with --platform chatgpt "
+                                    "(docs/security/v1.57-chatgpt-enterprise.md, docs/install/chatgpt-enterprise.md).")
     hs = hp.add_subparsers(dest="hcmd", metavar="<action>")
     hp.set_defaults(fn=lambda a: (hp.print_help(), 0)[1])
     x = hs.add_parser("serve", help="the front: check each frame's signature and time, have the Warden decide it",
                       description="Listen on loopback behind a reverse proxy; for each signed frame, the Warden "
                                   "(warden POLICY --decide-hooks SOCKET) decides. SIGHUP reads the secrets again. "
                                   "With --platform copilot: Copilot Studio's /validate and /analyze-tool-execution "
-                                  "under --path, each with its Entra token, which the Warden checks.")
-    x.add_argument("--platform", choices=("claude", "copilot"), default="claude",
-                   help="claude (Claude Enterprise, the default) or copilot (Copilot Studio)")
+                                  "under --path, each with its Entra token, which the Warden checks. With --platform "
+                                  "chatgpt: the MCP server ChatGPT connects to, one route a gateway; the Warden checks "
+                                  "each user's token, decides each call and forwards it.")
+    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt"), default="claude",
+                   help="claude (Claude Enterprise, the default), copilot (Copilot Studio) or chatgpt (ChatGPT's "
+                        "custom MCP servers)")
     x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (mode 600, "
                    "owned by this user); required")
+    x.add_argument("--routes-from", metavar="POLICY", help="ChatGPT, with a Warden started on its own: its policy, "
+                   "whose hook chatgpt line and gateways give the routes and the issuer (read with vdp_check)")
+    x.add_argument("--upstream-timeout", type=int, default=None, metavar="S",
+                   help="ChatGPT: relay the MCP server's answer for this many seconds at most (default 60)")
+    x.add_argument("--vdp-check", metavar="BIN", help=argparse_suppress())
     x.add_argument("--previous-secret", metavar="FILE", help="during a rotation, the old secret, also accepted "
                    "while this file is there; write it, then send SIGHUP; remove it, then SIGHUP, to end it")
     x.add_argument("--warden-socket", required=True, metavar="PATH", help="the Warden's --decide-hooks socket")
@@ -925,9 +1469,10 @@ def add_parser(sub, wrap=lambda f: f):
                    "base URL's path, under which it posts to validate and analyze-tool-execution")
     x.add_argument("--deadline-ms", type=int, default=None,
                    help="answer deny (Copilot: block) at this many ms (default 4000, 1,000 under the Owner's timeout; "
-                        "Copilot Studio: 700)")
+                        "Copilot Studio: 700; ChatGPT: 1000, for the token's check, then 503)")
     x.add_argument("--log", metavar="FILE", help="the front's log, a JSON line a request (default: stderr)")
-    x.add_argument("--policy", help="start the Warden here, with this policy (else it is started on its own)")
+    x.add_argument("--policy", help="start the Warden here, with this policy (else it is started on its own; "
+                                    "ChatGPT: then give --routes-from)")
     x.add_argument("--streams", metavar="DIR", help="with --policy: the Warden's --hooks-streams")
     x.add_argument("--dry-run", action="store_true", help="with --policy: the Warden's --dry-run (D10)")
     x.add_argument("--warden", metavar="BIN", help=argparse_suppress())
@@ -940,13 +1485,26 @@ def add_parser(sub, wrap=lambda f: f):
                                     "no token or a bad one)")
     x.add_argument("url", help="the URL set in Claude Enterprise (https, port 443); Copilot Studio: the Endpoint "
                                "link, its base URL")
-    x.add_argument("--platform", choices=("claude", "copilot"), default="claude",
-                   help="claude (Claude Enterprise, the default) or copilot (Copilot Studio)")
+    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt"), default="claude",
+                   help="claude (Claude Enterprise, the default), copilot (Copilot Studio) or chatgpt (a route, as "
+                        "ChatGPT is given it)")
     x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (required)")
+    x.add_argument("--client-cert", metavar="FILE", help="ChatGPT: a client certificate the reverse proxy accepts, "
+                   "to check the route behind it")
+    x.add_argument("--client-key", metavar="FILE", help="ChatGPT: its key")
+    x.add_argument("--front", metavar="URL", help="ChatGPT: the front's own URL on its host (http://127.0.0.1:PORT), "
+                   "to check the metadata and the challenge there too")
+    x.add_argument("--no-mtls", action="store_true", help="ChatGPT: the reverse proxy asks for no client certificate "
+                   "(the Secure MCP Tunnel), so its refusal is not checked")
+    x.add_argument("--connect", metavar="HOST:PORT", help="ChatGPT: connect here instead (one node behind a load "
+                   "balancer), still naming the URL's host")
+    x.add_argument("--ca-file", metavar="FILE", help="ChatGPT: trust this CA for the URL's certificate (an internal CA)")
+    x.add_argument("--issuer", metavar="URL", help="ChatGPT: the metadata must name this issuer, the policy's")
     x.add_argument("--tenant", metavar="UUID", help="Claude Enterprise: the organization's id, the policy's tenant= "
                                                     "(required)")
     x.add_argument("--token", metavar="FILE", help="Copilot Studio: an Entra access token for the policy's app and "
-                                                   "audience (mode 600), to check that /validate answers OK")
+                                                   "audience (mode 600), to check that /validate answers OK; "
+                                                   "ChatGPT: a user's access token for the route, to check a call")
     x.add_argument("--timeout-ms", type=int, default=5000, help="the timeout the Owner set (default 5000)")
     x.add_argument("--allow-http", action="store_true", help="a test against a front with no TLS")
     x.set_defaults(fn=wrap(check))
