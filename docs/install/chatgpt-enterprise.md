@@ -322,11 +322,19 @@ Add each server's `mcp gateway` line, credential and rules, restart, and create 
   A burst of `unauthorized` is either someone posting to the URL, or tokens out of step with the policy (the issuer, or the route in `aud`).
 - **The Warden's stream** has one `chatgpt_request` record per request: its answer and rule, the route and server, the token's issuer, `sub`, `email`, client, `exp` and the SHA-256s of its `jti` and of the token, never the token. The call's `net.mcp` record carries the decision, the `chatgpt_request` number, the `sub`, and `_meta`'s `openai/subject` and `openai/session`. Its `proxy_close` carries the server's status and the answer's SHA-256.
 - **Keys.** Your provider rolls its signing keys. A token signed with a new key fetches them again, at most once a minute. Nothing needs restarting.
-- **The audit and the SIEM.** `varek_audit.py` and `varek_ocsf.py` learn ChatGPT streams in v1.57's step 4, which adds them here.
+- **The audit.** Give the audit the policy, the key the stream is signed with (if you added `--sign-key`), and the stream's segments in order (`hooks.PID.jsonl`, then `.jsonl.2`, `.jsonl.3`, a segment each UTC day):
+
+  ```bash
+  python3 /opt/varek/tools/varek_audit.py --policy /etc/varek/chatgpt.policy --checker /opt/varek/tools/vdp_cert_check \
+      --pubkey /etc/varek/stream.key.pub /var/lib/varek/chatgpt/hooks.PID.jsonl /var/lib/varek/chatgpt/hooks.PID.jsonl.2
+  ```
+
+  It checks each call as any gateway call: its certificate, each grant's use, each refusal asked of the policy again, the arguments and narrowing read again. It also checks `run_start` against the policy's `hook chatgpt` line, its gateways and their routes; each request's answer against its rule and route; that a refused token has no user and no connection, and a forwarded one the policy's issuer, a client of `clients=` and a token not expired; that each connection is a forwarded request's, dialed only to its route's server, with at most one call, by that request's user; that each close has the server's status and the answer's SHA-256; and that no request is missing. It ends `varek_audit: PASS`, or, for a dry run, `VERIFIED: DRY RUN, NOT ENFORCED` (exit 3).
+- **To a SIEM.** `varek_ocsf.py --follow /var/lib/varek/chatgpt/hooks.PID.jsonl --policy ... --checker ... -o events.jsonl` follows the stream across its segments. Each call becomes an OCSF API Activity event: your provider's user (`sub` and email) is its actor, ChatGPT is the application, with the client's ID, and your MCP server is its destination. Each request is an event too, allowed when forwarded and denied otherwise, so a burst of refused tokens shows in the SIEM.
 
 ## Trying it on one host, without OpenAI
 
-`tests/v1570_chatgpt.py` in the source tree runs all of it as root, with stand-ins: an OIDC provider over TLS on localhost, with its own keys, whose tokens are signed in Python; the v1.43 MCP server stand-in over TLS behind a test DNS server and CA; a reverse proxy that asks for a client certificate from a stand-in OpenAI CA; and the front and the Warden, both as the units run them and as one command.
+`tests/v1570_chatgpt.py` in the source tree runs all of it as root, with stand-ins: an OIDC provider over TLS on localhost, with its own keys, whose tokens are signed in Python; the v1.43 MCP server stand-in over TLS behind a test DNS server and CA; a reverse proxy that asks for a client certificate from a stand-in OpenAI CA; and the front and the Warden, both as the units run them and as one command. `tests/soak_shared/soak_j.sh` runs the same stand-ins for hours, a stand-in ChatGPT posting through the reverse proxy every interval, and `soak_check_j.py` judges the run (`tests/soak_shared/README.md`).
 
 ## Known limits
 

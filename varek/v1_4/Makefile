@@ -434,8 +434,10 @@ test-v1560: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tool
 	@sudo ./tests/test_v1560.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.57.0: ChatGPT's calls to custom MCP servers (docs/security/v1.57-chatgpt-enterprise.md);
-# step 1, the grammar
-test-v1570: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tools/vdp_cert_check
+# step 1, the grammar; steps 2 and 3, the Warden and the front with a stand-in
+# provider and MCP server; step 4, the audit, the OCSF export and the
+# cross-check against a local agent's gateway run
+test-v1570: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tools/vdp_cert_check tools/varek_keygen
 	@sudo ./tests/test_v1570.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as

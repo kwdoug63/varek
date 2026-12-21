@@ -5,9 +5,10 @@
 # its approvals, from v1.46.0, data flow, from v1.47.0, approvals from an
 # identity provider through the relay, from v1.48.0, an MCP call's
 # arguments, from v1.51.0, caps on grants (run D), from v1.55.0, Claude
-# Enterprise's hooks (run H) and, from v1.56.0, Copilot Studio's threat
-# detection (run I): nine runs of the Warden side by side for 24 hours, then
-# soak_check.py judges them.
+# Enterprise's hooks (run H), from v1.56.0, Copilot Studio's threat
+# detection (run I) and, from v1.57.0, ChatGPT's custom MCP servers (run J):
+# ten runs of the Warden side by side for 24 hours, then soak_check.py
+# judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
 #      Warden verified, the egress proxy in inspecting mode: two confined MCP
@@ -82,6 +83,19 @@
 #      soak_approver.py approves; every hundredth another tenant's agent,
 #      an environment not listed and a body that can't be read. The OCSF
 #      export follows its stream.
+#   J  (v1.57.0) ChatGPT's custom MCP servers (soak_j.sh): the front
+#      (`varek hooks serve --platform chatgpt`) and its Warden, users' tokens
+#      checked by warden-secrets against a stand-in OIDC provider over TLS,
+#      each allowed call forwarded with the credential to a stand-in MCP
+#      server over TLS; agent_j.py, a stand-in for ChatGPT, posts through a
+#      stand-in reverse proxy with a client certificate from a stand-in
+#      OpenAI CA, each turn a call of a rotation of five (allowed; denied;
+#      an argument refused; a tool no rule names; an argument dropped) by
+#      tokens of the provider's two keys and two users, and a bad token;
+#      every tenth turn a step_up call soak_approver.py approves; every
+#      hundredth a new session, another CA's certificate and none, a path
+#      that is no route and a body that can't be read. The OCSF export
+#      follows its stream.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -549,8 +563,8 @@ GOPTS=(--dns-server "127.0.0.1:$DP" --trust-bundle "$OUT/a/bundle.pem")
 "$V14/warden" "$POLG" "${GOPTS[@]}" --check-startup > "$OUT/g/check.out" 2>&1 ||
     { cat "$OUT/g/check.out"; echo "soak.sh: run G's Warden would not start"; exit 1; }
 
-# --- the nine runs ------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G, H and I), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- the ten runs -------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G, H, I and J), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 # run H (v1.55.0): its own script, which can also run alone (soak_h.sh)
 "$HERE/soak_h.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/h" ${KEY:+--sign-key "$KEY"} \
@@ -560,6 +574,10 @@ WH=$!
 "$HERE/soak_i.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/i" ${KEY:+--sign-key "$KEY"} \
     > "$OUT/i.out" 2>&1 &
 WI=$!
+# run J (v1.57.0): its own script too (soak_j.sh)
+"$HERE/soak_j.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/j" ${KEY:+--sign-key "$KEY"} \
+    > "$OUT/j.out" 2>&1 &
+WJ=$!
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
     > "$OUT/a/agent.jsonl" 2> "$OUT/a/verdicts.log" &
@@ -634,8 +652,9 @@ wait "$WF"; RF=$?
 wait "$WG"; RG=$?
 wait "$WH"; RH=$?
 wait "$WI"; RI=$?
+wait "$WJ"; RJ=$?
 wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI)"
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI, J exit $RJ)"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 
