@@ -3088,6 +3088,14 @@ def cmd_refusals(args):
             call = f"{r.get('mcp_method') or '?'} {r.get('mcp_name') or ''}".rstrip()
             info(f"  {'WOULD_REFUSE' if dry else verdict_word(r):11}  {'net.mcp':13}  {call} at {r.get('mcp_url', '?')}")
             ch = obo_text(r)
+            if isinstance(r.get("chatgpt_request"), int):                          # v1.57 step 3: from ChatGPT
+                who = f"chatgpt_request {r['chatgpt_request']}, user {r.get('chatgpt_sub') or '?'}"
+                hint(f"{what}; " + ("forwarded (dry run: not enforced); " if dry else
+                                    "ChatGPT got the tool's error" if r.get("mcp_method") == "tools/call" else
+                                    "ChatGPT got a JSON-RPC error in a 403") +
+                     ("" if dry else f" (reference varek:{r.get('run', '?')}:{r.get('seq', '?')}; ") +
+                     who + ("" if dry else ")"))
+                continue
             hint(f"{what}; " + ("let through (dry run: not enforced)" if dry else
                                 f"{'sub-agent ' + ch if ch else 'the agent'} got a JSON-RPC error in a 403"))
             continue

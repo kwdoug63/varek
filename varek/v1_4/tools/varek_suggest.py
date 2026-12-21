@@ -444,12 +444,13 @@ def _header(rs, policy_path, policy_sha):
     dry = rs.get("mode") == "dry_run" or rs.get("dry_run") is True
     mode = "dry run (not enforcing)" if dry else "enforcing"
     hooks = rs.get("mode") == "hooks"
+    # v1.57 step 3: a ChatGPT Warden's run_start says "platform":"chatgpt"
+    plat = {"copilot-studio": ("Copilot Studio threat detection, ", "--platform copilot "),
+            "chatgpt": ("ChatGPT's custom MCP servers, ", "--platform chatgpt ")}.get(
+        rs.get("platform"), ("Claude Enterprise hooks, ", ""))
     if hooks:
-        mode = ("Copilot Studio threat detection, " if rs.get("platform") == "copilot-studio"
-                else "Claude Enterprise hooks, ") + mode
-    check = (("`varek hooks serve --platform copilot --dry-run --policy FILE --streams DIR ...`"
-              if rs.get("platform") == "copilot-studio" else "`varek hooks serve --dry-run --policy FILE --streams DIR ...`")
-             if hooks
+        mode = plat[0] + mode
+    check = (f"`varek hooks serve {plat[1]}--dry-run --policy FILE --streams DIR ...`" if hooks
              else "`varek run --dry-run --policy FILE -- <agent>`")
     return [
         "# DRAFT POLICY written by `varek policy suggest` from ONE run. It is not a reviewed policy:",

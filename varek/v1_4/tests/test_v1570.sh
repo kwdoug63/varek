@@ -46,6 +46,24 @@
 #      per request, linked to its net.proxy, net.mcp and proxy_close (the
 #      server's status and the SHA-256 of the bytes relayed), no token or
 #      credential in the stream; run_end's count; the dry run.
+#   5. to 7. step 3 (the same script, as root): `varek hooks serve --platform
+#      chatgpt`, with its own Warden (--policy) and with one started on its
+#      own (--routes-from); what it refuses to start with; one route per
+#      gateway, the protected-resource metadata (RFC 9728) for each, and 404
+#      for anything else; 405 for another method; the 401 challenge naming
+#      the metadata, with error="invalid_token" for a token the Warden
+#      refuses, and from the front for two Authorization headers; 400 for a
+#      query, an empty body or a header twice, 413 over 1 MiB; calls through
+#      the front: only the allowed headers written on, the server's answer
+#      relayed byte for byte (its SHA-256 the proxy_close's), D7's answers,
+#      chunked bodies; 503 with no Warden, one that doesn't answer by the
+#      deadline, or one that hands on no connection; 504 past
+#      --upstream-timeout and 502 for a connection closed unanswered; the
+#      front's log and counts; `varek policy suggest` on the stream; `varek
+#      hooks check --platform chatgpt` through a stand-in reverse proxy that
+#      asks for a client certificate from a stand-in OpenAI CA: PASS with
+#      one, a token and --front, FAIL with another CA's, FAIL where no
+#      certificate is asked for unless --no-mtls, FAIL on another issuer.
 #
 #   test_v1570.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -226,12 +244,12 @@ else
 fi
 
 echo
-# 2 to 4: step 2 (tests/v1570_chatgpt.py prints its own sections; as root,
-# with a stand-in OIDC provider and MCP server over TLS)
+# 2 to 7: steps 2 and 3 (tests/v1570_chatgpt.py prints its own sections; as
+# root, with a stand-in OIDC provider and MCP server over TLS)
 if [ "$(id -u)" != 0 ] || [ ! -x "$WARDEN" ]; then
-    skip "sections 2 to 4 (they need root and ./warden, warden-proxy, warden-hooks and warden-secrets built)"
+    skip "sections 2 to 7 (they need root and ./warden, warden-proxy, warden-hooks and warden-secrets built)"
 elif ! python3 -I -c 'import cryptography' 2>/dev/null; then
-    skip "sections 2 to 4 (the cryptography package, for the stand-in provider's tokens)"
+    skip "sections 2 to 7 (the cryptography package, for the stand-in provider's tokens)"
 else
     o="$(python3 -I "$HERE/tests/v1570_chatgpt.py" "$WARDEN" "$OUT/chatgpt" 2>&1)"; r=$?
     printf '%s\n' "$o" | grep -v '^v1570_chatgpt:'
