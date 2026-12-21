@@ -328,6 +328,17 @@ def gpt_policy(vdp, policy):
     return issuer, base, origin, routes
 
 
+def _quoted(s, n=300):
+    """a value for an HTTP quoted-string: printable ASCII, no quote or backslash"""
+    return "".join(c for c in str(s)[:n] if 0x20 <= ord(c) <= 0x7E and c not in '"\\')
+
+
+def _tls12(ctx):
+    """TLS 1.2 or later on a context this tool makes or is given"""
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 def gpt_metadata_path(route_path):
     """RFC 9728: the well-known path between the origin and the route's path"""
     return GPT_WELL_KNOWN + route_path
@@ -572,9 +583,9 @@ def make_handler(front):
 
         def _gpt_challenge(self, route_path, why_code, desc):
             """D3: 401 with the challenge that has ChatGPT sign the user in again"""
-            md = front.origin + gpt_metadata_path(route_path)
-            v = f'Bearer resource_metadata="{md}"' + (f', error="{why_code}", error_description="{desc}"'
-                                                       if why_code else "")
+            md = _quoted(front.origin + gpt_metadata_path(route_path), 8192)
+            v = f'Bearer resource_metadata="{md}"' + (f', error="{_quoted(why_code, 40)}", '
+                                                       f'error_description="{_quoted(desc)}"' if why_code else "")
             body = json.dumps({"error": why_code or "unauthorized", "error_description": desc},
                               separators=(",", ":")).encode()
             self.send_response(401)
@@ -1207,7 +1218,7 @@ def gpt_request(url, method, body=None, headers=None, timeout=5.0, context=None,
     raw = socket.create_connection((ch, cp_), timeout=timeout)
     try:
         if u.scheme == "https":
-            ctx = context or ssl.create_default_context()
+            ctx = _tls12(context or ssl.create_default_context())
             sock = ctx.wrap_socket(raw, server_hostname=u.hostname)
             cert = sock.getpeercert()
             c = http.client.HTTPSConnection(u.hostname, port, timeout=timeout, context=ctx)
@@ -1250,7 +1261,7 @@ def check_chatgpt(a):
         print(f"  {'PASS' if ok else 'FAIL'}  {what}" + (f": {detail}" if detail else ""))
 
     def ctx(cert=False):
-        c = ssl.create_default_context(cafile=a.ca_file) if a.ca_file else ssl.create_default_context()
+        c = _tls12(ssl.create_default_context(cafile=a.ca_file) if a.ca_file else ssl.create_default_context())
         if cert:
             c.load_cert_chain(a.client_cert, a.client_key)
         return c
