@@ -70,6 +70,13 @@ read the packs.
   Step 1 checks it.
 - **Cost.** The builder VM, its disk and its public IP cost money while they
   exist, deallocated or not (the disk and IP). See "What it costs" below.
+- **VM sizes: v6, NVMe.** The VMs below are Dsv6 sizes (`Standard_D2s_v6`,
+  `Standard_D4s_v6`), which have only NVMe disk controllers, so each
+  `az vm create` passes `--disk-controller-type NVMe`. In this subscription
+  the Dsv5 family has no quota in Central US and Dsv4 had no capacity there
+  (v1.56.1's test VM, December 2026). The image is marked for both SCSI and
+  NVMe controllers (step 6), so buyers can deploy it on either kind of size.
+  To see the quota left: `az vm list-usage -l centralus --query "[?contains(name.value,'DSv6')]" -o table`.
 
 Where each command runs is in its heading. **Cloud Shell** means Azure Cloud
 Shell (Bash) in the portal, signed in as kenneth.douglas@soberagents.ai.
@@ -121,7 +128,7 @@ az group create -n "$RG" -l "$LOC"
 ```bash
 az vm create -g "$RG" -n "$VM" -l "$LOC" \
   --image Canonical:ubuntu-24_04-lts:server:latest \
-  --size Standard_D2s_v5 --security-type Standard \
+  --size Standard_D2s_v6 --disk-controller-type NVMe --security-type Standard \
   --os-disk-size-gb 30 --storage-sku StandardSSD_LRS \
   --admin-username varekbuild --authentication-type ssh --ssh-key-values "$PUBKEY" \
   --public-ip-sku Standard --nsg-rule NONE
@@ -163,7 +170,14 @@ ssh -i "$HOME\.ssh\varek-builder" varekbuild@$IP
 ```bash
 git clone https://github.com/kwdoug63/varek.git
 cd varek && git checkout v1.56.1         # the release tag the AWS listing carries
+git checkout origin/main -- varek/v1_4/packaging/azure-marketplace
 ```
+
+The last line takes this build kit from `main`, where its NVMe steps came after
+the v1.56.1 tag. The image's VAREK is still the tag's: `build-on-vm.sh` builds
+from `git archive HEAD` (the tag) and only runs the kit's scripts from the
+working tree, so its note "uncommitted changes are NOT in the image" is
+expected here.
 
 ## 3. Builder VM: build
 
@@ -179,8 +193,10 @@ About ten minutes. It stops on the first problem:
   refusal (UNSATISFIED), audit, or signed CycloneDX 1.6 export does not check
   out, a failing `varek bench`, or a Warden of another version than `--version`.
 - `harden.sh`: password or root login still possible, ClientAliveInterval not
-  180, the Azure Linux agent not enabled, an account with a password, or
-  private key material in the image.
+  180, the Azure Linux agent not enabled, an account with a password, private
+  key material in the image, or no nvme driver for the kernel the VM boots
+  next. It also sets `nvme_core.io_timeout=240` if the kernel doesn't have it
+  and installs `azure-vm-utils` (Azure's names for NVMe disks).
 
 A first try without the plan, to test the build alone: add `--test`.
 
@@ -255,15 +271,27 @@ definition takes):
 az image create -g "$RG" -n "img-varek-$VER" --source "$VM" --hyper-v-generation V2 -l "$LOC"
 ```
 
-The gallery (once) and the image definition (once):
+The gallery (once) and the image definition (once). The definition is marked
+TrustedLaunchSupported and for both disk controllers, SCSI and NVMe, in one
+quoted `--features` value (the CLI splits it on spaces):
 
 ```bash
 az sig create -g "$RG" --gallery-name "$GAL" -l "$LOC"
 az sig image-definition create -g "$RG" --gallery-name "$GAL" --gallery-image-definition "$DEF" \
   --publisher soberagents --offer varek-enterprise --sku varek-enterprise-hourly \
   --os-type Linux --os-state Generalized --hyper-v-generation V2 --architecture x64 \
-  --features SecurityType=TrustedLaunchSupported -l "$LOC"
+  --features "SecurityType=TrustedLaunchSupported DiskControllerTypes=SCSI,NVMe" -l "$LOC"
+az sig image-definition show -g "$RG" --gallery-name "$GAL" --gallery-image-definition "$DEF" \
+  --query features -o table
 ```
+
+The table must list `SecurityType TrustedLaunchSupported` and
+`DiskControllerTypes SCSI,NVMe`. A definition's features can't be changed once
+it exists: if one was made earlier without `DiskControllerTypes`, and no
+version of it is published yet, ask before deleting it
+(`az sig image-definition delete ...`) and create it again as above. Without
+the NVMe mark, VMs made from the image run on SCSI only, and no Dsv6 size can
+deploy it.
 
 The image version, replicated in the region:
 
@@ -323,7 +351,7 @@ the preview.
 IMGID=$(az sig image-version show -g "$RG" --gallery-name "$GAL" --gallery-image-definition "$DEF" \
   --gallery-image-version "$VER" --query id -o tsv)
 az vm create -g "$RG" -n vm-varek-verify -l "$LOC" --image "$IMGID" \
-  --size Standard_D2s_v5 --security-type TrustedLaunch \
+  --size Standard_D2s_v6 --disk-controller-type NVMe --security-type TrustedLaunch \
   --admin-username buyer --authentication-type ssh --ssh-key-values "$PUBKEY" \
   --public-ip-sku Standard --nsg-rule NONE
 az network nsg rule create -g "$RG" --nsg-name vm-varek-verifyNSG -n ssh-from-ken \
@@ -332,7 +360,11 @@ az network nsg rule create -g "$RG" --nsg-name vm-varek-verifyNSG -n ssh-from-ke
 az vm show -d -g "$RG" -n vm-varek-verify --query publicIps -o tsv
 ```
 
-(Trusted Launch here proves the TrustedLaunchSupported image boots that way too.)
+(Trusted Launch here proves the TrustedLaunchSupported image boots that way
+too, and the NVMe controller that the image's NVMe mark works: `lsblk` on the
+VM shows `nvme0n1`. Where a SCSI size has quota, a second verify VM on it
+checks the other controller; Partner Center's own certification also boots
+the image.)
 
 ### Verify VM (SSH from the laptop as `buyer`)
 
@@ -354,9 +386,8 @@ numbers. Then, in Cloud Shell, ask before deleting:
 
 These need a compiler, test tools and many packages, which must not be in the
 image, so they run on a **separate test VM** from the same Ubuntu 24.04 base.
-Standard_D4s_v5 (4 vCPU, 16 GiB) matches the host of v1.55.0's 24-hour soak
-(4 CPUs, 15 GB). Standard_D4s_v6 is the same size; v1.56.1's sweep and soak
-ran on one. The sweep runs first, then the soak: never both at once
+Standard_D4s_v6 (4 vCPU, 16 GiB, NVMe) matches the host of v1.55.0's 24-hour
+soak (4 CPUs, 15 GB); v1.56.1's sweep and soak ran on one. The sweep runs first, then the soak: never both at once
 (`test_v1280.sh` revokes every run on the host, and one soak at a time).
 Plan on about 27 hours of the VM: an hour or two of sweep, the 6-minute
 trial, then 24 hours of soak.
@@ -374,7 +405,7 @@ PUBKEY='ssh-ed25519 AAAA... varek-builder'          # the same public key as ste
 ```bash
 az vm create -g "$RG" -n vm-varek-test -l "$LOC" \
   --image Canonical:ubuntu-24_04-lts:server:latest \
-  --size Standard_D4s_v5 --security-type Standard \
+  --size Standard_D4s_v6 --disk-controller-type NVMe --security-type Standard \
   --os-disk-size-gb 64 --storage-sku StandardSSD_LRS \
   --admin-username varektest --authentication-type ssh --ssh-key-values "$PUBKEY" \
   --public-ip-sku Standard --nsg-rule NONE
@@ -467,11 +498,16 @@ Plan `varek-enterprise-hourly`, **Technical configuration**:
 - Generation: Gen2. Security type: Standard to start (it can be raised to
   Trusted Launch later, never lowered).
 - OS: Linux, Ubuntu, friendly name e.g. `Ubuntu Server 24.04 LTS`.
-- Recommended VM sizes (up to six), e.g. `Standard_B2s`, `Standard_D2s_v5`,
-  `Standard_D4s_v5`, `Standard_D8s_v5`, `Standard_E4s_v5`, `Standard_F4s_v2`.
+- Recommended VM sizes (up to six), e.g. `Standard_D2s_v6`, `Standard_D4s_v6`,
+  `Standard_D8s_v6`, `Standard_E4s_v6`, `Standard_D2s_v5`, `Standard_D4s_v5`
+  (the v6 sizes are NVMe, the v5 sizes SCSI).
 - Open ports: TCP 22 (SSH) only. VAREK serves nothing on the network by default.
 - Properties: Supports VM extensions (agent present, Python 3), Supports
-  cloud-init configuration.
+  cloud-init configuration, and **Supports NVMe**. Tick Supports NVMe before
+  the first version is published: Partner Center applies it only to image
+  versions numbered above the highest version published when it was ticked
+  (Microsoft's "Technical configuration" page), so ticked later, 1.56.1 would
+  stay SCSI-only and only a later version would get it.
 
 ## What it costs
 
@@ -480,8 +516,8 @@ calculator for current figures.
 
 | Resource | While it exists |
 |---|---|
-| Builder or verify VM, Standard_D2s_v5, running | about $0.10/hour |
-| Test VM, Standard_D4s_v5, running (sweep and 24 h soak, about 27 h: about $5.20) | about $0.19/hour |
+| Builder or verify VM, Standard_D2s_v6, running | about $0.10/hour |
+| Test VM, Standard_D4s_v6, running (sweep and 24 h soak, about 27 h: about $5.20) | about $0.19/hour |
 | The test VM's 64 GiB Standard SSD disk (also when deallocated) | about $0.007/hour |
 | A VM's 30 GiB Standard SSD disk (also when deallocated) | about $0.003/hour |
 | A VM's Standard public IP (also when deallocated) | about $0.005/hour |

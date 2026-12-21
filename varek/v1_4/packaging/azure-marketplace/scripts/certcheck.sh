@@ -35,6 +35,13 @@ check "Generation 2 (UEFI boot)"      "/sys/firmware/efi"              test -d /
 check "Base image"                    "${PRETTY_NAME:-?}"              test "${ID:-}-${VERSION_ID:-}" = ubuntu-24.04
 check "console=ttyS0 on cmdline"      "/proc/cmdline"                  grep -qw console=ttyS0 /proc/cmdline
 check "earlyprintk=ttyS0 on cmdline"  "/proc/cmdline"                  grep -qw earlyprintk=ttyS0 /proc/cmdline
+kver=$(uname -r)
+check "nvme driver at boot"           "kernel $kver"                   sh -c "grep -q '/nvme\.ko' /lib/modules/$kver/modules.builtin || lsinitramfs /boot/initrd.img-$kver | grep -q '/nvme\.ko'"
+iot=$(cat /sys/module/nvme_core/parameters/io_timeout 2>/dev/null)
+if [ "$iot" = 240 ] || grep -qw nvme_core.io_timeout=240 /proc/cmdline; then row PASS "NVMe I/O timeout 240 s" "nvme_core.io_timeout=${iot:-240}"
+else row WARN "NVMe I/O timeout 240 s" "${iot:-not loaded} (Microsoft's NVMe guidance; reboot after harden.sh)"; fi
+if dpkg-query -W -f='${Status}' azure-vm-utils 2>/dev/null | grep -q 'ok installed'; then row PASS "azure-vm-utils installed" "$(dpkg-query -W -f='${Version}' azure-vm-utils)"
+else row WARN "azure-vm-utils installed" "missing: NVMe disks keep kernel names only"; fi
 check "No active swap"                "swapon --show"                  test -z "$(swapon --noheadings 2>/dev/null)"
 check "No swap in /etc/fstab"         "/etc/fstab"                     sh -c "! grep -qE '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab"
 check "Agent creates no swap"         "ResourceDisk.EnableSwap"        sh -c "! grep -qE '^ResourceDisk.EnableSwap=y' /etc/waagent.conf"
