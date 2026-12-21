@@ -2931,6 +2931,20 @@ def policy_gateways(checker, policy):
     return out
 
 
+def policy_gateway_urls(checker, policy):
+    """v1.57 step 4: the `mcp gateway` URLs (canonical), in the policy's
+    order, as the checker reads the policy (a `hook chatgpt` policy's, with
+    the proxy off, too)"""
+    rq = subprocess.run([checker, policy, "proxy"], capture_output=True, text=True)
+    f = rq.stdout.split()
+    if rq.returncode != 0 or not f:
+        raise ValueError("the checker failed on the policy's proxy directives")
+    out = f[f.index("gateway") + 1:] if "gateway" in f else []
+    if not all(re.fullmatch(r"https://[^/:]+:[0-9]+/[\x21-\x7e]*", u) for u in out):
+        raise ValueError("the checker gave a gateway URL not in canonical form")
+    return out
+
+
 def policy_upstream(checker, policy):
     """v1.26 section 5: the policy's `proxy upstream` as "host:port", or None."""
     rq = subprocess.run([checker, policy, "proxy"], capture_output=True, text=True)
@@ -3797,6 +3811,8 @@ class CredentialsCheck:
             # recorded without credentials
             obo = rs.get("on_behalf_of") if isinstance(rs.get("on_behalf_of"), dict) else {}
             verified = "user" in obo or (isinstance(obo.get("agent"), dict) and "spiffe_id" in obo["agent"])
+            # v1.57 step 4 (D3): or ChatGPT's users' tokens, in a ChatGPT hook run
+            verified = verified or (rs.get("mode") == "hooks" and rs.get("platform") == "chatgpt")
             if listed is not None or ("secrets_binary_sha256" in rs and not verified and not self.apv_issuers):
                 problems.append("run_start lists credentials, but the policy names none")
         elif not isinstance(listed, list) or len(listed) != len(creds):
@@ -3989,8 +4005,9 @@ class RequestsCheck:
     it). v1.36 (D9): in stream order as it comes; what it keeps is the
     connections not yet closed (and the ids of those closed)."""
 
-    def __init__(self, rules, problems, refused, gateways=frozenset(), args=None, narrowed=None):
+    def __init__(self, rules, problems, refused, gateways=frozenset(), args=None, narrowed=None, chatgpt=False):
         self.rules, self.problems, self.refused = rules, problems, refused
+        self.chatgpt = chatgpt           # v1.57 step 4: a ChatGPT run's (ChatgptCheck checks its routes)
         self.narrowed = narrowed         # v1.48 step 4: each narrowed call, for check_narrowed
         self.args = args                 # v1.48 step 3: each tools/call's object, for check_mcp_arguments
         self.gateways = gateways         # v1.43: the policy's gateways, as host:port
@@ -4128,12 +4145,16 @@ class RequestsCheck:
             return
         st["next"] += 1
         if rec.get("action") == "net.mcp":                 # v1.31
-            check_mcp_call(rec, rules, st, self.conns[cid], problems, self.narrowed)
+            check_mcp_call(rec, rules, st, self.conns[cid], problems, self.narrowed,
+                           ("chatgpt_token_forwarded",) if self.chatgpt else ())
             return
         obj, (_, hp, scheme) = rec.get("target"), self.conns[cid]
         m = re.fullmatch(r"([A-Z]{1,20}) " + re.escape(f"{scheme}://{hp}") + r"(/[\x21-\x7e]*)", str(obj))
         if not m or obj != rec.get("resolved") or rec.get("body") not in ("none", "length", "chunked"):
             problems.append(f"seq {seq}: a request object {obj!r} that is not one of connection {cid} ({scheme}://{hp})")
+            return
+        if self.chatgpt:                                   # v1.57 step 4: refused off its route (ChatgptCheck)
+            st["refused"] = True
             return
         bad = target_problem(m.group(2))
         if bad:
@@ -4184,7 +4205,7 @@ class RequestsCheck:
             problems.append(f"seq {seq}: a request decision {dfin!r} with rule {rule!r}, which the Warden does not write")
 
 
-def check_mcp_call(rec, rules, st, conn, problems, narrowed=None):
+def check_mcp_call(rec, rules, st, conn, problems, narrowed=None, more_refusals=()):
     """v1.31 (section 3): a net.mcp record, in its connection's sequence. Its
     URL is an MCP endpoint of the connection (scheme://name:port/path, no
     query); its target is URL#METHOD#NAME, and the object decided (resolved)
@@ -4263,7 +4284,7 @@ def check_mcp_call(rec, rules, st, conn, problems, narrowed=None):
                 st["narrow"] = rec.get("request_seq")
                 if not hashed and narrowed is not None:
                     narrowed.add(f"{cr} {rs.encode().hex()} {nr.encode().hex()}", {"seq": seq})
-    elif dfin == "DENY" and rule in MCP_REFUSE_RULES:
+    elif dfin == "DENY" and (rule in MCP_REFUSE_RULES or rule in more_refusals):   # v1.57: a ChatGPT run's
         st["refused"] = rec.get("enforced") is not False
         unread = rule in ("mcp_unreadable", "mcp_header_mismatch")
         if unread and (rs or not isinstance(rec.get("mcp_error"), str) or rec.get("enforced") is False):
@@ -4576,8 +4597,10 @@ class ProxiedCheck:
     were), and each name's first charge to a wildcard."""
 
     def __init__(self, resolutions, problems, dialed_out, upstream=None, exact=None, passthrough=None,
-                 gateways=frozenset()):
+                 gateways=frozenset(), chatgpt=False):
         self.res, self.problems, self.dialed_out = resolutions, problems, dialed_out
+        # v1.57 step 4: a ChatGPT run's connection refused off its route (chatgpt_route)
+        self.refuse_rules = PROXY_REFUSE_RULES + (("chatgpt_route",) if chatgpt else ())
         self.upstream, self.exact, self.passthrough = upstream, exact, passthrough
         self.gateways = gateways         # v1.43: the policy's gateways, as host:port
         self.handoffs = IdSet()          # every connection id handed to the proxy so far
@@ -4634,7 +4657,7 @@ class ProxiedCheck:
         # nothing (one refused when the run ended may have been dialing)
         dfin, rule = rec.get("decision_final"), rec.get("rule")
         if not ((dfin == "ALLOW" and rule in PROXY_ALLOW_RULES) or
-                (dfin == "DENY" and rule in PROXY_REFUSE_RULES and
+                (dfin == "DENY" and rule in self.refuse_rules and
                  ("dialed" not in rec or rule in ("run_ended", "revoked")))):
             problems.append(f"seq {seq}: a proxied decision {dfin!r} with rule {rule!r}, which the "
                             f"Warden does not write")
@@ -5965,6 +5988,7 @@ class MainLoop:
         self.nothers = 0                 # connects decided over candidates
         self.grants = None               # v1.42: the run's GrantsCheck
         self.lt = None                   # v1.46 step 3: the policy's labels (policy_labels), or None
+        self.chatgpt = False             # v1.57 step 4: a ChatGPT run (its connections cite no rule)
 
     def rec(self, rec, pos):
         a, meta, problems = self.a, self.meta, self.problems
@@ -6192,6 +6216,12 @@ class MainLoop:
         # checked it on the whole object); check_mcp_arguments checks that a
         # rule for it asks for the digest
         if is_mcp and rec.get("args_hashed") is True:
+            return
+        # v1.57 step 4 (D2): a ChatGPT call's connection is allowed by the
+        # `mcp gateway` line its request's route names, not by a rule: no
+        # certificate (ChatgptCheck checks it against its forwarded request)
+        if is_proxy and self.chatgpt and rec.get("policy_line") == -1 and "cert_rule" not in rec and \
+                type(rec.get("chatgpt_request")) is int:
             return
         cr, cw = rec.get("cert_rule"), rec.get("cert_witness")
         if not isinstance(cr, int) or not isinstance(cw, str) or rec.get("check") != "ok":
@@ -6963,8 +6993,334 @@ class CopilotCheck:
             self.tail.append("run_end of a run that enforces says it was a dry run")
 
 
+# ---------------------------------------------------------------- v1.57: ChatGPT's streams
+
+# a chatgpt_request's answer and the one rule each is given by (D3, D12)
+CHATGPT_ANSWERS = {"forwarded": "chatgpt_forwarded", "unauthorized": "chatgpt_token", "not_found": "chatgpt_route",
+                   "refused": "chatgpt_unavailable"}
+# what a request's record holds of its token's claims (D3, D10); never the token
+CHATGPT_CLAIMS = ("chatgpt_iss", "chatgpt_sub", "chatgpt_email", "chatgpt_client", "chatgpt_jti_sha256",
+                  "chatgpt_token_sha256", "chatgpt_token_exp")
+CHATGPT_SKEW_S = 300                     # D3: exp and nbf, with 300 s of skew
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+def chatgpt_routes(base, gateways):
+    """v1.57 (D12): each gateway's route, in the policy's order, read here
+    apart from the Warden's vdp_chatgpt_route: the base, '/', the gateway's
+    host, ':PORT' unless it is 443, and its path. [(route or None, gateway)]"""
+    out = []
+    for g in gateways:
+        m = re.fullmatch(r"https://([^/:]+):([0-9]+)(/[\x21-\x7e]*)", g)
+        out.append((f"{base}/{m.group(1)}{'' if m.group(2) == '443' else ':' + m.group(2)}{m.group(3)}"
+                    if m and isinstance(base, str) else None, g))
+    return out
+
+
+class ChatgptCheck:
+    """v1.57 (docs/security/v1.57-chatgpt-enterprise.md, D10): a ChatGPT
+    stream, the Warden's `--decide-hooks` run under a `hook chatgpt` line.
+    Each request the front passed on is one chatgpt_request record,
+    numbered in order, answered by the one rule its answer has. A request
+    on no route of the policy is not_found, and nothing of its token is
+    read; one whose token failed is unauthorized, without its claims; one
+    forwarded has its token's claims, the policy's issuer (D3) and one of
+    its clients (if it names any), not past its expiry by more than the
+    skew, and its token and jti only as SHA-256s, and is handed a new
+    connection. That connection, and only a forwarded request's, carries
+    every decision after it: the proxy's (net.proxy), dialed to its route's
+    gateway and no other, decided by the `mcp gateway` line itself (no
+    certificate: no rule is cited); its calls (net.mcp), at most one, on its
+    gateway's URL, by its user (chatgpt_sub), decided as a gateway call (the
+    certificate re-checked, the refusals asked again, the arguments read
+    again); and its close, with the upstream's status and the SHA-256 of what
+    was relayed (that of nothing exactly when nothing was). No agent runs,
+    so nothing else is decided. run_start and run_end are a ChatGPT hook
+    run's."""
+
+    def __init__(self, rs, run, line, gateways, problems, head, tail, handoff):
+        self.rs, self.run = rs, run
+        self.problems, self.head, self.tail = problems, head, tail
+        self.handoff = handoff               # (connection) -> None: tells the proxy's checks it was handed on
+        f = line if line and line[1] == "chatgpt" and len(line) >= 6 else None
+        self.line = f
+        self.issuer, self.base = (f[2], f[3]) if f else (None, None)
+        self.clients = f[4].split(",") if f and f[4] != "-" else []
+        self.header = f[5] if f and f[5] != "-" else None
+        self.gateways = list(gateways or [])
+        self.routes = chatgpt_routes(self.base, self.gateways)
+        self.gw_of = {r: g for r, g in self.routes if r is not None}
+        self.dry = rs.get("dry_run") is True
+        self.last = 0                        # the last chatgpt_request number
+        self.last_conn = 0
+        self.conn = {}                       # proxy_conn -> {"n", "gw", "sub", "proxy", "mcp", "closed", "dialed"}
+        self.n = self.forwarded = self.unauthorized = self.not_found = self.unavailable = 0
+        self.calls = self.calls_ok = self.let_through = 0
+        self.users = set()
+        self.check_start()
+
+    def check_start(self):
+        rs, head = self.rs, self.head
+        if rs.get("platform") != "chatgpt":
+            head.append(f"run_start's platform {rs.get('platform')!r} is not chatgpt")
+        if self.line is None:
+            head.append("the policy has no `hook chatgpt` line, but the stream is a ChatGPT hook run's")
+            return
+        for k, want in (("issuer", self.issuer), ("base", self.base),
+                        ("clients", ",".join(self.clients) or None), ("user_header", self.header)):
+            if rs.get(k) != want:
+                head.append(f"run_start's {k} {rs.get(k)!r} is not the policy's ({want or 'none'})")
+        if rs.get("gateways") != self.gateways:
+            head.append(f"run_start's gateways {rs.get('gateways')!r} are not the policy's ({self.gateways})")
+        want = [{"route": r, "gateway": g} for r, g in self.routes]
+        if rs.get("routes") != want or any(r is None for r, _ in self.routes):
+            head.append(f"run_start's routes {rs.get('routes')!r} are not the policy's gateways' under its base "
+                        f"({[(r, g) for r, g in self.routes]})")
+        for k, what in (("hooks_helper_sha256", "the body parser"), ("secrets_binary_sha256", "warden-secrets"),
+                        ("proxy_binary_sha256", "warden-proxy")):
+            if not (isinstance(rs.get(k), str) and HEX64.fullmatch(rs[k])):
+                head.append(f"run_start has no hash of {what} ({k})")
+        if type(rs.get("hooks_argument_pointers")) is not int or rs["hooks_argument_pointers"] < 0:
+            head.append("run_start does not count the argument pointers the parser was given")
+        px = rs.get("proxy")
+        if not (isinstance(px, dict) and px.get("mode") == "sni" and type(px.get("pid")) is int and
+                type(px.get("uid")) is int and px["uid"] != 0):
+            head.append(f"run_start's proxy {px!r} is not the gateways' warden-proxy, running as a user not root")
+        if "dry_run" in rs and rs["dry_run"] is not True:
+            head.append(f"run_start's dry_run {rs['dry_run']!r} is not true (a run that enforces leaves it out)")
+        if self.dry and rs.get("credentials"):
+            head.append("run_start of a dry run lists credentials (a dry run takes none)")
+        extra = [f for f in HOOK_RUN_FIELDS if f in rs and f not in ("proxy", "credentials")]
+        if extra:
+            head.append(f"run_start of a hook run carries an agent's fields: {', '.join(extra)}")
+
+    def claims(self, where, e, ans):
+        """D3: a forwarded request's claims, as the Warden checked them"""
+        problems = self.problems
+        has = [k for k in CHATGPT_CLAIMS if k in e]
+        if ans in ("unauthorized", "not_found"):
+            if has:
+                problems.append(f"{where}: answered {ans}, but its record holds {', '.join(has)}: a token that "
+                                f"failed, or was not read, has no claims (D3)")
+            return
+        if ans == "refused" and not has:
+            return                           # its token could not be checked
+        iss, sub, cl = e.get("chatgpt_iss"), e.get("chatgpt_sub"), e.get("chatgpt_client")
+        exp, ts = e.get("chatgpt_token_exp"), e.get("timestamp_ns")
+        if iss != self.issuer:
+            problems.append(f"{where}: taken with a token of the issuer {iss!r}, not the policy's ({self.issuer}) (D3)")
+        if not (isinstance(sub, str) and 0 < len(sub) <= 255):
+            problems.append(f"{where}: taken with a token without its subject (sub) (D3)")
+        if self.clients and cl not in self.clients:
+            problems.append(f"{where}: taken with a token of the client {cl!r}, not one of the policy's "
+                            f"({','.join(self.clients)}) (D3)")
+        if "chatgpt_client" in e and not (isinstance(cl, str) and cl):
+            problems.append(f"{where}: a malformed client")
+        if "chatgpt_email" in e and not (isinstance(e["chatgpt_email"], str) and e["chatgpt_email"]):
+            problems.append(f"{where}: a malformed email")
+        for k in ("chatgpt_token_sha256", "chatgpt_jti_sha256"):
+            if (k in e or k == "chatgpt_token_sha256") and not (isinstance(e.get(k), str) and HEX64.fullmatch(e[k])):
+                problems.append(f"{where}: its token or jti recorded otherwise than as a SHA-256 ({k}) (D10)")
+        if type(exp) is not int:
+            problems.append(f"{where}: taken without its token's expiry (chatgpt_token_exp)")
+        elif type(ts) is int and (exp + CHATGPT_SKEW_S) * 10**9 + 10**9 < ts:
+            problems.append(f"{where}: taken with a token that expired at {exp}, more than {CHATGPT_SKEW_S} s "
+                            f"before it (D3)")
+
+    def ev(self, e, pos):
+        event = e.get("event")
+        if event == "proxy_close":
+            self.close(e)
+            return
+        if event != "chatgpt_request":
+            return
+        problems = self.problems
+        n = e.get("chatgpt_request")
+        self.n += 1
+        if type(n) is not int or n != self.last + 1:
+            problems.append(f"chatgpt_request {n!r} where request {self.last + 1} was expected (a request is "
+                            f"missing or repeated)")
+            if type(n) is not int:
+                return
+        self.last = n
+        where = f"chatgpt_request {n}"
+        ans, rule, route, gw = e.get("answer"), e.get("rule"), e.get("chatgpt_route"), e.get("mcp_gateway")
+        if CHATGPT_ANSWERS.get(ans) != rule or not isinstance(rule, str):
+            problems.append(f"{where}: answered {ans!r} by {rule!r}, which the Warden does not write")
+            return
+        if e.get("dry_run") is not self.dry:
+            problems.append(f"{where}: dry_run {e.get('dry_run')!r} in a run that {'is' if self.dry else 'is not'} "
+                            f"a dry run")
+        if type(e.get("latency_us")) is not int or e["latency_us"] < 0:
+            problems.append(f"{where}: without its latency")
+        sid = e.get("mcp_session_id")
+        if sid is not None and not (isinstance(sid, str) and re.fullmatch(r"[\x21-\x7e]{1,255}", sid)):
+            problems.append(f"{where}: a malformed Mcp-Session-Id")
+        why = e.get("why")
+        if (ans == "forwarded") == (isinstance(why, str) and bool(why)):
+            problems.append(f"{where}: answered {ans} {'with' if ans == 'forwarded' else 'without'} why")
+        # D12: the route is one of the policy's exactly when it was not not_found
+        want_gw = self.gw_of.get(route) if isinstance(route, str) else None
+        if ans == "not_found":
+            self.not_found += 1
+            if want_gw is not None or gw is not None:
+                problems.append(f"{where}: answered not_found, but {route!r} is the route of {want_gw or gw}")
+        elif want_gw is None:
+            problems.append(f"{where}: answered {ans} on {route!r}, which is no route of the policy (D12)")
+        elif gw != want_gw:
+            problems.append(f"{where}: on the route {route}, recorded for the gateway {gw!r}, not its own "
+                            f"({want_gw})")
+        self.claims(where, e, ans)
+        cid = e.get("proxy_conn")
+        if ans != "forwarded":
+            if ans == "unauthorized":
+                self.unauthorized += 1
+            elif ans == "refused":
+                self.unavailable += 1
+            if cid is not None:
+                problems.append(f"{where}: answered {ans}, but handed connection {cid!r} (only a forwarded "
+                                f"request is)")
+            return
+        self.forwarded += 1
+        if type(cid) is not int or cid <= self.last_conn or cid in self.conn:
+            problems.append(f"{where}: forwarded on connection {cid!r}, not a new one")
+            return
+        self.last_conn = cid
+        sub = e.get("chatgpt_sub")
+        self.users.add(sub)
+        self.conn[cid] = {"n": n, "gw": want_gw, "sub": sub, "proxy": None, "mcp": 0, "closed": False,
+                          "dialed": False}
+        self.handoff(cid)
+
+    def rec(self, rec, pos):
+        seq, problems = rec.get("seq"), self.problems
+        act = rec.get("action")
+        if act not in ("net.proxy", "net.request", "net.mcp"):
+            problems.append(f"seq {seq}: a {act} record in a ChatGPT hook run, which decides only ChatGPT's calls")
+            return
+        if rec.get("agent_pid") != 0 or rec.get("obo") != ["agent"]:
+            problems.append(f"seq {seq}: a ChatGPT call recorded for agent pid {rec.get('agent_pid')!r} "
+                            f"({rec.get('obo')!r}): no agent runs")
+        cid = rec.get("proxy_conn")
+        c = self.conn.get(cid) if type(cid) is int else None
+        if c is None or c["closed"]:
+            problems.append(f"seq {seq}: a {act} decision on connection {cid!r}, which no forwarded ChatGPT request "
+                            f"was handed" + (" (it was closed)" if c else ""))
+            return
+        n, gw = c["n"], c["gw"]
+        where = f"seq {seq} (chatgpt_request {n})"
+        if act != "net.request" and rec.get("chatgpt_request") != n:
+            problems.append(f"{where}: names chatgpt_request {rec.get('chatgpt_request')!r}, not its connection's")
+        m = re.fullmatch(r"https://([^/:]+:[0-9]+)/.*", gw or "")
+        hp = m.group(1) if m else None
+        dfin, rule = rec.get("decision_final"), rec.get("rule")
+        if act == "net.proxy":
+            if c["proxy"] is not None:
+                problems.append(f"{where}: a second net.proxy decision on connection {cid}")
+                return
+            c["proxy"] = rule
+            if rule == "chatgpt_route":
+                if dfin != "DENY" or rec.get("target") == hp:
+                    problems.append(f"{where}: refused as off its route, but decided {dfin!r} on its own gateway "
+                                    f"{rec.get('target')!r}")
+                return
+            if rec.get("target") != hp or rec.get("resolved") != hp:
+                problems.append(f"{where}: its connection decided on {rec.get('target')!r}, not on its route's "
+                                f"gateway ({hp})")
+            if dfin == "ALLOW":
+                c["dialed"] = True
+                if rule not in PROXY_ALLOW_RULES or rec.get("policy_line") != -1 or rec.get("gateway") is not True or \
+                        rec.get("inspected") is not True or any(k in rec for k in ("cert_rule", "cert_witness")):
+                    problems.append(f"{where}: its connection allowed by {rule!r} (policy line "
+                                    f"{rec.get('policy_line')!r}), not by its `mcp gateway` line as a gateway's, read")
+            return
+        if c["proxy"] != "proxy_dialed":
+            problems.append(f"{where}: a {act} decision on connection {cid}, which was never dialed")
+            return
+        if act == "net.request":
+            # D12: only a request that is not a POST to its gateway is decided as one, and refused
+            if dfin != "DENY" or rule != "chatgpt_route" or rec.get("target") == f"POST {gw}":
+                problems.append(f"{where}: a request {rec.get('target')!r} decided {dfin!r} by {rule!r}: on a "
+                                f"ChatGPT connection only a POST to {gw} is a call, and anything else is refused "
+                                f"(chatgpt_route)")
+            return
+        c["mcp"] += 1
+        self.calls += 1
+        if c["mcp"] > 1:
+            problems.append(f"{where}: a second MCP call on connection {cid} (one request, one connection)")
+        if rec.get("mcp_url") != gw:
+            problems.append(f"{where}: an MCP call to {rec.get('mcp_url')!r}, not its route's gateway ({gw})")
+        if rec.get("chatgpt_sub") != c["sub"]:
+            problems.append(f"{where}: an MCP call by {rec.get('chatgpt_sub')!r}, not its request's user "
+                            f"({c['sub']!r})")
+        for k in ("openai_subject", "openai_session"):
+            if k in rec and not (isinstance(rec[k], str) and rec[k]):
+                problems.append(f"{where}: a malformed {k}")
+        for k in ("openai_user_location", "openai_user_agent", "openai/userLocation", "openai/userAgent"):
+            if k in rec:
+                problems.append(f"{where}: holds {k}, which is dropped from the record (D6)")
+        if "enforced" in rec and (not self.dry or dfin == "ALLOW"):
+            problems.append(f"{where}: {'an allowed call' if dfin == 'ALLOW' else 'a refusal in a run that enforces'} "
+                            f"marked enforced {rec['enforced']!r}")
+        if dfin == "ALLOW":
+            self.calls_ok += 1
+        elif self.dry and rec.get("enforced") is False:
+            self.let_through += 1
+        elif self.dry and rule not in ("mcp_unreadable", "mcp_header_mismatch", "max_body", "chatgpt_token_forwarded"):
+            problems.append(f"{where}: an MCP call refused in a dry run, not marked as let through")
+
+    def close(self, e):
+        cid = e.get("proxy_conn")
+        c = self.conn.get(cid) if type(cid) is int else None
+        n = e.get("chatgpt_request")
+        if c is None:
+            self.problems.append(f"a proxy_close of connection {cid!r}, which no forwarded ChatGPT request was "
+                                 f"handed" + (f" (it names chatgpt_request {n})" if n is not None else ""))
+            return
+        where = f"connection {cid} (chatgpt_request {c['n']})"
+        if c["closed"]:
+            return                           # ClosesCheck says so
+        c["closed"] = True
+        if n != c["n"]:
+            self.problems.append(f"{where}: its close names chatgpt_request {n!r}")
+        if e.get("why") == "unreported":
+            return
+        st, sh, down = e.get("upstream_http_status"), e.get("response_sha256"), e.get("bytes_down")
+        if type(st) is not int or not 0 <= st <= 999 or not (isinstance(sh, str) and HEX64.fullmatch(sh)):
+            self.problems.append(f"{where}: closed without the server's HTTP status and the SHA-256 of the answer "
+                                 f"relayed (D6)")
+        elif type(down) is int and (down == 0) != (sh == EMPTY_SHA256):
+            self.problems.append(f"{where}: {down} byte(s) relayed back, with the SHA-256 of "
+                                 f"{'nothing' if sh == EMPTY_SHA256 else 'something'}")
+
+    def finish(self, meta, complete):
+        if complete:
+            for cid, c in sorted(self.conn.items()):
+                if c["dialed"] and not c["closed"]:
+                    self.tail.append(f"connection {cid} (chatgpt_request {c['n']}): dialed, never closed")
+                elif c["proxy"] is None:
+                    self.tail.append(f"connection {cid} (chatgpt_request {c['n']}): forwarded, never decided")
+        end = meta.get("run_end")
+        if not isinstance(end, dict):
+            return
+        if end.get("mode") != "hooks" or end.get("frames") != 0:
+            self.tail.append(f"run_end's mode {end.get('mode')!r} ({end.get('frames')!r} frames) is not a ChatGPT "
+                             f"hook run's")
+        if end.get("chatgpt_requests") != self.n:
+            self.tail.append(f"run_end counts {end.get('chatgpt_requests')!r} ChatGPT requests, the stream holds "
+                             f"{self.n}")
+        if type(end.get("helper_restarts")) is not int or end["helper_restarts"] < 0:
+            self.tail.append("run_end does not count the body parser's restarts")
+        if self.dry:
+            if end.get("dry_run") is not True or end.get("not_enforced") != self.let_through:
+                self.tail.append(f"run_end of a dry run counts {end.get('not_enforced')!r} calls let through, the "
+                                 f"stream holds {self.let_through}")
+        elif "dry_run" in end or "not_enforced" in end:
+            self.tail.append("run_end of a run that enforces says it was a dry run")
+
+
 def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_ports, launches_policy,
-                       openas_policy):
+                       openas_policy, pcreds=(), pcred_rules=None, pcred_auds=None, cnotes=None):
     """v1.55: run_start says "mode":"hooks": the checks a hook run's records need"""
     k = {}
     try:
@@ -6991,6 +7347,8 @@ def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, 
     if rs.get("platform") == "copilot-studio":                     # v1.56
         k["hooks"] = CopilotCheck(rs, run, line, sec["hooks"], sec["hooks_head"], sec["hooks_tail"],
                                   k["refused_req"], k["mcp_args"])
+    elif rs.get("platform") == "chatgpt":                          # v1.57 step 4
+        return chatgpt_start_checks(a, rs, run, sec, res, prules, k, line, pcreds, pcred_rules, pcred_auds, cnotes)
     else:
         k["hooks"] = HooksCheck(rs, run, line[2] if line and line[1] == "claude" else None, sec["hooks"],
                                 sec["hooks_head"], sec["hooks_tail"], k["refused_req"], k["mcp_args"])
@@ -6999,6 +7357,47 @@ def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, 
                  lambda r, pos, line: k["hooks"].rec(r, pos)]
     k["evs"] = [lambda e, before, line: k["grants"].ev(e),
                 lambda e, before, line: k["hooks"].ev(e)]
+    return k
+
+
+def chatgpt_start_checks(a, rs, run, sec, res, prules, k, line, pcreds, pcred_rules, pcred_auds, cnotes):
+    """v1.57 step 4 (D10): a ChatGPT hook run's checks. Its calls are a
+    v1.43 gateway's, so the gateway's checks read them as they read an
+    agent's (the connections, their requests and calls, their closes, the
+    credentials), each connection handed on by its forwarded request
+    (ChatgptCheck) where an agent's is by its connect"""
+    try:
+        urls = policy_gateway_urls(a.checker, a.policy)
+    except (OSError, ValueError) as e:
+        sec["proxied"].append(f"checker failed on the policy's gateways: {e}")
+        urls = []
+    gws = {re.sub(r"^https://([^/]+)/.*$", r"\1", u) for u in urls}
+    k["loop"].chatgpt = True
+    k["dialed"], k["narrowed"] = Spool(), Spool()
+    k["proxied"] = ProxiedCheck(res, sec["proxied"], k["dialed"], None, None, None, gws, chatgpt=True)
+    k["closes"] = ClosesCheck(sec["closes"])
+    k["requests"] = RequestsCheck(prules, sec["requests"], k["refused_req"], gws, k["mcp_args"], k["narrowed"],
+                                  chatgpt=True)
+    k["creds"] = CredentialsCheck(list(pcreds or ()), pcred_rules or {}, pcred_auds or {}, rs, sec,
+                                  cnotes if cnotes is not None else [], bool(k["apv"] and k["apv"].get("issuers")))
+
+    def handoff(cid):
+        k["proxied"].handoffs.add(cid)
+        k["proxied"].port.setdefault(cid, 80)
+    k["hooks"] = ChatgptCheck(rs, run, line, urls, sec["hooks"], sec["hooks_head"], sec["hooks_tail"], handoff)
+    k["recs"] = [lambda r, pos, ln: k["grants"].rec(r),
+                 lambda r, pos, ln: k["loop"].rec(r, pos),
+                 lambda r, pos, ln: k["hooks"].rec(r, pos),
+                 lambda r, pos, ln: k["proxied"].rec(r, pos),
+                 lambda r, pos, ln: k["closes"].rec(r, pos),
+                 lambda r, pos, ln: k["requests"].rec(r, pos),
+                 lambda r, pos, ln: k["creds"].rec(r, ln)]
+    k["evs"] = [lambda e, before, ln: k["grants"].ev(e),
+                lambda e, before, ln: k["hooks"].ev(e, before),
+                lambda e, before, ln: k["proxied"].ev(e),
+                lambda e, before, ln: k["closes"].ev(e, before),
+                lambda e, before, ln: k["requests"].ev(e),
+                lambda e, before, ln: k["creds"].ev(e, ln)]
     return k
 
 
@@ -7021,7 +7420,28 @@ def report_hooks(a, meta, sec, k, integrity, run, warden, complete, nrec, prules
                     sec["certs"].append(f"seq {seq}: certificate for {resolved!r} refused: {o.get('why')}")
     check_refused_requests(a.checker, a.policy, prules, k["refused_req"], sec["refreq"])
     nargs, nhashed, ncompared = check_mcp_arguments(a.checker, a.policy, k["mcp_args"], sec["refreq"], prules)
-    if isinstance(hk, CopilotCheck):                                # v1.56
+    if isinstance(hk, ChatgptCheck):                                # v1.57 step 4
+        pcloses = k["closes"].finish(complete)
+        if prules:
+            check_dialed_denies(a.checker, a.policy, prules, k["dialed"], sec["dialed"], None)
+        nnarrowed = check_narrowed(a.checker, a.policy, k["narrowed"], sec["refreq"])
+        ncarried, nswap_refused, revoked = k["creds"].finish(complete)
+        print(f"varek_audit: run {run} (Warden {warden}, ChatGPT hooks{', DRY RUN' if hk.dry else ''}, "
+              f"{'complete' if complete else 'INCOMPLETE'}), {nrec} records for {hk.n} requests ({hk.forwarded} "
+              f"forwarded, {hk.unauthorized} unauthorized, {hk.not_found} on no route, {hk.unavailable} "
+              f"unavailable), {hk.calls} calls ({hk.calls_ok} allowed), {pcloses} closes, {checked} certificates "
+              f"re-checked, {len(k['refused_req'])} refusals asked of the policy again")
+        print(f"varek_audit: hooks: issuer {hk.issuer}, base {hk.base}"
+              + (f", clients {','.join(hk.clients)}" if hk.clients else "")
+              + (f", user header {hk.header}" if hk.header else "")
+              + f"; {len(hk.routes)} route(s), {len(hk.users)} user(s)"
+              + (f"; {hk.let_through} refused call(s) let through" if hk.dry else ""))
+        if nnarrowed:
+            print(f"varek_audit: {nnarrowed} call(s) narrowed by their rule's drops and sets, each checked")
+        if k["creds"].creds or revoked:
+            print(f"varek_audit: credentials: {len(k['creds'].creds)} named, {ncarried} requests carried one, "
+                  f"{nswap_refused} swaps refused{', the run was revoked' if revoked else ''}")
+    elif isinstance(hk, CopilotCheck):                              # v1.56
         print(f"varek_audit: run {run} (Warden {warden}, Copilot Studio hooks{', DRY RUN' if hk.dry else ''}, "
               f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records in {hk.frames} requests "
               f"({hk.allowed} answered allow, {hk.denied} block, {hk.validates} validations, {hk.unauthorized} "
@@ -7407,7 +7827,8 @@ def main(argv=None):
                     (integ.chained and rs.get("log_pubkey") is None and bool(a.anchor))
                 if rs.get("mode") == "hooks":                                  # v1.55: a hook run
                     checks.update(hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy,
-                                                     proxy_ports, launches_policy, openas_policy))
+                                                     proxy_ports, launches_policy, openas_policy, pcreds,
+                                                     pcred_rules, pcred_auds, cnotes))
                 else:
                     checks.update(start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy,
                                                proxy_ports, launches_policy, openas_policy, wild_policy,

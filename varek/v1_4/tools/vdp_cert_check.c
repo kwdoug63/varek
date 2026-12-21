@@ -595,8 +595,17 @@ args_ok:;
      * place of "on" in inspecting mode, and last "passthrough NAME..." if
      * the policy names passthrough hosts. */
     if (!strcmp(argv[2], "proxy")) {
-        if (!pol.proxy) printf("off\n");
-        else {
+        if (!pol.proxy) {
+            /* v1.57 step 4: a `hook chatgpt` policy has gateways and no
+             * `proxy on` (the Warden starts the proxy for them itself):
+             * "off", then its gateways' URLs (canonical) */
+            printf("off");
+            if (pol.ngw) {
+                printf(" gateway");
+                for (size_t k = 0; k < pol.ngw; k++) printf(" %s", pol.gw_url[k]);
+            }
+            printf("\n");
+        } else {
             const char *mode = pol.proxy_inspect ? "inspect" : "on";
             if (!pol.proxy_nports) printf("%s 80 443", mode);
             else {

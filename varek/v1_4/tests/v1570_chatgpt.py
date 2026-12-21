@@ -33,13 +33,11 @@ headers, and which of its tokens it was given.
 """
 import base64
 import hashlib
-import http.server
 import json
 import os
 import re
 import signal
 import socket
-import ssl
 import struct
 import subprocess
 import sys
@@ -47,14 +45,9 @@ import tempfile
 import threading
 import time
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
-from cryptography.x509.oid import NameOID
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from v1560_standins import cert, rjwk, tls_pair  # noqa: E402
+from v1570_standins import Idp, Rproxy, ask as gpt_ask, gw_certs, pki  # noqa: E402
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
@@ -83,59 +76,7 @@ def b64(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
-# ---------------------------------------------------------------------------
-# the stand-in OIDC provider: discovery and keys, over HTTPS with a CA of its own
-class Idp:
-    def __init__(self, d):
-        os.makedirs(d, exist_ok=True)
-        self.keys = {k: rsa.generate_private_key(public_exponent=65537, key_size=2048) for k in ("k1", "rogue")}
-        self.hits = []
-        idp = self
-
-        class H(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def do_GET(self):
-                idp.hits.append(self.path)
-                if self.path == "/idp/.well-known/openid-configuration":
-                    body, code = json.dumps({"issuer": idp.iss, "jwks_uri": idp.iss + "/jwks",
-                                             "authorization_endpoint": idp.iss + "/authorize",
-                                             "token_endpoint": idp.iss + "/token"}).encode(), 200
-                elif self.path == "/idp/jwks":
-                    body, code = json.dumps({"keys": [rjwk("k1", idp.keys["k1"])]}).encode(), 200
-                else:
-                    body, code = b"{}", 404
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.srv.daemon_threads = True
-        self.srv.socket = tls_pair(d, "idp").wrap_socket(self.srv.socket, server_side=True)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-        self.port = self.srv.server_port
-        self.iss = f"https://localhost:{self.port}/idp"
-        self.conf = os.path.join(d, "conf")
-        with open(self.conf, "w") as f:
-            f.write(f"oidc_ca = {os.path.join(d, 'ca.pem')}\n")
-        os.chmod(self.conf, 0o600)
-
-    def mint(self, aud, key="k1", kid="k1", drop=(), claim="aud", **kw):
-        now = int(time.time())
-        c = {"iss": self.iss, claim: aud, "sub": "user-ana", "azp": CLIENT, "email": "ana@example.com",
-             "iat": now - 5, "nbf": now - 5, "exp": now + 3600, "jti": "jti-" + os.urandom(6).hex()}
-        c.update(kw)
-        for x in drop:
-            c.pop(x, None)
-        h = {"alg": "RS256", "typ": "JWT", "kid": kid}
-        si = (b64(json.dumps(h).encode()) + "." + b64(json.dumps(c).encode())).encode()
-        return si.decode() + "." + b64(self.keys[key].sign(si, padding.PKCS1v15(), hashes.SHA256()))
-
-
-IDP = Idp(os.path.join(OUT, "idp"))
+IDP = Idp(os.path.join(OUT, "idp"), CLIENT)
 ISS = IDP.iss
 
 # ---------------------------------------------------------------------------
@@ -145,23 +86,7 @@ X = tempfile.mkdtemp(prefix="v1570x.", dir="/tmp")
 os.chmod(X, 0o755)
 
 
-def gw_certs():
-    ck = ec.generate_private_key(ec.SECP256R1())
-    cn = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "VAREK v1.57 test root")])
-    ca = cert("VAREK v1.57 test root", ck, cn, ck, True)
-    sk = ec.generate_private_key(ec.SECP256R1())
-    sc = cert("omcp.example.com", sk, cn, ck, False, san=[x509.DNSName("omcp.example.com")])
-    pem = serialization.Encoding.PEM
-    with open(os.path.join(X, "s.pem"), "wb") as f:
-        f.write(sc.public_bytes(pem))
-    with open(os.path.join(X, "s.key"), "wb") as f:
-        f.write(sk.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    with open(os.path.join(X, "bundle.pem"), "wb") as f:
-        f.write(open(ssl.get_default_verify_paths().openssl_cafile, "rb").read() + ca.public_bytes(pem))
-    os.chmod(os.path.join(X, "bundle.pem"), 0o644)
-
-
-gw_certs()
+gw_certs(X)
 HOSTIP = (lambda s: (s.connect(("10.255.255.255", 1)), s.getsockname()[0])[1])(
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
 TOKV = "omcp-token-" + os.urandom(12).hex()
@@ -281,42 +206,8 @@ class Hooks:
 
     def ask(self, token=None, route=ROUTE, session="", deadline=0, flags=GPT, magic=MAGIC, raw=None, timeout=15):
         """the front's request: (status, json, fd or None), or None"""
-        tk = (IDP.mint(ROUTE) if token is None else token).encode()
-        rt = route.encode()
-        meta = struct.pack("<II136s", len(tk), len(rt), session.encode())
-        body = meta + tk + rt if raw is None else raw
-        s = socket.socket(socket.AF_UNIX)
-        s.settimeout(timeout)
-        fd = None
-        try:
-            s.connect(self.sock)
-            s.sendall(struct.pack("<IIQQ", magic, flags, len(body), deadline) + body)
-            h, anc, _, _ = s.recvmsg(4, socket.CMSG_LEN(struct.calcsize("i")))
-            for lvl, typ, data in anc:
-                if lvl == socket.SOL_SOCKET and typ == socket.SCM_RIGHTS:
-                    fd = struct.unpack("i", data[:4])[0]
-            while 0 < len(h) < 4:
-                c = s.recv(4 - len(h))
-                if not c:
-                    break
-                h += c
-            if len(h) < 4:
-                return None
-            m = struct.unpack("<I", h)[0]
-            d = b""
-            while len(d) < m:
-                c = s.recv(m - len(d))
-                if not c:
-                    return None
-                d += c
-            st, _, js = d.decode().partition(" ")
-            return int(st), json.loads(js), fd
-        except (OSError, ValueError):
-            if fd is not None:
-                os.close(fd)
-            return None
-        finally:
-            s.close()
+        return gpt_ask(self.sock, IDP.mint(ROUTE) if token is None else token, route, session, deadline, flags,
+                       magic, raw, timeout)
 
     def call(self, body, token=None, session="", headers=None, path=None, host=None, method="POST", raw=None,
              timeout=15, **kw):
@@ -693,118 +584,35 @@ def main():
     check("... and run_end says it was a dry run", rc == 0 and end.get("dry_run") is True and
           end.get("chatgpt_requests") == 2, f"rc {rc} {json.dumps(end)[:300]}")
 
+    # v1.57 step 4: a signed run (--sign-key), its stream for tests/v1570_audit.py (OUT/s.jsonl, its key's
+    # public half OUT/s.key.pub)
+    kg = os.path.join(os.path.dirname(HERE), "tools", "varek_keygen")
+    if not os.access(kg, os.X_OK):
+        print("  SKIP   a signed run (tools/varek_keygen not built)")
+        return
+    key = os.path.join(OUT, "s.key")
+    for x in (key, key + ".pub"):
+        if os.path.exists(x):
+            os.unlink(x)
+    subprocess.run([kg, key], check=True, capture_output=True)
+    h = Hooks("s", pol("s", STD), "--sign-key", key, "--checkpoint-every", "2")
+    r = h.call(INIT)
+    ss = r[3].get("mcp-session-id", "")
+    got_ = [r[2]] + [h.call(b, session=ss)[2] for b in (
+        tcall("search-osdk-todo-task", {"project_id": "ENG"}, rid=2), tcall("delete-osdk-todo-task", {"id": "t1"}, rid=3),
+        rpc("resources/list", rid=4))]
+    a = h.ask(token="")
+    rc = h.stop()
+    sigs = [r.get("event") for r in h.recs() if "sig" in r]
+    check("a signed run (--sign-key): initialize, an allowed call, a refused tool, another method refused, no "
+          "token; run_start, a checkpoint every 2 decisions and run_end signed", rc == 0 and
+          got_ == [200, 200, 200, 403] and a is not None and a[0] == 401 and sigs[:1] == ["run_start"] and
+          sigs[-1:] == ["run_end"] and sigs.count("checkpoint") >= 4, f"rc {rc} {got_} {a and a[:2]} {sigs}")
+
 
 # ---------------------------------------------------------------------------
 # sections 5 to 7: step 3, the front (varek hooks serve and check --platform chatgpt)
 HOOKS = os.path.join(os.path.dirname(HERE), "tools", "varek_hooks.py")
-PEM = serialization.Encoding.PEM
-
-
-def pki(d):
-    """the public name's CA and certificate (varek.example.com), and a
-    stand-in OpenAI Connectors CA with a client certificate (its SAN
-    mtls.prod.connectors.openai.com) and one from another CA"""
-    import datetime
-    os.makedirs(d, exist_ok=True)
-    out = {}
-
-    def ca(name):
-        k = ec.generate_private_key(ec.SECP256R1())
-        n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
-        return k, n, cert(name, k, n, k, True)
-
-    def write(name, c, k):
-        p = os.path.join(d, name)
-        with open(p + ".pem", "wb") as f:
-            f.write(c.public_bytes(PEM))
-        with open(p + ".key", "wb") as f:
-            f.write(k.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-        os.chmod(p + ".key", 0o600)
-        out[name] = (p + ".pem", p + ".key")
-
-    def client(cn, ck, cname):
-        k = ec.generate_private_key(ec.SECP256R1())
-        t = datetime.datetime.now(datetime.timezone.utc)
-        c = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
-             .issuer_name(cname).public_key(k.public_key()).serial_number(x509.random_serial_number())
-             .not_valid_before(t - datetime.timedelta(minutes=5)).not_valid_after(t + datetime.timedelta(days=2))
-             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-             .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
-             .add_extension(x509.SubjectAlternativeName([x509.DNSName(cn)]), critical=False)
-             .sign(ck, hashes.SHA256()))
-        return c, k
-
-    sk_, sn, sca = ca("VAREK v1.57 public-name test CA")
-    k = ec.generate_private_key(ec.SECP256R1())
-    write("server", cert("varek.example.com", k, sn, sk_, False, san=[x509.DNSName("varek.example.com")]), k)
-    with open(os.path.join(d, "server-ca.pem"), "wb") as f:
-        f.write(sca.public_bytes(PEM))
-    ok_, on, oca = ca("Stand-in OpenAI Connectors mTLS CA")
-    with open(os.path.join(d, "openai-ca.pem"), "wb") as f:
-        f.write(oca.public_bytes(PEM))
-    write("openai-client", *client("mtls.prod.connectors.openai.com", ok_, on))
-    xk, xn, _ = ca("Another CA")
-    write("other-client", *client("mtls.prod.connectors.openai.com", xk, xn))
-    return out, os.path.join(d, "server-ca.pem"), os.path.join(d, "openai-ca.pem")
-
-
-class Rproxy:
-    """a stand-in reverse proxy: TLS for varek.example.com, asking (or not)
-    for a client certificate from the stand-in OpenAI CA, the bytes relayed
-    to the front as they come"""
-
-    def __init__(self, server, ca, to_port, mtls=True):
-        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.ctx.load_cert_chain(*server)
-        if mtls:
-            self.ctx.verify_mode = ssl.CERT_REQUIRED
-            self.ctx.load_verify_locations(ca)
-        self.to = to_port
-        self.ls = socket.socket()
-        self.ls.bind(("127.0.0.1", 0))
-        self.ls.listen(32)
-        self.port = self.ls.getsockname()[1]
-        threading.Thread(target=self.run, daemon=True).start()
-
-    def run(self):
-        while True:
-            try:
-                c, _ = self.ls.accept()
-            except OSError:
-                return
-            threading.Thread(target=self.one, args=(c,), daemon=True).start()
-
-    def one(self, c):
-        try:
-            t = self.ctx.wrap_socket(c, server_side=True)
-        except (ssl.SSLError, OSError):
-            c.close()
-            return
-        b = socket.create_connection(("127.0.0.1", self.to))
-
-        def pump(src, dst):
-            try:
-                while True:
-                    x = src.recv(65536)
-                    if not x:
-                        break
-                    dst.sendall(x)
-            except OSError:
-                pass
-            try:
-                dst.shutdown(socket.SHUT_WR)
-            except OSError:
-                pass
-
-        th = threading.Thread(target=pump, args=(b, t), daemon=True)
-        th.start()
-        pump(t, b)
-        th.join(30)
-        for x in (t, b):
-            x.close()
-
-    def stop(self):
-        self.ls.close()
 
 
 def free_port():

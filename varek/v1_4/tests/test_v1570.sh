@@ -63,7 +63,31 @@
 #      hooks check --platform chatgpt` through a stand-in reverse proxy that
 #      asks for a client certificate from a stand-in OpenAI CA: PASS with
 #      one, a token and --front, FAIL with another CA's, FAIL where no
-#      certificate is asked for unless --no-mtls, FAIL on another issuer.
+#      certificate is asked for unless --no-mtls, FAIL on another issuer;
+#      and a signed run (--sign-key), for section 8.
+#   8. step 4 (tests/v1570_audit.py): `varek_audit` on those streams (D10):
+#      each request numbered, answered by its answer's rule, on a route of the
+#      policy or not_found, a token that failed with no claims and no
+#      connection, a forwarded one with the policy's issuer and a client of
+#      its clients=, not expired past the skew, its token and jti only as
+#      SHA-256s; each connection a forwarded request's, dialed to its route's
+#      gateway by the gateway line, at most one call on it, by its user,
+#      decided as a gateway call (certificates re-checked, refusals asked
+#      again, arguments and narrowing read again), its close with the
+#      server's status and the answer's SHA-256; run_start and run_end a
+#      ChatGPT run's; the dry run verified, not enforced; the signed run
+#      under its pinned key. Then 22 forgeries, each refused. The OCSF export
+#      (each call an API Activity event, the IdP's user the actor, ChatGPT the
+#      client, the upstream the destination; each request an event), valid
+#      OCSF 1.9.0 and --verify'd.
+#   9. step 4 (tests/v1570_cross.py): the cross-check. tests/v1550_cross.py's
+#      calls and rules (written ones and 60 random ones, SEED=N repeats a
+#      run), decided by a local agent's proxy run and, on the same MCP server
+#      at the same address, by a ChatGPT Warden, each call a ChatGPT request
+#      with a token for the server's route and the agent's body byte for
+#      byte: the same object (the address and the arguments read), verdict,
+#      rule, rule text and arguments' SHA-256 under record-args=hash; the
+#      server sent the same calls, byte for byte; the stream audited.
 #
 #   test_v1570.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -256,6 +280,21 @@ else
     k="$(sed -n 's/^v1570_chatgpt: \([0-9]*\) checks.*/\1/p' <<<"$o")"
     n=$((n + ${k:-0}))
     [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_chatgpt.py did not finish"; tail -5 <<<"$o"; }; }
+
+    # 8: step 4, the audit and the OCSF export of those streams (tests/v1570_audit.py)
+    o="$(python3 -I "$HERE/tests/v1570_audit.py" "$OUT/chatgpt" "$OUT/audit" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1570_audit:'
+    k="$(sed -n 's/^v1570_audit: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_audit.py did not finish"; tail -5 <<<"$o"; }; }
+    echo
+
+    # 9: step 4, the cross-check against a local agent's proxy run (tests/v1570_cross.py; SEED=N repeats one)
+    o="$(python3 -I "$HERE/tests/v1570_cross.py" "$WARDEN" "$OUT/cross" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1570_cross:'
+    k="$(sed -n 's/^v1570_cross: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_cross.py did not finish"; tail -5 <<<"$o"; }; }
     echo
 fi
 
