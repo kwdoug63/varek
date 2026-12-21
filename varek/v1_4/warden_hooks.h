@@ -176,4 +176,35 @@ struct wh_cp {
     struct wh_call call;
 };
 
+/* v1.57 step 2 (docs/security/v1.57-chatgpt-enterprise.md): ChatGPT's calls
+ * to custom MCP servers, to a Warden whose policy has a `hook chatgpt` line.
+ *   front -> Warden: struct wh_front_req with flags WH_F_GPT, then body_len
+ *     bytes: struct wh_gpt_meta, token_len bytes (the bearer token, as sent
+ *     after "Bearer "), then route_len bytes (the request's route: the
+ *     policy's base, then its path, as `vdp_check POLICY chatgpt-routes`
+ *     prints it). Never the request's body: the front writes the request
+ *     itself, to the connection the Warden hands it.
+ *   Warden -> front: the 4-byte length, then "STATUS JSON":
+ *     200 {"proxy_conn":C,"chatgpt_request":N,"host":H,"path":P}, the
+ *       length's 4 bytes sent with one end of a TCP connection to
+ *       warden-proxy (SCM_RIGHTS). The front writes one request on it:
+ *       "POST P HTTP/1.1", "Host: H", the call's Content-Type, Accept,
+ *       Content-Length, Mcp-Session-Id and MCP-Protocol-Version, and
+ *       "Connection: close"; never Authorization. Then it relays what comes
+ *       back, until the connection closes.
+ *     401 {"error":"invalid_token","why":W,"chatgpt_request":N}: the token
+ *       fails D3's checks (the front answers 401 with its challenge);
+ *     404 {"error":"not_found","why":W,"chatgpt_request":N}: no route;
+ *     503 {"error":"unavailable","why":W,"chatgpt_request":N}: the Warden
+ *       could not check the token in time, or hand on a connection. */
+#define WH_F_GPT          4u
+#define WH_GPT_ROUTE_MAX  4616           /* = WS_MAX_AUD (VDP_HOOK_ROUTE_MAX, and its NUL) */
+struct wh_gpt_meta {
+    uint32_t token_len;                  /* at most WH_CP_TOKEN_MAX */
+    uint32_t route_len;                  /* 1 to WH_GPT_ROUTE_MAX - 1 */
+    char     session_id[136];            /* Mcp-Session-Id, cut to 135 bytes ("" : none) */
+};
+/* the front packs it as "<II136s" */
+_Static_assert(sizeof(struct wh_gpt_meta) == 144, "struct wh_gpt_meta is the front's 144 bytes");
+
 #endif

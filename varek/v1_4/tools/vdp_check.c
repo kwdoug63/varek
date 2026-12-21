@@ -213,7 +213,7 @@ int main(int argc, char **argv) {
     bool batch = argc >= 3 && !strcmp(argv[2], "batch"), grant = argc == 4 && !strcmp(argv[2], "grant");
     if (argc != 3 && !(argc == 4 && !strcmp(argv[2], "analyze") && !strcmp(argv[3], "automaton")) &&
         !(batch && argc <= 3 + MAX_GRANTS) && !grant) {
-        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow|propose|hook|copilot-map\n", argv[0]);
+        fprintf(stderr, "usage: %s <policy> lint|analyze [automaton]|batch [GRANT...]|grant GRANT|launches|mounts|openas|credentials|identity|labels|approvers|args|pointers|object|canon|policy-pointers|narrow|propose|hook|copilot-map|chatgpt-routes\n", argv[0]);
         return 2;
     }
     if (argc == 4 && !batch && !grant) vdp_reach_force_automaton = true;
@@ -446,7 +446,11 @@ int main(int argc, char **argv) {
     /* v1.55 step 1: the policy's `hook` line, as this parser read it
      * (vdp_cert_check and the oracle print the same line) */
     if (!strcmp(argv[2], "hook")) {
-        if (g_pol.hook_copilot)                                     /* v1.56 step 1 */
+        if (g_pol.hook_chatgpt)                                     /* v1.57 step 1 */
+            printf("hook chatgpt %s %s %s %s %d\n", g_pol.hook_issuer, g_pol.hook_base,
+                   g_pol.hook_clients[0] ? g_pol.hook_clients : "-",
+                   g_pol.hook_user_header[0] ? g_pol.hook_user_header : "-", g_pol.hook_line);
+        else if (g_pol.hook_copilot)                                /* v1.56 step 1 */
             printf("hook copilot %s %s %s %s %s %d\n", g_pol.hook_tenant, g_pol.hook_app, g_pol.hook_aud,
                    g_pol.hook_envs[0] ? g_pol.hook_envs : "-", g_pol.hook_agents[0] ? g_pol.hook_agents : "-",
                    g_pol.hook_line);
@@ -469,6 +473,24 @@ int main(int argc, char **argv) {
                 printf("%s\n", url);
         }
         free(ln);
+        return 0;
+    }
+    /* v1.57 step 1 (D12): each gateway's route under the `hook chatgpt`
+     * base, the URL ChatGPT is given for it (a token's aud must equal it),
+     * one a line: ROUTE<TAB>GATEWAY (the oracle prints the same lines) */
+    if (!strcmp(argv[2], "chatgpt-routes")) {
+        if (!g_pol.hook_chatgpt) {
+            fprintf(stderr, "%s: the policy has no `hook chatgpt` line\n", argv[1]);
+            return 1;
+        }
+        for (size_t g = 0; g < g_pol.ngw; g++) {
+            char ru[VDP_HOOK_ROUTE_MAX + 1];
+            if (vdp_chatgpt_route(&g_pol, g, ru, sizeof ru) < 0) {
+                fprintf(stderr, "%s: gateway %s has no route\n", argv[1], g_pol.gw_url[g]);
+                return 1;
+            }
+            printf("%s\t%s\n", ru, g_pol.gw_url[g]);
+        }
         return 0;
     }
     /* v1.46 step 1: the labels and the rules that name them, as this parser
@@ -618,7 +640,7 @@ int main(int argc, char **argv) {
              * launch or connection. */
             const vdp_rule_t *hr = &g_pol.rules[i];
             size_t hhl = strlen(hr->req_host), hsl = sizeof ".hooks.invalid" - 1;
-            if ((!g_pol.hook_line || g_pol.hook_copilot) && hr->kind == VDP_KIND_MCP &&
+            if ((!g_pol.hook_line || g_pol.hook_copilot || g_pol.hook_chatgpt) && hr->kind == VDP_KIND_MCP &&
                 (!strcmp(hr->req_host, "hooks.invalid") ||
                  (hhl > hsl && !strcmp(hr->req_host + hhl - hsl, ".hooks.invalid")))) {
                 printf("%s:%d: mcp rule can never fire: %s is a Claude Enterprise hook address, and the "
@@ -654,6 +676,21 @@ int main(int argc, char **argv) {
                     printf("%s:%d: mcp rule can never fire: no tool maps to it; a Copilot Studio tool's address is "
                            "https://KIND.copilot.invalid/, KIND one label of a-z 0-9, on port 443, at the path /\n",
                            argv[1], hr->line);
+                    dead++;
+                    continue;
+                }
+            }
+            /* v1.57 step 1 (D2): a `hook chatgpt` policy's calls are on its
+             * gateways only: ChatGPT reaches a server through its route */
+            if (hr->kind == VDP_KIND_MCP && g_pol.hook_chatgpt && !on_cop) {
+                bool on_gw = false;
+                for (size_t g = 0; g < g_pol.ngw; g++) {
+                    size_t ul = strlen(g_pol.gw_url[g]);
+                    if (!strncmp(hr->s.c, g_pol.gw_url[g], ul) && hr->s.c[ul] == '#') on_gw = true;
+                }
+                if (!on_gw) {
+                    printf("%s:%d: mcp rule can never fire: a `hook chatgpt` policy's calls are on its "
+                           "`mcp gateway` servers only, and this rule names none of them\n", argv[1], hr->line);
                     dead++;
                     continue;
                 }

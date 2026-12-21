@@ -232,6 +232,17 @@ static void px_close_record(uint64_t id, const char *why, const struct wp_close 
                    (unsigned long long)m->ms);
     if (m && !strcmp(why, "upstream_refused"))           /* section 5: what the upstream answered */
         fprintf(f, "\"upstream_status\":%u,", m->upstream_status);
+    /* v1.57 step 2 (D6, D10): a ChatGPT call's answer, as relayed: the
+     * server's HTTP status (0: it sent none), and its SHA-256 */
+    const struct gpt_conn *gc = gpt_find(id);
+    if (gc) {
+        fprintf(f, "\"chatgpt_request\":%" PRIu64 ",", gc->req);
+        if (m && m->hook) {
+            char hx[65];
+            vfips_bin2hex(hx, sizeof hx, m->hook_sha256, sizeof m->hook_sha256);
+            fprintf(f, "\"upstream_http_status\":%u,\"response_sha256\":\"%s\",", m->hook_status, hx);
+        }
+    }
     /* v1.26.1: an inspected connection: the server's certificate, and why a
      * handshake failed */
     if (m && m->inspected) {
@@ -299,8 +310,12 @@ static int px_closed(const struct wp_close *m) {
                 snprintf(r.why, sizeof r.why, "the connection ended before the call was read");
                 (void)px_mcpreq(g_syn_p, &r);
             }
+            /* v1.57 step 2: a ChatGPT call's close says so, and only its */
+            struct gpt_conn *gc = gpt_find(m->id);
+            if ((m->hook != 0) != (gc != NULL) || m->hook > 1 || (m->hook && m->hook_status > 999)) return -1;
             g_px_open[k] = g_px_open[--g_px_nopen];
             px_close_record(m->id, m->why, m);
+            if (gc) gc->used = false;
             return 0;
         }
     return -1;
@@ -538,6 +553,34 @@ static void px_request(const struct policy *p, const struct wp_req *m) {
      * the server. Any other way to the host (TLS, a CONNECT, plain HTTP on
      * another port) is refused, so its calls are never relayed unread. */
     int gw = vdp_gateway_of(&p->v, q->name);
+    /* v1.57 step 2 (D2): a ChatGPT call's connection, from the Warden's own
+     * hand-off: plain HTTP to its route's gateway host only, allowed by the
+     * policy's `mcp gateway` line itself (a `hook chatgpt` policy names no
+     * host rule: there is no agent), and dialed as a gateway's */
+    struct gpt_conn *gc = gpt_find(m->id);
+    if (g_hk_gpt) {
+        snprintf(a->target, sizeof a->target, "%s:%u", q->name, q->port);
+        snprintf(a->resolved, sizeof a->resolved, "%s:%u", q->name, q->port);
+        if (!gc || gc->opened || m->kind != PP_KIND_HTTP || m->port != 80 || gw < 0 ||
+            strcmp(p->v.gw_host[gc->gw], q->name)) {
+            if (gc && !gc->opened) {         /* its request's, and its slot freed: it is never opened */
+                size_t el = strlen(a->extra);
+                snprintf(a->extra + el, sizeof a->extra - el, "\"chatgpt_request\":%" PRIu64 ",", gc->req);
+                gc->used = false;
+            }
+            px_refuse(q, DEC_DENY, "chatgpt_route", EACCES);
+            return;
+        }
+        gc->opened = true;
+        q->gateway = true;
+        q->port = q->dport = p->v.gw_port[gc->gw];
+        snprintf(a->target, sizeof a->target, "%s:%u", q->name, q->port);
+        snprintf(a->resolved, sizeof a->resolved, "%s:%u", q->name, q->port);
+        size_t el = strlen(a->extra);
+        snprintf(a->extra + el, sizeof a->extra - el, "\"chatgpt_request\":%" PRIu64 ",", gc->req);
+        a->rule_index = -1;
+        gw = -1;
+    }
     if (gw >= 0) {
         if (m->kind == PP_KIND_HTTP && m->port == 80) {
             q->gateway = true;
@@ -551,7 +594,7 @@ static void px_request(const struct policy *p, const struct wp_req *m) {
     }
     snprintf(a->target, sizeof a->target, "%s:%u", q->name, q->port);
     snprintf(a->resolved, sizeof a->resolved, "%s:%u", q->name, q->port);
-    decision_t d_raw = policy_decide(p, a);
+    decision_t d_raw = gc ? DEC_ALLOW : policy_decide(p, a);
     /* v1.29: a dry run relays a name the policy refuses, as not enforced:
      * resolved like a wildcard's, charged to no budget; v1.36 step 7 (D6a):
      * not in a pod (dry_net_let) */
@@ -559,13 +602,13 @@ static void px_request(const struct policy *p, const struct wp_req *m) {
         px_refuse(q, d_raw, decision_rule_id(a, d_raw), EACCES);
         return;
     }
-    if (!a->dry && !certify(p, a)) {
+    if (!gc && !a->dry && !certify(p, a)) {
         log_line_start();
         fprintf(g_log, "[warden] certificate refused (record seq %" PRIu64 "): %s\n", g_records, a->check_why);
         px_refuse(q, d_raw, "certificate_refused", EACCES);
         return;
     }
-    if (!a->dry && hold_refuses(a)) {                     /* v1.35 step 4: outside the run's plan */
+    if (!gc && !a->dry && hold_refuses(a)) {              /* v1.35 step 4: outside the run's plan */
         px_refuse(q, d_raw, "outside_plan", EACCES);
         return;
     }
@@ -807,6 +850,8 @@ static bool px_mcp_variant(const struct policy *p, const char *url) {
     return false;
 }
 
+static bool g_px_gpt_route_bad;          /* v1.57 step 2: px_httpreq_decide refuses: not its route */
+
 static int px_httpreq(const struct policy *p, const struct wp_httpreq *m) {
     struct px_open *o = NULL;
     for (size_t k = 0; k < g_px_nopen; k++) if (g_px_open[k].id == m->id) o = &g_px_open[k];
@@ -831,6 +876,19 @@ static int px_httpreq(const struct policy *p, const struct wp_httpreq *m) {
      * is a URL without one, and a server could act on it) */
     uint64_t mcp_limit = 0;
     bool mcp_ep = false, mcp_var = false;
+    /* v1.57 step 2 (D12): a ChatGPT call is a POST to its route's gateway
+     * URL, and nothing else */
+    const struct gpt_conn *gc = gpt_find(m->id);
+    if (gc) {
+        char want[VDP_STR_MAX + 64];
+        snprintf(want, sizeof want, "POST https://%s:%u%s", p->v.gw_host[gc->gw], p->v.gw_port[gc->gw], gpt_gw_path(p, gc->gw));
+        if (strcmp(ob, want)) {
+            g_px_gpt_route_bad = true;
+            int r = px_httpreq_decide(p, o, m, false, false, PXH_DECIDE);
+            g_px_gpt_route_bad = false;
+            return r;
+        }
+    }
     if (ml == 4 && !memcmp(ob, "POST", 4)) {
         char url[VDP_STR_MAX + 1];
         snprintf(url, sizeof url, "%s", ob + 5);
@@ -875,12 +933,14 @@ static int px_httpreq_decide(const struct policy *p, struct px_open *o, const st
     a->subject = px_subject(m->id);
     memcpy(a->target, ob, ol + 1);
     memcpy(a->resolved, ob, ol + 1);
-    decision_t d_raw = mcp_ep || mcp_var ? DEC_DENY : policy_decide(p, a);
+    const bool gpt_bad = g_px_gpt_route_bad;                     /* v1.57 step 2 */
+    decision_t d_raw = mcp_ep || mcp_var || gpt_bad ? DEC_DENY : policy_decide(p, a);
     decision_t d_final = d_raw == DEC_ALLOW ? DEC_ALLOW : DEC_DENY;
-    const char *rule = mcp_ep ? "mcp_query" : mcp_var ? "mcp_endpoint_variant"
+    const char *rule = gpt_bad ? "chatgpt_route" : mcp_ep ? "mcp_query" : mcp_var ? "mcp_endpoint_variant"
                      : d_raw == DEC_ALLOW ? "request_allowed" : decision_rule_id(a, d_raw);
     /* v1.42 step 3b: held (no verdict yet), or a held one's refusal */
-    if (hold == PXH_DECIDE && !mcp_ep && !mcp_var && px_hold_take(a, d_raw, PXH_HTTP, m->id, m, sizeof *m, false, false)) {
+    if (hold == PXH_DECIDE && !mcp_ep && !mcp_var && !gpt_bad &&
+        px_hold_take(a, d_raw, PXH_HTTP, m->id, m, sizeof *m, false, false)) {
         free(a);
         return 0;
     }
@@ -913,8 +973,9 @@ static int px_httpreq_decide(const struct policy *p, struct px_open *o, const st
     }
     /* v1.29: a dry run relays a request the policy refuses, with no
      * credential and no body limit, as not enforced */
-    bool dry_allow = d_final != DEC_ALLOW && dry_let(a, rule);
+    bool dry_allow = d_final != DEC_ALLOW && !gpt_bad && dry_let(a, rule);
     if (d_final == DEC_ALLOW || dry_allow) snprintf(why, sizeof why, "%s", dry_allow ? "dry run" : "allowed");
+    else if (gpt_bad) snprintf(why, sizeof why, "a ChatGPT call is a POST to its route's MCP server only");
     else if (!strcmp(rule, "max_body"))
         snprintf(why, sizeof why, "its body is over max_body=%llu (policy line %d)", (unsigned long long)maxb,
                  a->policy_line);
@@ -1213,6 +1274,16 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     uint64_t maxb = 0;
     for (char *c = m->why; *c; c++) if (*c < ' ' || *c > '~' || *c == '"' || *c == '\\') *c = '?';
     const char *tok_rule = m->ok == WP_MCP_OK ? px_token_refused(o, m, why, sizeof why) : NULL;
+    /* v1.57 step 2 (D3): a ChatGPT call carries no token of its own (the
+     * proxy refuses one first; this holds whatever it read) */
+    const struct gpt_conn *gc = gpt_find(m->id);
+    if (gc && m->ok == WP_MCP_OK && m->token != WP_TOK_NONE) {
+        snprintf(why, sizeof why, "a ChatGPT call carries a bearer token of its own");
+        tok_rule = "chatgpt_token_forwarded";
+    }
+    /* D7: nothing is held for ChatGPT, which can't wait: a step_up is
+     * refused with its grant proposed, a defer refused at once */
+    if (gc && hold == PXH_DECIDE) hold = PXH_AGAIN;
     if (m->ok != WP_MCP_OK) {
         d_raw = d_final = DEC_DENY;
         rule = m->ok == WP_MCP_HEADERS ? "mcp_header_mismatch" : m->ok == WP_MCP_OVER ? "max_body" : "mcp_unreadable";
@@ -1315,6 +1386,15 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
         if (hold == PXH_REFUSE)
             snprintf(why, sizeof why, "held for a person's approval, which was not given (policy line %d)",
                      a->policy_line);
+        /* v1.57 step 2 (D7): ChatGPT can't wait, so a step_up or defer rule's
+         * call is refused at once, saying so, as a hook's is */
+        const vdp_rule_t *ru = gc && a->rule_index >= 0 && (size_t)a->rule_index < p->v.n &&
+                               !(a->why && !strcmp(a->why, "revoked")) ? &p->v.rules[a->rule_index] : NULL;
+        if (ru && d_raw == DEC_DENY && ru->verb == VDP_STEP_UP)
+            snprintf(why, sizeof why, "it needs a grant from %s (policy line %d), now proposed; ask again once it is "
+                     "approved", ru->su_approvers[0] ? ru->su_approvers : "root", ru->line);
+        else if (ru && d_raw == DEC_DENY && ru->verb == VDP_DEFER)
+            snprintf(why, sizeof why, "deferred by policy line %d, and ChatGPT can't wait", ru->line);
     }
     /* v1.29: a dry run relays a call the policy refuses (not one that could
      * not be read), with no credential, as not enforced */
@@ -1405,11 +1485,45 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
         snprintf(a->extra + el, sizeof a->extra - el, "\"credential\":\"%s\",\"credential_header\":\"%s\",",
                  p->v.creds[cr->cred - 1].name, cr->cred_hdr);
     }
+    /* v1.57 step 2 (D6, D10): a ChatGPT call's request and user, and what
+     * its _meta says of ChatGPT's own subject and session (recorded, not
+     * decided; its location and agent are not kept) */
+    if (gc) {
+        bool gcut = false;
+        el = strlen(a->extra);
+        snprintf(a->extra + el, sizeof a->extra - el, "\"chatgpt_request\":%" PRIu64 ",\"chatgpt_sub\":\"%s\",",
+                 gc->req, px_json_str(gc->sub, 300, &gcut));
+        m->oa_subject[sizeof m->oa_subject - 1] = m->oa_session[sizeof m->oa_session - 1] = '\0';
+        if (m->ok == WP_MCP_OK && m->oa_subject[0]) {
+            el = strlen(a->extra);
+            snprintf(a->extra + el, sizeof a->extra - el, "\"openai_subject\":\"%s\",", px_json_str(m->oa_subject, 300, &gcut));
+        }
+        if (m->ok == WP_MCP_OK && m->oa_session[0]) {
+            el = strlen(a->extra);
+            snprintf(a->extra + el, sizeof a->extra - el, "\"openai_session\":\"%s\",", px_json_str(m->oa_session, 300, &gcut));
+        }
+        g_defer_unheld = "ChatGPT can't wait for a deferral";
+        g_unheld = "ChatGPT can't hold a call; its grant is proposed";
+    }
+    uint64_t gpt_seq = g_records;                        /* v1.57 step 2: this record's, for D7's reference */
     clock_gettime(CLOCK_MONOTONIC, &t1);
     emit_pathology(g_report_seq++, 0, a, d_raw, d_final, rule, ns_between(&t0, &t1), d_final == DEC_ALLOW ? 0 : EACCES);
+    if (gc) {
+        g_defer_unheld = NULL;
+        g_unheld = NULL;
+    }
     free(a);
     struct wp_mcpverdict v;
     memset(&v, 0, sizeof v);
+    /* v1.57 step 2 (D7): a refused tools/call is answered as the tool's
+     * error, its text naming the tool, why, and this record */
+    if (gc && !(d_final == DEC_ALLOW || dry_allow) && m->ok == WP_MCP_OK && !strcmp(m->method, "tools/call")) {
+        char tn[201];
+        snprintf(tn, sizeof tn, "%.200s", m->has_name ? m->name : "a tool call");
+        for (char *c = tn; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) *c = '?';
+        snprintf(v.hook_text, sizeof v.hook_text, "VAREK refused %s: %s (varek:%s:%" PRIu64 ")", tn, why, g_run_id,
+                 gpt_seq);
+    }
     v.type = WP_MSG_MCPVERDICT;
     v.allow = d_final == DEC_ALLOW || dry_allow;
     v.id = m->id;
@@ -1566,7 +1680,10 @@ static int proxy_service(const struct policy *p) {
          * the agent connected to; anything else and the proxy is not
          * behaving (v1.36 step 12: a dropped one, state 3, too) */
         if (m.id >= g_ho_cap || g_ho_state[m.id] != 1) return -1;
-        if (m.type == WP_MSG_REQUEST && m.kind != PP_KIND_CONNECT && m.port != g_ho_port[m.id]) return -1;
+        /* v1.57 step 2: a ChatGPT call's port is the front's to say (refused
+         * by px_request if it is not 80) */
+        if (m.type == WP_MSG_REQUEST && m.kind != PP_KIND_CONNECT && m.port != g_ho_port[m.id] && !gpt_find(m.id))
+            return -1;
         g_ho_state[m.id] = 2;
         sub_handoff(g_ho_subj[m.id], -1);        /* v1.36 step 12 */
         if (m.type == WP_MSG_REQUEST) {

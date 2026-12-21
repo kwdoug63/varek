@@ -131,6 +131,7 @@ enum { WS_FILE_SECRET = 0, WS_FILE_TRUSTED = 1 };
 #define WS_MAX_ENTRA   2              /* v1.56 step 2: Entra's v2.0 and v1.0 issuers for one tenant */
 #define WS_MAX_ACTORS  8              /* an `act` chain nested at most 8 deep */
 #define WS_MAX_TOKEN   16384          /* the user's token file, at most */
+#define WS_MAX_AUD     4616           /* v1.57 step 2: a bearer token's audience, a route (VDP_HOOK_ROUTE_MAX) */
 
 #define WS_MAX_CREDS   32
 #define WS_MAX_VALUE   8192           /* a value goes in one header of a head of at most 8 KB */
@@ -148,7 +149,9 @@ struct ws_setup {
     uint32_t nmcpres;                 /* v1.31 */
     uint32_t napv_issuers;            /* v1.47 step 2 */
     uint32_t nentra;                  /* v1.56 step 2: Entra issuers (WS_MSG_ENTRA_ISSUER) */
-    uint32_t pad56;
+    uint32_t bearer_oidc;             /* v1.57 step 2: the one "Entra" issuer is any OIDC issuer (a
+                                       * `hook chatgpt` line's): its jwks "" (its discovery document's),
+                                       * its aud "" (each request's own, ws_bearer.aud) */
 };
 
 /* v1.31: an MCP server whose authorization servers the policy trusts as the
@@ -218,6 +221,8 @@ struct ws_bearer {
     uint32_t type;                    /* WS_MSG_BEARER */
     uint32_t seq;                     /* its answer carries it */
     char     token[WS_MAX_TOKEN + 1];
+    char     aud[WS_MAX_AUD];         /* v1.57 step 2: the audience it must hold ("" : the issuer's,
+                                       * as given at setup); its aud, or its resource claim */
     char     pad[7];
 };
 
@@ -240,6 +245,12 @@ struct ws_bearer_ok {
     char     token_sha256[65];
     char     pad[7];
     char     why[480];
+    /* v1.57 step 2: an OIDC issuer's token (bearer_oidc; "" : absent). client
+     * is azp, else client_id; iss as the token has it */
+    char     iss[256];
+    char     client[256];
+    char     email[256];
+    char     jti[256];
 };
 
 /* v1.28.1: a SPIFFE trust domain the policy trusts */
@@ -403,6 +414,7 @@ typedef struct {
     /* v1.56 step 2: the Entra issuers whose bearer tokens Copilot Studio sends */
     const struct ws_apv_issuer *entra;
     size_t nentra;
+    bool bearer_oidc;                 /* v1.57 step 2: entra[0] is a `hook chatgpt` line's issuer */
 } ws_idreq_t;
 
 /* ws_fetch, and the identities: a token or an SVID that fails a check makes
@@ -427,8 +439,9 @@ int ws_reread(ws_t *w, uint32_t index, int file, int px);
 int ws_approve(ws_t *w, uint32_t seq, const char *token, const char *group);
 
 /* v1.56 step 2 (D2): a Copilot Studio bearer token to verify; the answer
- * (struct ws_bearer_ok) comes on the control socket. 0, or -1. */
-int ws_bearer(ws_t *w, uint32_t seq, const char *token);
+ * (struct ws_bearer_ok) comes on the control socket. 0, or -1. v1.57 step
+ * 2: aud (NULL : the issuer's) is the audience it must hold. */
+int ws_bearer(ws_t *w, uint32_t seq, const char *token, const char *aud);
 
 /* Step 4: ask the helper to revoke the run's leases (its answer comes on
  * the control socket: WS_MSG_REVOKED). 0, or -1. */

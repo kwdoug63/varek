@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.57: the MCP server ChatGPT connects to (`varek hooks serve
+# --platform chatgpt`, docs/install/chatgpt-enterprise.md). It serves one
+# route per `mcp gateway` line of the Warden's policy, with its protected-
+# resource metadata (RFC 9728) and the 401 challenge, and hands each request's
+# token and route to the Warden (varek-chatgpt-warden) over
+# /run/varek-chatgpt/warden.sock. If the Warden allows the token, it is given
+# a connection on which every call is decided and forwarded; it writes the
+# request there and relays the answer. It listens on loopback only: a reverse
+# proxy on port 443 holds the public certificate and requires OpenAI's
+# client certificate. It holds no secret and no credential.
+#
+# Install:  cp tools/systemd/varek-chatgpt-front.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-chatgpt-front
+# --routes-from: the Warden's policy, read for the routes only.
+# --upstream-timeout: 60 s, the default (D8).
+[Unit]
+Description=VAREK front for ChatGPT's custom MCP servers
+After=network.target varek-chatgpt-warden.service
+Wants=varek-chatgpt-warden.service
+
+[Service]
+Type=simple
+User=varek-chatgpt
+Group=varek-chatgpt
+LogsDirectory=varek-chatgpt
+LogsDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I /opt/varek/tools/varek_hooks.py serve --platform chatgpt \
+    --warden-socket /run/varek-chatgpt/warden.sock --listen 127.0.0.1:8552 \
+    --routes-from /etc/varek/chatgpt.policy --deadline-ms 1000 --upstream-timeout 60 \
+    --log /var/log/varek-chatgpt/front.jsonl
+Restart=always
+RestartSec=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=-/run/varek-chatgpt
+
+[Install]
+WantedBy=multi-user.target

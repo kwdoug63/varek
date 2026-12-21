@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.57: the Warden that decides and forwards ChatGPT's calls to the
+# organization's MCP servers (docs/install/chatgpt-enterprise.md). It runs no
+# agent: it listens on /run/varek-chatgpt/warden.sock for the front
+# (varek-chatgpt-front), checks each user's token, decides each call as a
+# gateway call, forwards the ones it allows through warden-proxy with the
+# credential the policy names, and writes its signed stream to
+# /var/lib/varek/chatgpt, a segment a day.
+#
+# Install:  useradd --system --no-create-home --shell /usr/sbin/nologin varek-chatgpt
+#           useradd --system --no-create-home --shell /usr/sbin/nologin varek-secrets
+#           useradd --system --no-create-home --shell /usr/sbin/nologin varek-proxy
+#           install -m 0644 -o root -g root POLICY /etc/varek/chatgpt.policy
+#           cp tools/systemd/varek-chatgpt-warden.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-chatgpt-warden
+# Stages (D11): first with --dry-run (as below; a dry run is refused with a
+# policy that names credentials), then without it.
+# It runs as root: it starts warden-proxy as varek-proxy, which reads and
+# decides each call and speaks TLS to the server (verified against the
+# system's CA bundle, or --trust-bundle), and warden-secrets, which fetches
+# the identity provider's keys, checks each token and holds the credentials,
+# as varek-secrets. Names are resolved by the system's resolver unless
+# --dns-server names one. It answers only the front's user (--hooks-front-uid).
+# The paths are where `make install` (PREFIX=/opt/varek) puts the Warden.
+[Unit]
+Description=VAREK Warden for ChatGPT's custom MCP servers
+After=network-online.target
+Wants=network-online.target
+Before=varek-chatgpt-front.service
+
+[Service]
+Type=simple
+RuntimeDirectory=varek-chatgpt
+RuntimeDirectoryMode=0755
+StateDirectory=varek/chatgpt
+StateDirectoryMode=0700
+# add --sign-key FILE (and its pin) to sign the stream; drop --dry-run to enforce
+ExecStart=/bin/sh -c 'exec /opt/varek/warden /etc/varek/chatgpt.policy \
+    --decide-hooks /run/varek-chatgpt/warden.sock --hooks-streams /var/lib/varek/chatgpt \
+    --hooks-front-uid "$(id -u varek-chatgpt)" --secrets-as varek-secrets --proxy-as varek-proxy --dry-run'
+Restart=always
+RestartSec=1
+UMask=0077
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

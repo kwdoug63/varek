@@ -87,7 +87,7 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 56     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 57     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
                                    * approver-issuer, approvers=idp:GROUP, a grant's approver line;
                                    * v1.48 step 1: an mcp rule's arg, only, record-args=hash;
@@ -211,6 +211,13 @@ typedef struct {
     char          hook_aud[256];
     char          hook_envs[4128];
     char          hook_agents[4128];
+    /* v1.57 step 1: `hook chatgpt issuer= base= [clients=] [user-header=]`
+     * (hook_chatgpt; "" : not given) */
+    int           hook_chatgpt;
+    char          hook_issuer[256];
+    char          hook_base[256];
+    char          hook_clients[4128];
+    char          hook_user_header[65];
 } vdpc_policy_t;
 
 typedef struct {
