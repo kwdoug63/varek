@@ -284,6 +284,7 @@ class Rproxy:
         self.log = log
         self.lock = threading.Lock()
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         self.ctx.load_cert_chain(*server)
         if mtls:
             self.ctx.verify_mode = ssl.CERT_REQUIRED

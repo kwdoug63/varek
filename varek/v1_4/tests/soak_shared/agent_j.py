@@ -73,6 +73,7 @@ def main():
 
     def ctx(client):
         c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        c.minimum_version = ssl.TLSVersion.TLSv1_2
         c.load_verify_locations(os.path.join(a.pki, "server-ca.pem"))
         if client:
             c.load_cert_chain(os.path.join(a.pki, client + ".pem"), os.path.join(a.pki, client + ".key"))
