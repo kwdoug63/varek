@@ -808,7 +808,7 @@ static bool hook_url_ok(const char *a, bool base) {
         if (*q == '.') { if (!ll) return false; ll = 0; labels++; continue; }
         if (!((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '-') || ++ll > 63) return false;
     }
-    if (!ll || labels < 2) return false;
+    if (!ll || (labels < 2 && (base || e - h != 9 || memcmp(h, "localhost", 9)))) return false;
     if (*e == ':') {
         unsigned long v = 0;
         int nd = 0;
@@ -2675,7 +2675,7 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 break;
             }
             const char *why = !hook_url_ok(tok[2] + 7, false) ? "an issuer is https://HOST[:PORT][/PATH], HOST in "
-                                                                 "lowercase with a dot"
+                                                                 "lowercase with a dot, or localhost"
                             : !hook_url_ok(tok[3] + 5, true) ? "a base is https://HOST[:PORT][/PATH], HOST in "
                                                                "lowercase with a dot, not ending in '/'"
                             : clients && !hook_clients_ok(clients) ? "clients= is 1 to 16 IDs, each 1 to 255 of A-Z "

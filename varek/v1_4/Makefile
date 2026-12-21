@@ -101,7 +101,7 @@ CHECKER := checker/vdp_checker.c checker/vdp_checker.h
 # uses the host's resolver library.
 RESOLVE := warden_resolve.c warden_resolve.h warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c shared_domains.c shared_domains.h warden_proxy.c warden_proxy.h proxy_parse.h warden_secrets.c warden_secrets.h warden_revoke.inc.c
 
-warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_trust.inc.c warden_exec.inc.c warden_noexec.inc.c warden_subagent.inc.c warden_revoke.inc.c warden_grant.inc.c warden_signed.inc.c varek_approval.h warden_notify.inc.c warden_notify.h warden_asagent.inc.c warden_change.inc.c warden_hold.inc.c warden_credfile.inc.c warden_hwkey.inc.c warden_signer.inc.c warden_hooks.inc.c warden_hooks.h warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
+warden: warden.c mcp_args.h warden_proxy.h warden_node.inc.c node_json.c node_json.h warden_oci.c warden_oci.h warden_net.inc.c warden_names.inc.c warden_stub.inc.c warden_synth.inc.c warden_pxdecide.inc.c warden_chatgpt.inc.c warden_trust.inc.c warden_exec.inc.c warden_noexec.inc.c warden_subagent.inc.c warden_revoke.inc.c warden_grant.inc.c warden_signed.inc.c varek_approval.h warden_notify.inc.c warden_notify.h warden_asagent.inc.c warden_change.inc.c warden_hold.inc.c warden_credfile.inc.c warden_hwkey.inc.c warden_signer.inc.c warden_hooks.inc.c warden_hooks.h warden_baseline_filter.c smt_decide.c smt_decide.h $(CHECKER) $(CRYPTO) $(RESOLVE) $(LIFECYCLE) $(FLOW_SRC) $(V1_6_SRC)
 	@$(MAKE) -s --no-print-directory deps-check
 	@# v1.27: Landlock does not govern a memfd, so the agent must never make one
 	@# (docs/security/v1.27-program-launches.md): memfd_create stays hard-denied
@@ -435,7 +435,7 @@ test-v1560: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tool
 
 # v1.57.0: ChatGPT's calls to custom MCP servers (docs/security/v1.57-chatgpt-enterprise.md);
 # step 1, the grammar
-test-v1570: warden tools/vdp_check tools/vdp_cert_check
+test-v1570: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tools/vdp_cert_check
 	@sudo ./tests/test_v1570.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as

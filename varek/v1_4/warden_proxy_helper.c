@@ -27,6 +27,7 @@
 #endif
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -58,7 +59,8 @@ static int64_t mono_ms(void) {
 /* The proxy's state: announcements waiting for their connection, and the
  * connections it holds. A held connection is read (step 5) until the parser
  * has a name, then waits for the Warden's verdict. */
-struct wp_ann  { bool used; uint32_t from_port; unsigned dport; uint64_t id; int64_t at; };
+struct wp_ann  { bool used; uint32_t from_port; unsigned dport; uint64_t id; int64_t at;
+                 bool hook; char user_hdr[65]; char user_val[256]; };    /* v1.57 step 2: a ChatGPT call's */
 enum { WH_READING = 0, WH_WAITING = 1, WH_RELAY = 2, WH_UPSTREAM = 3, WH_TLS = 4 /* v1.26.1 */ };
 /* v1.26.1, step 4: an inspected connection's stages: the server's handshake
  * (verified), then the client's (with a leaf from the run's CA), then its
@@ -142,6 +144,21 @@ struct wp_held {
     uint64_t  mlimit;
     char      mcp_id[160];
     bool      mcp_refused;
+    /* v1.57 step 2 (D2, D6, D7): a ChatGPT call the Warden handed its front:
+     * one request; no Authorization or user header from the front; the user
+     * header sent; a refused tools/call's answer text; the server's answer
+     * hashed, and its status */
+    bool      hook;
+    char      user_hdr[65];
+    char      user_val[256];
+    char      hook_text[512];
+#ifndef VAREK_NO_TLS_INSPECT
+    EVP_MD_CTX *rh;
+#endif
+    uint8_t   rfirst[16];
+    size_t    rfirst_n;
+    uint32_t  hook_status;
+    uint8_t   hook_sha[32];
 };
 enum { WG_OPEN = 0, WG_HEAD, WG_LENGTH, WG_CHUNKED };
 static struct wp_ann  g_ann[WP_MAX_ANNOUNCED];
@@ -177,6 +194,11 @@ static void report_close(const struct wp_held *h, const char *why) {
         snprintf(m.tls_why, sizeof m.tls_why, "%s", h->tls_why);
         m.requests = h->seq;
     }
+    if (h->hook) {                                   /* v1.57 step 2 */
+        m.hook = 1;
+        m.hook_status = h->hook_status;
+        memcpy(m.hook_sha256, h->hook_sha, sizeof m.hook_sha256);
+    }
     (void)send(g_ctl, &m, sizeof m, MSG_NOSIGNAL);   /* blocking: a close report is never dropped */
 }
 
@@ -192,6 +214,17 @@ static void held_drop(int k) {
     if (g_held[k].bh) report_body(&g_held[k], 2);
     /* v1.31: an MCP call whose body did not all arrive: reported (refused) */
     if (g_held[k].ig == IG_MCPBODY && g_held[k].state == WH_TLS) mcp_report_gone(&g_held[k]);
+    /* v1.57 step 2: a ChatGPT call's answer, as relayed: its SHA-256 */
+    if (g_held[k].hook) {
+        unsigned int hl = 0;
+        if (!g_held[k].rh && (g_held[k].rh = EVP_MD_CTX_new()) && !EVP_DigestInit_ex(g_held[k].rh, EVP_sha256(), NULL)) {
+            EVP_MD_CTX_free(g_held[k].rh);
+            g_held[k].rh = NULL;
+        }
+        if (g_held[k].rh) (void)EVP_DigestFinal_ex(g_held[k].rh, g_held[k].hook_sha, &hl);
+        EVP_MD_CTX_free(g_held[k].rh);
+        g_held[k].rh = NULL;
+    }
 #endif
     free(g_held[k].mbody);
     if (g_held[k].state == WH_UPSTREAM)            /* the run ended while asking the upstream */
@@ -636,13 +669,33 @@ static int s_write(struct wp_held *h) {
 }
 
 /* The server's plaintext into down. */
+/* v1.57 step 2 (D6): a ChatGPT call's answer, as it is read: hashed, and
+ * its status line's code kept */
+static void hook_answer_take(struct wp_held *h, const uint8_t *b, size_t n) {
+    if (!h->hook || !n) return;
+    if (!h->rh && (h->rh = EVP_MD_CTX_new()) && !EVP_DigestInit_ex(h->rh, EVP_sha256(), NULL)) {
+        EVP_MD_CTX_free(h->rh);
+        h->rh = NULL;
+    }
+    if (h->rh) (void)EVP_DigestUpdate(h->rh, b, n);
+    if (h->rfirst_n < sizeof h->rfirst) {
+        size_t t = sizeof h->rfirst - h->rfirst_n < n ? sizeof h->rfirst - h->rfirst_n : n;
+        memcpy(h->rfirst + h->rfirst_n, b, t);
+        h->rfirst_n += t;
+        /* "HTTP/1.x NNN" */
+        if (h->rfirst_n >= 12 && !memcmp(h->rfirst, "HTTP/1.", 7) && h->rfirst[8] == ' ' &&
+            isdigit(h->rfirst[9]) && isdigit(h->rfirst[10]) && isdigit(h->rfirst[11]))
+            h->hook_status = (uint32_t)((h->rfirst[9] - '0') * 100 + (h->rfirst[10] - '0') * 10 + (h->rfirst[11] - '0'));
+    }
+}
+
 static void s_read(struct wp_held *h, short srev) {
     if (h->eof_s || h->dlen >= WP_RELAY_BUF) return;
     if (h->ss) {
         while (h->dlen < WP_RELAY_BUF) {
             ERR_clear_error();
             int r = SSL_read(h->ss, h->down + h->dlen, (int)(WP_RELAY_BUF - h->dlen));
-            if (r > 0) { h->dlen += (size_t)r; continue; }
+            if (r > 0) { hook_answer_take(h, h->down + h->dlen, (size_t)r); h->dlen += (size_t)r; continue; }
             int e = SSL_get_error(h->ss, r);
             if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
                 h->eof_s = true;
@@ -894,6 +947,7 @@ static void gate_run(struct wp_held *h) {
             continue;
         }
         if (h->ig == IG_HEAD) {
+            if (h->hook && h->seq) { gate_stop(h, "a ChatGPT call's connection takes one request"); break; }   /* v1.57 step 2 */
             pp_req_t q;
             pp_status_t st = pp_request(h->buf + h->fwd, h->len - h->fwd, h->cs || h->ss ? "https" : "http",
                                         h->name, h->rport, &q);
@@ -1055,7 +1109,26 @@ relay:
         if (c_done) s_shut(h);
         bool stop_wait = h->ig == IG_STOP && mono_ms() - h->stop_at > WP_READ_MS;   /* the server lingers */
         if ((h->eof_s || stop_wait) && h->dlen == h->doff) {
-            if (h->ig == IG_STOP && !strcmp(h->why, "refused_request") && h->mcp_refused) {
+            if (h->ig == IG_STOP && !strcmp(h->why, "refused_request") && h->mcp_refused && h->hook &&
+                h->hook_text[0]) {
+                /* v1.57 step 2 (D7): a ChatGPT call's refused tools/call: a
+                 * tool result marked isError, in a 200, its text the Warden's */
+                static char body[1400];
+                char esc[1100];
+                size_t e = 0;
+                for (const char *c = h->hook_text; *c && e + 2 < sizeof esc; c++) {
+                    if (*c == '"' || *c == '\\') esc[e++] = '\\';
+                    esc[e++] = (*c >= 0x20 && *c <= 0x7e) ? *c : '?';
+                }
+                esc[e] = '\0';
+                int bl = snprintf(body, sizeof body, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":"
+                                  "\"text\",\"text\":\"%s\"}],\"isError\":true}}", h->mcp_id[0] ? h->mcp_id : "null", esc);
+                static char out[1600];
+                snprintf(out, sizeof out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                         "Content-Length: %d\r\nConnection: close\r\n\r\n%s", bl, body);
+                if (h->cs) (void)SSL_write(h->cs, out, (int)strlen(out));
+                else (void)send(h->fd, out, strlen(out), MSG_DONTWAIT | MSG_NOSIGNAL);
+            } else if (h->ig == IG_STOP && !strcmp(h->why, "refused_request") && h->mcp_refused) {
                 /* v1.31: an MCP call gets a JSON-RPC error, code -32000 */
                 char body[400], esc[200];
                 size_t e = 0;
@@ -1415,8 +1488,18 @@ static int wp_drain_ctl(int ctl) {
             if (g_ann[k].at < g_ann[oldest].at) oldest = k;
         }
         if (slot < 0) slot = oldest;                    /* full: the oldest goes */
+        /* v1.57 step 2: a ChatGPT call's, with the user header to send */
+        if (m.c.hook > 1 || !memchr(m.c.user_hdr, 0, sizeof m.c.user_hdr) || !memchr(m.c.user_val, 0, sizeof m.c.user_val) ||
+            (!m.c.hook && (m.c.user_hdr[0] || m.c.user_val[0])) || (!m.c.user_hdr[0] != !m.c.user_val[0]))
+            continue;
+        bool hdr_ok = true;
+        for (const char *c = m.c.user_hdr; *c; c++) hdr_ok = hdr_ok && (isalnum((unsigned char)*c) || *c == '-');
+        for (const char *c = m.c.user_val; *c; c++) hdr_ok = hdr_ok && *c >= 0x20 && *c <= 0x7e;
+        if (!hdr_ok) continue;
         g_ann[slot] = (struct wp_ann){ .used = true, .from_port = m.c.from_port, .dport = dport,
-                                       .id = m.c.id, .at = now };
+                                       .id = m.c.id, .at = now, .hook = m.c.hook != 0 };
+        memcpy(g_ann[slot].user_hdr, m.c.user_hdr, sizeof g_ann[slot].user_hdr);
+        memcpy(g_ann[slot].user_val, m.c.user_val, sizeof g_ann[slot].user_val);
     }
 }
 
@@ -1431,7 +1514,9 @@ static void wp_accepted(int c, const struct sockaddr_in *peer) {
     if (found < 0 || g_nheld >= g_max_held) { close(c); return; }
     g_ann[found].used = false;
     g_held[g_nheld++] = (struct wp_held){ .fd = c, .id = g_ann[found].id, .dport = g_ann[found].dport,
-                                          .state = WH_READING, .since = now, .up = -1 };
+                                          .state = WH_READING, .since = now, .up = -1, .hook = g_ann[found].hook };
+    memcpy(g_held[g_nheld - 1].user_hdr, g_ann[found].user_hdr, sizeof g_held[g_nheld - 1].user_hdr);   /* v1.57 step 2 */
+    memcpy(g_held[g_nheld - 1].user_val, g_ann[found].user_val, sizeof g_held[g_nheld - 1].user_val);
 }
 
 /* Bytes arrived on held connection k (READING): read them and parse. */
