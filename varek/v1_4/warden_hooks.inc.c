@@ -1208,7 +1208,7 @@ static int hk_gpt_token(const struct policy *p, const char *tok, const char *rou
             in = n == cl && !memcmp(s, res.client, n);
             s += n + (e ? 1 : 0);
         }
-        if (!in) { snprintf(why, wn, "its token's client (%s) is not one of the policy's clients=", res.client); return -1; }
+        if (!in) { snprintf(why, wn, "its token's client (%.255s) is not one of the policy's clients=", res.client); return -1; }
     }
     c->ok = true;
     memcpy(c->iss, res.iss, sizeof c->iss);
