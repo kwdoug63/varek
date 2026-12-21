@@ -752,7 +752,11 @@ static int policy_load(const char *path, struct policy *p) {
         /* v1.56 step 1: and a `hook copilot` line's values */
         p->v.hook_copilot != (p->c.hook_copilot != 0) || strcmp(p->v.hook_app, p->c.hook_app) ||
         strcmp(p->v.hook_aud, p->c.hook_aud) || strcmp(p->v.hook_envs, p->c.hook_envs) ||
-        strcmp(p->v.hook_agents, p->c.hook_agents)) {
+        strcmp(p->v.hook_agents, p->c.hook_agents) ||
+        /* v1.57 step 1: and a `hook chatgpt` line's values */
+        p->v.hook_chatgpt != (p->c.hook_chatgpt != 0) || strcmp(p->v.hook_issuer, p->c.hook_issuer) ||
+        strcmp(p->v.hook_base, p->c.hook_base) || strcmp(p->v.hook_clients, p->c.hook_clients) ||
+        strcmp(p->v.hook_user_header, p->c.hook_user_header)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
                 "the `hook` line differently; refusing to start\n", path);
         return -1;
@@ -760,6 +764,16 @@ static int policy_load(const char *path, struct policy *p) {
     /* v1.56 (docs/security/v1.56-copilot-studio.md, D1, D11): a `hook
      * copilot` policy is for Copilot Studio's tool calls, decided by
      * --decide-hooks (step 2); every other mode refuses it */
+    /* v1.57 step 1 (docs/security/v1.57-chatgpt-enterprise.md, D2): a `hook
+     * chatgpt` policy is for ChatGPT's calls to custom MCP servers, decided
+     * and forwarded by --decide-hooks; until step 2 builds that, every mode
+     * refuses it, --decide-hooks included (it fails closed) */
+    if (p->v.hook_chatgpt) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook chatgpt` makes this a policy for ChatGPT's calls to "
+                "custom MCP servers; this Warden can't decide them yet (v1.57 step 2); refusing to start\n",
+                path, p->v.hook_line);
+        return -1;
+    }
     if (p->v.hook_copilot && !g_decide_hooks) {
         fprintf(stderr, "[warden] policy %s:%d: `hook copilot` makes this a policy for Copilot Studio's tool "
                 "calls, decided with no agent; a Warden running an agent refuses it; refusing to start\n",

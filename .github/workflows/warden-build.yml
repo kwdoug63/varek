@@ -169,6 +169,8 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1550
       - name: v1.56 Copilot Studio's tool calls (hook copilot tenant= app= audience= [environments=] [agents=] in both parsers and the oracle; lint's copilot addresses; the tool-type mapping; the Warden's --decide-hooks on Copilot requests, Entra tokens checked by warden-secrets against a stand-in Entra, scope, answers, grants and dry runs; the front, varek hooks serve and check --platform copilot, its deadline, refusals and policy suggest; the audit and its forgeries, the OCSF export, the cross-check against a proxy run)
         run: sudo make -C varek/v1_4 test-v1560
+      - name: v1.57 ChatGPT's calls to custom MCP servers (hook chatgpt issuer= base= [clients=] [user-header=] in both parsers and the oracle; gateways with no proxy; each gateway's route; the Warden refusing the policy until step 2; lint)
+        run: sudo make -C varek/v1_4 test-v1570
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.54 the RFC 3339 readers on 1,000,000 near-times and mutated times (the procedure's and the checker's under ASan and UBSan; the audit's and the oracle's against them on 200,000)

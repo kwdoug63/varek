@@ -792,6 +792,85 @@ static bool hook_list_ok(const char *l) {
     }
 }
 
+/* v1.57 step 1 (D3, D12): an issuer= or base= is https://HOST[:PORT][/PATH]:
+ * HOST and PATH as an audience's (above), PORT 1 to 65535 with no leading 0,
+ * at most VDP_HOOK_AUD_MAX bytes in all. A base doesn't end in '/' (a route
+ * adds one); an issuer may, as Auth0's does. Compared byte for byte. */
+static bool hook_url_ok(const char *a, bool base) {
+    size_t al = strlen(a);
+    if (al > VDP_HOOK_AUD_MAX || strncmp(a, "https://", 8)) return false;
+    const char *h = a + 8, *e = h;
+    while (*e && *e != '/' && *e != ':') e++;
+    if (e - h < 1 || e - h > 253) return false;
+    size_t ll = 0;
+    int labels = 1;
+    for (const char *q = h; q < e; q++) {
+        if (*q == '.') { if (!ll) return false; ll = 0; labels++; continue; }
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '-') || ++ll > 63) return false;
+    }
+    if (!ll || labels < 2) return false;
+    if (*e == ':') {
+        unsigned long v = 0;
+        int nd = 0;
+        const char *q = e + 1;
+        if (*q == '0') return false;
+        for (; *q >= '0' && *q <= '9'; q++) { v = v * 10 + (unsigned long)(*q - '0'); if (++nd > 5) return false; }
+        if (!nd || v > 65535 || (*q && *q != '/')) return false;
+        e = q;
+    }
+    for (const char *q = e; *q; q++)
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
+              *q == '.' || *q == '_' || *q == '~' || *q == '/' || *q == '-'))
+            return false;
+    if (base && a[al - 1] == '/') return false;
+    return true;
+}
+
+/* v1.57 step 1 (D3): clients=: 1 to 16 IDs, each 1 to 255 of A-Z a-z 0-9
+ * '.' '_' '-' '~' ':' '/' (a DCR client ID, or the URL of ChatGPT's client
+ * metadata document), separated by commas, none twice */
+static bool hook_clients_ok(const char *l) {
+    const char *id[16];
+    size_t len[16], n = 0;
+    const char *q = l;
+    for (;;) {
+        const char *b = q;
+        while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
+               *q == '.' || *q == '_' || *q == '-' || *q == '~' || *q == ':' || *q == '/')
+            q++;
+        size_t m = (size_t)(q - b);
+        if (m < 1 || m > 255 || n == 16 || (*q && *q != ',')) return false;
+        for (size_t i = 0; i < n; i++)
+            if (len[i] == m && !memcmp(id[i], b, m)) return false;
+        id[n] = b; len[n] = m; n++;
+        if (!*q) return true;
+        q++;
+    }
+}
+
+/* v1.57 step 1 (D3): user-header=: X- (either case) and 1 to 62 more of
+ * A-Z a-z 0-9 '-', not X-Forwarded-* or X-Real-IP (a reverse proxy's own),
+ * so it can't name a header HTTP, MCP or the upstream's auth reads */
+static bool hook_header_ok(const char *h) {
+    size_t n = strlen(h);
+    if (n < 3 || n > VDP_HOOK_HEADER_MAX || (h[0] != 'x' && h[0] != 'X') || h[1] != '-') return false;
+    for (size_t i = 2; i < n; i++)
+        if (!((h[i] >= 'a' && h[i] <= 'z') || (h[i] >= 'A' && h[i] <= 'Z') || (h[i] >= '0' && h[i] <= '9') ||
+              h[i] == '-'))
+            return false;
+    return strncasecmp(h, "x-forwarded-", 12) && strcasecmp(h, "x-real-ip");
+}
+
+/* v1.57 step 1 (D12): see smt_decide.h */
+int vdp_chatgpt_route(const vdp_policy_t *p, size_t g, char *url, size_t un) {
+    if (!p->hook_chatgpt || g >= p->ngw || strncmp(p->gw_url[g], "https://", 8)) return -1;
+    const char *path = strchr(p->gw_url[g] + 8, '/');
+    if (!path) return -1;
+    int w = p->gw_port[g] == 443 ? snprintf(url, un, "%s/%s%s", p->hook_base, p->gw_host[g], path)
+                                 : snprintf(url, un, "%s/%s:%u%s", p->hook_base, p->gw_host[g], p->gw_port[g], path);
+    return w < 0 || (size_t)w >= un ? -1 : 0;
+}
+
 /* v1.56 step 1 (D3): see smt_decide.h */
 int vdp_copilot_tool_url(const char *type, char *url, size_t un) {
     char k[129];
@@ -2572,6 +2651,48 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
          * studio.md, D2, D4, D11): the Entra tenant and application whose
          * tokens the Warden accepts, the audience they name, and the
          * environments and agents whose calls it decides, in that order. */
+        /* v1.57 step 1: hook chatgpt issuer=URL base=URL [clients=LIST]
+         * [user-header=NAME] (docs/security/v1.57-chatgpt-enterprise.md, D3,
+         * D12): the identity provider whose users' tokens the Warden accepts,
+         * VAREK's public base URL, the OAuth clients a token may name and the
+         * header the verified user is sent upstream in, in that order */
+        if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "chatgpt")) {
+            if (!(req_maj > 1 || (req_maj == 1 && req_min >= 57))) {
+                rc = perr(err, errlen, path, lineno, "`hook chatgpt` needs `require warden 1.57` before it");
+                break;
+            }
+            int k = 4;
+            const char *clients = NULL, *uh = NULL;
+            if (nt >= 4 && k < nt && !strncmp(tok[k], "clients=", 8)) clients = tok[k++] + 8;
+            if (nt >= 4 && k < nt && !strncmp(tok[k], "user-header=", 12)) uh = tok[k++] + 12;
+            if (nt < 4 || k != nt || strncmp(tok[2], "issuer=", 7) || strncmp(tok[3], "base=", 5)) {
+                rc = perr(err, errlen, path, lineno, "need: hook chatgpt issuer=<https URL> base=<https URL> "
+                          "[clients=ID,...] [user-header=X-NAME]");
+                break;
+            }
+            if (p->hook_line) {
+                rc = perr(err, errlen, path, lineno, "`hook` given twice (line %d)", p->hook_line);
+                break;
+            }
+            const char *why = !hook_url_ok(tok[2] + 7, false) ? "an issuer is https://HOST[:PORT][/PATH], HOST in "
+                                                                 "lowercase with a dot"
+                            : !hook_url_ok(tok[3] + 5, true) ? "a base is https://HOST[:PORT][/PATH], HOST in "
+                                                               "lowercase with a dot, not ending in '/'"
+                            : clients && !hook_clients_ok(clients) ? "clients= is 1 to 16 IDs, each 1 to 255 of A-Z "
+                                                                     "a-z 0-9 '.' '_' '-' '~' ':' '/', separated by "
+                                                                     "commas and each named once"
+                            : uh && !hook_header_ok(uh) ? "user-header= is X- and 1 to 62 of A-Z a-z 0-9 '-', not "
+                                                          "X-Forwarded-* or X-Real-IP"
+                            : NULL;
+            if (why) { rc = perr(err, errlen, path, lineno, "%s", why); break; }
+            snprintf(p->hook_issuer, sizeof p->hook_issuer, "%s", tok[2] + 7);
+            snprintf(p->hook_base, sizeof p->hook_base, "%s", tok[3] + 5);
+            snprintf(p->hook_clients, sizeof p->hook_clients, "%s", clients ? clients : "");
+            snprintf(p->hook_user_header, sizeof p->hook_user_header, "%s", uh ? uh : "");
+            p->hook_chatgpt = true;
+            p->hook_line = lineno;
+            continue;
+        }
         if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "copilot")) {
             if (!(req_maj > 1 || (req_maj == 1 && req_min >= 56))) {
                 rc = perr(err, errlen, path, lineno, "`hook copilot` needs `require warden 1.56` before it");
@@ -2619,7 +2740,8 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             }
             if (nt != 3 || strcmp(tok[1], "claude") || strncmp(tok[2], "tenant=", 7)) {
                 rc = perr(err, errlen, path, lineno, "need: hook claude tenant=<organization UUID> (or, from "
-                          "1.56, hook copilot tenant=<Entra tenant UUID> app=<application UUID> audience=<URL or UUID>)");
+                          "1.56, hook copilot tenant=<Entra tenant UUID> app=<application UUID> audience=<URL or UUID>; "
+                          "from 1.57, hook chatgpt issuer=<https URL> base=<https URL>)");
                 break;
             }
             if (p->hook_line) {
@@ -3347,7 +3469,13 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
     /* v1.43: what a gateway needs: the proxy, port 80 proxied (the agent's
      * side), and a host that is not a passthrough host. (A gateway no mcp rule
      * names refuses every call, as any call no rule names is refused.) */
-    for (size_t g = 0; rc == 0 && g < p->ngw; g++) {
+    /* v1.57 step 1 (D2, D12): a `hook chatgpt` policy forwards to its
+     * gateways from the Warden, for ChatGPT, with no agent and so no proxy:
+     * it needs at least one (each route fits VDP_HOOK_ROUTE_MAX) */
+    if (rc == 0 && p->hook_chatgpt && !p->ngw)
+        rc = perr(err, errlen, path, p->hook_line, "`hook chatgpt` needs an `mcp gateway` line: the servers "
+                  "ChatGPT's calls are forwarded to");
+    for (size_t g = 0; rc == 0 && !p->hook_chatgpt && g < p->ngw; g++) {
         bool p80 = !p->proxy_nports, pgw = !p->proxy_nports && p->gw_port[g] == 443;
         for (size_t k = 0; k < p->proxy_nports; k++) {
             if (p->proxy_ports[k] == 80) p80 = true;
@@ -4425,7 +4553,8 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     size_t cap = len + 64 + 32 + (size_t)VDP_PROXY_MAX_PORTS * 8 + (size_t)VDP_PROXY_MAX_PASS * 280 +
                  (size_t)VDP_MAX_GATEWAYS * (VDP_STR_MAX + 16) + 2 +     /* v1.43: the gateways */
                  64 +                                                    /* v1.55 step 1: the hook line */
-                 2 * VDP_HOOK_LIST_MAX + VDP_HOOK_AUD_MAX + 256;         /* v1.56 step 1: a copilot one */
+                 2 * VDP_HOOK_LIST_MAX + VDP_HOOK_AUD_MAX + 256 +        /* v1.56 step 1: a copilot one */
+                 2 * VDP_HOOK_AUD_MAX + VDP_HOOK_LIST_MAX + VDP_HOOK_HEADER_MAX + 64;  /* v1.57 step 1: a chatgpt one */
     char *mini = malloc(cap);
     vdp_policy_t *tmp = NULL;
     if (!mini) return perr(err, errlen, "grant", 0, "out of memory");
@@ -4436,7 +4565,16 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     MADD("require warden %d.%d\n", VDP_WARDEN_MAJOR, VDP_WARDEN_MINOR); hdr++;
     if (p->proxy) { MADD(p->proxy_inspect ? "proxy inspect\n" : "proxy on\n"); hdr++; }
     for (size_t g = 0; g < p->ngw; g++) { MADD("mcp gateway %s\n", p->gw_url[g]); hdr++; }  /* v1.43 */
-    if (p->hook_line && !p->hook_copilot) { MADD("hook claude tenant=%s\n", p->hook_tenant); hdr++; }  /* v1.55 step 1 */
+    if (p->hook_line && !p->hook_copilot && !p->hook_chatgpt) {                  /* v1.55 step 1 */
+        MADD("hook claude tenant=%s\n", p->hook_tenant); hdr++;
+    }
+    if (p->hook_chatgpt) {                                                        /* v1.57 step 1 */
+        MADD("hook chatgpt issuer=%s base=%s", p->hook_issuer, p->hook_base);
+        if (p->hook_clients[0]) MADD(" clients=%s", p->hook_clients);
+        if (p->hook_user_header[0]) MADD(" user-header=%s", p->hook_user_header);
+        MADD("\n");
+        hdr++;
+    }
     if (p->hook_copilot) {                                                        /* v1.56 step 1 */
         MADD("hook copilot tenant=%s app=%s audience=%s", p->hook_tenant, p->hook_app, p->hook_aud);
         if (p->hook_envs[0]) MADD(" environments=%s", p->hook_envs);

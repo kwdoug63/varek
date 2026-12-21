@@ -68,8 +68,8 @@ echo "== 1. decided =="
 v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>&1)"
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 52, 0) else 1)' "$v" &&
   pass "the Warden reports 1.52.0 or later" || flunk "version: $v"
-printf 'require warden 1.57\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
-[ "$("$VDP" "$OUT/r152.txt" lint > /dev/null 2>&1; echo $?)" = 2 ] && pass "1.52 added no grammar (D8; 1.53 to 1.56 do): require warden 1.57 refused" ||
+printf 'require warden 1.58\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
+[ "$("$VDP" "$OUT/r152.txt" lint > /dev/null 2>&1; echo $?)" = 2 ] && pass "1.52 added no grammar (D8; 1.53 to 1.57 do): require warden 1.58 refused" ||
   flunk "grammar: $("$VDP" "$OUT/r152.txt" lint 2>&1)"
 rm -f "$OUT/r152.txt"
 # the design's three examples
