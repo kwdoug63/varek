@@ -8,6 +8,9 @@
 #     login, ClientAliveInterval 180
 #   - the Azure Linux agent installed, enabled and set to update itself
 #   - kernel command line with console=ttyS0 earlyprintk=ttyS0
+#   - NVMe: the nvme driver at boot, nvme_core.io_timeout=240, and
+#     azure-vm-utils where Ubuntu has it (the image is marked for SCSI and
+#     NVMe disk controllers, so it deploys on NVMe-only sizes such as Dsv6)
 #   - no swap on the OS disk
 #   - no passwords on any account; root locked
 #   - no logs, caches, shell history or private keys from the build
@@ -79,6 +82,34 @@ GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX console=ttyS0 earlyprintk=ttyS0"
 EOF
     update-grub
     echo "  added to GRUB: reboot, then run certcheck.sh again"
+fi
+
+say "NVMe: the driver at boot, a 240-second I/O timeout, Azure's disk names"
+# The kernel the VM boots next (the full upgrade may have installed a newer one).
+kboot=$(readlink -f /boot/vmlinuz 2>/dev/null | sed 's|^/boot/vmlinuz-||')
+[ -n "$kboot" ] && [ -d "/lib/modules/$kboot" ] || kboot=$(uname -r)
+if ! grep -q '/nvme\.ko' "/lib/modules/$kboot/modules.builtin" 2>/dev/null &&
+   ! grep -q '/nvme\.ko' < <(lsinitramfs "/boot/initrd.img-$kboot" 2>/dev/null); then
+    die "the nvme driver is neither built into kernel $kboot nor in its initramfs"
+fi
+# Microsoft's NVMe guidance: nvme_core.io_timeout=240 on Linux.
+if [ "$(cat /sys/module/nvme_core/parameters/io_timeout 2>/dev/null)" != 240 ] &&
+   ! grep -rqsw 'nvme_core.io_timeout=240' /etc/default/grub /etc/default/grub.d; then
+    cat > /etc/default/grub.d/99-varek-azure-nvme.cfg <<'EOF'
+GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX nvme_core.io_timeout=240"
+EOF
+    update-grub
+    echo "  added to GRUB: reboot, then run certcheck.sh again"
+fi
+# azure-vm-utils: udev rules that give NVMe disks Azure's stable names
+# (/dev/disk/azure/...), as SCSI disks have.
+if grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' azure-vm-utils 2>/dev/null); then
+    echo "  azure-vm-utils already installed"
+elif grep -qE 'Candidate: [0-9]' < <(apt-cache policy azure-vm-utils 2>/dev/null); then
+    apt-get -y -q install azure-vm-utils >/dev/null
+    echo "  azure-vm-utils installed"
+else
+    echo "  azure-vm-utils is not in this host's repositories (certcheck.sh warns)"
 fi
 
 say "No swap"

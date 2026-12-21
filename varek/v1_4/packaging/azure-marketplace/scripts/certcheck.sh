@@ -35,17 +35,25 @@ check "Generation 2 (UEFI boot)"      "/sys/firmware/efi"              test -d /
 check "Base image"                    "${PRETTY_NAME:-?}"              test "${ID:-}-${VERSION_ID:-}" = ubuntu-24.04
 check "console=ttyS0 on cmdline"      "/proc/cmdline"                  grep -qw console=ttyS0 /proc/cmdline
 check "earlyprintk=ttyS0 on cmdline"  "/proc/cmdline"                  grep -qw earlyprintk=ttyS0 /proc/cmdline
+kver=$(uname -r)
+check "nvme driver at boot"           "kernel $kver"                   sh -c "grep -q '/nvme\.ko' /lib/modules/$kver/modules.builtin || lsinitramfs /boot/initrd.img-$kver | grep -q '/nvme\.ko'"
+iot=$(cat /sys/module/nvme_core/parameters/io_timeout 2>/dev/null)
+if [ "$iot" = 240 ] || grep -qw nvme_core.io_timeout=240 /proc/cmdline; then row PASS "NVMe I/O timeout 240 s" "nvme_core.io_timeout=${iot:-240}"
+else row WARN "NVMe I/O timeout 240 s" "${iot:-not loaded} (Microsoft's NVMe guidance; reboot after harden.sh)"; fi
+if dpkg-query -W -f='${Status}' azure-vm-utils 2>/dev/null | grep -q 'ok installed'; then row PASS "azure-vm-utils installed" "$(dpkg-query -W -f='${Version}' azure-vm-utils)"
+else row WARN "azure-vm-utils installed" "missing: NVMe disks keep kernel names only"; fi
 check "No active swap"                "swapon --show"                  test -z "$(swapon --noheadings 2>/dev/null)"
 check "No swap in /etc/fstab"         "/etc/fstab"                     sh -c "! grep -qE '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab"
 check "Agent creates no swap"         "ResourceDisk.EnableSwap"        sh -c "! grep -qE '^ResourceDisk.EnableSwap=y' /etc/waagent.conf"
 
 # A single root partition: on the OS disk, one Linux filesystem (/) besides
-# the EFI system partition and the BIOS boot partition Canonical's image has.
+# the partitions Canonical's image has for booting: EFI system, BIOS boot, and
+# (Ubuntu 24.04's cloud images) a /boot partition. No /var, /home or swap.
 rootdev=$(findmnt -no SOURCE /)
 disk=$(lsblk -no PKNAME "$rootdev" 2>/dev/null | head -n1)
-others=$(lsblk -lno NAME,PARTTYPENAME,MOUNTPOINTS "/dev/$disk" 2>/dev/null | awk 'NR>1' \
+others=$(lsblk -lno NAME,PARTTYPENAME,MOUNTPOINTS "/dev/$disk" 2>/dev/null | awk 'NR>1 && $NF != "/boot"' \
          | grep -viE 'EFI System|BIOS boot' | grep -v "^$(basename "$rootdev") " || true)
-check "Single root partition"         "/dev/$disk: / plus EFI/BIOS boot only" test -z "$others"
+check "Single root partition"         "/dev/$disk: / plus boot partitions only${others:+; also: $(tr '\n' ' ' <<<"$others")}" test -z "$others"
 size_gib=$(( $(lsblk -bdno SIZE "/dev/$disk" 2>/dev/null || echo 0) / 1073741824 ))
 if [ "$size_gib" -ge 30 ] && [ "$size_gib" -le 50 ]; then row PASS "OS disk 30 to 50 GiB" "${size_gib} GiB"
 else row WARN "OS disk 30 to 50 GiB" "${size_gib} GiB (Microsoft's recommended range)"; fi
