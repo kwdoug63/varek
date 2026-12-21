@@ -1938,7 +1938,8 @@ static int hk_url(const char *a, int base) {
     char host[254];
     memcpy(host, a + 8, hl);
     host[hl] = '\0';
-    if (host[0] == '.' || host[hl - 1] == '.' || strstr(host, "..") || !strchr(host, '.')) return 0;
+    if (host[0] == '.' || host[hl - 1] == '.' || strstr(host, "..") ||
+        (!strchr(host, '.') && (base || strcmp(host, "localhost")))) return 0;
     if (strspn(host, "abcdefghijklmnopqrstuvwxyz0123456789-.") != hl) return 0;
     for (char *lb = host; *lb;) {
         size_t m = strcspn(lb, ".");

@@ -11,8 +11,9 @@
 #      port and a path, at the longest each may be; refused by both before
 #      1.57, twice, with a claude or a copilot line too, with no `mcp gateway`
 #      line, with each value malformed in turn (a URL over http, in
-#      uppercase, a single label, an empty label, port 0, 65536 or with a
-#      leading 0, a query, over 255 bytes; a base ending in '/'; a client
+#      uppercase, a single label (an issuer may be localhost), an empty
+#      label, port 0, 65536 or with a leading 0, a query, over 255 bytes; a
+#      base on localhost or ending in '/'; a client
 #      list empty, with an empty ID, a semicolon, an ID twice, 17 IDs or one
 #      of 256 bytes; a header without X-, X- alone, X-Forwarded-* or
 #      X-Real-IP in either case, an underscore, over 64 bytes), out of order,
@@ -20,13 +21,31 @@
 #      no proxy, and it may name credentials; a grant's mcp line is read under
 #      the line; each gateway's route under the base (443 left out, another
 #      port kept, the path kept); the Warden refuses a chatgpt policy running
-#      an agent and under --decide-hooks (making no socket) until step 2, and
-#      loads the same rules without the line; lint: a rule on no gateway, on
+#      an agent (it runs under --decide-hooks: section 2), and loads the
+#      same rules without the line; lint: a rule on no gateway, on
 #      a copilot or a Claude hook address, and a rule but an mcp rule can
 #      never fire, and rules on the gateways can, with no host rule; the
 #      cross-check's v1.57 stream (the oracle, the procedure and the checker
 #      read the line alike, decide its policy's calls alike, and give each
 #      gateway the same route).
+#   2. to 4. step 2 (tests/v1570_chatgpt.py, as root, with a stand-in OIDC
+#      provider over TLS on localhost, the v1.43 MCP stand-in over TLS behind
+#      a test DNS server and CA): what a chatgpt policy can't have under
+#      --decide-hooks, and the proxy's and names' options only with one; the
+#      run_start; the token (D3), each of 16 bad ones refused (401, 404 or
+#      503, recorded, nothing forwarded) and 5 taken (its resource claim,
+#      300 s of skew, client_id, an aud list); the socket's framing; calls
+#      (D5 to D7): forwarded with the credential and the user header, never
+#      the user's token; the server's answer and session relayed; _meta's
+#      openai/subject and openai/session recorded; a denied tool, one no rule
+#      names, an argument outside its rule's, and step_up rules of both modes
+#      refused at once as the tool's error naming the record (a grant
+#      proposed); another method's -32000 in a 403; an Authorization or user
+#      header, another path, Host or method, and a second request on a
+#      connection, refused unforwarded; records (D6, D10): one chatgpt_request
+#      per request, linked to its net.proxy, net.mcp and proxy_close (the
+#      server's status and the SHA-256 of the bytes relayed), no token or
+#      credential in the stream; run_end's count; the dry run.
 #
 #   test_v1570.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -102,7 +121,7 @@ refused ng "$H\nallow mcp $GU tools/call create_issue\n" "\`hook chatgpt\` needs
   "no mcp gateway line: ChatGPT's calls are forwarded to the gateways (D2)"
 UI='an issuer is https://HOST[:PORT][/PATH]'
 UB='a base is https://HOST[:PORT][/PATH]'
-for bad in http://login.example.com https://Login.example.com https://localhost 'https://login..example.com' \
+for bad in http://login.example.com https://Login.example.com https://login 'https://login..example.com' \
            https://.example.com https://example.com. https://example.com:0 https://example.com:65536 \
            https://example.com:080 https://example.com: 'https://example.com/a?b' 'https://example.com/%%20' \
            https:// "https://x.y/$(printf 'z%.0s' $(seq 244))" "https://$(printf 'a%.0s' $(seq 64)).com"; do
@@ -110,6 +129,14 @@ for bad in http://login.example.com https://Login.example.com https://localhost 
     refused bb "hook chatgpt issuer=$IS base=$bad\n$G\n$A\n" "$UB" "a base of ${bad:0:40}"
 done
 refused bs "hook chatgpt issuer=$IS base=$BA/\n$G\n$A\n" "$UB" "a base ending in '/' (a route adds one)"
+for bad in https://LOCALHOST https://localhost. https://localhostx https://xlocalhost; do
+    refused bl "hook chatgpt issuer=$bad base=$BA\n$G\n$A\n" "$UI" "an issuer of $bad"
+done
+refused bk "hook chatgpt issuer=$IS base=https://localhost:8443\n$G\n$A\n" "$UB" \
+  "a base on localhost (ChatGPT reaches it from outside)"
+IL='https://localhost:8443/realms/varek'
+both il 1.57 "hook chatgpt issuer=$IL base=$BA\n$G\n$A\n" "hook chatgpt $IL $BA - - 2" &&
+  pass "... but an issuer may be on localhost (a Keycloak beside the Warden)" || flunk "il: $(lint il)"
 refused bp "hook chatgpt issuer=$IS base=$BA/mcp/\n$G\n$A\n" "$UB" "a base with a path ending in '/'"
 LI='clients= is 1 to 16 IDs'
 refused le "$H clients=\n$G\n$A\n" "$LI" "an empty client list"
@@ -165,12 +192,6 @@ if [ -x "$WARDEN" ]; then
     [ "$r" != 0 ] && grep -qF "w1.txt:2: \`hook chatgpt\` makes this a policy for ChatGPT's calls to custom MCP servers" <<<"$o" &&
       grep -qF "refusing to start" <<<"$o" &&
       pass "a Warden running an agent refuses a chatgpt policy" || flunk "the Warden on a chatgpt policy: $o"
-    mkdir -p "$OUT/sock" && chmod 755 "$OUT/sock"
-    o="$(timeout 20 "$WARDEN" "$OUT/w1.txt" --decide-hooks "$OUT/sock/h.sock" 2>&1)"; r=$?
-    [ "$r" != 0 ] && [ "$r" != 124 ] && grep -qF "this Warden can't decide them yet" <<<"$o" &&
-      [ ! -e "$OUT/sock/h.sock" ] && ! grep -q '"event":"run_start"' <<<"$o" &&
-      pass "... and so does --decide-hooks until step 2, making no socket (it fails closed)" ||
-      flunk "--decide-hooks: $r $o"
     pol w2 1.57 "proxy inspect\n$G\n$A\nallow path /usr/ readonly\n"
     o="$("$WARDEN" "$OUT/w2.txt" --check-startup 2>&1)"
     grep -q "startup checks passed" <<<"$o" && ! grep -q "read .* differently" <<<"$o" &&
@@ -205,5 +226,20 @@ else
 fi
 
 echo
+# 2 to 4: step 2 (tests/v1570_chatgpt.py prints its own sections; as root,
+# with a stand-in OIDC provider and MCP server over TLS)
+if [ "$(id -u)" != 0 ] || [ ! -x "$WARDEN" ]; then
+    skip "sections 2 to 4 (they need root and ./warden, warden-proxy, warden-hooks and warden-secrets built)"
+elif ! python3 -I -c 'import cryptography' 2>/dev/null; then
+    skip "sections 2 to 4 (the cryptography package, for the stand-in provider's tokens)"
+else
+    o="$(python3 -I "$HERE/tests/v1570_chatgpt.py" "$WARDEN" "$OUT/chatgpt" 2>&1)"; r=$?
+    printf '%s\n' "$o" | grep -v '^v1570_chatgpt:'
+    k="$(sed -n 's/^v1570_chatgpt: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_chatgpt.py did not finish"; tail -5 <<<"$o"; }; }
+    echo
+fi
+
 [ "$fail" = 0 ] && echo "test_v1570: all $n passed" || echo "test_v1570: FAILED ($n checks)"
 exit "$fail"

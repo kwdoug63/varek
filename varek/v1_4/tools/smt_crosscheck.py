@@ -4087,11 +4087,11 @@ def chatgpt_hook_parse(toks, path, lineno):
     """v1.57 step 1 (docs/security/v1.57-chatgpt-enterprise.md, D3, D12):
     `hook chatgpt issuer=URL base=URL [clients=L] [user-header=NAME]`,
     written here from the doc: each URL https://HOST[:PORT][/PATH] (HOST as
-    an audience's; PORT 1 to 65535, no leading 0; PATH of A-Z a-z 0-9 . _ ~
-    / -; 255 bytes in all), the base not ending in '/'; L 1 to 16 distinct
-    IDs of 1 to 255 of A-Z a-z 0-9 . _ - ~ : /, comma-separated; NAME X- (or
-    x-) and 1 to 62 of A-Z a-z 0-9 -, not X-Forwarded-* nor X-Real-IP, case
-    ignored. Its tuple: ("chatgpt", line, issuer, base, clients, header),
+    an audience's, or the issuer's exactly localhost; PORT 1 to 65535, no
+    leading 0; PATH of A-Z a-z 0-9 . _ ~ / -; 255 bytes in all), the base
+    not ending in '/'; L 1 to 16 distinct IDs of 1 to 255 of A-Z a-z 0-9 .
+    _ - ~ : /, comma-separated; NAME X- (or x-) and 1 to 62 of A-Z a-z 0-9
+    -, not X-Forwarded-* nor X-Real-IP, case ignored. Its tuple: ("chatgpt", line, issuer, base, clients, header),
     the optional ones as written or "" """
     rest = toks[4:]
     clients = header = None
@@ -4105,6 +4105,8 @@ def chatgpt_hook_parse(toks, path, lineno):
         if not m or len(a) > 255 or (m.group(2) and int(m.group(2)) > 65535) or (base and a.endswith("/")):
             return False
         host = m.group(1)
+        if not base and host == "localhost":
+            return True
         labels = host.split(".")
         return len(host) <= 253 and len(labels) >= 2 and \
             all(re.fullmatch(r"[a-z0-9-]{1,63}", x) for x in labels)
@@ -4283,11 +4285,14 @@ V157_ISSUERS = ["https://login.example.com", "https://login.example.com/", "http
                 "https://dev-abc123.us.auth0.com/", "https://Login.example.com", "http://login.example.com",
                 "https://localhost", "https://login.example.com:0", "https://login.example.com:65536",
                 "https://login.example.com:080", "https://login.example.com:", "https://login.example.com/a?b",
-                "https://login..example.com", "https://x.y/" + "z" * 243, "https://x.y/" + "z" * 244, "https://", ""]
+                "https://login..example.com", "https://x.y/" + "z" * 243, "https://x.y/" + "z" * 244, "https://", "",
+                "https://localhost:8443/realms/varek", "https://localhost/", "https://localhost.", "https://LOCALHOST",
+                "https://localhostx", "https://xlocalhost", "https://local-host"]
 V157_BASES = ["https://varek.example.com", "https://varek.example.com/mcp", "https://varek.example.com:8443/c/v1",
               "https://varek.example.com/", "https://varek.example.com/mcp/", "https://VAREK.example.com",
               "https://varek.example.com:443", "https://varek", "https://x.y/" + "z" * 243,
-              "https://x.y/" + "z" * 244, "https://varek.example.com/%20"]
+              "https://x.y/" + "z" * 244, "https://varek.example.com/%20", "https://localhost",
+              "https://localhost:8443/c"]
 V157_CLIENTS = ["abc", "client_1.x-y~z", "https://chatgpt.com/oauth/client.json", "a" * 255, "a" * 256, "a b",
                 "a,a", "a,,b", ",a", "a,", "", "é", "a;b"]
 V157_HEADERS = ["X-Varek-User", "x-user", "X-A", "X-", "X-Forwarded-User", "x-forwarded-for", "X-Real-IP",
