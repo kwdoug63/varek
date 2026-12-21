@@ -355,7 +355,8 @@ numbers. Then, in Cloud Shell, ask before deleting:
 These need a compiler, test tools and many packages, which must not be in the
 image, so they run on a **separate test VM** from the same Ubuntu 24.04 base.
 Standard_D4s_v5 (4 vCPU, 16 GiB) matches the host of v1.55.0's 24-hour soak
-(4 CPUs, 15 GB). The sweep runs first, then the soak: never both at once
+(4 CPUs, 15 GB). Standard_D4s_v6 is the same size; v1.56.1's sweep and soak
+ran on one. The sweep runs first, then the soak: never both at once
 (`test_v1280.sh` revokes every run on the host, and one soak at a time).
 Plan on about 27 hours of the VM: an hour or two of sweep, the 6-minute
 trial, then 24 hours of soak.

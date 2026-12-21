@@ -114,6 +114,68 @@ readable text on the buyer's own VM.
   passes 203 of its 204 checks. The one it skips is the cross-check, whose
   Python requirements are not installed in the sandbox. `require warden
   1.57` is still refused: the grammar stays 1.56.
+- **On Azure's kernel: the test sweep and the 24-hour soak** (the runbook's
+  step 9), on a test VM: Standard_D4s_v6 (4 vCPUs, 16 GB), Ubuntu 24.04.5 LTS,
+  kernel 7.0.0-1020-azure, x86_64, GCC 13.3, libseccomp 2.5.5. Results
+  collected December 21, 2026.
+  - **The sweep** (`tests/arm64_sweep.sh --deps`) at 4cb3f1b, this release's
+    version bump: 56 suites, 53 ok. The other 3 are the Kubernetes suites
+    (`test-varek-k8s`, `test-v1340-kind`, `test-v1340-apiserver`), which
+    couldn't start without Go, kind or a cluster. The CI VM cells leave them
+    out for the same reason, and CI runs them in their own jobs. The 12 skips
+    are each for a tool the VM didn't have: Node.js, Go, the LangChain
+    Python, a container runtime for the node agent, the opt-in demo and the
+    Defense Warden's host.
+  - **A second sweep** at 7e2be12. 4cb3f1b's Makefile left `test-v1550`,
+    `test-v1560` and `test-proxy-ca` out of `.PHONY`, where the sweep finds
+    its suites, so the first sweep didn't run them. 7e2be12 adds them, and
+    changes nothing else. With Go installed:
+    - `test-v1560`: 204 of 204 checks pass, the cross-check included.
+    - `test-v1550`: 190 pass, 0 fail, 1 skipped.
+    - `test-proxy-ca`: ok.
+    - `test-varek-k8s`: ok.
+  - **The soak's six-minute trial:** `soak_check: PASS`, each of its nine runs
+    on Warden 1.56.1.
+  - **The 24-hour soak** (`tests/soak_shared/soak.sh --hours 24`):
+    `soak_check: PASS`, with no problems and no memory-growth notes (the check
+    notes a process that grows by more than 16 MB). Nine runs, every one under
+    Warden 1.56.1, each with 1,440 turns of about 1,440 expected:
+    - A: 14,406 records; none of the 5 turns after the user's token was
+      revoked worked.
+    - B (enforce): 436,186 records, work done 1,296 of 1,296. C (dry run):
+      463,655 records, work done 1,440 of 1,440.
+    - D: 19,443 records, held reads approved 1,440 of 1,440, each under the
+      standing grant.
+    - E: 3,772 records, labelled reads 1,440 of 1,440, sends refused while PHI
+      was held 1,440 of 1,440, granted sends gone 144 of 144.
+    - F: 8,065 records, held reads approved through the relay 1,440 of 1,440,
+      denied 144 of 144.
+    - G: 61,598 records, creates allowed 1,440, refused on their arguments
+      1,440 (480 each of three kinds).
+    - H (Claude Enterprise's hooks): 8,383 records in 2 segments, signed;
+      4,323 prompts, 144 connection tests, 0 prompts refused. Front to answer:
+      p50 0.3 ms, p99 1.0 ms, at most 4.8 ms. The audit passed, and the OCSF
+      export matched the stream (8,383 events), all valid OCSF 1.9.0.
+    - I (Copilot Studio): 7,134 records in 2 segments, signed.
+      - 1,440 rotation requests (288 allowed, 1,152 blocked).
+      - 144 `step_up` calls, each allowed under its grant.
+      - 1,440 of 1,440 bad tokens refused (401, 360 of each kind), and 144 of
+        144 `/validate`s OK.
+      - 720 of 720 requests answered for each key.
+      - 45 of 45 blocked before any rule.
+      - Front to answer: p50 0.6 ms, p99 1.2 ms, at most 2.2 ms.
+      - The planner's context was in none of the stream, the front's log or
+        the OCSF events.
+      - The audit passed, and the OCSF export matched the stream (7,134
+        events), all valid OCSF 1.9.0.
+      - The same counts as v1.56.0's soak on Google Cloud.
+    - Resident memory, 144 samples over the day: run I's front 24,176 to
+      24,296 kB, its Warden 12,440 to 18,932 kB, its `warden-secrets` 9,436 to
+      9,468 kB.
+
+  The code these ran is this release's: between 4cb3f1b and this release's
+  commit, only tests, docs, CI and dependency pins changed. The Warden's
+  sources are unchanged.
 
 ## Not yet tested
 
@@ -124,6 +186,6 @@ readable text on the buyer's own VM.
   from the offer, so the license check is proven against a stand-in until
   Partner Center publishes the preview. Check it on the first preview VM with
   `sudo varek license`.
-- **The test sweep, the 24-hour soak and the full `varek bench`** on Azure's
-  Ubuntu 24.04 kernel: planned on their own test VM (the runbook's step 9).
-  Their results go here as v1.55.0's did.
+- **The full `varek bench`** on Azure's kernel. The sweep and the 24-hour
+  soak have run there (above); the image's own smoke test runs `varek bench`
+  when the image is built.

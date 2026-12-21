@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [1.56.1] - 2026-12-19 — VAREK Enterprise on Microsoft Marketplace
+## [1.56.1] - 2026-12-21 — VAREK Enterprise on Microsoft Marketplace
 
 ### Added
 
@@ -37,6 +37,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   verified, `varek bench`, version check. Not yet run on an Azure VM.
 - After the version bump: the Warden reports 1.56.1; `make test-v1560`, 203
   passed and 1 skipped (the cross-check, its requirements not installed).
+- On Azure (a Standard_D4s_v6 test VM, Ubuntu 24.04.5, kernel
+  7.0.0-1020-azure): the test sweep, 53 of 56 suites ok at 4cb3f1b (the 3
+  Kubernetes suites need Go, kind or a cluster, as on CI's VM cells), then
+  `test-v1560` (204 of 204), `test-v1550`, `test-proxy-ca` and
+  `test-varek-k8s` ok at 7e2be12; the soak's six-minute trial and the
+  24-hour soak, `soak_check: PASS`, nine runs on Warden 1.56.1.
 
 ---
 
