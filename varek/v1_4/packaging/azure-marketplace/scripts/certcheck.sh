@@ -47,12 +47,13 @@ check "No swap in /etc/fstab"         "/etc/fstab"                     sh -c "! 
 check "Agent creates no swap"         "ResourceDisk.EnableSwap"        sh -c "! grep -qE '^ResourceDisk.EnableSwap=y' /etc/waagent.conf"
 
 # A single root partition: on the OS disk, one Linux filesystem (/) besides
-# the EFI system partition and the BIOS boot partition Canonical's image has.
+# the partitions Canonical's image has for booting: EFI system, BIOS boot, and
+# (Ubuntu 24.04's cloud images) a /boot partition. No /var, /home or swap.
 rootdev=$(findmnt -no SOURCE /)
 disk=$(lsblk -no PKNAME "$rootdev" 2>/dev/null | head -n1)
-others=$(lsblk -lno NAME,PARTTYPENAME,MOUNTPOINTS "/dev/$disk" 2>/dev/null | awk 'NR>1' \
+others=$(lsblk -lno NAME,PARTTYPENAME,MOUNTPOINTS "/dev/$disk" 2>/dev/null | awk 'NR>1 && $NF != "/boot"' \
          | grep -viE 'EFI System|BIOS boot' | grep -v "^$(basename "$rootdev") " || true)
-check "Single root partition"         "/dev/$disk: / plus EFI/BIOS boot only" test -z "$others"
+check "Single root partition"         "/dev/$disk: / plus boot partitions only${others:+; also: $(tr '\n' ' ' <<<"$others")}" test -z "$others"
 size_gib=$(( $(lsblk -bdno SIZE "/dev/$disk" 2>/dev/null || echo 0) / 1073741824 ))
 if [ "$size_gib" -ge 30 ] && [ "$size_gib" -le 50 ]; then row PASS "OS disk 30 to 50 GiB" "${size_gib} GiB"
 else row WARN "OS disk 30 to 50 GiB" "${size_gib} GiB (Microsoft's recommended range)"; fi
