@@ -114,8 +114,9 @@ MYIP=203.0.113.10                                   # your laptop's IP from abov
 PUBKEY='ssh-ed25519 AAAA... varek-builder'          # the line from above
 ```
 
-Check Defender for Servers (`Free` means off; if it says `Standard`, stop and
-decide before you build):
+Check Defender for Servers (`Free` means off, and so does an error saying the
+subscription is not registered with `Microsoft.Security`; if it says
+`Standard`, stop and decide before you build):
 
 ```bash
 az security pricing show -n VirtualMachines --query pricingTier -o tsv
@@ -223,6 +224,16 @@ reports a critical or high vulnerability with a fix, run
 `certcheck.sh` must end with `all items pass`. Its lines are the
 certification checklist for the report.
 
+If you ran commands on the builder with `az vm run-command` (from Cloud Shell
+instead of SSH), Azure left its run-command tool on the VM, under
+`/var/lib/waagent` and `/var/log/azure`. Its Go binaries carry their own high
+CVEs, so `scan.sh` skips those directories, `certcheck.sh` lists them as a
+WARN, and `deprovision.sh` removes them. They are Azure's, not the image's:
+`az vm extension delete` cannot remove them, because run-command registers no
+extension. Run `scan.sh` and `certcheck.sh` over SSH rather than through
+run-command: Ubuntu 24.04 starts `sshd` only on the first SSH connection, and
+both scripts make `/run/sshd` themselves so `sshd -T` works before that.
+
 ### Laptop: keep the results
 
 ```powershell
@@ -244,7 +255,7 @@ unset HISTFILE; exit
 ```
 
 `deprovision.sh` removes the SSH host keys, the machine ID and cloud-init's
-state, clears every shell history (`cat /dev/null > ~/.bash_history &&
+state, removes Azure's run-command tool if it was used, clears every shell history (`cat /dev/null > ~/.bash_history &&
 history -c`), runs `waagent -deprovision+user -force` (which deletes the
 `varekbuild` account, its home with the checkout, and its key), and then
 checks that no private key, `authorized_keys` or history is left.
