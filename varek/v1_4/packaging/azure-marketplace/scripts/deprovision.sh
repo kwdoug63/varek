@@ -27,6 +27,12 @@ cloud-init clean --logs --seed     # so each new VM is provisioned afresh (user,
 truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed
 
+say "Removing Azure's run-command tool, if it was used on this VM"
+# `az vm run-command` leaves its handler (a binary of its own), its scripts and
+# its logs. They are Azure's, not the image's, and a new VM gets its own copy
+# when run-command is first used on it.
+rm -rf /var/lib/waagent/Microsoft.CPlat.Core.RunCommandLinux-* /var/lib/waagent/run-command /var/log/azure/Microsoft.CPlat.Core.RunCommandLinux /var/log/azure/run-command
+
 say "Clearing shell history and logs"
 for h in /root /home/*; do
     [ -d "$h" ] || continue

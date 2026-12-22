@@ -176,16 +176,81 @@ readable text on the buyer's own VM.
   The code these ran is this release's: between 4cb3f1b and this release's
   commit, only tests, docs, CI and dependency pins changed. The Warden's
   sources are unchanged.
+- **On Azure: the Marketplace image** (the runbook's steps 1 to 8), built
+  December 21, 2026 from this release's tag (f978591) with the image kit
+  from main at 54f0803.
+  - **Builder:** Standard_D2s_v6 (NVMe), Ubuntu 24.04.5 LTS, kernel
+    7.0.0-1020-azure. The build ran in 5 minutes and reported `Built VAREK
+    Enterprise 1.56.1 (commit f978591)`.
+  - **The scan** (`scan.sh`, Trivy): no critical or high vulnerability with a
+    fix in the image. Its first run found 32 high ones, all in the Go binaries
+    of Azure's run-command tool, which Azure had put in `/var/lib/waagent`
+    when the build was driven through `az vm run-command`. They are Azure's,
+    not the image's: removed before the second run, and the kit now skips and
+    removes them itself (below).
+  - **The certification checklist** (`certcheck.sh --version 1.56.1`): all
+    items pass, no WARNs. Among them: Gen2 UEFI, x86_64, `console=ttyS0`, the
+    nvme driver at boot, `nvme_core.io_timeout=240`, `azure-vm-utils` 0.6.0,
+    no swap, one root partition beside `/boot` and `/boot/efi`, a 30 GiB OS
+    disk, `ClientAliveInterval 180`, password and root login off, no
+    passwords, root locked, no `authorized_keys` for root, no private keys,
+    0 upgradable packages, only port 22 listening, OpenSSL 3.0.13, Python
+    3.12.3, the Azure agent 2.15.0.1 enabled with auto-update, Warden 1.56.1,
+    the hipaa and soc2 Enterprise packs, the Marketplace plan, no
+    `/etc/varek`, seccomp user-notify, and the license check reading Azure
+    IMDS. Its first run, through run-command, failed the three `sshd -T`
+    rows: Ubuntu 24.04 starts `sshd` on the first SSH connection, and until
+    then `/run/sshd` is missing and `sshd -T` stops. The configuration itself
+    was right. Run again over SSH, it passed; the kit now makes `/run/sshd`
+    first (below).
+  - **Deprovision and capture:** `waagent -deprovision+user -force` passed;
+    the VM was deallocated and generalized, and captured as a managed image.
+  - **The gallery:** `gal_varek_marketplace`, image definition
+    `varek-enterprise` (publisher soberagents, offer varek-enterprise, SKU
+    varek-enterprise-hourly, Linux, generalized, Gen2, x64), features
+    `SecurityType=TrustedLaunchSupported` and `DiskControllerTypes=SCSI,NVMe`.
+    Image version **1.56.1**, provisioning state Succeeded, replicated to
+    centralus (1 replica, Standard_LRS). Partner Center can read it: the
+    `Microsoft.PartnerCenterIngestion` provider is registered, and both of
+    its service principals hold Compute Gallery Image Reader on the gallery.
+  - **A VM made from the gallery version:** Standard_D2s_v6, Trusted Launch,
+    NVMe. Its disk came up as `nvme0n1` (30 GB) with the I/O timeout at 240.
+    - `varek doctor`: Ready, with the two expected WARNs on a fresh, off-plan
+      VM (no `/etc/varek/varek.conf` yet, no Enterprise entitlement).
+    - `varek run` of Python 3.12.3 under the baseline policy: 12 allowed,
+      0 refused, 0 UNKNOWN.
+    - `varek audit`: PASS (Warden 1.56.1, complete, signed). `varek export`
+      wrote and signed the CycloneDX 1.6 authorization evidence.
+    - `varek license`: refused, not deployed from a Marketplace plan, as it
+      should be off the plan.
+    - **`varek bench`** on Azure's kernel (2 vCPUs, Intel Xeon Platinum
+      8573C, 7.7 GiB): all 40 checks passed. Every allowed call was certified
+      and succeeded; every denied or unmatched call was refused with EACCES;
+      the denied listener was never reached. Microseconds per call, p50 / p90
+      / p99, over 5 runs each way of 2,000 calls after 200 warm-up:
+
+      | | native | under the Warden | added p50 | Warden decision p50 / p99 |
+      |---|---|---|---|---|
+      | open, allowed | 0.9 / 1.2 / 2.1 | 31 / 39 / 57 | +30 | 27 / 47 |
+      | open, denied by a rule | 0.7 / 0.8 / 1.3 | 32 / 36 / 55 | +31 | 8.0 / 18 |
+      | open, no rule (UNKNOWN) | 0.7 / 0.8 / 1.1 | 29 / 33 / 52 | +28 | 8.0 / 22 |
+      | connect, allowed | 11 / 12 / 22 | 75 / 91 / 111 | +64 | 60 / 92 |
+      | connect, denied by a rule | 13 / 14 / 29 | 27 / 32 / 46 | +14 | 6.0 / 19 |
+      | request (connect + 1 KiB reply) | 48 / 55 / 80 | 99 / 117 / 139 | +51 | 53 / 83 |
+
+      Of the allowed connect's decision, dialing the destination took p50
+      16 µs.
+  - **Cleaned up:** the builder VM, the verify VM and the managed image are
+    deleted. The gallery version is what Partner Center publishes.
+  - **What the image kit changes for next time:** `scan.sh` skips Azure's
+    run-command files, `deprovision.sh` removes them, and `certcheck.sh`
+    lists them as a WARN; `harden.sh` and `certcheck.sh` make `/run/sshd`
+    before `sshd -T`. The image itself does not change: the version captured
+    above stands.
 
 ## Not yet tested
 
-- **On Azure.** The build, `certcheck.sh`, the deprovision and capture, and
-  a VM made from the gallery image have not run in Azure yet. Their results
-  go here once they have: the certification checklist, the image version.
 - **The plan on a real VM.** Azure records the plan only on a VM deployed
   from the offer, so the license check is proven against a stand-in until
   Partner Center publishes the preview. Check it on the first preview VM with
   `sudo varek license`.
-- **The full `varek bench`** on Azure's kernel. The sweep and the 24-hour
-  soak have run there (above); the image's own smoke test runs `varek bench`
-  when the image is built.

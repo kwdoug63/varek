@@ -44,6 +44,9 @@ curl -fsSL -o "$work/sums.txt" "$base/trivy_${ver}_checksums.txt"
 tar -xzf "$work/$tgz" -C "$work" trivy
 
 skip=/proc,/sys,/dev,/run,/home,/tmp,/var/tmp
+# Azure's run-command tool, if `az vm run-command` was used on the builder: its
+# own binaries, which deprovision.sh removes, so they are not in the image.
+skip="$skip,/var/lib/waagent/Microsoft.CPlat.Core.RunCommandLinux-*,/var/lib/waagent/run-command"   # globs for Trivy, not the shell
 report="$work/report.txt"
 "$work/trivy" rootfs --quiet --scanners vuln --severity CRITICAL,HIGH \
     --skip-dirs "$skip" --format table --output "$report" /

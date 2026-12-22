@@ -47,6 +47,9 @@ else
     printf '\nClientAliveInterval 180\n' >> /etc/ssh/sshd_config
 fi
 sshd -t || die "sshd rejects the hardened configuration"
+# Ubuntu 24.04 starts sshd on the first connection (ssh.socket): until then its
+# runtime directory is missing and `sshd -T` stops. Make it as ssh.service would.
+[ -d /run/sshd ] || install -d -m 755 /run/sshd
 eff=$(sshd -T 2>/dev/null)
 grep -qx 'passwordauthentication no' <<<"$eff" || die "password login is still on"
 grep -qx 'permitrootlogin no' <<<"$eff" || die "root login is still allowed"

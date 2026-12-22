@@ -36,6 +36,15 @@ check "Base image"                    "${PRETTY_NAME:-?}"              test "${I
 check "console=ttyS0 on cmdline"      "/proc/cmdline"                  grep -qw console=ttyS0 /proc/cmdline
 check "earlyprintk=ttyS0 on cmdline"  "/proc/cmdline"                  grep -qw earlyprintk=ttyS0 /proc/cmdline
 kver=$(uname -r)
+# Files of Azure's run-command tool (`az vm run-command`), if it was used on the
+# builder: Azure's, not the image's, and deprovision.sh removes them.
+rcl=""
+for p in /var/lib/waagent/Microsoft.CPlat.Core.RunCommandLinux-* /var/lib/waagent/run-command \
+         /var/log/azure/Microsoft.CPlat.Core.RunCommandLinux /var/log/azure/run-command; do
+    [ -e "$p" ] && rcl="$rcl$p "
+done
+if [ -z "$rcl" ]; then row PASS "No run-command files (Azure's)" "none"
+else row WARN "No run-command files (Azure's)" "${rcl}(deprovision.sh removes them)"; fi
 check "nvme driver at boot"           "kernel $kver"                   sh -c "grep -q '/nvme\.ko' /lib/modules/$kver/modules.builtin || lsinitramfs /boot/initrd.img-$kver | grep -q '/nvme\.ko'"
 iot=$(cat /sys/module/nvme_core/parameters/io_timeout 2>/dev/null)
 if [ "$iot" = 240 ] || grep -qw nvme_core.io_timeout=240 /proc/cmdline; then row PASS "NVMe I/O timeout 240 s" "nvme_core.io_timeout=${iot:-240}"
@@ -59,6 +68,9 @@ if [ "$size_gib" -ge 30 ] && [ "$size_gib" -le 50 ]; then row PASS "OS disk 30 t
 else row WARN "OS disk 30 to 50 GiB" "${size_gib} GiB (Microsoft's recommended range)"; fi
 
 check "ClientAliveInterval 180 (file)" "/etc/ssh/sshd_config"          grep -qE '^ClientAliveInterval 180$' /etc/ssh/sshd_config
+# Ubuntu 24.04 starts sshd on the first connection (ssh.socket): until then its
+# runtime directory is missing and `sshd -T` stops. Make it as ssh.service would.
+[ -d /run/sshd ] || install -d -m 755 /run/sshd
 check "ClientAliveInterval 180 (sshd)" "sshd -T"                       sh -c "sshd -T | grep -qx 'clientaliveinterval 180'"
 check "SSH password login off"        "sshd -T"                        sh -c "sshd -T | grep -qx 'passwordauthentication no'"
 check "SSH root login off"            "sshd -T"                        sh -c "sshd -T | grep -qx 'permitrootlogin no'"
