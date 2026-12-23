@@ -65,18 +65,7 @@ python3 -I "$V14/tests/v1570_standins.py" upstream "$OUT/up" > "$OUT/up.out" 2>&
     { cat "$OUT/up.out"; echo "soak_j.sh: no certificate for the MCP server"; exit 1; }
 HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
 PS=$(python3 -c "import socket; s = socket.socket(); s.bind(('$HOSTIP', 0)); print(s.getsockname()[1])")
-# the DNS stand-in answers over UDP and TCP, so a port free on both: on UDP
-# alone, a port could be taken on TCP (a closed connection holds its port for
-# a minute, and the suites CI runs before this close thousands), and the
-# stand-in died
-DP=$(python3 -c '
-import socket
-for _ in range(100):
-    t = socket.socket(); t.bind(("127.0.0.1", 0)); p = t.getsockname()[1]
-    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try: u.bind(("127.0.0.1", p))
-    except OSError: continue
-    print(p); break')
+DP=$(python3 -I "$V14/tests/v1570_standins.py" dnsport)     # free on UDP and TCP
 [ -n "$DP" ] || { echo "soak_j.sh: no free port for the DNS stand-in"; exit 1; }
 python3 -c "import os, sys; print('omcp-token-' + os.urandom(12).hex())" > "$OUT/up/tok"
 chmod 600 "$OUT/up/tok"

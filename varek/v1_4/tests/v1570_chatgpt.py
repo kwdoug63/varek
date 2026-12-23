@@ -47,7 +47,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from v1570_standins import Idp, Rproxy, ask as gpt_ask, gw_certs, pki  # noqa: E402
+from v1570_standins import Idp, Rproxy, ask as gpt_ask, dns_port, gw_certs, pki  # noqa: E402
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
@@ -102,14 +102,13 @@ SRV = subprocess.Popen([sys.executable, os.path.join(HERE, "v1430_omcp_server.py
                         "--token", TOKV, "--log", GOT, "--path", "/mcp/app1",
                         "--tls", os.path.join(X, "s.pem"), os.path.join(X, "s.key")],
                        stdout=subprocess.DEVNULL, stderr=open(os.path.join(OUT, "srv.log"), "w"))
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s0:
-    s0.bind(("127.0.0.1", 0))
-    DP = s0.getsockname()[1]
+DP = dns_port()
 with open(os.path.join(OUT, "zone.json"), "w") as f:
     json.dump({"omcp.example.com": {"ttl": 30, "a": [HOSTIP]}}, f)
 DNS = subprocess.Popen([sys.executable, os.path.join(HERE, "dns_test_server.py"), "--port", str(DP),
                         "--zone", os.path.join(OUT, "zone.json"), "--log", os.path.join(OUT, "q.log"),
-                        "--ready", os.path.join(OUT, "dns.ready")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        "--ready", os.path.join(OUT, "dns.ready")], stdout=subprocess.DEVNULL,
+                       stderr=open(os.path.join(OUT, "dns.log"), "w"))
 for _ in range(100):
     try:
         if os.path.exists(os.path.join(OUT, "dns.ready")):
@@ -118,6 +117,11 @@ for _ in range(100):
     except OSError:
         pass
     time.sleep(0.1)
+else:
+    SRV.kill()
+    DNS.kill()
+    raise SystemExit(f"the MCP server or the DNS stand-in did not start ({OUT}/srv.log, {OUT}/dns.log): "
+                     + open(os.path.join(OUT, "dns.log")).read()[-300:])
 
 GU = f"https://omcp.example.com:{PS}/mcp/app1"
 ROUTE = f"{BASE}/omcp.example.com:{PS}/mcp/app1"
