@@ -4,7 +4,7 @@
 streams (docs/security/v1.57-chatgpt-enterprise.md, D10, step 4). It audits
 the streams tests/v1570_chatgpt.py wrote (sections 2 to 7: the Warden's
 --decide-hooks on ChatGPT's requests, through its socket and through the
-front, a dry run and a signed run), then forged copies: each edited as
+front, a dry run, one in a DNS outage and a signed run), then forged copies: each edited as
 someone holding the log would edit it, the hash chain made to agree again
 (tests/log_rechain.py), so only the audit's reading of the records, or the
 signatures under a pinned key, can stop it.
@@ -84,8 +84,8 @@ def counts(o):
 
 
 print("== 8. the audit ==")
-P = {k: os.path.join(GPT, k + ".txt") for k in ("a", "d", "f", "s")}
-S = {k: os.path.join(GPT, k + ".jsonl") for k in ("a", "d", "s", "c-warden")}
+P = {k: os.path.join(GPT, k + ".txt") for k in ("a", "d", "f", "n", "s")}
+S = {k: os.path.join(GPT, k + ".jsonl") for k in ("a", "d", "n", "s", "c-warden")}
 if not all(os.path.exists(x) for x in list(P.values()) + [S["a"], S["d"]]):
     print("  SKIP   section 8 (tests/v1570_chatgpt.py's streams are not there: it needs root)")
     print(f"v1570_audit: {n} checks, all passed")
@@ -111,6 +111,10 @@ check("the front's run (varek hooks serve --policy, --hooks-streams) passes", rc
 rc, o = audit(P["f"], S["c-warden"]) if os.path.exists(S["c-warden"]) else (None, "no c-warden stream")
 check("the Warden started on its own (the front with --routes-from) passes: varek hooks check's calls",
       rc == 0 and "varek_audit: PASS" in o, o)
+rc, o = audit(P["n"], S["n"])
+c = counts(o)
+check("a run in a DNS outage passes: its requests forwarded, each connection refused when the server's name did not "
+      "resolve", rc == 0 and "varek_audit: PASS" in o and c is not None and c[1] == 2 and c[5] == 0, o)
 PUB = os.path.join(GPT, "s.key.pub")
 have_signed = os.path.exists(S["s"]) and os.path.exists(PUB)
 if have_signed:
@@ -143,7 +147,7 @@ def ocsf(name):
             [json.loads(x) for x in text.splitlines() if x.startswith("{")], text)
 
 
-for name in ("a", "d") + (("s",) if have_signed else ()):
+for name in ("a", "d", "n") + (("s",) if have_signed else ()):
     erc, vrc, wrc, eo, evs, text = ocsf(name)
     rs = recs(S[name])
     reqs = {r["chatgpt_request"]: r for r in rs if r.get("event") == "chatgpt_request"}
@@ -187,6 +191,7 @@ for name in ("a", "d") + (("s",) if have_signed else ()):
                   "no user; no token, nor the user's location or agent; valid OCSF 1.9.0, and --verify finds them "
                   "the stream's",
              "d": "... a dry run's: its refusal detected, not blocked",
+             "n": "... an outage's: its requests exported, with no call",
              "s": "... a signed run's"}[name]
     check(label, good, eo + "\n".join(why))
 
@@ -403,6 +408,15 @@ def f_routes(rs):
 
 
 forged("routes", f_routes, "run_start mapping the route to another server: refused (D12)", "run_start's routes")
+
+
+def f_unread(rs):
+    first(rs, lambda r: r.get("action") == "net.proxy" and r.get("rule") == "resolution_failed").pop("inspected")
+    return rs
+
+
+forged("unread", f_unread, "a connection refused in an outage, its inspected mark taken off: refused",
+       "a gateway's connection not recorded as inspected", policy=P["n"], source=S["n"])
 
 
 def f_count(rs):

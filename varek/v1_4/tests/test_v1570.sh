@@ -76,7 +76,7 @@
 #      again, arguments and narrowing read again), its close with the
 #      server's status and the answer's SHA-256; run_start and run_end a
 #      ChatGPT run's; the dry run verified, not enforced; the signed run
-#      under its pinned key. Then 22 forgeries, each refused. The OCSF export
+#      under its pinned key. Then 23 forgeries, each refused. The OCSF export
 #      (each call an API Activity event, the IdP's user the actor, ChatGPT the
 #      client, the upstream the destination; each request an event), valid
 #      OCSF 1.9.0 and --verify'd.

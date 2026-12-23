@@ -715,6 +715,14 @@ def policy_wildcards(rules):
     return out
 
 
+def _marked_read(rec):
+    """whether a proxied decision on a connection the proxy reads (a gateway's, or an
+    inspected host's) has the `inspected` mark: allowed, or refused only after the
+    policy allowed it. `revoked` is written both ways, told apart by decision_raw."""
+    return rec.get("rule") not in PROXY_REFUSED_AT_ONCE and \
+        (rec.get("rule") != "revoked" or rec.get("decision_raw") == "ALLOW")
+
+
 def _host_port(c):
     """The port a host rule's constant names, or None (portless, or a glob)."""
     head, sep, port = c.rpartition(":")
@@ -2965,6 +2973,12 @@ PROXY_REFUSE_RULES = ("policy_match", "default_deny_unknown", "fragment_escape_f
                       "resolution_failed", "address_refused", "run_ended", "revoked",   # v1.28: revoked
                       "outside_plan",       # v1.35 step 8: a held run's connection the plan names not (check_hold)
                       "gateway_host")       # v1.43: an `mcp gateway` host reached other than through its gateway
+# v1.57.0: those it refused at once. Any other is refused after the policy allowed
+# the connection and it was marked as one to read (its name did not resolve, or only
+# to an address refused; the run ended or was revoked as it was dialed)
+PROXY_REFUSED_AT_ONCE = ("policy_match", "default_deny_unknown", "certificate_refused", "fragment_escape_flags",
+                         "fragment_escape_length", "outside_plan",     # v1.35 step 8
+                         "gateway_host")
 # v1.26 (step 6): the Warden's decision on what the proxy read, when it allowed
 PROXY_ALLOW_RULES = ("proxy_dialed", "proxy_dial_failed")
 PROXY_KINDS = ("tls", "http", "connect")
@@ -4691,19 +4705,17 @@ class ProxiedCheck:
             problems.append(f"seq {seq}: a malformed inspected mark")
             return
         passthrough = self.passthrough
-        if gw:                                              # v1.43: an allowed gateway is always read
-            if insp != (dfin == "ALLOW"):
-                problems.append(f"seq {seq}: a gateway's connection {'' if insp else 'not '}inspected, "
-                                f"which {'only an allowed one is' if insp else 'an allowed one must be'}")
+        if gw:                                              # v1.43: a gateway is always read
+            if insp != _marked_read(rec):
+                problems.append(f"seq {seq}: a gateway's connection {'' if insp else 'not '}recorded as inspected, "
+                                f"with rule {rule!r}, which {'was refused before it was' if insp else 'was'}")
                 return
         elif passthrough is None and insp:
             problems.append(f"seq {seq}: a proxied decision inspected outside inspecting mode")
             return
         elif passthrough is not None:
             should = name not in passthrough
-            if insp != (should and rule not in ("policy_match", "default_deny_unknown", "certificate_refused",
-                                                "fragment_escape_flags", "fragment_escape_length",
-                                                "outside_plan")):     # v1.35 step 8: refused, not inspected
+            if insp != (should and _marked_read(rec)):
                 problems.append(f"seq {seq}: in inspecting mode, {name} was {'' if insp else 'not '}inspected, "
                                 f"which {'only a host that is not passthrough is' if insp else 'it must be'}")
                 return
