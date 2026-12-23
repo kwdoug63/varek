@@ -252,5 +252,11 @@ readable text on the buyer's own VM.
 
 - **The plan on a real VM.** Azure records the plan only on a VM deployed
   from the offer, so the license check is proven against a stand-in until
-  Partner Center publishes the preview. Check it on the first preview VM with
-  `sudo varek license`.
+  the offer is live. A VM from Partner Center's preview won't show it
+  licensed: while an offer is in preview its ID ends in `-preview`
+  (Microsoft's VM offer FAQ), so Azure tells the VM its plan is
+  `soberagents/varek-enterprise-preview/varek-enterprise-hourly`, and the
+  check, which takes the live offer ID only, refuses it and names that plan.
+  That refusal still shows the check reading a real Marketplace plan. The
+  licensed result is checked with `sudo varek license` on a VM from the live
+  offer, after Go live.
