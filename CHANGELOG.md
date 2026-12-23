@@ -69,7 +69,7 @@ crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
   identity provider, the policy, the units, nginx and Caddy with OpenAI's
   client certificate, the check, the network step, the three stages, the
   audit and the SIEM.
-- `make test-v1570` (`tests/test_v1570.sh`, 253 checks, nine sections), in
+- `make test-v1570` (`tests/test_v1570.sh`, 257 checks, nine sections), in
   CI; `tests/v1570_standins.py`, a stand-in identity provider, reverse proxy
   and MCP server certificate; the cross-check's `--fuzz-v157` and
   `tests/v1570_cross.py`; the shared soak's run J
@@ -84,6 +84,16 @@ crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
 - The grammar is 1.57; the Warden reports 1.57.0. The charts, the images,
   the plan adapter, funding.json, the RHEL 9 guide and SECURITY.md's table
   name 1.57.
+
+### Fixed
+
+- `varek audit` failed, and `varek_ocsf` exported nothing from, an honest log
+  in which an `mcp gateway` host's name did not resolve or resolved only to
+  an address refused (`resolution_failed`, `address_refused`), or a pending
+  connection was refused as the run ended or was revoked: such a connection
+  is marked `inspected`, and the audit took only an allowed one to be. Under
+  `proxy inspect` it also failed a log with a `gateway_host` refusal, which
+  is not marked. The Warden's decisions and records are unchanged.
 
 ---
 

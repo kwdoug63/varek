@@ -588,6 +588,24 @@ def main():
     check("... and run_end says it was a dry run", rc == 0 and end.get("dry_run") is True and
           end.get("chatgpt_requests") == 2, f"rc {rc} {json.dumps(end)[:300]}")
 
+    # a DNS outage: the server's name does not resolve; the stream for tests/v1570_audit.py (OUT/n.jsonl)
+    zone = os.path.join(OUT, "zone.json")
+    with open(zone) as f:
+        good = f.read()
+    with open(zone, "w") as f:
+        json.dump({"omcp.example.com": {"rcode": "servfail"}}, f)
+    h = Hooks("n", pol("n", STD))
+    u = up()
+    got_ = [h.call(b)[2] for b in (INIT, tcall("search-osdk-todo-task", {"project_id": "ENG"}, rid=2))]
+    rc = h.stop()
+    with open(zone, "w") as f:
+        f.write(good)
+    px = [r for r in h.recs() if r.get("action") == "net.proxy"]
+    check("the server's name does not resolve: each request's connection allowed by its route and then refused "
+          "(resolution_failed), nothing sent on", rc == 0 and got_ == [403, 403] and up() == u and len(px) == 2 and
+          all((r["decision_raw"], r["decision_final"], r["rule"]) == ("ALLOW", "DENY", "resolution_failed") for r in px),
+          f"rc {rc} {got_} {px}")
+
     # v1.57 step 4: a signed run (--sign-key), its stream for tests/v1570_audit.py (OUT/s.jsonl, its key's
     # public half OUT/s.key.pub)
     kg = os.path.join(os.path.dirname(HERE), "tools", "varek_keygen")

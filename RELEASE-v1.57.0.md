@@ -49,6 +49,10 @@ In ChatGPT, the server's URL is the route `https://varek.example.com/jira-mcp.in
 - `varek audit` reads it: `run_start` against the policy's line, each route from its gateway, every request present and in order, each answer by its rule, a refused token with no claims and no connection, a forwarded one with the policy's issuer and a client of `clients=` and not expired, each connection dialed once to its route's server with at most one call by its request's user, no user's location, each close with the server's status and the answer's hash, and `run_end`'s counts. Each call's certificate is checked again and each refusal asked of the policy again, as for any gateway call.
 - The OCSF export maps each call to an API Activity event: the identity provider's user as its actor, ChatGPT the application with its client ID, the server its destination, ChatGPT as `ai_agent` with OpenAI as the provider. Each request is an Application Lifecycle event of its own.
 
+### Fixed
+
+- **`varek audit` failed honest logs of a gateway that couldn't be reached.** With an `mcp gateway` line, when the server's name didn't resolve (a DNS outage, say) or resolved only to an address VAREK refuses, the Warden refused each call and recorded it correctly. The audit then failed the whole log, and `varek_ocsf` exported none of it. It did the same to a log from `proxy inspect` with a gateway, when an agent was refused going straight to the gateway's host. Both now pass. Earlier releases' audits have the fault too: run this one on such a log. Decisions and records are unchanged, and an edited mark is still refused.
+
 ### What changes for a user
 
 - **Nothing, for a policy without `hook chatgpt`.** Every decision, object, record, certificate, proposal and grant is as 1.56.1 wrote it, Claude Enterprise's and Copilot Studio's hooks and local agents' gateways included.
@@ -62,11 +66,11 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
 
 ## Tested
 
-- **`make test-v1570`** (`tests/test_v1570.sh`, 253 checks, in CI). Each section:
+- **`make test-v1570`** (`tests/test_v1570.sh`, 257 checks, in CI). Each section:
   1. The grammar in both parsers and the oracle, lint, the routes, cross-checked against the oracle (`--fuzz-v157`, 0 disagreements over seeds 1 to 3 at 800 policies each).
   2. to 4. The Warden deciding ChatGPT requests (`tests/v1570_chatgpt.py`, as root, a stand-in identity provider over TLS and v1.43's MCP stand-in over TLS): 16 bad tokens and routes refused, unforwarded and recorded; 5 good ones taken; the calls and refusals with the credential, the user header, the session and `_meta`; narrowing; `step_up` and `defer`; the dry run. The server's log shows no user's token, byte for byte.
   5. to 7. The front: its refusals to start, the routes, the metadata, the challenges, 404, 405, 400 and 413; calls through it with the answer's hash; five front-only failures against a fake Warden; suggest and refusals; `varek hooks check --platform chatgpt` through a stand-in reverse proxy asking for a stand-in OpenAI CA's client certificate, passing and failing.
-  8. The audit (`tests/v1570_audit.py`). It passes every stream sections 2 to 7 wrote (the dry run's VERIFIED DRY RUN, exit 3; the signed one under its pinned key), their OCSF exports are valid OCSF 1.9.0 and `--verify` matches them, and it refuses each of 22 forgeries:
+  8. The audit (`tests/v1570_audit.py`). It passes every stream sections 2 to 7 wrote (the dry run's VERIFIED DRY RUN, exit 3; the signed one under its pinned key), their OCSF exports are valid OCSF 1.9.0 and `--verify` matches them, and it refuses each of 23 forgeries:
      - a route no gateway has;
      - a connection dialed elsewhere;
      - another issuer;
@@ -87,6 +91,7 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
      - `run_start`'s base changed;
      - `run_start`'s routes changed;
      - `run_end`'s count changed;
+     - a connection refused in a DNS outage, its `inspected` mark taken off;
      - a user changed in a signed stream (caught by the signatures);
      - the stream signed again with another key (refused under the pinned key).
   9. The cross-check (`tests/v1570_cross.py`): v1.55's 89 calls a seed (29 written, 60 random), decided by a local agent's gateway run, then sent as ChatGPT requests to the same server at the same address, each body byte for byte the agent's. A ChatGPT request is a gateway call, so nothing is set aside: each call has the same object (the server's address included), verdict, rule, rule text and arguments' SHA-256 both ways, the duplicate-key call is refused unread both ways, and the server was sent the same calls, byte for byte. No difference over seeds 1 to 8 and each suite run's random seed.
