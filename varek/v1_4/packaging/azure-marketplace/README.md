@@ -353,8 +353,13 @@ The image as buyers get it: first boot with no setup step, `varek run` for the
 new admin user, and the full `varek bench` on this kernel. Made straight from
 the gallery, this VM has no Marketplace plan, so `varek license` refuses the
 Enterprise packs there; that is the expected result. The plan itself is
-checked on a VM deployed from the preview offer once Partner Center publishes
-the preview.
+checked on a VM deployed from the offer. On a preview VM the check refuses
+too, naming the plan: a preview offer's ID ends in `-preview` (Microsoft's VM
+offer FAQ), and `varek license` takes the live offer ID only. A preview VM
+needs an ARM template with that ID in its image and plan (`az vm create`
+returns NotFound for a preview image), and Microsoft bills its software price
+unless a support ticket is opened first. The licensed result is checked on a
+VM from the live offer, after Go live.
 
 ### Cloud Shell: the verify VM
 
