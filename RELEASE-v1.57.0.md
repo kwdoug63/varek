@@ -117,6 +117,7 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
   - The Warden's decision: p50 506 µs, p99 9.4 ms, at most 12.1 ms. Front to answer: p50 4.8 ms, p99 10.0 ms. None answered by the front itself.
   - The OCSF export followed the stream across both segments: 10,074 events, exactly those its 15,111 records give, all valid OCSF 1.9.0.
   - Resident memory over the day, 144 samples: the front 25,884 to 26,012 kB, the Warden 12,740 to 20,408 kB, its `warden-secrets` 9,136 to 9,248 kB, its `warden-proxy` 7,768 to 8,468 kB.
+  - The Warden's memory rises about 6 to 8 MB once, when it first checks grants, then levels off: in separate runs at ten turns a second, H, I and J held at about 18 MB through 27,000 turns, 19 times the soak's.
   - Runs H and I, as for v1.55.0 and v1.56.0: H's stream in 2 segments, 8,263 records, 2,301 of 2,301 bad-signature, stale and old-secret requests refused at the front; I's in 2 segments, 7,134 records, 1,440 of 1,440 bad tokens refused and 144 of 144 step-ups allowed under their grant.
 
 ## Known limits
@@ -129,3 +130,4 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
 - **No holds:** `step_up` is refused at once and its grant proposed, and the person asks again once it's approved (D7).
 - **The dry run can't hold credentials,** as in any run, so its first stage needs a server that takes VAREK's calls without one (a staging copy).
 - **The routes are read when the front starts.** A change to the gateways needs a restart of both.
+- **The Warden keeps 15 to 30 bytes for each proxied connection,** ChatGPT requests included, until it restarts: up to about 30 MB per million.
