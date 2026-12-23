@@ -17,6 +17,7 @@
   pki(DIR)               the public name's certificate (varek.example.com), a
                          stand-in OpenAI Connectors CA and a client certificate
                          from it, and one from another CA
+  dns_port()             a port for the DNS stand-in, free on UDP and TCP
   Rproxy(...)            a stand-in reverse proxy: TLS for the public name,
                          asking for a client certificate from that CA
 
@@ -26,6 +27,7 @@ SIGTERM:
   v1570_standins.py idp DIR CLIENT        serve keys k1 and k2 (and keep a
       rogue one unserved), writing DIR/iss, DIR/conf, DIR/ca.pem and the keys
       (DIR/jwt-KEY.key, mode 600) that Idp.load(DIR, CLIENT) mints with
+  v1570_standins.py dnsport               print a port for the DNS stand-in
   v1570_standins.py rproxy DIR TO_PORT    pki(DIR), then the reverse proxy to
       127.0.0.1:TO_PORT, its port in DIR/port, each handshake a line of
       DIR/rproxy.jsonl
@@ -57,6 +59,21 @@ PEM = serialization.Encoding.PEM
 
 MAGIC = 0x314B4857
 GPT = 4
+
+
+def dns_port():
+    """A free port of 127.0.0.1's for tests/dns_test_server.py, which answers
+    over UDP and TCP: free on UDP alone, it could be taken on TCP (a closed
+    connection holds its port for a minute), and the server died at once."""
+    for _ in range(100):
+        with socket.socket() as t, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            t.bind(("127.0.0.1", 0))
+            try:
+                u.bind(t.getsockname())
+            except OSError:
+                continue
+            return t.getsockname()[1]
+    raise SystemExit("no port of 127.0.0.1 is free on UDP and TCP")
 
 
 def b64(b):
@@ -355,6 +372,9 @@ def main():
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
     signal.signal(signal.SIGINT, lambda *_: done.set())
+    if sys.argv[1:] == ["dnsport"]:
+        print(dns_port())
+        return 0
     what, d = sys.argv[1], os.path.abspath(sys.argv[2])
     os.makedirs(d, exist_ok=True)
     if what == "idp":
