@@ -65,7 +65,8 @@ python3 -I "$V14/tests/v1570_standins.py" upstream "$OUT/up" > "$OUT/up.out" 2>&
     { cat "$OUT/up.out"; echo "soak_j.sh: no certificate for the MCP server"; exit 1; }
 HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
 PS=$(python3 -c "import socket; s = socket.socket(); s.bind(('$HOSTIP', 0)); print(s.getsockname()[1])")
-DP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+DP=$(python3 -I "$V14/tests/v1570_standins.py" dnsport)     # free on UDP and TCP
+[ -n "$DP" ] || { echo "soak_j.sh: no free port for the DNS stand-in"; exit 1; }
 python3 -c "import os, sys; print('omcp-token-' + os.urandom(12).hex())" > "$OUT/up/tok"
 chmod 600 "$OUT/up/tok"
 python3 -I "$V14/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS" --path /mcp/app1 \
@@ -74,7 +75,7 @@ python3 -I "$V14/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS" --pat
 WUP=$!; PIDS="$PIDS $WUP"
 printf '{"omcp.example.com": {"ttl": 30, "a": ["%s"]}}\n' "$HOSTIP" > "$OUT/up/zone.json"
 python3 -I "$V14/tests/dns_test_server.py" --port "$DP" --zone "$OUT/up/zone.json" --ready "$OUT/up/dns.ready" \
-    > /dev/null 2>&1 &
+    > "$OUT/up/dns.log" 2>&1 &
 WDN=$!; PIDS="$PIDS $WDN"
 # the stand-in provider: its discovery document and keys over TLS, until the run ends
 python3 -I "$V14/tests/v1570_standins.py" idp "$OUT/idp" "$CLIENT" > "$OUT/idp.out" 2>&1 &
@@ -84,6 +85,9 @@ for _ in $(seq 200); do
     sleep 0.1
 done
 [ -s "$OUT/idp/iss" ] || { cat "$OUT/idp.out"; echo "soak_j.sh: the stand-in provider did not start"; exit 1; }
+[ -e "$OUT/up/dns.ready" ] || { cat "$OUT/up/dns.log"; echo "soak_j.sh: the DNS stand-in did not start"; exit 1; }
+python3 -c "import socket; socket.create_connection(('$HOSTIP', $PS), 1)" 2>/dev/null ||
+    { cat "$OUT/up/srv.log"; echo "soak_j.sh: the MCP server did not start"; exit 1; }
 ISS="$(cat "$OUT/idp/iss")"
 GU="https://omcp.example.com:$PS/mcp/app1"
 ROUTE="$BASE/omcp.example.com:$PS/mcp/app1"

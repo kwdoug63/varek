@@ -655,6 +655,10 @@ wait "$WI"; RI=$?
 wait "$WJ"; RJ=$?
 wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
 echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI, J exit $RJ)"
+# a run of its own script that failed says why in its own output
+[ "$RH" = 0 ] || tail -20 "$OUT/h.out"
+[ "$RI" = 0 ] || tail -20 "$OUT/i.out"
+[ "$RJ" = 0 ] || tail -20 "$OUT/j.out"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 

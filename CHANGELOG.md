@@ -16,8 +16,9 @@ chatgpt` is the MCP server ChatGPT connects to, and `warden POLICY
 request as v1.43 decides a gateway call, and forwards what it allows to the
 organization's real server with a credential only the Warden holds. Each
 request is certified and recorded, with the user, in a signed stream the
-audit reads. A preview until a live run in a ChatGPT workspace passes; the
-24-hour soak hasn't run yet. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
+audit reads. A preview until a live run in a ChatGPT workspace passes. The
+24-hour soak passed on this code, December 22 to 23, 2026, run J's stream
+crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
 `docs/security/v1.57-chatgpt-enterprise.md` and
 `docs/install/chatgpt-enterprise.md`.
 

@@ -76,7 +76,7 @@ if os.geteuid() != 0 or need or not shutil.which("openssl") or not have_crypto:
     print("  SKIP   section 9 (needs root, the warden, warden-proxy, warden-secrets, warden-hooks, openssl and the "
           "cryptography package)")
     finish()
-from v1570_standins import Idp, ask, forward, gw_certs  # noqa: E402
+from v1570_standins import Idp, ask, dns_port, forward, gw_certs  # noqa: E402
 
 # the proxy's run: v1.55's cross-check, its calls and rules saved
 dump = os.path.join(OUT, "calls.json")
@@ -143,9 +143,7 @@ try:
         [sys.executable, os.path.join(HERE, "tests", "v1430_omcp_server.py"), "--host", hostip, "--port", str(PS),
          "--path", "/", "--token", tok, "--log", GOT, "--tls", os.path.join(X, "s.pem"), os.path.join(X, "s.key")],
         stdout=subprocess.DEVNULL, stderr=open(os.path.join(OUT, "srv.log"), "w")))
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s0:
-        s0.bind(("127.0.0.1", 0))
-        dp = s0.getsockname()[1]
+    dp = dns_port()
     with open(os.path.join(OUT, "zone.json"), "w") as f:
         json.dump({"omcp.example.com": {"ttl": 30, "a": [hostip]}}, f)
     ready = os.path.join(OUT, "dns.ready")
@@ -153,7 +151,8 @@ try:
         os.unlink(ready)
     procs.append(subprocess.Popen(
         [sys.executable, os.path.join(HERE, "tests", "dns_test_server.py"), "--port", str(dp), "--zone",
-         os.path.join(OUT, "zone.json"), "--ready", ready], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+         os.path.join(OUT, "zone.json"), "--ready", ready], stdout=subprocess.DEVNULL,
+        stderr=open(os.path.join(OUT, "dns.log"), "w")))
     for _ in range(100):
         try:
             if os.path.exists(ready):
@@ -162,6 +161,9 @@ try:
         except OSError:
             pass
         time.sleep(0.1)
+    else:
+        raise SystemExit(f"the MCP server or the DNS stand-in did not start ({OUT}/srv.log, {OUT}/dns.log): "
+                         + open(os.path.join(OUT, "dns.log")).read()[-300:])
     idp = Idp(os.path.join(OUT, "idp"), CLIENT)
 
     # the ChatGPT Warden's policy: the proxy's rules, the same credential on the same gateway

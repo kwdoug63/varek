@@ -102,7 +102,17 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
   - The Warden's decision: p50 320 µs, p99 4.7 ms. Front to answer: p50 2.9 ms, p99 5.8 ms. None answered by the front itself.
   - The audit passed, signed, and the OCSF export followed the stream: 847 events, exactly those its records give, all valid OCSF 1.9.0.
   - A first trial of run J alone found a fault in its judge, not in the code: the two unreadable bodies' answers are the same bytes (their JSON-RPC `id` is null), so matching by SHA-256 alone was ambiguous. The judge now takes, among answers alike, the request the front answered within two seconds of the post and not taken already.
-- **The 24-hour soak:** not run yet. Its result goes here when it has.
+- **The 24-hour soak:** `soak_check: PASS`, which it says only when every run had about the turns its time called for and every run's audit passed (run C's saying DRY RUN, NOT ENFORCED, exit 3, as a dry run's must). Run December 22 to 23, 2026 (UTC), on a Google Cloud VM from this release's code in main, 7d5b444, after its six-minute trial passed there: ten runs, 1,440 turns each, every one under Warden 1.57.0. Run J:
+  - Its stream crossed UTC midnight: 15,111 records in 2 segments, signed, and the audit passed across both.
+  - 1,773 forwarded requests were each matched to their records by the answer's SHA-256: 750 allowed, 1,008 refused by name, 15 unreadable bodies refused unread. The rotation's five calls ran 288 times each; tokens by either key were answered, 720 and 720.
+  - 1,440 of 1,440 bad tokens got 401 (expired, another route's, another client's, an unserved key, none: 288 each), none forwarded; `run_end` counted the same 3,213 requests.
+  - The server got 750 calls for the 750 allowed, each with the run's credential and the user's header. No user's token was in anything the server got, the stream, the front's log or the OCSF events.
+  - 144 `step_up` calls were refused and proposed, approved, and each then allowed under its grant, used once.
+  - 30 handshakes without OpenAI's certificate were refused at the reverse proxy; 3,228 with it were accepted, and the front logged 3,228; 15 of 15 paths that are no route got 404.
+  - The Warden's decision: p50 506 µs, p99 9.4 ms, at most 12.1 ms. Front to answer: p50 4.8 ms, p99 10.0 ms. None answered by the front itself.
+  - The OCSF export followed the stream across both segments: 10,074 events, exactly those its 15,111 records give, all valid OCSF 1.9.0.
+  - Resident memory over the day, 144 samples: the front 25,884 to 26,012 kB, the Warden 12,740 to 20,408 kB, its `warden-secrets` 9,136 to 9,248 kB, its `warden-proxy` 7,768 to 8,468 kB.
+  - Runs H and I, as for v1.55.0 and v1.56.0: H's stream in 2 segments, 8,263 records, 2,301 of 2,301 bad-signature, stale and old-secret requests refused at the front; I's in 2 segments, 7,134 records, 1,440 of 1,440 bad tokens refused and 144 of 144 step-ups allowed under their grant.
 
 ## Known limits
 
