@@ -365,7 +365,7 @@ nothing unless every cell passes (v1.36,
 | Kubernetes, SELinux enforcing (CRI-O 1.35 on Rocky Linux 9) | the Helm chart, SELinux's denials counted | [`matrix-vm.yml`](https://github.com/kwdoug63/varek/actions/workflows/matrix-vm.yml): *SELinux enforcing: CRI-O 1.35 on Rocky Linux 9* | each PR and release |
 | Kubernetes on kind, amd64 and arm64 | the Helm chart; the suites under the node agent | [`kubernetes.yml`](https://github.com/kwdoug63/varek/actions/workflows/kubernetes.yml): *The chart on kind*, *The suites under the node agent*, each also *…, arm64* | each PR |
 | Containers (the UBI 9 image) | the suites in the image | [`container.yml`](https://github.com/kwdoug63/varek/actions/workflows/container.yml): *Build the image and run the suites in it* | each PR |
-| macOS, Windows | refused (the runtime fails closed) | [`platform-fail-closed.yml`](https://github.com/kwdoug63/varek/actions/workflows/platform-fail-closed.yml) | each PR |
+| macOS, Windows | refused (the runtime fails closed) | [`platform-fail-closed.yml`](https://github.com/kwdoug63/varek/actions/workflows/platform-fail-closed.yml) | Windows: each PR; macOS: each merge to main, and each PR that changes what it checks |
 
 Beyond CI, the 24-hour Kubernetes soak (`varek/v1_4/tests/soak_v1340`)
 has passed on Amazon EKS (amd64 and Graviton) and single-node OpenShift
