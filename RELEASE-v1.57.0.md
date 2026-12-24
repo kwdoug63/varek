@@ -117,6 +117,7 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
   - The Warden's decision: p50 506 µs, p99 9.4 ms, at most 12.1 ms. Front to answer: p50 4.8 ms, p99 10.0 ms. None answered by the front itself.
   - The OCSF export followed the stream across both segments: 10,074 events, exactly those its 15,111 records give, all valid OCSF 1.9.0.
   - Resident memory over the day, 144 samples: the front 25,884 to 26,012 kB, the Warden 12,740 to 20,408 kB, its `warden-secrets` 9,136 to 9,248 kB, its `warden-proxy` 7,768 to 8,468 kB.
+  - A Warden's memory rises as it first checks grants, by 6 to 8 MB in runs E, G, H, I and J, in one to three steps within the first six hours, and then levels off: it keeps that working space for reuse. H's store of answers for retries was still filling at the end; it stops at 4,096 answers, about 0.3 MB more. In separate runs at ten turns a second, H, I and J held at about 18 MB through 27,000 turns, 19 times the soak's. D's Warden rose 1.6 MB as its table of approvals grew (Known limits).
   - Runs H and I, as for v1.55.0 and v1.56.0: H's stream in 2 segments, 8,263 records, 2,301 of 2,301 bad-signature, stale and old-secret requests refused at the front; I's in 2 segments, 7,134 records, 1,440 of 1,440 bad tokens refused and 144 of 144 step-ups allowed under their grant.
 
 ## Known limits
@@ -129,3 +130,4 @@ Policies that ran under 1.56.1 run the same, and decide the same. To decide Chat
 - **No holds:** `step_up` is refused at once and its grant proposed, and the person asks again once it's approved (D7).
 - **The dry run can't hold credentials,** as in any run, so its first stage needs a server that takes VAREK's calls without one (a staging copy).
 - **The routes are read when the front starts.** A change to the gateways needs a restart of both.
+- **Two small tables grow until the Warden restarts:** 15 to 30 bytes for each proxied connection, ChatGPT requests included (up to about 30 MB per million), and 76 to 152 bytes for each grant approved under a `single_use` or `max_count=` rule.
