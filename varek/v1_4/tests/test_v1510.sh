@@ -184,7 +184,7 @@ refused "on unknown, max_count=0" "${R}on unknown defer escalate max_count=0\n"
 refused "on unknown, both" "${R}on unknown defer escalate max_count=1 single_use\n"
 refused "a cap on a step_up rule with a name, before 1.51 (no option: one token too many)" \
   "require warden 1.48\n${P}${S} send max_count=2\n"
-refused "require warden 1.58 (the grammar is 1.57)" "require warden 1.58\n${P}" "requires Warden 1.58; this is 1.57"
+refused "require warden 1.59 (the grammar is 1.58)" "require warden 1.59\n${P}" "requires Warden 1.59; this is 1.58"
 
 # the Warden: caps are enforced from step 2, so it loads a policy naming
 # them (its two readings of each cap compared first)

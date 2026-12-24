@@ -41,10 +41,10 @@ echo "== 1. the version =="
 v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>&1)"
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 51, 1) else 1)' "$v" &&
   pass "the Warden reports 1.51.1 or later" || flunk "version: $v"
-printf 'require warden 1.58\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
+printf 'require warden 1.59\nallow path /usr/ readonly\n' > "$OUT/r152.txt"
 printf 'require warden 1.51\nallow path /usr/ readonly\n' > "$OUT/r151.txt"
 [ "$(rc "$OUT/r152.txt")" = 2 ] && [ "$(rc "$OUT/r151.txt")" = 0 ] &&
-  pass "the grammar is 1.51 or later (1.57 from v1.57.0): 1.51 loads, require warden 1.58 refused" || flunk "grammar: $(lint "$OUT/r152.txt")"
+  pass "the grammar is 1.51 or later (1.58 from v1.58.0): 1.51 loads, require warden 1.59 refused" || flunk "grammar: $(lint "$OUT/r152.txt")"
 
 echo "== 2. the summary (D1) =="
 printf 'require warden 1.51\nallow path /usr/ readonly\nallow path /tmp/\n' > "$OUT/clean.txt"

@@ -7019,7 +7019,7 @@ EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 def chatgpt_routes(base, gateways):
     """v1.57 (D12): each gateway's route, in the policy's order, read here
-    apart from the Warden's vdp_chatgpt_route: the base, '/', the gateway's
+    apart from the Warden's vdp_hook_route: the base, '/', the gateway's
     host, ':PORT' unless it is 443, and its path. [(route or None, gateway)]"""
     out = []
     for g in gateways:

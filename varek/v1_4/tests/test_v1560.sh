@@ -5,7 +5,7 @@
 # Warden (docs/security/v1.56-copilot-studio.md).
 #
 #   1. the grammar and the mapping (D2, D3, D4, D11), step 1: the Warden
-#      reports 1.56.0 or later, require warden 1.56 loads and 1.58 is
+#      reports 1.56.0 or later, require warden 1.56 loads and 1.59 is
 #      refused; `hook copilot tenant=UUID app=UUID audience=AUD
 #      [environments=LIST] [agents=LIST]` read alike by both parsers and
 #      printed back by each, with each optional list and an audience that is
@@ -97,8 +97,8 @@ v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 56, 0) else 1)' "$v" &&
   pass "the Warden reports 1.56.0 or later" || flunk "version: $v"
 both g156 1.56 'allow path /usr/ readonly\n' none && pass "require warden 1.56 loads" || flunk "require warden 1.56: $(lint g156)"
-both g158 1.58 'allow path /usr/ readonly\n' 2 "requires Warden 1.58; this is 1.57" &&
-  pass "require warden 1.58 is refused (the grammar is 1.57 from v1.57.0)" || flunk "require warden 1.58: $(lint g158)"
+both g159 1.59 'allow path /usr/ readonly\n' 2 "requires Warden 1.59; this is 1.58" &&
+  pass "require warden 1.59 is refused (the grammar is 1.58 from v1.58.0)" || flunk "require warden 1.59: $(lint g159)"
 
 both c1 1.56 "$H\n$A\n" "hook copilot $T $AP $AU - - 2" &&
   pass "hook copilot read alike by both parsers, and printed back" || flunk "c1: $("$VDP" "$OUT/c1.txt" hook 2>&1) / $("$CERT" "$OUT/c1.txt" hook 2>&1)"

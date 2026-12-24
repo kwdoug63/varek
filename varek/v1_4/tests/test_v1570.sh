@@ -5,7 +5,7 @@
 # decided and forwarded by the Warden (docs/security/v1.57-chatgpt-enterprise.md).
 #
 #   1. the grammar (D2, D3, D12), step 1: the Warden reports 1.57.0 or
-#      later, require warden 1.57 loads and 1.58 is refused; `hook chatgpt
+#      later, require warden 1.57 loads and 1.59 is refused; `hook chatgpt
 #      issuer=URL base=URL [clients=ID,...] [user-header=X-NAME]` read alike
 #      by both parsers and printed back by each, with each optional value, a
 #      port and a path, at the longest each may be; refused by both before
@@ -128,8 +128,8 @@ v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 57, 0) else 1)' "$v" &&
   pass "the Warden reports 1.57.0 or later" || flunk "version: $v"
 both g157 1.57 'allow path /usr/ readonly\n' none && pass "require warden 1.57 loads" || flunk "require warden 1.57: $(lint g157)"
-both g158 1.58 'allow path /usr/ readonly\n' 2 "requires Warden 1.58; this is 1.57" &&
-  pass "require warden 1.58 is refused (the grammar is 1.57)" || flunk "require warden 1.58: $(lint g158)"
+both g159 1.59 'allow path /usr/ readonly\n' 2 "requires Warden 1.59; this is 1.58" &&
+  pass "require warden 1.59 is refused (the grammar is 1.58)" || flunk "require warden 1.59: $(lint g159)"
 
 both c1 1.57 "$H\n$G\n$A\n" "hook chatgpt $IS $BA - - 2" &&
   pass "hook chatgpt read alike by both parsers, and printed back" || flunk "c1: $("$VDP" "$OUT/c1.txt" hook 2>&1) / $("$CERT" "$OUT/c1.txt" hook 2>&1)"

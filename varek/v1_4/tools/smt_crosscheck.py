@@ -1537,13 +1537,13 @@ def parse_lines(raw_lines, path):
                 if len(toks) != 3 or toks[1] != "warden" or not m:
                     raise PolicyError(f"{path}:{lineno}: bad directive")
                 v = (int(m.group(1)), int(m.group(2)))
-                if v > (1, 57):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
+                if v > (1, 58):                    # v1.43: mcp gateway; v1.46: labels; v1.47 step 1: IdP approvers;
                     # v1.48 step 1: an mcp rule's arguments; v1.51 step 1: max_count=, single_use;
                     # v1.53 step 1: arg POINTER bind (step 2 reads it; until then a policy naming it differs);
                     # v1.54 step 1: arg P OP Q, before, after, within (step 2 reads them; until then a
                     # policy naming them differs, and the fuzzers here write none);
                     # v1.55 step 1: hook claude tenant=UUID; v1.56 step 1: hook copilot;
-                    # v1.57 step 1: hook chatgpt
+                    # v1.57 step 1: hook chatgpt; v1.58 step 1: hook gemini
                     raise PolicyError(f"{path}:{lineno}: requires newer Warden")
                 if legacy_name and v >= (1, 24):
                     raise PolicyError(f"{path}:{lineno}: require warden 1.24 after a host name")
@@ -1615,6 +1615,14 @@ def parse_lines(raw_lines, path):
                 if hook is not None:
                     raise PolicyError(f"{path}:{lineno}: hook twice")
                 hook = chatgpt_hook_parse(toks, path, lineno)
+                continue
+            if toks[0] == "hook" and len(toks) >= 2 and toks[1] == "gemini":
+                # v1.58 step 1: hook gemini issuer=URL base=URL [audience=A] clients=L [user-header=NAME]
+                if req < (1, 58):
+                    raise PolicyError(f"{path}:{lineno}: hook gemini needs require warden 1.58")
+                if hook is not None:
+                    raise PolicyError(f"{path}:{lineno}: hook twice")
+                hook = gemini_hook_parse(toks, path, lineno)
                 continue
             if toks[0] == "hook" and len(toks) >= 2 and toks[1] == "copilot":
                 # v1.56 step 1: hook copilot tenant=UUID app=UUID audience=AUD [environments=L] [agents=L]
@@ -2033,12 +2041,12 @@ def parse_lines(raw_lines, path):
         raise PolicyError(f"{path}: passthrough without proxy inspect")
     ports = proxy_ports or [80, 443]
     # v1.57 step 1 (D2): a chatgpt policy's gateways are the Warden's, with no
-    # agent and no proxy; it needs one at least
-    chatgpt = hook is not None and hook[0] == "chatgpt"
-    if chatgpt and not gateways:
-        raise PolicyError(f"{path}:{hook[1]}: hook chatgpt without an mcp gateway")
+    # agent and no proxy; it needs one at least (v1.58 step 1: a gemini one's too)
+    forwards = hook is not None and hook[0] in ("chatgpt", "gemini")
+    if forwards and not gateways:
+        raise PolicyError(f"{path}:{hook[1]}: hook {hook[0]} without an mcp gateway")
     # v1.43: a gateway needs the proxy, port 80 proxied, and a host that is not passthrough
-    for g in gateways if not chatgpt else []:
+    for g in gateways if not forwards else []:
         if not proxy or 80 not in ports or g[2] not in ports or g[1] in passthrough:
             raise PolicyError(f"{path}:{g[3]}: bad mcp gateway")
     for r in rules:
@@ -4128,6 +4136,24 @@ def chatgpt_hook_parse(toks, path, lineno):
     return ("chatgpt", lineno, toks[2][7:], toks[3][5:], clients or "", header or "")
 
 
+def gemini_hook_parse(toks, path, lineno):
+    """v1.58 step 1 (docs/security/v1.58-gemini-enterprise.md, D3, D11):
+    `hook gemini issuer=URL base=URL [audience=A] clients=L
+    [user-header=NAME]`, written here from the doc: chatgpt's values, but
+    the clients are required, and A is 1 to 255 of an ID's characters. Its
+    tuple: ("gemini", line, issuer, base, clients, header, audience)"""
+    words = list(toks)
+    aud = None
+    if len(words) > 4 and words[4].startswith("audience="):
+        aud = words.pop(4)[len("audience="):]
+        if re.fullmatch(r"[A-Za-z0-9._~:/-]{1,255}", aud) is None:
+            raise PolicyError(f"{path}:{lineno}: bad hook gemini")
+    if len(words) < 5 or not words[4].startswith("clients="):
+        raise PolicyError(f"{path}:{lineno}: bad hook gemini")
+    h = chatgpt_hook_parse(words, path, lineno)
+    return ("gemini",) + h[1:] + (aud or "",)
+
+
 def chatgpt_route(base, gw):
     """v1.57 step 1 (D12): a gateway's route under the base, written here
     from the doc: base, '/', the host, ':PORT' unless 443, the path"""
@@ -4201,6 +4227,7 @@ def check_hook_line(vdp, checker, policy, stats):
     h = parse_policy.hook
     want = ["none" if not h else f"hook claude {h[0]} {h[1]}" if len(h) == 2 else
             f"hook chatgpt {h[2]} {h[3]} {h[4] or '-'} {h[5] or '-'} {h[1]}" if h[0] == "chatgpt" else
+            f"hook gemini {h[2]} {h[3]} {h[6] or '-'} {h[4]} {h[5] or '-'} {h[1]}" if h[0] == "gemini" else
             f"hook copilot {h[0]} {h[2]} {h[3]} {h[4] or '-'} {h[5] or '-'} {h[1]}"]
     fails = []
     for who, got in (("procedure", out.splitlines()), ("checker", k.stdout.splitlines())):
@@ -4208,15 +4235,17 @@ def check_hook_line(vdp, checker, policy, stats):
             fails.append(f"{policy}: hook disagreement ({who} {got}, oracle {want})")
     stats["v155_policies"] = stats.get("v155_policies", 0) + 1
     stats["v155_hook"] = stats.get("v155_hook", 0) + bool(h)
-    stats["v156_copilot"] = stats.get("v156_copilot", 0) + bool(h and len(h) > 2 and h[0] != "chatgpt")
+    stats["v156_copilot"] = stats.get("v156_copilot", 0) + bool(h and len(h) > 2 and h[0] not in ("chatgpt", "gemini"))
     stats["v157_chatgpt"] = stats.get("v157_chatgpt", 0) + bool(h and h[0] == "chatgpt")
-    if h and h[0] == "chatgpt" and not fails:                  # v1.57 step 1 (D12): and the routes alike
-        rc, out, err = run_vdp(vdp, policy, "chatgpt-routes")
+    stats["v158_gemini"] = stats.get("v158_gemini", 0) + bool(h and h[0] == "gemini")
+    if h and h[0] in ("chatgpt", "gemini") and not fails:      # v1.57 step 1 (D12): and the routes alike
+        rc, out, err = run_vdp(vdp, policy, f"{h[0]}-routes")
         want = [f"{chatgpt_route(h[3], g)}\t{g[0]}" for g in parse_policy.gateways]
         if rc != 0 or out.splitlines() != want:
-            fails.append(f"{policy}: chatgpt-routes disagreement (procedure {out.splitlines()} {err.strip()[:200]}, "
+            fails.append(f"{policy}: {h[0]}-routes disagreement (procedure {out.splitlines()} {err.strip()[:200]}, "
                          f"oracle {want})")
-        stats["v157_routes"] = stats.get("v157_routes", 0) + len(want)
+        rk = "v157_routes" if h[0] == "chatgpt" else "v158_routes"
+        stats[rk] = stats.get(rk, 0) + len(want)
     return fails
 
 
@@ -4299,6 +4328,45 @@ V157_HEADERS = ["X-Varek-User", "x-user", "X-A", "X-", "X-Forwarded-User", "x-fo
                 "x-real-ip", "X-Real-IPs", "Varek-User", "X-Us er", "X-" + "a" * 62, "X-" + "a" * 63, "X-a_b"]
 V157_GWS = ["https://mcp.example.com/mcp", "https://tools.example.org:8443/v1/mcp", "https://a.example.net/",
             "https://b.example.net/x/y"]
+
+
+V158_AUDS = ["https://varek.example.com/mcp.example.com/mcp", "api://default", "0b6c2f1e-4a1d-4c5e-9f00-1234567890ab",
+             "a" * 255, "a" * 256, "", "a,b", "a b", "a;b", "é", "https://api.example.com/v1/", "urn:a:b"]
+
+
+def fuzz_v158_policy(rng, path):
+    """v1.58 step 1 (D3, D11): a chatgpt stream's policy with its lines made
+    gemini's under require warden 1.58 (or 1.57): an audience and the clients
+    put in, good and bad, sometimes left out or out of place, and sometimes a
+    chatgpt line beside it"""
+    fuzz_v157_policy(rng, path)
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    out = []
+    for l in lines:
+        if l.startswith("require warden "):
+            l = rng.choice(["require warden 1.58"] * 5 + ["require warden 1.57"])
+        elif l.startswith("hook chatgpt ") and rng.random() < 0.95:
+            w = ["hook", "gemini"] + l.split(" ")[2:]
+            i = next((k for k, x in enumerate(w) if x.startswith("user-header=")), len(w))
+            if not any(x.startswith("clients=") for x in w) and rng.random() < 0.85:
+                w.insert(i, "clients=" + rng.choice(V157_CLIENTS[:4]))
+            if rng.random() < 0.5:
+                a = rng.choice(V158_AUDS[:4]) if rng.random() < 0.7 else rng.choice(V158_AUDS)
+                w.insert(min(4, len(w)) if rng.random() < 0.95 else rng.randint(2, len(w)), f"audience={a}")
+            l = " ".join(w)
+        out.append(l)
+    if rng.random() < 0.4:                               # and as many again well formed: one line, a gateway at least
+        out = ["require warden 1.58"] + [l for l in out[1:] if not l.startswith("hook ")]
+        w = [f"issuer={rng.choice(V157_ISSUERS[:4])}", f"base={rng.choice(V157_BASES[:3])}"]
+        w += [f"audience={rng.choice(V158_AUDS[:4])}"] if rng.random() < 0.5 else []
+        w += ["clients=" + ",".join(rng.sample(V157_CLIENTS[:4], rng.randint(1, 4)))]
+        w += [f"user-header={rng.choice(V157_HEADERS[:3])}"] if rng.random() < 0.4 else []
+        out.insert(rng.randint(1, len(out)), "hook gemini " + " ".join(w))
+        if not any(l.startswith("mcp gateway ") for l in out):
+            out.append(f"mcp gateway {rng.choice(V157_GWS)}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
 
 
 def fuzz_v157_policy(rng, path):
@@ -4942,6 +5010,9 @@ def main():
                     help="v1.57 step 1: random policies with `hook chatgpt` lines and gateways, good and bad, each "
                          "read alike by the oracle, the procedure and the checker, decided alike, and their "
                          "gateways' routes alike (needs --cert)")
+    ap.add_argument("--fuzz-v158", type=int, default=0,
+                    help="v1.58 step 1: random policies with `hook gemini` lines and gateways, good and bad, as "
+                         "--fuzz-v157's (needs --cert)")
     ap.add_argument("--queries", type=int, default=60)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("policies", nargs="*")
@@ -5099,6 +5170,22 @@ def main():
                     dst.write(src.read())
                 fails.append(f"(failing fuzz policy saved to {keep})")
                 break
+        # v1.58 step 1: policies with hook gemini lines and their gateways, from their own stream
+        rng11 = random.Random(a.seed * 7919 + 158)
+        if a.fuzz_v158 and not a.cert:
+            ap.error("--fuzz-v158 needs --cert")
+        for k in range(a.fuzz_v158 if not fails else 0):
+            p = os.path.join(td, f"fuzz158_{k}.txt")
+            fuzz_v158_policy(rng11, p)
+            fails += check_hook_line(a.vdp, a.cert, p, stats)
+            if not fails and parse_policy.hook is not None:
+                fails += check_policy(a.vdp, p, rng11, a.queries, stats, a.verbose, a.cert)
+            if fails and not a.verbose:
+                keep = os.path.join(tempfile.gettempdir(), f"vdp_fail_158_{k}.txt")
+                with open(p, encoding="utf-8") as src, open(keep, "w", encoding="utf-8") as dst:
+                    dst.write(src.read())
+                fails.append(f"(failing fuzz policy saved to {keep})")
+                break
         # v1.51 step 1: policies with max_count= and single_use, from their own stream
         rng6 = random.Random(a.seed * 7919 + 150)
         if a.fuzz_v151 and not a.cert:
@@ -5203,6 +5290,11 @@ def main():
         g = stats.get
         print(f"smt_crosscheck: v1.57 hook chatgpt lines: {g('v157_chatgpt', 0)} read alike by all three and "
               f"decided alike ({g('v155_rejected', 0)} policies rejected by all three); {g('v157_routes', 0)} "
+              f"gateway routes alike")
+    if a.fuzz_v158:
+        g = stats.get
+        print(f"smt_crosscheck: v1.58 hook gemini lines: {g('v158_gemini', 0)} read alike by all three and "
+              f"decided alike ({g('v155_rejected', 0)} policies rejected by all three); {g('v158_routes', 0)} "
               f"gateway routes alike")
     for fl in fails[:40]:
         print("  DISAGREE", fl)

@@ -87,7 +87,7 @@
 #include <stdint.h>
 
 #define VDPC_GRAMMAR_MAJOR 1
-#define VDPC_GRAMMAR_MINOR 57     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
+#define VDPC_GRAMMAR_MINOR 58     /* v1.42: step_up rules, max_held, max_pending; v1.43: mcp gateway;
                                    * v1.46: label, label=, holding=, write; v1.47 step 1: trust
                                    * approver-issuer, approvers=idp:GROUP, a grant's approver line;
                                    * v1.48 step 1: an mcp rule's arg, only, record-args=hash;
@@ -95,7 +95,9 @@
                                    * v1.53 step 1: arg POINTER bind on step_up and defer rules;
                                    * v1.54 step 1: arg P OP Q, and before, after, within;
                                    * v1.55 step 1: hook claude tenant=UUID;
-                                   * v1.56 step 1: hook copilot tenant= app= audience= */
+                                   * v1.56 step 1: hook copilot tenant= app= audience=;
+                                   * v1.57 step 1: hook chatgpt issuer= base=;
+                                   * v1.58 step 1: hook gemini issuer= base= clients= */
 
 #define VDPC_MAX_S        4095
 #define VDPC_MAX_RULES    512      /* v1.31: VDP_MAX_RULES */
@@ -218,6 +220,10 @@ typedef struct {
     char          hook_base[256];
     char          hook_clients[4128];
     char          hook_user_header[65];
+    /* v1.58 step 1: `hook gemini issuer= base= [audience=] clients=
+     * [user-header=]` (hook_gemini; the values in the fields above, the
+     * audience in hook_aud, "" : not given) */
+    int           hook_gemini;
 } vdpc_policy_t;
 
 typedef struct {
