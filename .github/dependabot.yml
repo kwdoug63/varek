@@ -49,5 +49,6 @@ updates:
     directories:
       - "/varek/v1_4/adapters/samples/agentcore-weather/app"
       - "/packaging/container/example"
+      - "/varek/v1_4/tools/gemini-door"
     schedule:
       interval: "weekly"

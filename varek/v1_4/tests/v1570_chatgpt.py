@@ -35,15 +35,19 @@ headers, and which of its tokens it was given.
 v1.58 step 2 (docs/security/v1.58-gemini-enterprise.md): with `gemini`,
 sections 2 to 4 again under a `hook gemini` policy (test_v1580.sh's 3 to 5): the
 same calls and refusals, the front's flag WH_F_GEMINI and the records
-gemini_*; and what differs, D3's checks (gemini_tokens below).
+gemini_*; and what differs, D3's checks (gemini_tokens below). Step 3: sections
+5 and 6 again as `--platform gemini` (test_v1580.sh's 6 and 7), and its 8,
+gemini_check below: the door and `varek hooks check --platform gemini`.
 """
 import base64
 import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -53,7 +57,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from v1570_standins import Idp, Rproxy, ask as gpt_ask, dns_port, gw_certs, pki  # noqa: E402
+from v1570_standins import CloudRun, Idp, Rproxy, ask as gpt_ask, dns_port, gw_certs, pki  # noqa: E402
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
@@ -730,7 +734,8 @@ def main():
 
 
 # ---------------------------------------------------------------------------
-# sections 5 to 7: step 3, the front (varek hooks serve and check --platform chatgpt)
+# sections 5 to 7: step 3, the front (varek hooks serve and check --platform
+# chatgpt; v1.58 step 3: or gemini, numbered 6 to 8)
 HOOKS = os.path.join(os.path.dirname(HERE), "tools", "varek_hooks.py")
 
 
@@ -741,7 +746,7 @@ def free_port():
 
 
 class FrontRun:
-    """varek hooks serve --platform chatgpt, its log in OUT/NAME.front.jsonl"""
+    """varek hooks serve --platform chatgpt (or gemini), its log in OUT/NAME.front.jsonl"""
 
     def __init__(self, name, *args, wait=True, sock=None):
         self.port = free_port()
@@ -750,7 +755,7 @@ class FrontRun:
         subprocess.run(["rm", "-rf", "--", self.streams, self.log, self.log + ".err"])
         os.makedirs(self.streams)
         self.sock = sock or os.path.join(SD, name + ".fsock")
-        self.p = subprocess.Popen([sys.executable, HOOKS, "serve", "--platform", "chatgpt", "--listen",
+        self.p = subprocess.Popen([sys.executable, HOOKS, "serve", "--platform", PL, "--listen",
                                    f"127.0.0.1:{self.port}", "--warden-socket", self.sock, "--log", self.log,
                                    *[x.replace("@STREAMS", self.streams) for x in args]],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -821,7 +826,7 @@ class FrontRun:
         return out
 
     def reqs(self):
-        return [r for r in self.recs() if r.get("event") == "chatgpt_request"]
+        return [r for r in self.recs() if r.get("event") == PL + "_request"]
 
     def stop(self):
         if self.p.poll() is None:
@@ -835,7 +840,7 @@ class FrontRun:
 
 
 def serve_refused(label, args, words):
-    p = subprocess.run([sys.executable, HOOKS, "serve", "--platform", "chatgpt", "--warden-socket",
+    p = subprocess.run([sys.executable, HOOKS, "serve", "--platform", PL, "--warden-socket",
                         os.path.join(SD, "x.sock"), *args], capture_output=True, text=True, timeout=60)
     check("serve refuses " + label, p.returncode == 2 and words in p.stderr, f"rc {p.returncode}: {p.stderr[-300:]}")
 
@@ -870,7 +875,7 @@ class FakeWarden:
             if self.mode == "silent":
                 self.keep.append(c)
                 continue
-            js = json.dumps({"proxy_conn": 1, "chatgpt_request": 1, "host": "omcp.example.com",
+            js = json.dumps({"proxy_conn": 1, PL + "_request": 1, "host": "omcp.example.com",
                              "path": "/mcp/app1"}).encode()
             d = b"200 " + js
             a, b = socket.socketpair()
@@ -893,7 +898,7 @@ class FakeWarden:
 
 
 def front_main():
-    print("== 5. the front: its routes, metadata and challenge ==")
+    print(f"== {5 + GEM}. the front: its routes, metadata and challenge ==")
     P = pol("f", STD)
     WA = ["--warden-arg=--dns-server", f"--warden-arg=127.0.0.1:{DP}", "--warden-arg=--trust-bundle",
           f"--warden-arg={os.path.join(X, 'bundle.pem')}", "--warden-arg=--secrets-conf", f"--warden-arg={IDP.conf}"]
@@ -902,7 +907,7 @@ def front_main():
     serve_refused("with neither --policy nor --routes-from", [], "give --policy POLICY")
     serve_refused("--policy and --routes-from both", ["--policy", P, "--routes-from", P, "--streams", OUT], "not both")
     serve_refused("a policy without a hook chatgpt line", ["--routes-from", os.path.join(OUT, "claude.txt")],
-                  "not a policy with a `hook chatgpt` line")
+                  f"not a policy with a `hook {PL}` line")
     serve_refused("--path (its paths are the routes)", ["--routes-from", P, "--path", "/mcp"], "takes no --path")
     serve_refused("--upstream-timeout 0", ["--routes-from", P, "--upstream-timeout", "0"], "1 to 3600")
     serve_refused("--deadline-ms 5000", ["--routes-from", P, "--deadline-ms", "5000"], "100 to 3000")
@@ -917,7 +922,7 @@ def front_main():
     check("the front starts its Warden (--policy) and listens", f.ok, open(f.log + ".err").read()[-500:])
     li = next((x for x in f.flog() if x.get("event") == "listening"), {})
     check("its log names the platform, the issuer, the base, each route and the timeouts",
-          li.get("platform") == "chatgpt" and li.get("issuer") == ISS and li.get("base") == BASE and
+          li.get("platform") == PL and li.get("issuer") == ISS and li.get("base") == BASE and
           li.get("routes") == [ROUTE] and li.get("deadline_ms") == 1000 and li.get("upstream_timeout_s") == 60,
           json.dumps(li))
     RP = ROUTE[len(BASE):]
@@ -953,8 +958,8 @@ def front_main():
     check("POST with an expired token: 401 invalid_token, the challenge naming the metadata",
           st == 401 and wa.startswith(f'Bearer resource_metadata="{MD}", error="invalid_token"'), f"{st} {wa}")
     check("... the reason kept in the Warden's record, the caller told only its number",
-          f"(chatgpt_request {q.get('chatgpt_request')})" in wa and "exp" not in wa.lower().replace("expired", "") and
-          q.get("rule") == "chatgpt_token", f"{wa} / {json.dumps(q)[:300]}")
+          f"({PL}_request {q.get(PL + '_request')})" in wa and "exp" not in wa.lower().replace("expired", "") and
+          q.get("rule") == PL + "_token", f"{wa} / {json.dumps(q)[:300]}")
     n0 = len(f.reqs())
     st, hd, b = f.req("POST", RP, rpc("initialize", {}), {"Authorization": ["Bearer a", "Bearer b"]})
     check("two Authorization headers: 401 by the front, the Warden not asked",
@@ -975,7 +980,7 @@ def front_main():
                                                           "Mcp-Session-Id": ["a", "b"]})
     check("two Mcp-Session-Id headers: 400", st == 400 and len(f.reqs()) == n0, f"{st} {b[:200]}")
 
-    print("== 6. calls through the front ==")
+    print(f"== {6 + GEM}. calls through the front ==")
     INIT = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                               "clientInfo": {"name": "openai-mcp", "version": "1"}})
     u0 = len(got())
@@ -999,7 +1004,7 @@ def front_main():
     lf = last(fl)
     time.sleep(0.3)
     pc = next((x for x in f.recs() if x.get("event") == "proxy_close" and
-               x.get("chatgpt_request") == lf.get("chatgpt_request")), {})
+               x.get(PL + "_request") == lf.get(PL + "_request")), {})
     check("the front's log: the request's number, its connection, and the SHA-256 of what it relayed, which is the "
           "proxy_close's", lf.get("status") == 200 and lf.get("response_sha256") == pc.get("response_sha256") and
           lf.get("response_sha256") == hashlib.sha256(f.raw).hexdigest() and lf.get("proxy_conn") == pc.get("proxy_conn"),
@@ -1047,16 +1052,16 @@ def front_main():
     r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HOOKS), "varek"), "policy", "suggest",
                         seg[0]], capture_output=True, text=True, timeout=60)
     check("varek policy suggest reads the stream: a ChatGPT run, its check command, the method refused",
-          r.returncode == 0 and "ChatGPT's custom MCP servers, enforcing" in r.stdout and
-          "varek hooks serve --platform chatgpt --dry-run" in r.stdout and
+          r.returncode == 0 and WHO + "'s custom MCP servers, enforcing" in r.stdout and
+          f"varek hooks serve --platform {PL} --dry-run" in r.stdout and
           re.search(r"^allow mcp https://omcp\.example\.com:\d+/mcp/app1 resources/list ", r.stdout, re.M),
           r.stdout[-600:] + r.stderr[-300:])
     r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HOOKS), "varek"), "refusals", seg[0]],
                        capture_output=True, text=True, timeout=60)
     check("varek refusals: a refused tools/call as the tool's error, another method as a 403, each with its user",
-          re.search(r"delete-osdk-todo-task .*\n.*ChatGPT got the tool's error \(reference varek:\w+:\d+; "
-                    r"chatgpt_request \d+, user \S+\)", r.stdout + r.stderr) and
-          re.search(r"resources/list .*\n.*ChatGPT got a JSON-RPC error in a 403", r.stdout + r.stderr),
+          re.search(r"delete-osdk-todo-task .*\n.*" + WHO + r" got the tool's error \(reference varek:\w+:\d+; " + PL +
+                    r"_request \d+, user \S+\)", r.stdout + r.stderr) and
+          re.search(r"resources/list .*\n.*" + WHO + r" got a JSON-RPC error in a 403", r.stdout + r.stderr),
           (r.stdout + r.stderr)[-800:])
 
     # the front alone: no Warden, a slow one, a connection no one answers on, one closed
@@ -1081,6 +1086,11 @@ def front_main():
         if fw:
             fw.stop()
 
+    return P
+
+
+def chatgpt_check(P):
+    """section 7"""
     print("== 7. varek hooks check --platform chatgpt ==")
     certs, sca, oca = pki(os.path.join(OUT, "pki"))
     # as the systemd units run them: the Warden started on its own, the front reading its policy's routes
@@ -1136,7 +1146,7 @@ def front_main():
     check("check with an https --front: refused (2)", rc == 2 and "http://127.0.0.1:PORT" in o, o[-300:])
     p = subprocess.run([sys.executable, HOOKS, "check", ROUTE, "--front", "http://127.0.0.1:1", "--secret", "/x",
                         "--tenant", "x"], capture_output=True, text=True, timeout=60)
-    check("--front goes with --platform chatgpt only", p.returncode == 2 and "--platform chatgpt only" in p.stderr,
+    check("--front goes with --platform chatgpt or gemini only", p.returncode == 2 and "--platform chatgpt or gemini only" in p.stderr,
           p.stderr[-300:])
     rp.stop()
     rn.stop()
@@ -1146,10 +1156,361 @@ def front_main():
           hw.p.wait(30) == 0 and any(r.get("answer") == "forwarded" for r in hw.reqs()), "")
 
 
+class Nginx:
+    """the machine's nginx with one configuration of the release's"""
+
+    def __init__(self, name, conf, port):
+        d = os.path.join(OUT, "nginx-" + name)
+        os.makedirs(d, exist_ok=True)
+        self.err = os.path.join(d, "error.log")
+        self.port = port
+        with open(os.path.join(d, "nginx.conf"), "w") as fh:
+            fh.write(f"daemon off;\npid {d}/pid;\nerror_log {self.err} info;\nworker_processes 1;\nevents {{}}\nhttp {{\n" +
+                     "".join(f"{x}_temp_path {d}/{x};\n" for x in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")) +
+                     "access_log off;\n" + conf + "\n}\n")
+        self.out = open(os.path.join(d, "stdout.log"), "w")
+        self.p = subprocess.Popen(["nginx", "-c", os.path.join(d, "nginx.conf")], stdin=subprocess.DEVNULL,
+                                  stdout=self.out, stderr=self.out)
+        LIVE.append(self.p)
+        self.ok = False
+        for _ in range(100):
+            if self.p.poll() is not None:
+                break
+            try:
+                socket.create_connection(("127.0.0.1", port), 0.2).close()
+                self.ok = True
+                break
+            except OSError:
+                time.sleep(0.05)
+
+    def why(self):
+        return open(os.path.join(os.path.dirname(self.err), "stdout.log")).read()[-400:]
+
+    def stop(self):
+        self.p.terminate()
+        self.p.wait(15)
+
+
+def swap(text, *pairs):
+    """text with each old one, which must be there, as the new one"""
+    for a, b in pairs:
+        if a not in text:
+            raise SystemExit(f"{a!r} is not in the configuration under test")
+        text = text.replace(a, b)
+    return text
+
+
+def tls_echo(cert, seen):
+    """a TLS server that keeps each request's head and answers 200: (port, stop)"""
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.load_cert_chain(*cert)
+    ls = socket.create_server(("127.0.0.1", 0))
+
+    def run():
+        while True:
+            try:
+                x, _ = ls.accept()
+            except OSError:
+                return
+            try:
+                x.settimeout(10)
+                t = c.wrap_socket(x, server_side=True)
+                d = b""
+                while b"\r\n\r\n" not in d:
+                    y = t.recv(65536)
+                    if not y:
+                        break
+                    d += y
+                if d:
+                    seen.append(d.partition(b"\r\n\r\n")[0].decode("latin-1"))
+                t.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                t.close()
+            except OSError:
+                x.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return ls.getsockname()[1], ls.close
+
+
+def gemini_check(P):
+    """section 8, v1.58 step 3: the door on Google Cloud Run (D4 (a): the
+    release's own nginx configuration behind a stand-in that asks for a Google
+    ID token), the reverse proxy (D4 (b)), and `varek hooks check --platform
+    gemini`. Both of the guide's nginx configurations are run as it gives them."""
+    print("== 8. the door, and varek hooks check --platform gemini ==")
+    root = os.path.dirname(HERE)
+    guide = open(os.path.join(root, "..", "..", "docs", "install", "gemini-enterprise.md")).read()
+    host_conf, public_conf = re.findall(r"```nginx\n(.*?)```", guide, re.S)
+    door_conf = open(os.path.join(root, "tools", "gemini-door", "door.conf.template")).read()
+    DOOR = "varek-gemini-door-123456789012.us-central1.run.app"
+    DBASE, AUD = "https://" + DOOR, "api://varek"
+    DROUTE = ROUTE.replace(BASE, DBASE)
+    DP_ = pol("door", STD, hook=f"hook gemini issuer={ISS} base={DBASE} audience={AUD} clients={CLIENT}\n")
+    certs, sca, _ = pki(os.path.join(OUT, "pki"), DOOR)
+    cab = os.path.join(OUT, "check-ca.pem")                 # the public name's CA and the provider's
+    with open(cab, "w") as fh:
+        fh.write(open(sca).read() + open(os.path.join(OUT, "idp", "ca.pem")).read())
+
+    # as the systemd units run them, for each of the two policies
+    hd, hp = Hooks("d-warden", DP_), Hooks("p-warden", P)
+    fd, fp = FrontRun("d", "--routes-from", DP_, sock=hd.sock), FrontRun("p", "--routes-from", P, sock=hp.sock)
+    check("a Gemini Warden and front for a .run.app base with audience=, and for a base of the organization's own",
+          hd.p.poll() is None and hp.p.poll() is None and fd.ok and fp.ok, hd.text()[-300:])
+
+    def secret(name, text):
+        p = os.path.join(OUT, name)
+        with open(p, "w") as fh:
+            fh.write(text + "\n")
+        os.chmod(p, 0o600)
+        return p
+
+    def idtoken(email):
+        return ".".join(b64(json.dumps(x).encode()) for x in ({"alg": "RS256"}, {
+            "iss": "https://accounts.google.com", "aud": DBASE, "email": email})) + "." + b64(os.urandom(256))
+
+    AGENT = idtoken("service-123456789012@gcp-sa-discoveryengine.iam.gserviceaccount.com")
+    OTHER = idtoken("someone@another-customer.example")
+    # a user's token as large as VAREK takes: over nginx's own 8 KiB a header
+    BIG = IDP.mint(AUD, groups=["g" * 36] * 260)
+    tf = secret("user.tok", IDP.mint(AUD, exp=int(time.time()) + 3600))
+    idf, idx = secret("agent.idt", AGENT), secret("other.idt", OTHER)
+    IDP.more = {"scopes_supported": ["openid", "offline_access"], "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"]}
+
+    def chk(url, *args):
+        p = subprocess.run([sys.executable, HOOKS, "check", "--platform", "gemini", url, "--ca-file", cab, *args],
+                           capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout + p.stderr
+
+    def lines(o, word):
+        return [x for x in o.splitlines() if x.strip().startswith(word)]
+
+    def value(o, k):
+        return next((x.split(": ", 1)[1] for x in o.splitlines() if x.startswith(f"            {k}: ")), None)
+
+    def post(port, name, path, body, headers):
+        """one POST over TLS to 127.0.0.1:port as name: (status, headers, body)"""
+        c = ssl.create_default_context(cafile=cab).wrap_socket(
+            socket.create_connection(("127.0.0.1", port), 20), server_hostname=name)
+        try:
+            h = {"Host": name, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                 "Content-Length": str(len(body)), "Connection": "close", **headers}
+            c.sendall((f"POST {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in h.items()) + "\r\n").encode() +
+                      body)
+            out = b""
+            while True:
+                try:
+                    x = c.recv(65536)
+                except OSError:
+                    break
+                if not x:
+                    break
+                out += x
+        finally:
+            c.close()
+        head, _, rest = out.partition(b"\r\n\r\n")
+        m = re.match(rb"HTTP/1\.[01] (\d{3})", head)
+        if b"transfer-encoding: chunked" in head.lower():
+            d, rest = rest, b""
+            while d:
+                k, _, d = d.partition(b"\r\n")
+                rest, d = rest + d[:int(k, 16)], d[int(k, 16) + 2:]
+        return int(m.group(1)) if m else None, head.decode("latin-1").lower(), rest
+
+    nginx = shutil.which("nginx") is not None
+    if not nginx:
+        print("  SKIP   the door's and the guide's nginx configurations (no nginx here: apt-get install nginx-light)")
+    if nginx:
+        # VAREK's host: the guide's certificate command, and its listener on the private address
+        cmd = re.search(r"^openssl req .*varek-host.*$", guide, re.M).group(0)
+        hk, hc = os.path.join(OUT, "varek-host.key"), os.path.join(OUT, "varek-host.pem")
+        r = subprocess.run(swap(cmd, ("/etc/varek/varek-host.key", hk), ("/etc/varek/varek-host.pem", hc)).split(),
+                           capture_output=True, text=True, timeout=60)
+        hport, dport = free_port(), free_port()
+        paths = (("/etc/varek/varek-host.pem", hc), ("/etc/varek/varek-host.key", hk))
+        nh = Nginx("host", swap(host_conf, ("10.0.0.5:8443", f"127.0.0.1:{hport}"), ("127.0.0.1:8553",
+                                f"127.0.0.1:{fd.port}"), *paths), hport) if r.returncode == 0 else None
+        check("the guide's certificate and nginx listener for VAREK's host start", nh is not None and nh.ok,
+              r.stderr[-300:] if nh is None else nh.why())
+
+        def door(name, to, port, cert=hc):
+            return Nginx(name, swap(door_conf, ("${PORT}", str(port)), ("${VAREK_ADDR}", f"127.0.0.1:{to}"),
+                                    ("/etc/nginx/varek-host.pem", cert)), port)
+
+        nd = door("door", hport, dport)
+        check("the door's configuration (tools/gemini-door) starts", nd.ok, nd.why())
+        cr = CloudRun(certs["server"], dport, {AGENT: True, OTHER: False})
+        DP2 = DROUTE[len(DBASE):]
+        INIT = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                  "clientInfo": {"name": "gemini-enterprise", "version": "1"}})
+        sa = {"X-Serverless-Authorization": "Bearer " + AGENT}
+        u0, n0 = len(got()), len(hd.reqs())
+        st, h, b = post(cr.port, DOOR, DP2, INIT, {**sa, "Authorization": "Bearer " + BIG})
+        g = got()[u0:]
+        check("a call from Gemini's service agent, its user's token over 8 KiB: through Google Cloud Run, the door, "
+              "VAREK's host, the front and the Warden to the MCP server, its answer back",
+              len(BIG) > 11000 and st == 200 and (body_json(b) or {}).get("result", {}).get("serverInfo") and len(g) == 1,
+              f"{len(BIG)} {st} {h[:300]} {b[:200]}")
+        check("... neither the ID token nor the user's token reached the MCP server",
+              g and AGENT.split(".")[1] not in json.dumps(g) and BIG[:200] not in json.dumps(g), json.dumps(g)[:300])
+        check("... and the Warden recorded it as forwarded, its audience the policy's",
+              len(hd.reqs()) == n0 + 1 and last(hd.reqs()).get("answer") == "forwarded", json.dumps(last(hd.reqs())))
+        # with no ID token header, Google checks Authorization, where a user's token is none of its own: 401
+        for label, hx, want in (("no ID token", {}, 401), ("another Google customer's ID token",
+                                {"X-Serverless-Authorization": "Bearer " + OTHER}, 403)):
+            k0, n0 = cr.refused, len(hd.reqs())
+            st, h, b = post(cr.port, DOOR, DP2, INIT, {**hx, "Authorization": "Bearer " + BIG})
+            check(f"a call with a user's good token but {label}: {want} by Google Cloud Run, VAREK not asked (D4)",
+                  st == want and cr.refused == k0 + 1 and len(hd.reqs()) == n0, f"{st} {h[:200]}")
+
+        seen = []
+        eport, estop = tls_echo((hc, hk), seen)
+        e2, d2 = free_port(), None
+        d2 = door("echo", eport, e2)
+        cr2 = CloudRun(certs["server"], e2, {AGENT: True})
+        st, h, b = post(cr2.port, DOOR, "/a.example.com:8443/x%2Fy/mcp", b"{}",
+                        {**sa, "Authorization": "Bearer " + BIG, "Mcp-Session-Id": "s1"})
+        q = seen[0].split("\r\n") if seen else [""]
+        check("the door passes the path, the user's Authorization and the MCP headers on as they came, and stops the "
+              "Google ID token", st == 200 and q[0] == "POST /a.example.com:8443/x%2Fy/mcp HTTP/1.1" and
+              "Authorization: Bearer " + BIG in q and "Mcp-Session-Id: s1" in q and
+              "serverless" not in seen[0].lower(), f"{st} {seen[0][:300] if seen else None}")
+        check("... and logs no header", BIG[:60] not in (d2.why() + open(d2.err).read()) and "POST /a.example.com" in
+              d2.why(), d2.why())
+        estop()
+        # another host answering at VAREK's address
+        eport, estop = tls_echo(certs["other-client"], seen)
+        e3 = free_port()
+        d3 = door("other", eport, e3)
+        k0 = len(seen)
+        cr3 = CloudRun(certs["server"], e3, {AGENT: True})
+        st, h, b = post(cr3.port, DOOR, DP2, b"{}", {**sa, "Authorization": "Bearer " + BIG})
+        check("a host with another certificate at VAREK's address: 502, the user's token never sent to it",
+              st == 502 and len(seen) == k0, f"{st} {h[:200]}")
+        estop()
+        for x in (cr2, cr3, d2, d3):
+            x.stop()
+
+        # ---- varek hooks check, door (a)
+        rc, o = chk(DROUTE, "--connect", f"127.0.0.1:{cr.port}", "--policy", DP_, "--id-token", idf, "--token", tf,
+                    "--front", f"http://127.0.0.1:{fd.port}")
+        check("check at the door with the policy, an ID token, a user's token and --front: PASS, nothing skipped",
+              rc == 0 and "varek hooks check: PASS" in o and not lines(o, "FAIL") and not lines(o, "SKIP") and
+              len(lines(o, "PASS")) >= 12, o[-2500:])
+        check("... it checked both refusals by Google Cloud Run, then the route through the door and at the front",
+              all(w in o for w in ("refuses a call with no Google ID token, before VAREK",
+                                   "refuses a call with an ID token Google didn't sign, before VAREK",
+                                   "the URL: the route's protected-resource metadata", "the URL: with no token, 401",
+                                   "the front: with a token no one signed, 401", "the URL: with --token, initialize")),
+              o[-2500:])
+        rc, o = chk(DROUTE, "--connect", f"127.0.0.1:{cr.port}", "--issuer", ISS, "--audience", AUD)
+        check("check from elsewhere, with neither: the door's refusals and the provider's document checked, the rest "
+              "skipped, PASS", rc == 0 and len(lines(o, "PASS")) == 4 and len(lines(o, "SKIP")) == 1, o[-1500:])
+        pub = CloudRun(certs["server"], dport, {AGENT: True}, public=True)
+        rc, o = chk(DROUTE, "--connect", f"127.0.0.1:{pub.port}", "--policy", DP_)
+        check("check at a service anyone may call: FAIL, both calls reached VAREK (D4)",
+              rc == 1 and len(lines(o, "FAIL")) == 2 and o.count("the call reached VAREK, so anyone can") == 2, o[-1500:])
+        pub.stop()
+        rc, o = chk(DROUTE, "--connect", f"127.0.0.1:{cr.port}", "--policy", DP_, "--id-token", idx)
+        check("check with the ID token of an account that may not invoke the service: FAIL",
+              rc == 1 and lines(o, "FAIL"), o[-1500:])
+        rc, o = chk(DROUTE, "--connect", f"127.0.0.1:{cr.port}", "--policy", DP_, "--id-token", idf, "--token",
+                    secret("aud.tok", IDP.mint(DROUTE)))
+        check("check with a user's token for the route, under a policy with audience=: its call FAILs, alone",
+              rc == 1 and len(lines(o, "FAIL")) == 1 and "with --token" in lines(o, "FAIL")[0], o[-1500:])
+
+        # ---- door (b), the guide's public reverse proxy
+        pport = free_port()
+        np_ = Nginx("public", swap(public_conf, ("listen 443", f"listen 127.0.0.1:{pport}"),
+                                   ("/etc/letsencrypt/live/varek.example.com/fullchain.pem", certs["server"][0]),
+                                   ("/etc/letsencrypt/live/varek.example.com/privkey.pem", certs["server"][1]),
+                                   ("127.0.0.1:8553", f"127.0.0.1:{fp.port}")), pport)
+        check("the guide's reverse proxy with a public certificate starts (D4 (b))", np_.ok, np_.why())
+        rc, o = chk(ROUTE, "--connect", f"127.0.0.1:{pport}", "--policy", P, "--token",
+                    secret("route.tok", IDP.mint(ROUTE)))
+        check("check through it: no ID token to ask for (skipped, and said), the route, both 401s and a call: PASS",
+              rc == 0 and len(lines(o, "SKIP")) == 1 and "the user's token is the only check" in o and
+              "initialize is answered" in o and len(lines(o, "PASS")) == 7, o[-1800:])
+        check("... with no audience= in the policy, the audience to enter is the route",
+              (value(o, "Authorization URL Parameters") or "").startswith(f"&audience={ROUTE}   "), o[-1800:])
+        for x in (np_, nd, nh, cr):
+            x.stop()
+
+    # ---- what needs no door: --front, on VAREK's host
+    fr = ("--front", f"http://127.0.0.1:{fp.port}", "--connect", f"127.0.0.1:{free_port()}")
+    rc, o = chk(DROUTE, *fr, "--policy", DP_)
+    check("check with nothing answering at the URL: FAIL", rc == 1 and "the URL answered" in o, o[-900:])
+    rp = Rproxy(certs["server"], None, fp.port, mtls=False)
+    con = ("--connect", f"127.0.0.1:{rp.port}")
+    rc, o = chk(ROUTE, *con, "--policy", P)
+    vals = {k: value(o, k) for k in ("Server URL", "Authorization URL", "Token URL", "Client ID", "Scopes",
+                                     "Enable PKCE Support", "Use HTTP Basic Authentication")}
+    check("check prints the values to enter in Google's console (D9): the route, the provider's URLs, the policy's "
+          "client, the scope, PKCE and Basic", rc == 0 and vals["Server URL"] == ROUTE and
+          vals["Authorization URL"] == ISS + "/authorize" and vals["Token URL"] == ISS + "/token" and
+          (vals["Client ID"] or "").startswith(f"{CLIENT} or other ") and
+          (vals["Scopes"] or "").startswith("offline_access, and") and vals["Enable PKCE Support"] == "on" and
+          vals["Use HTTP Basic Authentication"] == "on" and
+          "https://vertexaisearch.cloud.google.com/oauth-redirect" in o and
+          "must allow these domains: localhost, varek.example.com" in o, o[-1800:])
+    IDP.more = {"authorization_endpoint": ISS + "/authorize?p=1", "scopes_supported": ["openid"],
+                "token_endpoint_auth_methods_supported": ["client_secret_post"]}
+    rc, o = chk(ROUTE, *con, "--issuer", ISS, "--audience", AUD)
+    check("... a query in the provider's authorization URL goes in the parameters, which Google keeps apart; no S256 or "
+          "Basic listed: off", value(o, "Authorization URL") == ISS + "/authorize" and
+          (value(o, "Authorization URL Parameters") or "").startswith(f"&p=1&audience={AUD}   ") and
+          (value(o, "Enable PKCE Support") or "").startswith("off") and
+          value(o, "Use HTTP Basic Authentication") == "off" and "doesn't list it" in (value(o, "Scopes") or ""),
+          o[-1800:])
+    for label, more in (("names another issuer", {"issuer": ISS + "/"}),
+                        ("has an http token URL", {"token_endpoint": "http://localhost/token"}),
+                        ("has no authorization URL", {"authorization_endpoint": None})):
+        IDP.more = more
+        rc, o = chk(ROUTE, *con, "--policy", P)
+        check(f"check when the provider's document {label}: FAIL, alone",
+              rc == 1 and len(lines(o, "FAIL")) == 1 and "discovery document" in lines(o, "FAIL")[0], o[-1500:])
+    IDP.more = {}
+    rc, o = chk(ROUTE, *con, "--issuer", "https://localhost:1/idp")
+    check("check when the provider can't be reached: FAIL", rc == 1 and any("discovery document is read" in x
+                                                                           for x in lines(o, "FAIL")), o[-1500:])
+    rc, o = chk(ROUTE, *con)
+    check("check with neither --policy nor --issuer: the values it can't know skipped, and said",
+          rc == 0 and "give --policy POLICY, or --issuer URL" in o and value(o, "Server URL") == ROUTE, o[-1200:])
+    rc, o = chk(ROUTE, *con, "--policy", P, "--token", secret("opaque.tok", "ya29.a0AfB_byC-an-opaque-token"))
+    check("check with an opaque token, as Google's own sign-in gives: FAIL, and why (D3)",
+          rc == 1 and len(lines(o, "FAIL")) == 1 and "not a JWT" in lines(o, "FAIL")[0], o[-1200:])
+    rp.stop()
+
+    for label, args, words in (
+            ("--client-cert (Gemini presents none)", [ROUTE, "--client-cert", "/x", "--client-key", "/x"],
+             "--platform chatgpt only"),
+            ("--no-mtls", [ROUTE, "--no-mtls"], "--platform chatgpt only"),
+            ("--id-token for a URL that isn't a .run.app one", [ROUTE, "--id-token", idf], "goes with a .run.app URL"),
+            ("--policy with --issuer", [ROUTE, "--policy", P, "--issuer", ISS], "leave --issuer and --audience out"),
+            ("a URL that isn't a route of --policy", [ROUTE + "x", "--policy", P], "not a route of"),
+            ("another platform's policy", [ROUTE, "--policy", pol("gpt", STD, version="1.57", hook=f"hook chatgpt issuer={ISS} "
+                                                          f"base={BASE}\n")], "not a policy with a `hook gemini` line"),
+            ("an ID token others can read", [DROUTE, "--id-token", cab], "readable by its owner only")):
+        rc, o = chk(*args)
+        check("check refuses " + label, rc == 2 and words in o and "Traceback" not in o, f"rc {rc} {o[-300:]}")
+    p = subprocess.run([sys.executable, HOOKS, "check", "--platform", "chatgpt", ROUTE, "--id-token", idf],
+                       capture_output=True, text=True, timeout=60)
+    check("--id-token goes with --platform gemini only", p.returncode == 2 and "--platform gemini only" in p.stderr,
+          p.stderr[-300:])
+    p = subprocess.run([sys.executable, HOOKS, "serve", "--platform", "gemini", "--warden-socket", "/x",
+                        "--routes-from", pol("gpt2", STD, version="1.57", hook=f"hook chatgpt issuer={ISS} base={BASE}\n")],
+                       capture_output=True, text=True, timeout=60)
+    check("serve --platform gemini refuses another platform's policy", p.returncode == 2 and
+          "not a policy with a `hook gemini` line" in p.stderr, p.stderr[-300:])
+    for x in (fd, fp):
+        x.stop()
+    check("... the Wardens stop, every record theirs a Gemini one",
+          hd.stop() == 0 and hp.stop() == 0 and not any("chatgpt" in x for x in (hd.text(), hp.text())), "")
+
 try:
     main()
-    if os.geteuid() == 0 and not GEM:                      # v1.58 step 3 adds Gemini's front
-        front_main()
+    if os.geteuid() == 0:
+        (gemini_check if GEM else chatgpt_check)(front_main())
 finally:
     for p in LIVE:
         if p.poll() is None:

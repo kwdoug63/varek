@@ -45,6 +45,19 @@
 #      audience=, a token's aud must hold it on every route, and its resource
 #      claim is not enough; the platforms' fronts get no answer from one
 #      another's Warden; no record of a gemini run names another platform.
+#   6. to 8. step 3, the same script: the front (`varek hooks serve --platform
+#      gemini`) as test_v1570.sh's sections 5 and 6 test ChatGPT's; then the
+#      door (D4): tools/gemini-door's nginx configuration behind a stand-in
+#      Google Cloud Run that asks for a Google ID token, and both of the
+#      nginx configurations of docs/install/gemini-enterprise.md, run by the
+#      machine's nginx as they are given (skipped, and said, without one): a
+#      call from Gemini's service agent with a user's token over 8 KiB goes
+#      through all of it, one with no ID token or another customer's never
+#      reaches VAREK, the ID token stops at the door, no token is logged, and a
+#      host with another certificate gets nothing; `varek hooks check
+#      --platform gemini`: a service open to anyone, a wrong account, a wrong
+#      audience, an opaque token and a provider whose document is wrong each
+#      FAIL, and it prints the values to enter in Google's console (D9).
 #
 #   test_v1580.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -267,7 +280,7 @@ n=$((n + ${k:-0}))
 [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1580_refused.py did not finish"; }
 
 echo
-# 3 to 5: step 2 (tests/v1570_chatgpt.py prints its own sections)
+# 3 to 5: step 2; 6 to 8: step 3 (tests/v1570_chatgpt.py prints its own sections)
 if [ -n "${GMP:-}" ]; then
     wait "$GMP"; r=$?
     grep -v '^v1570_gemini:' "$OUT/gemini.log"
@@ -275,7 +288,7 @@ if [ -n "${GMP:-}" ]; then
     n=$((n + ${k:-0}))
     [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_chatgpt.py gemini did not finish"; tail -5 "$OUT/gemini.log"; }; }
 else
-    skip "sections 3 to 5 (they need root, ./warden, warden-proxy, warden-hooks and warden-secrets built, and the cryptography package)"
+    skip "sections 3 to 8 (they need root, ./warden, warden-proxy, warden-hooks and warden-secrets built, and the cryptography package)"
 fi
 
 [ "$fail" = 0 ] && echo "test_v1580: all $n passed" || echo "test_v1580: FAILED ($n checks)"

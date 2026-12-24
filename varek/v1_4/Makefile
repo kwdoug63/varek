@@ -938,6 +938,9 @@ install: warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp
 	install -m 0644 integrations/secops/rules/*.yaral $(DESTDIR)$(PREFIX)/integrations/secops/rules/
 	if [ -d tools/systemd ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/systemd && \
 	    install -m 0644 tools/systemd/* $(DESTDIR)$(PREFIX)/tools/systemd/; fi
+	if [ -d tools/gemini-door ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/gemini-door && \
+	    install -m 0644 tools/gemini-door/Dockerfile tools/gemini-door/door.conf.template \
+	        $(DESTDIR)$(PREFIX)/tools/gemini-door/; fi
 	ln -sf $(PREFIX)/tools/varek $(DESTDIR)$(BINDIR)/varek
 	@echo "installed in $(PREFIX); next: sudo varek doctor"
 
