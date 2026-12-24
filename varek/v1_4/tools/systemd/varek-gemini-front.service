@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.58: the MCP server Gemini connects to (`varek hooks serve
+# --platform gemini`, docs/install/gemini-enterprise.md). It serves one
+# route per `mcp gateway` line of the Warden's policy, with its protected-
+# resource metadata (RFC 9728) and the 401 challenge, and hands each request's
+# token and route to the Warden (varek-gemini-warden) over
+# /run/varek-gemini/warden.sock. If the Warden allows the token, it is given
+# a connection on which every call is decided and forwarded; it writes the
+# request there and relays the answer. It listens on loopback only, behind a
+# reverse proxy: one on the host's private address that only the Google Cloud
+# Run door reaches (tools/gemini-door), or one on port 443 with a public
+# certificate. It holds no secret and no credential.
+#
+# Install:  cp tools/systemd/varek-gemini-front.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-gemini-front
+# --routes-from: the Warden's policy, read for the routes only.
+# --upstream-timeout: 60 s, the default (D8).
+[Unit]
+Description=VAREK front for Gemini's custom MCP servers
+After=network.target varek-gemini-warden.service
+Wants=varek-gemini-warden.service
+
+[Service]
+Type=simple
+User=varek-gemini
+Group=varek-gemini
+LogsDirectory=varek-gemini
+LogsDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I /opt/varek/tools/varek_hooks.py serve --platform gemini \
+    --warden-socket /run/varek-gemini/warden.sock --listen 127.0.0.1:8553 \
+    --routes-from /etc/varek/gemini.policy --deadline-ms 1000 --upstream-timeout 60 \
+    --log /var/log/varek-gemini/front.jsonl
+Restart=always
+RestartSec=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=-/run/varek-gemini
+
+[Install]
+WantedBy=multi-user.target

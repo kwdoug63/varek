@@ -239,6 +239,20 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
             ok = WP_MCP_HEADERS;
         }
     }
+    /* v1.57 step 2 (D3): a ChatGPT call carries no Authorization header (the
+     * user's token is never passed on) and not the user's own header (the
+     * proxy sends that, from the Warden's verified claims) */
+    if (!why[0] && h->hook) {
+        int ra = mcp_header(h, "Authorization", &pv, &pvn);
+        int ru = h->user_hdr[0] ? mcp_header(h, h->user_hdr, &pv, &pvn) : 0;
+        if (ra != 0) {
+            snprintf(why, sizeof why, "a %s call carries an Authorization header", h->gemini ? "Gemini" : "ChatGPT");
+            ok = WP_MCP_HEADERS;
+        } else if (ru != 0) {
+            snprintf(why, sizeof why, "a %s call carries the user's header %.40s", h->gemini ? "Gemini" : "ChatGPT", h->user_hdr);
+            ok = WP_MCP_HEADERS;
+        }
+    }
     /* v1.31 step 5: the bearer token, if any (read from the head as sent) */
     if (!why[0]) {
         int r = mcp_header(h, "Authorization", &pv, &pvn);
@@ -286,6 +300,8 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
         memcpy(m.name, c->name, sizeof m.name);
         memcpy(m.rpc_id, c->id, sizeof m.rpc_id);
         memcpy(m.traceparent, c->traceparent, sizeof m.traceparent);
+        memcpy(m.oa_subject, c->oa_subject, sizeof c->oa_subject);          /* v1.57 step 2 (D6) */
+        memcpy(m.oa_session, c->oa_session, sizeof c->oa_session);
         m.has_name = c->has_name;
         m.notification = c->notification;
         snprintf(h->mcp_id, sizeof h->mcp_id, "%s", c->id[0] ? c->id : "null");
@@ -445,16 +461,75 @@ static const char *mcp_narrow(struct wp_held *h, const struct wp_mcpverdict *v) 
     return why[0] ? why : NULL;
 }
 
+/* v1.57 step 2: a header line ("Name: value\r\n") put into the waiting head,
+ * after its request line. NULL, or why not. */
+static const char *hook_head_add(struct wp_held *h, const char *line) {
+    size_t n = strlen(line);
+    uint8_t *hb = h->buf + h->fwd;
+    uint8_t *eol = memmem(hb, h->pend_head, "\r\n", 2);
+    if (!eol) return "a malformed head";
+    size_t at = (size_t)(eol + 2 - h->buf), cap = h->bufcap ? h->bufcap : PP_IN_MAX, need = h->len + n;
+    if (need > cap) {
+        size_t ncap = need + PP_IN_MAX;
+        uint8_t *nb = malloc(ncap);
+        if (!nb) return "the proxy is out of memory";
+        memcpy(nb, h->buf, h->len);
+        if (h->credbuf) OPENSSL_cleanse(h->buf, cap);
+        free(h->buf);
+        h->buf = nb;
+        h->bufcap = ncap;
+    }
+    memmove(h->buf + at + n, h->buf + at, h->len - at);
+    memcpy(h->buf + at, line, n);
+    h->len += n;
+    h->pend_head += n;
+    return NULL;
+}
+
 /* The Warden's verdict on the call waiting */
 static void mcp_verdict(struct wp_held *h, const struct wp_mcpverdict *v) {
     if (h->ig != IG_MCPWAIT || v->seq != h->seq) return;
     if (!v->allow) {
+        if (h->hook && memchr(v->hook_text, 0, sizeof v->hook_text))           /* v1.57 step 2 (D7) */
+            snprintf(h->hook_text, sizeof h->hook_text, "%s", v->hook_text);
         h->mcp_refused = true;
         gate_stop(h, memchr(v->why, 0, sizeof v->why) && v->why[0] ? v->why : "refused by the policy");
         return;
     }
     if (v->nmod) {                                       /* v1.48 step 4 */
         const char *w = mcp_narrow(h, v);
+        if (w) {
+            h->mcp_refused = true;
+            gate_stop(h, w);
+            return;
+        }
+    }
+    /* v1.57 step 2 (D3): a ChatGPT call gets the verified user's header, and
+     * its credential's header (the front has no placeholder: it is put in
+     * here, then swapped for the value as for an agent's call) */
+    if (h->hook) {
+        static char line[400];
+        const char *w = NULL;
+        if (h->user_hdr[0]) {
+            snprintf(line, sizeof line, "%s: %s\r\n", h->user_hdr, h->user_val);
+            w = hook_head_add(h, line);
+        }
+        if (!w && v->cred) {
+            unsigned idx = v->cred - 1;
+            if (idx >= WS_MAX_CREDS || !g_ph[idx][0] || !memchr(v->hdr, 0, sizeof v->hdr) ||
+                !memchr(v->scheme, 0, sizeof v->scheme) || !v->hdr[0])
+                w = "the credential is not held";
+            else {
+                const uint8_t *pv;
+                size_t pvn;
+                if (mcp_header(h, v->hdr, &pv, &pvn) != 0) w = h->gemini ? "a Gemini call carries its credential's header"
+                                                                          : "a ChatGPT call carries its credential's header";
+                else {
+                    snprintf(line, sizeof line, "%s: %s%s%s\r\n", v->hdr, v->scheme, v->scheme[0] ? " " : "", g_ph[idx]);
+                    w = hook_head_add(h, line);
+                }
+            }
+        }
         if (w) {
             h->mcp_refused = true;
             gate_stop(h, w);

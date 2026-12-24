@@ -93,6 +93,8 @@
 #define VDP_STR_MAX        4095     /* bound on s, bytes (PATH_LIMIT - 1) */
 #define VDP_HOOK_AUD_MAX  255    /* v1.56 step 1: a `hook copilot` line's audience= (step 2: as warden-secrets holds one) */
 #define VDP_HOOK_LIST_MAX 4127   /* v1.56 step 1: its environments= or agents=, 32 IDs of 128 and their commas */
+#define VDP_HOOK_HEADER_MAX 64  /* v1.57 step 1: a `hook chatgpt` line's user-header= */
+#define VDP_HOOK_ROUTE_MAX (VDP_HOOK_AUD_MAX + 1 + 253 + 6 + VDP_STR_MAX)  /* v1.57 step 1: base, '/', host[:port], path */
 #define VDP_MAX_RULES      512      /* v1.31: 256 until 1.31 (room for confined subjects' own rules) */
 #define VDP_MAX_ENUM_BITS  16       /* bounded bitvector enumeration */
 #define VDP_GLOB_MAX_WILD  32       // wildcards per glob (* ** ? [...] and the /**/ unit)
@@ -543,7 +545,31 @@ typedef struct {
     char          hook_aud[VDP_HOOK_AUD_MAX + 1];
     char          hook_envs[VDP_HOOK_LIST_MAX + 1];
     char          hook_agents[VDP_HOOK_LIST_MAX + 1];
+    /* v1.57 step 1 (docs/security/v1.57-chatgpt-enterprise.md, D3, D12):
+     * `hook chatgpt issuer=URL base=URL [clients=LIST] [user-header=NAME]`,
+     * ChatGPT's calls to the policy's gateways (hook_chatgpt; hook_line as
+     * above): the identity provider whose users' tokens the Warden accepts,
+     * VAREK's public base URL (each gateway's route is under it, and a
+     * token's aud is its route's URL), the OAuth clients a token may name
+     * ("" : any) and the header the verified user is sent to the upstream in
+     * ("" : none). */
+    bool          hook_chatgpt;
+    char          hook_issuer[VDP_HOOK_AUD_MAX + 1];
+    char          hook_base[VDP_HOOK_AUD_MAX + 1];
+    char          hook_clients[VDP_HOOK_LIST_MAX + 1];
+    char          hook_user_header[VDP_HOOK_HEADER_MAX + 1];
+    /* v1.58 step 1 (docs/security/v1.58-gemini-enterprise.md, D3, D11):
+     * `hook gemini issuer=URL base=URL [audience=AUD] clients=LIST
+     * [user-header=NAME]`, Gemini's calls to the policy's gateways
+     * (hook_gemini; hook_line, hook_issuer, hook_base, hook_clients and
+     * hook_user_header as a chatgpt line's). hook_aud is what a token's aud
+     * must be on every route ("" : the route's URL, as ChatGPT's). */
+    bool          hook_gemini;
 } vdp_policy_t;
+
+/* v1.58 step 1 (D2): is the policy's `hook` line one whose calls the Warden
+ * forwards to its gateways (chatgpt or gemini)? */
+static inline bool vdp_hook_forwards(const vdp_policy_t *p) { return p->hook_chatgpt || p->hook_gemini; }
 
 #define VDP_MAX_HELD_DEFAULT    8
 #define VDP_MAX_PENDING_DEFAULT 16
@@ -1188,6 +1214,17 @@ bool vdp_request_host_refused(const vdp_policy_t *p, size_t i, char *why, size_t
  * (tools/smt_crosscheck.py) and the audit carry the same one. */
 int vdp_copilot_tool_url(const char *type, char *url, size_t un);
 
+/* v1.57 step 1 (docs/security/v1.57-chatgpt-enterprise.md, D12): the route
+ * of gateway G in a `hook chatgpt` policy (v1.58 step 1: or a `hook gemini`
+ * one; until v1.58 this was vdp_chatgpt_route), the URL ChatGPT is given for it:
+ * the policy's base, '/', the gateway's host (and ':PORT' when it isn't
+ * 443), and its path ("https://varek.example.com" and gateway
+ * "https://jira-mcp.internal/mcp": "https://varek.example.com/jira-mcp.
+ * internal/mcp"). A token's aud is compared with it byte for byte (D3). 0
+ * and the route in URL, or -1 (no such gateway, no such line, or URL too
+ * small). The oracle (tools/smt_crosscheck.py) carries the same one. */
+int vdp_hook_route(const vdp_policy_t *p, size_t g, char *url, size_t un);
+
 /* The Warden version this procedure implements, for `require warden X.Y`.
  * v1.21: host rules take effect (decided connections), and a bracketed IPv6
  * constant without a port ("[::1]") matches every port.
@@ -1214,7 +1251,7 @@ int vdp_copilot_tool_url(const char *type, char *url, size_t un);
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 56     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 58     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1232,7 +1269,10 @@ int vdp_copilot_tool_url(const char *type, char *url, size_t un);
                                  * claude tenant=UUID, a policy for Claude Enterprise's
                                  * inference hooks, which a Warden running an agent refuses;
                                  * v1.56 step 1: hook copilot tenant= app= audience=, one for
-                                 * Copilot Studio's tool calls) */
+                                 * Copilot Studio's tool calls; v1.57 step 1: hook chatgpt
+                                 * issuer= base=, one for ChatGPT's calls to its gateways;
+                                 * v1.58 step 1: hook gemini issuer= base= clients=, one for
+                                 * Gemini Enterprise's) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
@@ -1269,8 +1309,11 @@ int vdp_copilot_tool_url(const char *type, char *url, size_t un);
  * clock (before, after, within), the grammar 1.54 with it; v1.55.0: Claude
  * Enterprise's inference hooks decided (hook claude tenant=), the grammar
  * 1.55 with it; v1.56.0: Copilot Studio's tool calls decided (hook copilot),
- * the grammar 1.56 with it) */
-#define VDP_WARDEN_REL_MINOR 56
+ * the grammar 1.56 with it; v1.57.0: ChatGPT's calls to custom MCP servers
+ * decided and forwarded (hook chatgpt), the grammar 1.57 with it; v1.58.0:
+ * Gemini Enterprise's calls to custom MCP servers (hook gemini), the grammar
+ * 1.58 with it) */
+#define VDP_WARDEN_REL_MINOR 58
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
@@ -1278,7 +1321,9 @@ int vdp_copilot_tool_url(const char *type, char *url, size_t un);
                                  * connection names, confirmed; v1.51.1: lint and
                                  * the load-time notes count the rules not
                                  * decided, and note an argument an approval
-                                 * can't bind) */
+                                 * can't bind; v1.56.1: the license check
+                                 * accepts a Microsoft Marketplace plan, and the
+                                 * Azure image's build kit) */
 
 /* v1.27: a note on exec rule i, for lint and the Warden's load-time notes,
  * in buf (empty: none); returns its length. An allow exec rule naming a shell

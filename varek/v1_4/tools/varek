@@ -294,14 +294,25 @@ def require_entitlement(src):
     name = os.path.basename(src)
     core = ", ".join(sorted(n for n, p in builtin_packs().items()
                             if not varek_license.is_enterprise_pack(p)))
+    azure = r.cloud == varek_license.AZURE
+    if r.status == varek_license.NOT_LICENSED and azure:
+        raise CliError(f"{name} is a VAREK Enterprise pack and this VM has no "
+                       f"VAREK Enterprise subscription ({r.detail})",
+                       fix="deploy the VM from the VAREK Enterprise plan on Microsoft "
+                           f"Marketplace, or use a VAREK Core pack: {core}")
     if r.status == varek_license.NOT_LICENSED:
         raise CliError(f"{name} is a VAREK Enterprise pack and this AWS account has no "
                        f"VAREK Enterprise subscription ({r.detail})",
                        fix=f"subscribe on AWS Marketplace, or use a VAREK Core pack: {core}")
     if r.status == varek_license.NOT_MARKETPLACE:
         raise CliError(f"{name} is a VAREK Enterprise pack; it runs on the VAREK Enterprise "
-                       "AMI from AWS Marketplace",
+                       "image from AWS Marketplace or Microsoft Marketplace",
                        fix=f"use a VAREK Core pack: {core}")
+    if azure:
+        raise CliError(f"{name} is a VAREK Enterprise pack and the license could not be "
+                       f"checked: {r.detail}",
+                       fix="run it on the Azure VM deployed from the Microsoft Marketplace "
+                           "plan, where the instance metadata service answers (see `varek license`)")
     fix = ("attach an instance role allowing license-manager:CheckoutLicense "
            "and license-manager:CheckInLicense (see `varek license`), then try again")
     if "instance metadata" in r.detail:
@@ -1304,6 +1315,8 @@ def cmd_license(args):
         info("This is VAREK Core (open source). No license is needed or checked.")
         info("VAREK Enterprise, with the HIPAA and SOC 2 packs, is sold on AWS Marketplace.")
         return 0
+    if mp["azure_plan"]:
+        return _license_azure(mp)
     info(f"VAREK Enterprise, AWS Marketplace product {mp['product_id']}")
     looks = ([f"product code {mp['product_code']} (hourly listing)"] if mp["product_code"] else []) \
         + mp["dimensions"]
@@ -1337,6 +1350,29 @@ def cmd_license(args):
     hint("the instance needs an IAM role with these permissions:")
     hint('  {"Effect": "Allow", "Action": ["license-manager:CheckoutLicense",')
     hint('   "license-manager:CheckInLicense"], "Resource": "*"}')
+    return 1
+
+
+def _license_azure(mp):
+    """`varek license` on the Azure image: the VM's Marketplace plan decides."""
+    plan = mp["azure_plan"]
+    info(f"VAREK Enterprise, Microsoft Marketplace offer {plan['offer']}")
+    info(f"Checking for: plan {plan['publisher']}/{plan['offer']}/{plan['plan']} "
+         "(hourly, with the free trial)\n")
+    r = varek_license.check(varek_home())
+    if r.ok:
+        ok(f"licensed: {r.dimension}")
+        hint(r.detail)
+        return 0
+    if r.status == varek_license.NOT_LICENSED:
+        warn(f"no VAREK Enterprise subscription for this VM ({r.detail})")
+        hint("deploy the VM from the VAREK Enterprise plan on Microsoft Marketplace; "
+             "Azure records the plan on the VM")
+        hint("the Warden and the VAREK Core packs keep working; Enterprise packs can't be chosen")
+        return 1
+    fail(f"could not check the license: {r.detail}")
+    hint("the check reads the VM's plan from Azure instance metadata at 169.254.169.254 "
+         "(no identity or role needed); run it on the VM deployed from the listing")
     return 1
 
 
@@ -2409,21 +2445,38 @@ def cmd_revoke(args):
 APV_DIR = "/run/varek-approve"
 
 
+def unix_ask(s, request, cap=None):
+    """Send a request on s, a connected approvers' socket, and read the answer
+    (to its end, or cap bytes). The Warden answers a peer who may approve
+    nothing at once and closes, before the request is sent: the send or a read
+    then fails, but the answer waits to be read (v1.58). With no answer the
+    failure is raised, and a timeout always is."""
+    err, out = None, b""
+    try:
+        s.sendall(request)
+        s.shutdown(socket.SHUT_WR)
+    except ConnectionError as e:
+        err = e
+    try:
+        while cap is None or len(out) < cap:
+            b = s.recv(65536 if cap is None else cap)
+            if not b:
+                break
+            out += b
+    except ConnectionError as e:
+        err = err or e
+    if err and not out:
+        raise err
+    return out
+
+
 def apv_ask(run, request):
     """The Warden's answer to one request, or None when no run by that id is running."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(30)
     try:
         s.connect(os.path.join(APV_DIR, run + ".sock"))
-        s.sendall(request.encode("utf-8"))
-        s.shutdown(socket.SHUT_WR)
-        out = b""
-        while True:
-            b = s.recv(65536)
-            if not b:
-                break
-            out += b
-        return out.decode("utf-8", "replace")
+        return unix_ask(s, request.encode("utf-8")).decode("utf-8", "replace")
     except (FileNotFoundError, ConnectionRefusedError):
         return None
     except OSError as e:
@@ -3052,6 +3105,17 @@ def cmd_refusals(args):
             call = f"{r.get('mcp_method') or '?'} {r.get('mcp_name') or ''}".rstrip()
             info(f"  {'WOULD_REFUSE' if dry else verdict_word(r):11}  {'net.mcp':13}  {call} at {r.get('mcp_url', '?')}")
             ch = obo_text(r)
+            # v1.57 step 3: from ChatGPT; v1.58 step 3: or Gemini
+            pl = next((x for x in ("chatgpt", "gemini") if isinstance(r.get(x + "_request"), int)), None)
+            if pl:
+                pn = {"chatgpt": "ChatGPT", "gemini": "Gemini"}[pl]
+                who = f"{pl}_request {r[pl + '_request']}, user {r.get(pl + '_sub') or '?'}"
+                hint(f"{what}; " + ("forwarded (dry run: not enforced); " if dry else
+                                    f"{pn} got the tool's error" if r.get("mcp_method") == "tools/call" else
+                                    f"{pn} got a JSON-RPC error in a 403") +
+                     ("" if dry else f" (reference varek:{r.get('run', '?')}:{r.get('seq', '?')}; ") +
+                     who + ("" if dry else ")"))
+                continue
             hint(f"{what}; " + ("let through (dry run: not enforced)" if dry else
                                 f"{'sub-agent ' + ch if ch else 'the agent'} got a JSON-RPC error in a 403"))
             continue
@@ -4722,7 +4786,7 @@ def build_parser():
     sp.add_argument("--out", default="/var/tmp/varek-demo",
                     help="where each run's evidence is kept (default /var/tmp/varek-demo)")
 
-    add("license", cmd_license, "check the VAREK Enterprise subscription (AWS Marketplace)")
+    add("license", cmd_license, "check the VAREK Enterprise subscription (AWS or Microsoft Marketplace)")
     add("version", cmd_version, "show the varek command and Warden versions")
     # v1.30: on a Mac, the Linux VM VAREK runs in
     varek_vm.add_parser(sub).set_defaults(fn=cmd_vm)
