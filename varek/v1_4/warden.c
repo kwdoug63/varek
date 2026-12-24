@@ -768,9 +768,6 @@ static int policy_load(const char *path, struct policy *p) {
     /* v1.56 (docs/security/v1.56-copilot-studio.md, D1, D11): a `hook
      * copilot` policy is for Copilot Studio's tool calls, decided by
      * --decide-hooks (step 2); every other mode refuses it */
-    /* v1.57 (docs/security/v1.57-chatgpt-enterprise.md, D2): a `hook
-     * chatgpt` policy is for ChatGPT's calls to custom MCP servers, decided
-     * and forwarded by --decide-hooks (step 2); every other mode refuses it */
     /* v1.58 step 1 (docs/security/v1.58-gemini-enterprise.md, D2): a `hook
      * gemini` policy is for Gemini Enterprise's calls to custom MCP servers;
      * until step 2 builds that, every mode refuses it, --decide-hooks
@@ -781,6 +778,9 @@ static int policy_load(const char *path, struct policy *p) {
                 path, p->v.hook_line);
         return -1;
     }
+    /* v1.57 (docs/security/v1.57-chatgpt-enterprise.md, D2): a `hook
+     * chatgpt` policy is for ChatGPT's calls to custom MCP servers, decided
+     * and forwarded by --decide-hooks (step 2); every other mode refuses it */
     if (p->v.hook_chatgpt && !g_decide_hooks) {
         fprintf(stderr, "[warden] policy %s:%d: `hook chatgpt` makes this a policy for ChatGPT's calls to "
                 "custom MCP servers, decided and forwarded with no agent; a Warden running an agent refuses it; "
