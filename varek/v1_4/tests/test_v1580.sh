@@ -27,7 +27,13 @@
 #      approved, made and asked for again within one second, and two such
 #      calls held within one second: each approval taken, each allowing one
 #      read, the audit passing (tests/v1580_single_use.py; v1.57.0 refused
-#      the second approval).
+#      the second approval). Step 2: an approval that reaches the Warden with
+#      an identical call from another process goes to the held call it was
+#      given for (tests/v1580_twin.py; until v1.58 the other took it); a
+#      person who may approve nothing reads the Warden's reason in `varek`,
+#      the approval relay and its bridge, though the Warden closed before
+#      their request was read (tests/v1580_refused.py; until v1.58 it could be
+#      "Broken pipe").
 #   3. to 5. step 2 (tests/v1570_chatgpt.py ... gemini, as root, with a
 #      stand-in OIDC provider over TLS on localhost, the v1.43 MCP stand-in
 #      over TLS behind a test DNS server and CA): test_v1570.sh's sections 2
@@ -64,6 +70,8 @@ TBP=$!
 if [ -x "$WARDEN" ] && [ "$(id -u)" = 0 ]; then
     python3 "$HERE/tests/v1580_single_use.py" "$WARDEN" "$CERT" "$OUT/su-grant" grant > "$OUT/su-grant.log" 2>&1 &
     SGP=$!
+    python3 -I "$HERE/tests/v1580_twin.py" "$WARDEN" "$CERT" "$OUT/su-twin" > "$OUT/su-twin.log" 2>&1 &
+    TWP=$!
     python3 "$HERE/tests/v1580_single_use.py" "$WARDEN" "$CERT" "$OUT/su-hold" hold > "$OUT/su-hold.log" 2>&1 &
     SHP=$!
 fi
@@ -248,6 +256,15 @@ if [ -n "${SGP:-}" ]; then
 else
     skip "single_use under a live Warden (needs root and ./warden)"
 fi
+if [ -n "${TWP:-}" ]; then
+    wait "$TWP" && pass "an approval that arrives with an identical call goes to the held call it was given for: $(head -1 "$OUT/su-twin.log")" ||
+      flunk "a held call and its twin: $(tr '\n' ' ' < "$OUT/su-twin.log" | cut -c1-600)"
+fi
+o="$(python3 -I "$HERE/tests/v1580_refused.py" 2>&1)"; r=$?
+grep -v '^v1580_refused:' <<<"$o"
+k="$(sed -n 's/^v1580_refused: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+n=$((n + ${k:-0}))
+[ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1580_refused.py did not finish"; }
 
 echo
 # 3 to 5: step 2 (tests/v1570_chatgpt.py prints its own sections)

@@ -4938,6 +4938,10 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
         px_service(p, &pfds[pxi + 1], npx);
         if (g_ctl_listen >= 0 && (pfds[rvi].revents & POLLIN)) ctl_service(notify_fd);   /* v1.28 step 4 */
         if (g_apv_listen >= 0 && (pfds[rvi + 3].revents & POLLIN)) apv_service();          /* v1.42 */
+        /* v1.58 step 2: an approved held call (hold_replay_pop) is decided
+         * before anything new: an identical call waiting now would take its
+         * grant, and it be refused. The rest is still ready next round. */
+        if (g_nreplay) continue;
         if (g_nt_ctl >= 0 && (pfds[rvi + 4].revents & (POLLIN | POLLHUP | POLLERR))) notify_service();   /* v1.42 step 7 */
         if (g_secrets.ctl >= 0 && (pfds[rvi + 1].revents & (POLLIN | POLLHUP | POLLERR)) && secrets_service(p) < 0) {
             log_line_start();
