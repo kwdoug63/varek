@@ -1321,7 +1321,7 @@ def gemini_check(P):
 
     nginx = shutil.which("nginx") is not None
     if not nginx:
-        print("  SKIP   the door's and the guide's nginx configurations (no nginx here: apt-get install nginx-light)")
+        print("  SKIP   the door's and the guide's nginx configurations (no nginx here: apt-get install nginx-light, or dnf install nginx)")
     if nginx:
         # VAREK's host: the guide's certificate command, and its listener on the private address
         cmd = re.search(r"^openssl req .*varek-host.*$", guide, re.M).group(0)

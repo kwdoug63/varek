@@ -50,7 +50,9 @@ if [ "$DEPS" = 1 ]; then
         apt-get update -q &&
         apt-get install -y -q build-essential libseccomp-dev libssl-dev openjdk-21-jdk-headless \
             musl-tools python3-cryptography python3-pip python3-pytest python3-yaml python3-venv git openssl &&
-        apt-get install -y -q --no-install-recommends squid || { echo "arm64_sweep.sh: apt-get failed"; exit 1; }
+        apt-get install -y -q --no-install-recommends squid nginx-light || { echo "arm64_sweep.sh: apt-get failed"; exit 1; }
+        # test_v1580 starts nginx itself, on ports of its own
+        systemctl disable --now nginx > /dev/null 2>&1 || true
         # v1.49: test_v1490's token (SoftHSM2, through OpenSSL's pkcs11
         # provider) and TPM (swtpm, through the tpm2 provider); each package
         # the host's repositories lack is listed in unavailable.txt
@@ -68,13 +70,14 @@ if [ "$DEPS" = 1 ]; then
         java="java-21-openjdk-devel"
         grep -q '^ID="*amzn' /etc/os-release && java="java-21-amazon-corretto-devel"
         dnf -y --allowerasing --setopt=strict=0 install gcc make git openssl libseccomp-devel openssl-devel \
-            python3 python3-pip python3-cryptography python3-pytest "$java" squid curl util-linux \
+            python3 python3-pip python3-cryptography python3-pytest "$java" squid nginx curl util-linux \
             glibc-static libasan libubsan gcc-c++ cmake procps-ng iproute sudo runc || { echo "arm64_sweep.sh: dnf failed"; exit 1; }
         missing="$(rpm -q gcc make libseccomp-devel openssl-devel python3 | sed -n 's/^package \(.*\) is not installed$/\1/p' | tr '\n' ' ')"
         [ -z "$missing" ] || { echo "arm64_sweep.sh: the build needs $missing(not in this host's repositories)"; exit 1; }
-        for p in "$java" squid glibc-static libasan libubsan runc; do
+        for p in "$java" squid nginx glibc-static libasan libubsan runc; do
             rpm -q "$p" > /dev/null 2>&1 || echo "arm64_sweep.sh: note: no $p here (the suites that need it skip or fail)"
         done
+        # nginx: test_v1580's door and guide configurations;
         # runc (v1.36 step 11): test_v1340's containers under the node
         # agent, which skip without it (vm_cell.sh fails a sweep that skips);
         # glibc-static (from CRB): the suites' static probes; libasan and
