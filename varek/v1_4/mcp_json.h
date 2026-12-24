@@ -43,6 +43,10 @@ typedef struct {
     bool   notification;            /* no "id" */
     char   id[MJ_ID_MAX];           /* the id's JSON text as written (a string with its quotes, or a number) */
     char   traceparent[MJ_TP_MAX];  /* params._meta.traceparent, if a string of 1 to 63 bytes 0x21-0x7e */
+    /* v1.57 step 2 (D6): params._meta's "openai/subject" and "openai/session",
+     * each if a string of 1 to 128 bytes 0x21-0x7e but '"' and '\\' */
+    char   oa_subject[129];
+    char   oa_session[129];
     /* v1.43: params.arguments, as written: body[args_off, args_off + args_len)
      * (shown to an approver; never part of a decision) */
     bool   has_args;

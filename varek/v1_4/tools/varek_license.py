@@ -48,6 +48,21 @@ running with the open-source packs (VAREK Core).
 
 Off the AMI (no marketplace.json), there is nothing to check and the
 Enterprise packs are simply not present.
+
+Azure (the Microsoft Marketplace VM offer): Microsoft Marketplace meters the
+VM by the plan it was deployed from, and Azure's instance metadata service
+reports that plan to the VM itself (compute/plan: publisher, product, name).
+The Azure image's marketplace.json names the plan instead of AWS settings:
+
+    {"product_id": "varek-enterprise",
+     "azure_plan": {"publisher": "soberagents", "offer": "varek-enterprise",
+                    "plan": "varek-enterprise-hourly"}}
+
+`check()` then reads the VM's plan from instance metadata and counts the VM
+as licensed when publisher, offer and plan all match (Azure compares these
+IDs without regard to case). No Azure identity, managed identity or role is
+needed, and nothing about the workload is sent: the request never leaves the
+host.
 """
 import json
 import os
@@ -66,6 +81,12 @@ IMDS = "http://169.254.169.254"
 # AWS Marketplace product codes are lower-case letters and digits (25 today).
 PRODUCT_CODE_RE = re.compile(r"[a-z0-9]{8,64}")
 HOURLY = "hourly"              # Result.dimension when the product code licensed it
+# Azure's instance metadata service: the same address, its own API and header.
+AZURE_IMDS_PLAN = "/metadata/instance/compute/plan?api-version=2021-02-01"
+# Microsoft Marketplace publisher, offer and plan IDs: letters, digits, - _ .
+AZURE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+AZURE = "azure"
+AWS = "aws"
 
 # Statuses returned in Result.status
 LICENSED = "licensed"          # an entitlement was checked out
@@ -75,11 +96,12 @@ UNAVAILABLE = "unavailable"    # could not ask (no role, no CLI, no network, ...
 
 
 class Result:
-    def __init__(self, status, detail="", dimension="", product_id=""):
+    def __init__(self, status, detail="", dimension="", product_id="", cloud=""):
         self.status = status
         self.detail = detail
         self.dimension = dimension
         self.product_id = product_id
+        self.cloud = cloud   # AWS or AZURE: which marketplace the image is for
 
     @property
     def ok(self):
@@ -104,12 +126,36 @@ def load_marketplace(varek_home):
     code = str(data.get("product_code", "")).strip()
     if code and not PRODUCT_CODE_RE.fullmatch(code):
         raise ValueError(f"{path} has a malformed product_code {code!r}")
+    azure = _load_azure_plan(path, data.get("azure_plan"))
+    if azure:
+        if dims or code:
+            raise ValueError(f"{path} names an azure_plan and AWS settings; "
+                             "an image is built for one marketplace")
+        if not pid:
+            raise ValueError(f"{path} needs a product_id")
+        return {"product_id": pid, "dimensions": [], "product_code": "",
+                "issuer": "", "azure_plan": azure, "cloud": AZURE, "path": path}
     if not pid or not (dims or code):
         raise ValueError(f"{path} needs a product_id and at least one dimension "
                          "or a product_code")
     issuer = str(data.get("issuer_fingerprint", "")).strip() or ISSUER_FINGERPRINT
     return {"product_id": pid, "dimensions": dims, "product_code": code,
-            "issuer": issuer, "path": path}
+            "issuer": issuer, "azure_plan": None, "cloud": AWS, "path": path}
+
+
+def _load_azure_plan(path, plan):
+    """The azure_plan entry as {publisher, offer, plan}, None if absent; raises if malformed."""
+    if plan is None:
+        return None
+    if not isinstance(plan, dict):
+        raise ValueError(f"{path}: azure_plan must be an object")
+    out = {}
+    for k in ("publisher", "offer", "plan"):
+        v = str(plan.get(k, "")).strip()
+        if not AZURE_ID_RE.fullmatch(v):
+            raise ValueError(f"{path}: azure_plan has a missing or malformed {k} {v!r}")
+        out[k] = v
+    return out
 
 
 def is_enterprise_pack(path):
@@ -171,6 +217,45 @@ def instance_product_codes(timeout=2.0):
     return [c.strip() for c in body.splitlines() if c.strip()]
 
 
+def azure_instance_plan(timeout=2.0):
+    """The Marketplace plan this Azure VM was deployed from, or None if IMDS can't be asked.
+
+    Returns {"publisher", "product", "name"} as Azure's instance metadata service
+    reports them; all three are empty for a VM not deployed from a Marketplace plan.
+    """
+    # As for IMDSv2: never through an http_proxy the host may set (Azure's
+    # metadata service also refuses requests that carry X-Forwarded-For).
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(IMDS + AZURE_IMDS_PLAN, headers={"Metadata": "true"})
+    try:
+        data = json.loads(opener.open(req, timeout=timeout).read().decode() or "{}")
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {k: str(data.get(k) or "").strip() for k in ("publisher", "product", "name")}
+
+
+def _check_azure(mp):
+    want = mp["azure_plan"]
+    label = f"{want['publisher']}/{want['offer']}/{want['plan']}"
+    plan = azure_instance_plan()
+    if plan is None:
+        return Result(UNAVAILABLE, "could not read the VM's plan from Azure instance metadata",
+                      product_id=mp["product_id"], cloud=AZURE)
+    got = (plan["publisher"], plan["product"], plan["name"])
+    if [g.lower() for g in got] == [want["publisher"].lower(), want["offer"].lower(),
+                                    want["plan"].lower()]:
+        return Result(LICENSED, f"VM deployed from Microsoft Marketplace plan {label} "
+                                "(hourly or free trial)",
+                      HOURLY, mp["product_id"], AZURE)
+    if not any(got):
+        why = "this VM was not deployed from a Microsoft Marketplace plan"
+    else:
+        why = f"this VM was deployed from plan {'/'.join(got)}, not {label}"
+    return Result(NOT_LICENSED, why, product_id=mp["product_id"], cloud=AZURE)
+
+
 def _checkout(aws, region, product_id, dimension, timeout, issuer=ISSUER_FINGERPRINT):
     argv = [aws, "license-manager", "checkout-license",
             "--region", region,
@@ -215,6 +300,8 @@ def check(varek_home, region=None, aws=None, timeout=20):
         return Result(UNAVAILABLE, str(e))
     if mp is None:
         return Result(NOT_MARKETPLACE, "not the VAREK Enterprise image")
+    if mp["azure_plan"]:
+        return _check_azure(mp)
     code_miss = ""
     if mp["product_code"]:
         codes = instance_product_codes()

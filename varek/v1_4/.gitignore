@@ -31,6 +31,7 @@ tests/mcp_json_test
 tests/mcp_args_test
 tests/mcp_args_fuzzer
 tests/grant_fuzz_test
+tests/tables_test
 tests/grant_fuzzer
 tests/time_fuzz_test
 tests/time_fuzzer

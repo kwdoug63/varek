@@ -245,6 +245,10 @@ struct wp_mcpreq {
     struct { uint32_t state, kind, off, len; } argp[WP_ARGP_MAX];
     char     argwhy[72];
     uint8_t  argv[WP_ARGV_MAX];
+    /* v1.57 step 2 (D6): params._meta's "openai/subject" and
+     * "openai/session", as mcp_json.c read them ("" : absent) */
+    char     oa_subject[136];
+    char     oa_session[136];
 };
 #define WP_ARGK_UNREAD 9
 /* v1.31: Warden -> proxy, the decision on an MCP call. Allowed: the head
@@ -265,6 +269,10 @@ struct wp_mcpverdict {
      * it, and reports it (WP_MSG_MCPSENT); one it cannot narrow it refuses */
     uint32_t nmod;
     struct { uint32_t op; char ptr[257]; char val[129]; } mod[8];
+    /* v1.57 step 2 (D7): a ChatGPT call's refused tools/call is answered
+     * HTTP 200, a tool result marked isError whose text this is ("" : the
+     * JSON-RPC error in a 403, as v1.31's) */
+    char     hook_text[512];
 };
 /* v1.48 step 4: the narrowed body sent (ok 1: its JSON's length and SHA-256,
  * without a chunked body's framing), or not (ok 0: why; the call refused) */
@@ -309,8 +317,14 @@ struct wp_conn {
     uint32_t from_port;
     uint64_t id;                 /* the Warden's connection id (records: proxy_conn) */
     int32_t  tid;                /* the agent's thread */
-    uint32_t pad;
+    uint32_t hook;               /* v1.57 step 2: 1, a ChatGPT call the Warden's front hands on (D2);
+                                  * v1.58 step 2: 2, a Gemini one */
     char     dest[64];           /* the agent's destination, as decided ("a.b.c.d:port") */
+    /* v1.57 step 2 (D3), a ChatGPT call: the header the verified user is
+     * sent upstream in, and its value ("" : none) */
+    char     user_hdr[65];
+    char     user_val[256];
+    char     pad2[7];
 };
 
 /* Proxy -> Warden, step 5: what a held connection asks for (WP_MSG_REQUEST:
@@ -368,6 +382,12 @@ struct wp_close {
     char     tls_why[96];        /* NUL-terminated */
     /* step 7: how many requests the proxy reported on it (WP_MSG_HTTPREQ) */
     uint64_t requests;
+    /* v1.57 step 2 (D6), a ChatGPT call: the server's answer as relayed,
+     * head and body: its HTTP status (0: none read) and SHA-256 (of
+     * bytes_down bytes) */
+    uint32_t hook;
+    uint32_t hook_status;
+    uint8_t  hook_sha256[32];
 };
 /* Warden -> proxy, section 5: allow, with the socket the Warden dialed to
  * the upstream proxy (SCM_RIGHTS). The proxy asks it for name:port
@@ -456,6 +476,13 @@ int wp_creds(const wp_t *w, size_t n, char (*const ph)[WP_PH_MAX], int fd, int t
 /* Step 4: announce a hand-off (see struct wp_conn). Never blocks. 0, or -1
  * with errno set (the proxy is gone, or its control socket is full). */
 int wp_announce(const wp_t *w, uint64_t id, unsigned from_port, pid_t tid, const char *dest);
+/* v1.57 step 2 (D2): announce a ChatGPT call's connection (from the Warden
+ * itself, for its front): the proxy refuses an Authorization header or the
+ * user's header on it, sends the user header (user_hdr "" : none), takes one
+ * request, and answers a refused tools/call as the verdict's hook_text says.
+ * v1.58 step 2: gemini, a Gemini call's: the proxy's reasons name Gemini */
+int wp_announce_hook(const wp_t *w, uint64_t id, unsigned from_port, const char *dest, const char *user_hdr,
+                     const char *user_val, bool gemini);
 
 /* Step 5: tell the proxy the verdict on connection id. Never blocks. 0 or -1. */
 int wp_verdict(const wp_t *w, uint64_t id, bool allow);

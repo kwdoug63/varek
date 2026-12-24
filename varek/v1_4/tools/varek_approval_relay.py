@@ -132,6 +132,31 @@ def log(msg):
     sys.stderr.flush()
 
 
+def unix_ask(s, request, cap=None):
+    """Send a request on s, a connected approvers' socket, and read the answer
+    (to its end, or cap bytes). The Warden answers a peer who may approve
+    nothing at once and closes, before the request is sent: the send or a read
+    then fails, but the answer waits to be read (v1.58). With no answer the
+    failure is raised, and a timeout always is."""
+    err, out = None, b""
+    try:
+        s.sendall(request)
+        s.shutdown(socket.SHUT_WR)
+    except ConnectionError as e:
+        err = e
+    try:
+        while cap is None or len(out) < cap:
+            b = s.recv(65536 if cap is None else cap)
+            if not b:
+                break
+            out += b
+    except ConnectionError as e:
+        err = err or e
+    if err and not out:
+        raise err
+    return out
+
+
 class ConfigError(Exception):
     pass
 
@@ -806,14 +831,7 @@ class Relay:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
                 c.settimeout(20)
                 c.connect(path)
-                c.sendall(req.encode())
-                c.shutdown(socket.SHUT_WR)
-                out = b""
-                while len(out) < 4096:
-                    b = c.recv(4096)
-                    if not b:
-                        break
-                    out += b
+                out = unix_ask(c, req.encode(), 4096)
         except OSError as e:
             return "refused: the run's approvers' socket: %s" % e.strerror
         return out.decode("utf-8", "replace").strip()[:600] or "refused: no answer"

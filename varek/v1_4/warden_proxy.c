@@ -130,6 +130,27 @@ int wp_announce(const wp_t *w, uint64_t id, unsigned from_port, pid_t tid, const
     return 0;
 }
 
+int wp_announce_hook(const wp_t *w, uint64_t id, unsigned from_port, const char *dest, const char *user_hdr,
+                     const char *user_val, bool gemini) {
+    if (w->ctl < 0) { errno = ENOTCONN; return -1; }
+    struct wp_conn m;
+    memset(&m, 0, sizeof m);
+    m.type = WP_MSG_CONN;
+    m.from_port = from_port;
+    m.id = id;
+    m.hook = gemini ? 2u : 1u;                   /* v1.58 step 2 */
+    if (strlen(dest) >= sizeof m.dest || strlen(user_hdr) >= sizeof m.user_hdr || strlen(user_val) >= sizeof m.user_val) {
+        errno = E2BIG;
+        return -1;
+    }
+    snprintf(m.dest, sizeof m.dest, "%s", dest);
+    snprintf(m.user_hdr, sizeof m.user_hdr, "%s", user_hdr);
+    snprintf(m.user_val, sizeof m.user_val, "%s", user_val);
+    ssize_t n = send(w->ctl, &m, sizeof m, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (n != (ssize_t)sizeof m) { if (n >= 0) errno = EMSGSIZE; return -1; }
+    return 0;
+}
+
 int wp_verdict(const wp_t *w, uint64_t id, bool allow) {
     if (w->ctl < 0) { errno = ENOTCONN; return -1; }
     struct wp_verdict m = { .type = WP_MSG_VERDICT, .allow = allow ? 1u : 0u, .id = id };

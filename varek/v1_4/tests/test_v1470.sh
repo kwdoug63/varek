@@ -199,7 +199,7 @@ refused "an http:// issuer" "${R}trust approver-issuer http://idp.example.com au
 refused "no audience" "${R}trust approver-issuer https://idp.example.com\n${L}"
 refused "jwks without its URL" "${R}trust approver-issuer https://idp.example.com audience x jwks\n${L}"
 refused "a token after them" "${R}trust approver-issuer https://idp.example.com audience x groups=g extra\n${L}"
-refused "require warden 1.57 (the grammar is 1.56)" "require warden 1.57\n${L}"
+refused "require warden 1.59 (the grammar is 1.58)" "require warden 1.59\n${L}"
 
 # grants: the approver line, read by both C parsers
 GP="${R}${I}${L}step_up path /srv/x/ approvers=ops,idp:leads\nstep_up path /srv/y/ approvers=ops\non unknown defer escalate approvers=idp:oncall\n"
@@ -625,8 +625,10 @@ PY
       "{r['id'] for r in rs if r.get('event') == 'notify' and r['outcome'] == 'sent'} >= {'$QA', '$QB', '$QC'} and all(r['outcome'] in ('sent', 'abandoned') for r in rs if r.get('event') == 'notify')"
     o="$(python3 "$HERE/tools/varek_audit.py" --policy "$X/p.txt" --checker "$CERT" "$X/r.log" 2>&1)"
     grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
+    # a JWT is eyJ... "." eyJ...: what Slack or Teams got has sign-in links, whose random codes hold "eyJ" now and then
+    JWT='eyJ[A-Za-z0-9_-]*[.]eyJ'
     check "the relay wrote no token, secret or code to its log" sh -c \
-      "! grep -q 'eyJ\|$SSEC\|$CSEC\|$BOT\|$NTOK' '$Q/relay.log' && ! grep -q 'eyJ' '$S/slack.log' '$S/respond.log'"
+      "! grep -q 'eyJ\|$SSEC\|$CSEC\|$BOT\|$NTOK' '$Q/relay.log' && ! grep -q '$JWT' '$S/slack.log' '$S/respond.log'"
     RLP="$(pgrep -u "$RU" -f "$Q/relay.py --config $Q/relay.conf" | head -1)"
     check "... and holds none on its command line" sh -c "[ -n '$RLP' ] && ! tr '\0' ' ' < /proc/$RLP/cmdline | grep -q '$SSEC\|$CSEC\|$BOT\|$NTOK'"
     check "... running as its own user (the run's approvers' socket takes it: it is not the agent's)" sh -c "[ -n '$RLP' ] && [ \"\$(stat -c %u /proc/$RLP)\" = $RU ]"
@@ -767,7 +769,7 @@ print(m[1] if m else "")' "$S/teams.log"; }
     o="$(python3 "$HERE/tools/varek_audit.py" --policy "$Y/p.txt" --checker "$CERT" "$Y/r.log" 2>&1)"
     grep -q 'varek_audit: PASS' <<<"$o" && pass "the audit passes the run" || flunk "audit: $(grep PROBLEM <<<"$o" | head -3)"
     check "the relay wrote no token or secret to its log, and Teams got none" sh -c \
-      "! grep -q 'eyJ\|$TPW\|$CSEC\|$NTOK' '$Q/relay4.log' && ! grep -q 'eyJ\|$TPW' '$S/teams.log'"
+      "! grep -q 'eyJ\|$TPW\|$CSEC\|$NTOK' '$Q/relay4.log' && ! grep -q '$JWT\|$TPW' '$S/teams.log'"
 fi
 
 echo "== 5. revoking a grant (D7) =="

@@ -48,7 +48,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from varek_approval_relay import (BRIDGE_SKEW, MAX_BODY, NODE_RE, ConfigError, NoRedirect,  # noqa: E402
-                                  bridge_addr, bridge_headers, bridge_verify, read_bridge_key)
+                                  bridge_addr, bridge_headers, bridge_verify, read_bridge_key, unix_ask)
 
 RUN_LINE = re.compile(rb"run [0-9a-f]{32}\n")
 
@@ -139,14 +139,7 @@ class Bridge:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                 s.settimeout(20)
                 s.connect(self.c["node_approvals"])
-                s.sendall(body)
-                s.shutdown(socket.SHUT_WR)
-                out = b""
-                while len(out) < 4096:
-                    b = s.recv(4096)
-                    if not b:
-                        break
-                    out += b
+                out = unix_ask(s, body, 4096)
         except OSError as e:
             return 502, "refused: the node agent's endpoint: %s" % e.strerror
         return 200, out.decode("utf-8", "replace").strip()[:600] or "refused: no answer"

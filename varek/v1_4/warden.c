@@ -140,6 +140,7 @@
 #include "warden_resolve.h"     /* v1.24 resolution table for host name rules */
 #include "shared_domains.h"     /* v1.25 wildcards over shared domains, refused at load */
 #include "warden_proxy.h"       /* v1.26 the egress proxy process */
+#include "warden_tables.h"      /* v1.58 step 1: the hand-offs and the capped approvals, bounded */
 #include "mcp_args.h"           /* v1.48 step 3: what the proxy reports of a call's arguments (MA_*) */
 #include "warden_secrets.h"     /* v1.28 the credentials' helper, warden-secrets */
 #include "warden_notify.h"      /* v1.42 step 7: the webhook poster, warden-notify */
@@ -549,6 +550,13 @@ static size_t g_argp_nsent;
 /* v1.55 step 1: set by --decide-hooks (step 1b), the one mode that takes a
  * policy with a `hook` line (D11) */
 static bool g_decide_hooks = false;
+static bool g_hk_gpt = false;           /* v1.57 step 2: --decide-hooks with a `hook chatgpt` policy (v1.58
+                                         * step 2: or a `hook gemini` one: vdp_hook_forwards) */
+static bool g_hk_gem = false;           /* v1.58 step 2: a `hook gemini` policy's (then g_hk_gpt too) */
+/* v1.58 step 2 (D10): the platform as its records' fields and rules name it
+ * (chatgpt_request, gemini_request), and as a sentence does */
+#define HK_PLAT (g_hk_gem ? "gemini" : "chatgpt")
+#define HK_WHO  (g_hk_gem ? "Gemini" : "ChatGPT")
 struct policy;
 static void hk_run_start(FILE *f, const struct policy *p);   /* v1.55 step 1b: warden_hooks.inc.c */
 static void hk_run_end(char *b, size_t n);
@@ -752,7 +760,13 @@ static int policy_load(const char *path, struct policy *p) {
         /* v1.56 step 1: and a `hook copilot` line's values */
         p->v.hook_copilot != (p->c.hook_copilot != 0) || strcmp(p->v.hook_app, p->c.hook_app) ||
         strcmp(p->v.hook_aud, p->c.hook_aud) || strcmp(p->v.hook_envs, p->c.hook_envs) ||
-        strcmp(p->v.hook_agents, p->c.hook_agents)) {
+        strcmp(p->v.hook_agents, p->c.hook_agents) ||
+        /* v1.57 step 1: and a `hook chatgpt` line's values */
+        p->v.hook_chatgpt != (p->c.hook_chatgpt != 0) || strcmp(p->v.hook_issuer, p->c.hook_issuer) ||
+        strcmp(p->v.hook_base, p->c.hook_base) || strcmp(p->v.hook_clients, p->c.hook_clients) ||
+        strcmp(p->v.hook_user_header, p->c.hook_user_header) ||
+        /* v1.58 step 1: and whether it is a `hook gemini` line */
+        p->v.hook_gemini != (p->c.hook_gemini != 0)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
                 "the `hook` line differently; refusing to start\n", path);
         return -1;
@@ -760,6 +774,25 @@ static int policy_load(const char *path, struct policy *p) {
     /* v1.56 (docs/security/v1.56-copilot-studio.md, D1, D11): a `hook
      * copilot` policy is for Copilot Studio's tool calls, decided by
      * --decide-hooks (step 2); every other mode refuses it */
+    /* v1.58 step 1 (docs/security/v1.58-gemini-enterprise.md, D2): a `hook
+     * gemini` policy is for Gemini Enterprise's calls to custom MCP servers,
+     * decided and forwarded by --decide-hooks as ChatGPT's are (step 2);
+     * every other mode refuses it */
+    if (p->v.hook_gemini && !g_decide_hooks) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook gemini` makes this a policy for Gemini Enterprise's calls "
+                "to custom MCP servers, decided and forwarded with no agent; a Warden running an agent refuses it; "
+                "refusing to start\n", path, p->v.hook_line);
+        return -1;
+    }
+    /* v1.57 (docs/security/v1.57-chatgpt-enterprise.md, D2): a `hook
+     * chatgpt` policy is for ChatGPT's calls to custom MCP servers, decided
+     * and forwarded by --decide-hooks (step 2); every other mode refuses it */
+    if (p->v.hook_chatgpt && !g_decide_hooks) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook chatgpt` makes this a policy for ChatGPT's calls to "
+                "custom MCP servers, decided and forwarded with no agent; a Warden running an agent refuses it; "
+                "refusing to start\n", path, p->v.hook_line);
+        return -1;
+    }
     if (p->v.hook_copilot && !g_decide_hooks) {
         fprintf(stderr, "[warden] policy %s:%d: `hook copilot` makes this a policy for Copilot Studio's tool "
                 "calls, decided with no agent; a Warden running an agent refuses it; refusing to start\n",
@@ -3365,6 +3398,14 @@ static int names_setup(const struct policy *p, const wr_config_t *cfg) {
             if (g_names.n > before) g_names.e[g_up_entry].unlisted = true;
         }
     }
+    /* v1.57 step 2 (D2): a ChatGPT policy's gateways, resolved as an allow
+     * rule's names are (the Warden dials them for the proxy) */
+    for (size_t g = 0; g_hk_gpt && g < p->v.ngw; g++) {
+        if (wr_table_add(&g_names, p->v.gw_host[g]) < 0) {
+            fprintf(stderr, "[warden] out of memory for the resolution table\n");
+            return -1;
+        }
+    }
     /* v1.25: a wildcard adds names when the agent asks (the stub) */
     g_names_on = g_names.n > 0 || g_any_wild;
     g_policy_any_name = g_any_name;
@@ -4783,6 +4824,7 @@ static void syn_hosts_view(const struct policy *p, FILE *f);
 #include "warden_synth.inc.c"        /* v1.26: synthetic addresses with the proxy on */
 #include "mcp_aud.h"                /* v1.31 step 5 */
 #include "warden_credfile.inc.c"     /* v1.43 (D4): a file store's token rotated during the run */
+#include "warden_chatgpt.inc.c"      /* v1.57 step 2: ChatGPT's calls, handed to the proxy */
 #include "warden_pxdecide.inc.c"     /* v1.26: the Warden's decisions on what the proxy reads */
 #include "warden_revoke.inc.c"       /* v1.28 step 4: revoking a run */
 #include "warden_trust.inc.c"        /* v1.26.1: the run's CA and the trust views */
@@ -4896,6 +4938,10 @@ static bool supervise(int notify_fd, int target_pidfd, int agent_err_fd,
         px_service(p, &pfds[pxi + 1], npx);
         if (g_ctl_listen >= 0 && (pfds[rvi].revents & POLLIN)) ctl_service(notify_fd);   /* v1.28 step 4 */
         if (g_apv_listen >= 0 && (pfds[rvi + 3].revents & POLLIN)) apv_service();          /* v1.42 */
+        /* v1.58 step 2: an approved held call (hold_replay_pop) is decided
+         * before anything new: an identical call waiting now would take its
+         * grant, and it be refused. The rest is still ready next round. */
+        if (g_nreplay) continue;
         if (g_nt_ctl >= 0 && (pfds[rvi + 4].revents & (POLLIN | POLLHUP | POLLERR))) notify_service();   /* v1.42 step 7 */
         if (g_secrets.ctl >= 0 && (pfds[rvi + 1].revents & (POLLIN | POLLHUP | POLLERR)) && secrets_service(p) < 0) {
             log_line_start();
@@ -7163,15 +7209,16 @@ int main(int argc, char **argv) {
     }
     if (g_decide_hooks &&
         (sep_idx >= 0 || g_check_only || oci_only || node_sock || plan_path || flow_path || session_arg || state_arg ||
-         gstatus_arg || g_hold_req || require_apv_plan || run_as_arg || proxy_as_arg || proxy_bin_arg ||
-         obo_arg || svid_arg || obo_exp_arg || intent_arg ||
-         g_writable_exec || psl_arg || shared_arg || dns_cfg.server || g_trust_bundle_arg)) {
+         gstatus_arg || g_hold_req || require_apv_plan || run_as_arg ||
+         obo_arg || svid_arg || obo_exp_arg || intent_arg || g_writable_exec)) {
         fprintf(stderr, "[warden] --decide-hooks SOCKET decides Claude Enterprise's hook frames, with no agent: it "
                 "takes the policy, --dry-run, --grants, --grants-strict, --sign-key (with its pin and handover), "
                 "--anchor, --checkpoint-every, --require-hardware-key, --notify-bin and --notify-as, warden-secrets' "
                 "--secrets-as, --secrets-conf and --secrets-bin, and its own --hooks-bin, --hooks-streams, "
                 "--hooks-front-uid, --entra-authority and --entra-sts; not \"--\", a check, a plan, a flow policy, "
-                "the node agent, a user to run as, the proxy's or names' options, a user's token or SVID, or --intent\n");
+                "the node agent, a user to run as, a user's token or SVID, or --intent; and the proxy's and names' "
+                "options (--proxy-as, --proxy-bin, --dns-server, --trust-bundle, --psl, --shared-domains) only with "
+                "a `hook chatgpt` or `hook gemini` policy\n");
         return 2;
     }
     if (node_sock && node_listen(node_sock, node_streams, node_launcher, &policy_path, &plan_path, &flow_path) < 0)
@@ -7266,6 +7313,14 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (g_decide_hooks && hk_policy_check(&p, policy_path) < 0) return 2;   /* v1.55 step 1b (D11) */
+    g_hk_gpt = g_decide_hooks && vdp_hook_forwards(&p.v);                   /* v1.57 step 2: its proxy, below */
+    g_hk_gem = g_hk_gpt && p.v.hook_gemini;                                 /* v1.58 step 2 */
+    if (g_decide_hooks && !g_hk_gpt &&
+        (proxy_as_arg || proxy_bin_arg || psl_arg || shared_arg || dns_cfg.server || g_trust_bundle_arg)) {
+        fprintf(stderr, "[warden] --proxy-as, --proxy-bin, --dns-server, --trust-bundle, --psl and --shared-domains "
+                "go with --decide-hooks only for a `hook chatgpt` or `hook gemini` policy, whose calls the Warden forwards\n");
+        return 2;
+    }
     /* v1.42 step 7: the user's request is not taken under the node agent;
      * v1.47 step 5 (D6): notify= is, its posts made from the node */
     if (g_nr.on && intent_arg) node_fail("--intent is not taken under the node agent");
@@ -7391,7 +7446,7 @@ int main(int argc, char **argv) {
     /* v1.26: the egress proxy runs as its own user, never the agent's: the
      * default is varek-proxy where that user exists, else 65532:65532. */
     struct run_as pxa = { .drop = false };
-    if (p.v.proxy) {
+    if (p.v.proxy || g_hk_gpt) {                         /* v1.57 step 2: a ChatGPT policy's proxy */
         const char *pas = proxy_as_arg ? proxy_as_arg : getpwnam("varek-proxy") ? "varek-proxy" : "65532:65532";
         if (parse_run_as(pas, &pxa) < 0 || !pxa.drop) {
             fprintf(stderr, "[warden] --proxy-as %s: give an unprivileged user (name, uid or uid:gid) "
@@ -7407,7 +7462,7 @@ int main(int argc, char **argv) {
     /* v1.26 (step 8): with `proxy on`, names reach proxied ports only through
      * the proxy, which needs root to start as its own user: a Warden that
      * cannot start it does not run the policy without it. */
-    if (p.v.proxy && geteuid() != 0 && !g_check_only) {
+    if ((p.v.proxy || g_hk_gpt) && geteuid() != 0 && !g_check_only) {
         fprintf(stderr, "[warden] `proxy on` needs the Warden to run as root (the proxy runs as its "
                 "own user); refusing to start\n");
         if (g_key) vfips_key_free(g_key);
@@ -7417,7 +7472,7 @@ int main(int argc, char **argv) {
      * --proxy-bin names it. It is copied into a sealed memfd and hashed, and
      * that copy is what runs, so run_start's hash is of what ran. */
     int proxy_fd = -1;
-    if (p.v.proxy) {
+    if (p.v.proxy || g_hk_gpt) {
         char pb[PATH_MAX], why[PATH_MAX + 128];
         if (proxy_bin_arg) snprintf(pb, sizeof pb, "%s", proxy_bin_arg);
         else {
@@ -7436,7 +7491,7 @@ int main(int argc, char **argv) {
         }
         fprintf(stderr, "[warden] egress proxy binary %s, SHA-256 %s\n", pb, g_proxy_sha);
     }
-    if (p.v.proxy && geteuid() == 0) {
+    if ((p.v.proxy || g_hk_gpt) && geteuid() == 0) {
         if (wp_start(&g_proxy, proxy_fd, pxa.uid, pxa.gid) < 0) {
             fprintf(stderr, "[warden] cannot start the egress proxy (%s); refusing to start\n",
                     g_proxy.why[0] ? g_proxy.why : strerror(errno));
@@ -7522,7 +7577,8 @@ int main(int argc, char **argv) {
     }
     /* v1.47 step 2: or approver issuers, whose tokens it verifies during the run */
     /* v1.56 step 2 (D2): or a Copilot Studio policy, whose requests' Entra tokens it verifies */
-    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers || (g_decide_hooks && p.v.hook_copilot)) {
+    /* v1.57 step 2 (D3): or a ChatGPT policy, whose requests' tokens it verifies */
+    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers || (g_decide_hooks && p.v.hook_copilot) || g_hk_gpt) {
         static const char *const kStore[] = { "", "file", "vault", "aws-sm" };
         const char *conf = secrets_conf_arg ? secrets_conf_arg : "/etc/varek/secrets.conf";
         /* v1.28 review: the helper reads absolute paths only */
@@ -7558,7 +7614,7 @@ int main(int argc, char **argv) {
                         "with a non-root group\n", sas);
                 return 2;
             }
-            if (sca.uid == ra.uid || (p.v.proxy && sca.uid == pxa.uid)) {
+            if (sca.uid == ra.uid || ((p.v.proxy || g_hk_gpt) && sca.uid == pxa.uid)) {
                 fprintf(stderr, "[warden] --secrets-as %s: warden-secrets may not run as the agent's user or "
                         "the proxy's; give it its own\n", sas);
                 return 2;
@@ -7643,10 +7699,22 @@ int main(int argc, char **argv) {
                 snprintf(g_hk_entra_jwks, sizeof g_hk_entra_jwks, "%s", went[0].jwks);
                 nent = 2;
             }
+            /* v1.57 step 2 (D3): the `hook chatgpt` line's issuer, its keys
+             * from its discovery document, each token's audience its route */
+            if (g_hk_gpt) {
+                memset(&went[0], 0, sizeof went[0]);
+                snprintf(went[0].iss, sizeof went[0].iss, "%s", p.v.hook_issuer);
+                nent = 1;
+            }
             ws_idreq_t idr = { .token = obo_arg, .svid = svid_arg, .issuers = wiss, .nissuers = p.v.nissuers,
                                .spiffe = wspf, .nspiffe = p.v.nspiffe, .id = &g_identity, .kinds = fkind,
                                .audience = caud, .opaque = copq, .mcpres = wmr, .nmcpres = p.v.nmcpres,
-                               .apv = wapv, .napv = p.v.napv_issuers, .entra = went, .nentra = nent };
+                               .apv = wapv, .napv = p.v.napv_issuers, .entra = went, .nentra = nent,
+                               .bearer_oidc = 0 };
+            /* v1.58 step 2 (D3): a gemini policy's tokens name their client
+             * in any of four claims, and hold audience= in aud alone */
+            if (g_hk_gpt) idr.bearer_oidc = WS_BEARER_OIDC;
+            if (g_hk_gem) idr.bearer_oidc |= WS_BEARER_CLIENTS | (p.v.hook_aud[0] ? WS_BEARER_AUD_ONLY : 0);
             int fr = ws_fetch_id(&g_secrets, conf, p.v.ncreds, store, ref, g_cred_meta, files, &nfiles, &idr, 30000,
                                  why, sizeof why);
             /* every local file the helper read, whatever came of it: the
@@ -7844,7 +7912,7 @@ int main(int argc, char **argv) {
                         "non-root group\n", nas);
                 return 2;
             }
-            if ((ra.drop && nta.uid == ra.uid) || (p.v.proxy && nta.uid == pxa.uid) ||
+            if ((ra.drop && nta.uid == ra.uid) || ((p.v.proxy || g_hk_gpt) && nta.uid == pxa.uid) ||
                 (g_secrets.ctl >= 0 && nta.uid == g_secrets.uid)) {
                 close(nfd);
                 fprintf(stderr, "[warden] --notify-as %s: warden-notify may not run as the agent's user, the "
@@ -8024,6 +8092,17 @@ int main(int argc, char **argv) {
     if (!g_nr.on) apv_open();                                              /* v1.42: approvals */
     else node_apv_start();                     /* v1.47 step 5 (D6): through the node's endpoint */
     if (g_decide_hooks) {                      /* v1.55 step 1b: frames, until SIGTERM */
+        /* v1.57 step 2: a ChatGPT policy's MCP servers, resolved first and
+         * kept fresh by the resolver helper, as a run's names are */
+        if (g_hk_gpt && g_names_on) {
+            if (wr_async_start(&g_names, "/proc/self/exe") < 0) {
+                fprintf(stderr, "[warden] cannot start the resolver helper (%s); refusing to start\n", strerror(errno));
+                emit_run_end(1);
+                if (g_key) vfips_key_free(g_key);
+                return 1;
+            }
+            names_resolve_all(true);
+        }
         int hr = hk_main(&p);
         if (g_key) vfips_key_free(g_key);
         return hr;
