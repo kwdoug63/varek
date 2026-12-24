@@ -462,12 +462,16 @@ AG
 cat > "$W/bin/apv.py" <<'PY'
 import socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
-s.sendall(sys.argv[2].encode()); s.shutdown(socket.SHUT_WR)
 out = b""
-while True:
-    b = s.recv(65536)
-    if not b: break
-    out += b
+try:      # a peer who may approve nothing is answered at once and the connection closed: its answer waits to be read
+    s.sendall(sys.argv[2].encode()); s.shutdown(socket.SHUT_WR)
+except ConnectionError: pass
+try:
+    while True:
+        b = s.recv(65536)
+        if not b: break
+        out += b
+except ConnectionError: pass
 sys.stdout.write(out.decode())
 PY
 chmod 755 "$W/bin/agent.sh" "$W/bin/apv.py"

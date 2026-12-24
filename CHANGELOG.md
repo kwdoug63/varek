@@ -7,6 +7,135 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.57.0] - 2026-12-21 — ChatGPT's tool calls, decided by VAREK (preview)
+
+ChatGPT Enterprise and Business call custom MCP servers by their URL and have
+no hook to answer, so VAREK stands in the path: `varek hooks serve --platform
+chatgpt` is the MCP server ChatGPT connects to, and `warden POLICY
+--decide-hooks SOCKET` checks each request's bearer token, decides the
+request as v1.43 decides a gateway call, and forwards what it allows to the
+organization's real server with a credential only the Warden holds. Each
+request is certified and recorded, with the user, in a signed stream the
+audit reads. A preview until a live run in a ChatGPT workspace passes. The
+24-hour soak passed on this code, December 22 to 23, 2026, run J's stream
+crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
+`docs/security/v1.57-chatgpt-enterprise.md` and
+`docs/install/chatgpt-enterprise.md`.
+
+### Added
+
+- `hook chatgpt issuer=URL base=URL [clients=ID,...] [user-header=X-NAME]`
+  (D3, D12), under `require warden 1.57`, in both parsers and the oracle,
+  with v1.43's `mcp gateway` lines and v1.31's credentials. Each gateway's
+  route is the base, its host, `:PORT` unless 443, and its path
+  (`vdp_check POLICY chatgpt-routes`). The issuer's host may be `localhost`.
+  A policy has one `hook` line: `claude`, `copilot` or `chatgpt`.
+- The user's token (D3): `warden-secrets` checks it in OIDC mode
+  (`WS_MSG_BEARER` with an audience; keys from the issuer's discovery
+  document), the audience the request's own route; the Warden checks the
+  issuer, `sub` and `clients=`. A bad token gets 401 and a
+  `chatgpt_request` record with no claims and nothing decided.
+- The Warden forwards (D2, D5): on a good token it hands the front a
+  connection to `warden-proxy`, which decides the JSON-RPC body as a gateway
+  call, with every matcher and v1.48's narrowing, adds the rule's credential
+  and the user header, and relays the answer. An `Authorization` or user
+  header from the front, another path, Host or method, or a second request is
+  refused (`chatgpt_token_forwarded`, `chatgpt_route`). A refused
+  `tools/call` is a tool result with `isError` naming the reason and the
+  record (D7); `step_up` is refused at once with its grant proposed.
+  `--dry-run` forwards every authenticated call.
+- `varek hooks serve --platform chatgpt` (D4, D8): the routes, the
+  protected-resource metadata (RFC 9728), the 401 challenge naming the
+  request, `--deadline-ms` (default 1,000) and `--upstream-timeout` (default
+  60 s), `--routes-from POLICY`. Two systemd units,
+  `tools/systemd/varek-chatgpt-{warden,front}.service`.
+- `varek hooks check --platform chatgpt URL` (D4): a client without OpenAI's
+  certificate refused, the metadata, the challenges, `initialize` with a
+  token.
+- Records (D10): `chatgpt_request` per request; `chatgpt_request`,
+  `chatgpt_sub`, `openai/subject` and `openai/session` on the call;
+  `upstream_http_status` and `response_sha256` on its `proxy_close`;
+  `run_start` with `"platform":"chatgpt"`, the line's values and the routes.
+  `varek policy suggest` and `varek refusals` read a ChatGPT stream.
+- The audit reads ChatGPT streams (D10): `run_start` against the policy's
+  line and gateways, each route, each request's numbering, answer, claims and
+  connection, each connection's one call by its request's user, no location,
+  each close's status and hash, `run_end`'s counts.
+- The OCSF export maps each ChatGPT call to an API Activity event with the
+  identity provider's user as its actor, ChatGPT the application and
+  `ai_agent`, OpenAI its provider, and each request to an Application
+  Lifecycle event.
+- `docs/install/chatgpt-enterprise.md`: the coverage table (D13), the
+  identity provider, the policy, the units, nginx and Caddy with OpenAI's
+  client certificate, the check, the network step, the three stages, the
+  audit and the SIEM.
+- `make test-v1570` (`tests/test_v1570.sh`, 257 checks, nine sections), in
+  CI; `tests/v1570_standins.py`, a stand-in identity provider, reverse proxy
+  and MCP server certificate; the cross-check's `--fuzz-v157` and
+  `tests/v1570_cross.py`; the shared soak's run J
+  (`tests/soak_shared/soak_j.sh`, `agent_j.py`, `soak_check_j.py`, D14).
+
+### Changed
+
+- Lint (D12): in a `chatgpt` policy, an `mcp` rule that names none of the
+  gateways, or any rule but an `mcp` rule, can never fire.
+- `vdp_cert_check POLICY proxy` prints a policy's gateways when its proxy is
+  off.
+- The grammar is 1.57; the Warden reports 1.57.0. The charts, the images,
+  the plan adapter, funding.json, the RHEL 9 guide and SECURITY.md's table
+  name 1.57.
+
+### Fixed
+
+- `varek audit` failed, and `varek_ocsf` exported nothing from, an honest log
+  in which an `mcp gateway` host's name did not resolve or resolved only to
+  an address refused (`resolution_failed`, `address_refused`), or a pending
+  connection was refused as the run ended or was revoked: such a connection
+  is marked `inspected`, and the audit took only an allowed one to be. Under
+  `proxy inspect` it also failed a log with a `gateway_host` refusal, which
+  is not marked. The Warden's decisions and records are unchanged.
+
+---
+
+## [1.56.1] - 2026-12-21 — VAREK Enterprise on Microsoft Marketplace
+
+### Added
+
+- **VAREK Enterprise on Microsoft Marketplace (Azure).** The license check
+  (`tools/varek_license.py`) gains an Azure mode: an image whose
+  `marketplace.json` names an `azure_plan` (publisher, offer, plan) unlocks
+  the Enterprise packs when the VM was deployed from that Microsoft
+  Marketplace plan, read from Azure's instance metadata service
+  (`compute/plan`, header `Metadata: true`). No managed identity, role or
+  credentials are needed, and nothing leaves the host. A file that names an
+  `azure_plan` and AWS settings is refused. `varek license` and the refusal of
+  an Enterprise pack say what an Azure VM needs. The AWS checks are unchanged.
+- `packaging/azure-marketplace/`: builds the Azure image on an Ubuntu Server
+  24.04 LTS Gen2 builder VM (`build-on-vm.sh`, `scripts/install.sh`,
+  `scripts/harden.sh`), checks it against Microsoft's Linux certification
+  items (`scripts/certcheck.sh`), optionally scans it (`scripts/scan.sh`), and
+  deprovisions it (`scripts/deprovision.sh`). The README is the runbook, from
+  the builder VM to the Azure Compute Gallery and Partner Center's access.
+
+### Tested
+
+- `tests/test_varek_license.py`: 51 passed (21 new for Azure), as root with a
+  built runtime. `make test-cli`: 450 passed, 30 skipped.
+- `scripts/install.sh` run end to end on Ubuntu 24.04 x86_64 (a sandbox, not
+  Azure): build, packs, plan settings, compiler removed, preflight, smoke run
+  with the refusal shown as UNSATISFIED, audit, signed CycloneDX export
+  verified, `varek bench`, version check. Not yet run on an Azure VM.
+- After the version bump: the Warden reports 1.56.1; `make test-v1560`, 203
+  passed and 1 skipped (the cross-check, its requirements not installed).
+- On Azure (a Standard_D4s_v6 test VM, Ubuntu 24.04.5, kernel
+  7.0.0-1020-azure): the test sweep, 53 of 56 suites ok at 4cb3f1b (the 3
+  Kubernetes suites need Go, kind or a cluster, as on CI's VM cells), then
+  `test-v1560` (204 of 204), `test-v1550`, `test-proxy-ca` and
+  `test-varek-k8s` ok at 7e2be12; the soak's six-minute trial and the
+  24-hour soak, `soak_check: PASS`, nine runs on Warden 1.56.1.
+
+---
+
 ## [1.56.0] - 2026-12-18 — Copilot Studio's tool calls, decided by VAREK (preview)
 
 Copilot Studio's external threat detection sends each tool call a generative
@@ -16,7 +145,9 @@ and waits for `blockAction`; VAREK is now that service. `varek hooks serve
 --decide-hooks SOCKET` checks the token before the body is read, then
 decides the call by the policy's `mcp` rules, certifies it and records it
 in a signed stream the audit reads. A preview until a live run in a Power
-Platform environment passes. The grammar is 1.56. See `RELEASE-v1.56.0.md`,
+Platform environment passes. The 24-hour soak passed on this code,
+December 19 to 20, 2026, run I's stream crossing UTC midnight. The grammar
+is 1.56. See `RELEASE-v1.56.0.md`,
 `docs/security/v1.56-copilot-studio.md` and
 `docs/install/copilot-studio-hooks.md`.
 

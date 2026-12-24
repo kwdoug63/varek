@@ -259,7 +259,8 @@ static int aud(struct mj *p) {
     return 0;
 }
 
-enum { M_OTHER = 0, M_JSONRPC, M_METHOD, M_ID, M_PARAMS, M_NAME, M_URI, M_META, M_TP, M_ALG, M_AUD, M_EXP, M_ARGS };
+enum { M_OTHER = 0, M_JSONRPC, M_METHOD, M_ID, M_PARAMS, M_NAME, M_URI, M_META, M_TP, M_ALG, M_AUD, M_EXP, M_ARGS,
+       M_OA_SUBJ, M_OA_SESS };   /* v1.57 step 2 */
 
 /* What member name sb is, at this level */
 static int member_kind(const struct mj *p, int cap) {
@@ -278,6 +279,8 @@ static int member_kind(const struct mj *p, int cap) {
         if (IS("arguments")) return M_ARGS;                 /* v1.43: shown to an approver */
     } else if (cap == CAP_META) {
         if (IS("traceparent")) return M_TP;
+        if (IS("openai/subject")) return M_OA_SUBJ;          /* v1.57 step 2 (D6) */
+        if (IS("openai/session")) return M_OA_SESS;
     } else if (cap == CAP_JHDR) {
         if (IS("alg")) return M_ALG;
     } else if (cap == CAP_CLAIMS) {
@@ -361,6 +364,13 @@ static int object(struct mj *p, int cap) {
             bool ok = p->sl >= 1 && p->sl < sizeof o->traceparent;
             for (size_t q = 0; ok && q < p->sl; q++) ok = (uint8_t)p->sb[q] >= 0x21 && (uint8_t)p->sb[q] <= 0x7e;
             if (ok) memcpy(o->traceparent, p->sb, p->sl + 1);
+        } else if ((mk == M_OA_SUBJ || mk == M_OA_SESS) && c == '"') {     /* v1.57 step 2 (D6): recorded */
+            if (string(p) < 0) { rc = -1; break; }
+            char *dst = mk == M_OA_SUBJ ? o->oa_subject : o->oa_session;
+            bool ok = p->sl >= 1 && p->sl <= 128;
+            for (size_t q = 0; ok && q < p->sl; q++)
+                ok = (uint8_t)p->sb[q] >= 0x21 && (uint8_t)p->sb[q] <= 0x7e && p->sb[q] != '"' && p->sb[q] != '\\';
+            if (ok) memcpy(dst, p->sb, p->sl + 1);
         } else if (mk == M_ALG) {
             if (c != '"' || string(p) < 0) { rc = fail(p, "a token's \"alg\" is not a string"); break; }
             seen_alg = true;

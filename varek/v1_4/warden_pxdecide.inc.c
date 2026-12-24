@@ -72,16 +72,9 @@ struct px_req {
 };
 static struct px_req g_px[PX_MAX_DIAL];
 
-/* v1.26 review: each hand-off's state, by its id: 1 announced to the proxy
- * (with the port the agent connected to), 2 reported on. The proxy may
- * report on a hand-off once, so it can never make the Warden decide or dial
- * one twice. */
-static uint8_t  *g_ho_state;
-static uint16_t *g_ho_port;
-static int      *g_ho_subj;                    /* v1.28.1: whom the agent's connect was for */
-static int64_t  *g_ho_at;                      /* v1.36 step 12 (review): when announced (monotonic ms) */
-static size_t    g_ho_cap;
-static uint64_t  g_ho_low = 1;                 /* every id below it is reported or dropped */
+/* The hand-offs, by their ids (struct ho_table, warden_tables.h: v1.26
+ * review; v1.58 step 1: bounded). */
+static struct ho_table g_ho = HO_TABLE_INIT;
 /* v1.36 step 12 (review): a hand-off not reported by then never will be: the
  * proxy drops an announcement after WP_ANNOUNCE_MS and a connection whose
  * head it has not read after WP_READ_MS, and some silently (its table full).
@@ -89,54 +82,39 @@ static uint64_t  g_ho_low = 1;                 /* every id below it is reported 
  * it after is the proxy misbehaving, as a second report is. */
 #define PX_HO_EXPIRE_MS (2 * (WP_ANNOUNCE_MS + WP_READ_MS + WP_VERDICT_MS))
 
-/* v1.28.1: the subject of hand-off id's connect (the proxy's records are its) */
-static int px_subject(uint64_t id) { return id < g_ho_cap && g_ho_subj ? g_ho_subj[id] : 0; }
-static void sub_handoff(int s, int delta);     /* v1.36 step 12: warden_subagent.inc.c */
-
-static void px_handed_off(uint64_t id, unsigned port, int subject) {
-    if (id >= g_ho_cap) {
-        size_t nc = g_ho_cap ? g_ho_cap * 2 : 1024;
-        while (nc <= id) nc *= 2;
-        uint8_t *st = realloc(g_ho_state, nc);
-        if (!st) return;                         /* not recorded: its report is refused */
-        g_ho_state = st;
-        uint16_t *pt = realloc(g_ho_port, nc * sizeof *pt);
-        if (!pt) return;
-        g_ho_port = pt;
-        int *sj = realloc(g_ho_subj, nc * sizeof *sj);
-        if (!sj) return;
-        g_ho_subj = sj;
-        int64_t *at = realloc(g_ho_at, nc * sizeof *at);
-        if (!at) return;
-        g_ho_at = at;
-        memset(g_ho_state + g_ho_cap, 0, nc - g_ho_cap);
-        g_ho_cap = nc;
-    }
-    g_ho_state[id] = 1;
-    g_ho_port[id] = (uint16_t)port;
-    g_ho_subj[id] = subject;
-    g_ho_at[id] = wr_now_ms();
-    sub_handoff(subject, 1);                     /* v1.36 step 12: not released until reported */
+/* v1.28.1: the subject of hand-off id's connect, while its first report is
+ * decided (v1.58 step 1: then its px_open holds it) */
+static int px_subject(uint64_t id) {
+    const struct ho_entry *h = ho_get(&g_ho, id);
+    return h ? h->subj : 0;
 }
+static void sub_handoff(int s, int delta);     /* v1.36 step 12: warden_subagent.inc.c */
 
 /* v1.36 step 12 (review): hand-off id will not be reported (its connect
  * failed, or it expired) */
 static void px_handoff_drop(uint64_t id) {
-    if (id >= g_ho_cap || !g_ho_state || g_ho_state[id] != 1) return;
-    g_ho_state[id] = 3;
-    sub_handoff(g_ho_subj[id], -1);
+    struct ho_entry *h = ho_waiting(&g_ho, id);
+    if (!h) return;
+    h->state = 3;
+    sub_handoff(h->subj, -1);
 }
 
-/* v1.36 step 12 (review): drop the hand-offs announced longer ago than
- * PX_HO_EXPIRE_MS and not reported (ids are given in time order) */
-static void px_expire_handoffs(void) {
+/* v1.36 step 12 (review): drop the hand-offs below end announced longer ago
+ * than PX_HO_EXPIRE_MS and not reported (ids are given in time order) */
+static void px_expire_handoffs(uint64_t end) {
     int64_t now = wr_now_ms();
-    for (; g_ho_low < g_ho_cap && g_ho_low <= g_proxy_conns; g_ho_low++) {
-        if (g_ho_state[g_ho_low] == 1) {
-            if (now - g_ho_at[g_ho_low] < PX_HO_EXPIRE_MS) break;
-            px_handoff_drop(g_ho_low);
-        }
-    }
+    const struct ho_entry *h;
+    while ((h = ho_advance(&g_ho, end)) && now - h->at >= PX_HO_EXPIRE_MS) px_handoff_drop(g_ho.low);
+}
+
+static void px_handed_off(uint64_t id, unsigned port, int subject) {
+    if (ho_full(&g_ho, id)) px_expire_handoffs(id);   /* v1.58 step 1: so one never reported doesn't keep all after it */
+    struct ho_entry *h = ho_put(&g_ho, id);
+    if (!h) return;                              /* not recorded: its report is refused */
+    h->port = (uint16_t)port;
+    h->subj = subject;
+    h->at = wr_now_ms();
+    sub_handoff(subject, 1);                     /* v1.36 step 12: not released until reported */
 }
 
 /* Step 7: the connections passed to the proxy and not yet closed, and when
@@ -145,6 +123,7 @@ struct px_open {
     uint64_t id;
     int64_t  at;
     bool     inspect;
+    int      subj;                       /* v1.58 step 1: whom its connect was for (px_subject) */
     /* v1.26.1, step 6: an inspected connection's requests */
     char     scheme[6];                  /* https, or http (plain HTTP) */
     char     name[WR_NAME_MAX + 1];
@@ -170,7 +149,7 @@ struct px_open {
 static struct px_open *g_px_open;
 static size_t g_px_nopen, g_px_capopen;
 
-static void px_open_add(uint64_t id, bool inspect, const struct px_req *q) {
+static void px_open_add(uint64_t id, bool inspect, int subj, const struct px_req *q) {
     if (g_px_nopen == g_px_capopen) {
         size_t nc = g_px_capopen ? g_px_capopen * 2 : 64;
         struct px_open *o = realloc(g_px_open, nc * sizeof *o);
@@ -178,7 +157,7 @@ static void px_open_add(uint64_t id, bool inspect, const struct px_req *q) {
         g_px_open = o;
         g_px_capopen = nc;
     }
-    struct px_open o = { .id = id, .at = wr_now_ms(), .inspect = inspect, .next_seq = 1 };
+    struct px_open o = { .id = id, .at = wr_now_ms(), .inspect = inspect, .subj = subj, .next_seq = 1 };
     if (q) {
         /* v1.43: a gateway's calls are decided against its https URL */
         snprintf(o.scheme, sizeof o.scheme, "%s", q->kind == PP_KIND_HTTP && !q->gateway ? "http" : "https");
@@ -191,7 +170,7 @@ static void px_open_add(uint64_t id, bool inspect, const struct px_req *q) {
 /* v1.36 step 12: whether a connection still open, or a dial in progress, is
  * for subject s (a sub-agent named by one is not released) */
 static bool px_names_subject(int s) {
-    for (size_t k = 0; k < g_px_nopen; k++) if (px_subject(g_px_open[k].id) == s) return true;
+    for (size_t k = 0; k < g_px_nopen; k++) if (g_px_open[k].subj == s) return true;
     for (int k = 0; k < PX_MAX_DIAL; k++) if (g_px[k].used && g_px[k].a && g_px[k].a->subject == s) return true;
     return false;
 }
@@ -232,6 +211,17 @@ static void px_close_record(uint64_t id, const char *why, const struct wp_close 
                    (unsigned long long)m->ms);
     if (m && !strcmp(why, "upstream_refused"))           /* section 5: what the upstream answered */
         fprintf(f, "\"upstream_status\":%u,", m->upstream_status);
+    /* v1.57 step 2 (D6, D10): a ChatGPT call's answer, as relayed: the
+     * server's HTTP status (0: it sent none), and its SHA-256 */
+    const struct gpt_conn *gc = gpt_find(id);
+    if (gc) {
+        fprintf(f, "\"%s_request\":%" PRIu64 ",", HK_PLAT, gc->req);
+        if (m && m->hook) {
+            char hx[65];
+            vfips_bin2hex(hx, sizeof hx, m->hook_sha256, sizeof m->hook_sha256);
+            fprintf(f, "\"upstream_http_status\":%u,\"response_sha256\":\"%s\",", m->hook_status, hx);
+        }
+    }
     /* v1.26.1: an inspected connection: the server's certificate, and why a
      * handshake failed */
     if (m && m->inspected) {
@@ -299,8 +289,12 @@ static int px_closed(const struct wp_close *m) {
                 snprintf(r.why, sizeof r.why, "the connection ended before the call was read");
                 (void)px_mcpreq(g_syn_p, &r);
             }
+            /* v1.57 step 2: a ChatGPT call's close says so, and only its */
+            struct gpt_conn *gc = gpt_find(m->id);
+            if ((m->hook != 0) != (gc != NULL) || m->hook > 1 || (m->hook && m->hook_status > 999)) return -1;
             g_px_open[k] = g_px_open[--g_px_nopen];
             px_close_record(m->id, m->why, m);
+            if (gc) gc->used = false;
             return 0;
         }
     return -1;
@@ -484,7 +478,7 @@ static void px_dialed(const struct policy *p, struct px_req *q, int so_error) {
         px_record(q, DEC_ALLOW, DEC_ALLOW, "proxy_dial_failed", EIO);
     } else {
         px_record(q, DEC_ALLOW, DEC_ALLOW, "proxy_dialed", 0);
-        px_open_add(q->id, q->inspect, q);  /* step 7: its proxy_close follows */
+        px_open_add(q->id, q->inspect, q->a->subject, q);  /* step 7: its proxy_close follows */
     }
     px_free(q);
 }
@@ -538,6 +532,34 @@ static void px_request(const struct policy *p, const struct wp_req *m) {
      * the server. Any other way to the host (TLS, a CONNECT, plain HTTP on
      * another port) is refused, so its calls are never relayed unread. */
     int gw = vdp_gateway_of(&p->v, q->name);
+    /* v1.57 step 2 (D2): a ChatGPT call's connection, from the Warden's own
+     * hand-off: plain HTTP to its route's gateway host only, allowed by the
+     * policy's `mcp gateway` line itself (a `hook chatgpt` policy names no
+     * host rule: there is no agent), and dialed as a gateway's */
+    struct gpt_conn *gc = gpt_find(m->id);
+    if (g_hk_gpt) {
+        snprintf(a->target, sizeof a->target, "%s:%u", q->name, q->port);
+        snprintf(a->resolved, sizeof a->resolved, "%s:%u", q->name, q->port);
+        if (!gc || gc->opened || m->kind != PP_KIND_HTTP || m->port != 80 || gw < 0 ||
+            strcmp(p->v.gw_host[gc->gw], q->name)) {
+            if (gc && !gc->opened) {         /* its request's, and its slot freed: it is never opened */
+                size_t el = strlen(a->extra);
+                snprintf(a->extra + el, sizeof a->extra - el, "\"%s_request\":%" PRIu64 ",", HK_PLAT, gc->req);
+                gc->used = false;
+            }
+            px_refuse(q, DEC_DENY, g_hk_gem ? "gemini_route" : "chatgpt_route", EACCES);
+            return;
+        }
+        gc->opened = true;
+        q->gateway = true;
+        q->port = q->dport = p->v.gw_port[gc->gw];
+        snprintf(a->target, sizeof a->target, "%s:%u", q->name, q->port);
+        snprintf(a->resolved, sizeof a->resolved, "%s:%u", q->name, q->port);
+        size_t el = strlen(a->extra);
+        snprintf(a->extra + el, sizeof a->extra - el, "\"%s_request\":%" PRIu64 ",", HK_PLAT, gc->req);
+        a->rule_index = -1;
+        gw = -1;
+    }
     if (gw >= 0) {
         if (m->kind == PP_KIND_HTTP && m->port == 80) {
             q->gateway = true;
@@ -551,7 +573,7 @@ static void px_request(const struct policy *p, const struct wp_req *m) {
     }
     snprintf(a->target, sizeof a->target, "%s:%u", q->name, q->port);
     snprintf(a->resolved, sizeof a->resolved, "%s:%u", q->name, q->port);
-    decision_t d_raw = policy_decide(p, a);
+    decision_t d_raw = gc ? DEC_ALLOW : policy_decide(p, a);
     /* v1.29: a dry run relays a name the policy refuses, as not enforced:
      * resolved like a wildcard's, charged to no budget; v1.36 step 7 (D6a):
      * not in a pod (dry_net_let) */
@@ -559,13 +581,13 @@ static void px_request(const struct policy *p, const struct wp_req *m) {
         px_refuse(q, d_raw, decision_rule_id(a, d_raw), EACCES);
         return;
     }
-    if (!a->dry && !certify(p, a)) {
+    if (!gc && !a->dry && !certify(p, a)) {
         log_line_start();
         fprintf(g_log, "[warden] certificate refused (record seq %" PRIu64 "): %s\n", g_records, a->check_why);
         px_refuse(q, d_raw, "certificate_refused", EACCES);
         return;
     }
-    if (!a->dry && hold_refuses(a)) {                     /* v1.35 step 4: outside the run's plan */
+    if (!gc && !a->dry && hold_refuses(a)) {              /* v1.35 step 4: outside the run's plan */
         px_refuse(q, d_raw, "outside_plan", EACCES);
         return;
     }
@@ -807,6 +829,8 @@ static bool px_mcp_variant(const struct policy *p, const char *url) {
     return false;
 }
 
+static bool g_px_gpt_route_bad;          /* v1.57 step 2: px_httpreq_decide refuses: not its route */
+
 static int px_httpreq(const struct policy *p, const struct wp_httpreq *m) {
     struct px_open *o = NULL;
     for (size_t k = 0; k < g_px_nopen; k++) if (g_px_open[k].id == m->id) o = &g_px_open[k];
@@ -831,6 +855,19 @@ static int px_httpreq(const struct policy *p, const struct wp_httpreq *m) {
      * is a URL without one, and a server could act on it) */
     uint64_t mcp_limit = 0;
     bool mcp_ep = false, mcp_var = false;
+    /* v1.57 step 2 (D12): a ChatGPT call is a POST to its route's gateway
+     * URL, and nothing else */
+    const struct gpt_conn *gc = gpt_find(m->id);
+    if (gc) {
+        char want[VDP_STR_MAX + 64];
+        snprintf(want, sizeof want, "POST https://%s:%u%s", p->v.gw_host[gc->gw], p->v.gw_port[gc->gw], gpt_gw_path(p, gc->gw));
+        if (strcmp(ob, want)) {
+            g_px_gpt_route_bad = true;
+            int r = px_httpreq_decide(p, o, m, false, false, PXH_DECIDE);
+            g_px_gpt_route_bad = false;
+            return r;
+        }
+    }
     if (ml == 4 && !memcmp(ob, "POST", 4)) {
         char url[VDP_STR_MAX + 1];
         snprintf(url, sizeof url, "%s", ob + 5);
@@ -872,15 +909,17 @@ static int px_httpreq_decide(const struct policy *p, struct px_open *o, const st
     clock_gettime(CLOCK_MONOTONIC, &t0);
     a->kind = ACT_NET_REQUEST;
     a->policy_line = -1;
-    a->subject = px_subject(m->id);
+    a->subject = o->subj;
     memcpy(a->target, ob, ol + 1);
     memcpy(a->resolved, ob, ol + 1);
-    decision_t d_raw = mcp_ep || mcp_var ? DEC_DENY : policy_decide(p, a);
+    const bool gpt_bad = g_px_gpt_route_bad;                     /* v1.57 step 2 */
+    decision_t d_raw = mcp_ep || mcp_var || gpt_bad ? DEC_DENY : policy_decide(p, a);
     decision_t d_final = d_raw == DEC_ALLOW ? DEC_ALLOW : DEC_DENY;
-    const char *rule = mcp_ep ? "mcp_query" : mcp_var ? "mcp_endpoint_variant"
+    const char *rule = gpt_bad ? (g_hk_gem ? "gemini_route" : "chatgpt_route") : mcp_ep ? "mcp_query" : mcp_var ? "mcp_endpoint_variant"
                      : d_raw == DEC_ALLOW ? "request_allowed" : decision_rule_id(a, d_raw);
     /* v1.42 step 3b: held (no verdict yet), or a held one's refusal */
-    if (hold == PXH_DECIDE && !mcp_ep && !mcp_var && px_hold_take(a, d_raw, PXH_HTTP, m->id, m, sizeof *m, false, false)) {
+    if (hold == PXH_DECIDE && !mcp_ep && !mcp_var && !gpt_bad &&
+        px_hold_take(a, d_raw, PXH_HTTP, m->id, m, sizeof *m, false, false)) {
         free(a);
         return 0;
     }
@@ -913,8 +952,9 @@ static int px_httpreq_decide(const struct policy *p, struct px_open *o, const st
     }
     /* v1.29: a dry run relays a request the policy refuses, with no
      * credential and no body limit, as not enforced */
-    bool dry_allow = d_final != DEC_ALLOW && dry_let(a, rule);
+    bool dry_allow = d_final != DEC_ALLOW && !gpt_bad && dry_let(a, rule);
     if (d_final == DEC_ALLOW || dry_allow) snprintf(why, sizeof why, "%s", dry_allow ? "dry run" : "allowed");
+    else if (gpt_bad) snprintf(why, sizeof why, "a %s call is a POST to its route's MCP server only", HK_WHO);
     else if (!strcmp(rule, "max_body"))
         snprintf(why, sizeof why, "its body is over max_body=%llu (policy line %d)", (unsigned long long)maxb,
                  a->policy_line);
@@ -1181,7 +1221,7 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     clock_gettime(CLOCK_MONOTONIC, &t0);
     a->kind = ACT_NET_MCP;
     a->policy_line = -1;
-    a->subject = px_subject(m->id);
+    a->subject = o->subj;
     /* the target: what was asked for (a name that is not printable ASCII,
      * or does not fit, is cut short); resolved: the object decided, or ""
      * (outside the fragment: UNKNOWN, refused) */
@@ -1213,6 +1253,16 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
     uint64_t maxb = 0;
     for (char *c = m->why; *c; c++) if (*c < ' ' || *c > '~' || *c == '"' || *c == '\\') *c = '?';
     const char *tok_rule = m->ok == WP_MCP_OK ? px_token_refused(o, m, why, sizeof why) : NULL;
+    /* v1.57 step 2 (D3): a ChatGPT call carries no token of its own (the
+     * proxy refuses one first; this holds whatever it read) */
+    const struct gpt_conn *gc = gpt_find(m->id);
+    if (gc && m->ok == WP_MCP_OK && m->token != WP_TOK_NONE) {
+        snprintf(why, sizeof why, "a %s call carries a bearer token of its own", HK_WHO);
+        tok_rule = g_hk_gem ? "gemini_token_forwarded" : "chatgpt_token_forwarded";
+    }
+    /* D7: nothing is held for ChatGPT, which can't wait: a step_up is
+     * refused with its grant proposed, a defer refused at once */
+    if (gc && hold == PXH_DECIDE) hold = PXH_AGAIN;
     if (m->ok != WP_MCP_OK) {
         d_raw = d_final = DEC_DENY;
         rule = m->ok == WP_MCP_HEADERS ? "mcp_header_mismatch" : m->ok == WP_MCP_OVER ? "max_body" : "mcp_unreadable";
@@ -1315,6 +1365,15 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
         if (hold == PXH_REFUSE)
             snprintf(why, sizeof why, "held for a person's approval, which was not given (policy line %d)",
                      a->policy_line);
+        /* v1.57 step 2 (D7): ChatGPT can't wait, so a step_up or defer rule's
+         * call is refused at once, saying so, as a hook's is */
+        const vdp_rule_t *ru = gc && a->rule_index >= 0 && (size_t)a->rule_index < p->v.n &&
+                               !(a->why && !strcmp(a->why, "revoked")) ? &p->v.rules[a->rule_index] : NULL;
+        if (ru && d_raw == DEC_DENY && ru->verb == VDP_STEP_UP)
+            snprintf(why, sizeof why, "it needs a grant from %s (policy line %d), now proposed; ask again once it is "
+                     "approved", ru->su_approvers[0] ? ru->su_approvers : "root", ru->line);
+        else if (ru && d_raw == DEC_DENY && ru->verb == VDP_DEFER)
+            snprintf(why, sizeof why, "deferred by policy line %d, and %s can't wait", ru->line, HK_WHO);
     }
     /* v1.29: a dry run relays a call the policy refuses (not one that could
      * not be read), with no credential, as not enforced */
@@ -1405,11 +1464,47 @@ static int px_mcpreq_decide(const struct policy *p, struct px_open *o, struct wp
         snprintf(a->extra + el, sizeof a->extra - el, "\"credential\":\"%s\",\"credential_header\":\"%s\",",
                  p->v.creds[cr->cred - 1].name, cr->cred_hdr);
     }
+    /* v1.57 step 2 (D6, D10): a ChatGPT call's request and user, and what
+     * its _meta says of ChatGPT's own subject and session (recorded, not
+     * decided; its location and agent are not kept); v1.58 step 2 (D6):
+     * nothing of a Gemini call's _meta is recorded */
+    if (gc) {
+        bool gcut = false;
+        el = strlen(a->extra);
+        snprintf(a->extra + el, sizeof a->extra - el, "\"%s_request\":%" PRIu64 ",\"%s_sub\":\"%s\",",
+                 HK_PLAT, gc->req, HK_PLAT, px_json_str(gc->sub, 300, &gcut));
+        m->oa_subject[sizeof m->oa_subject - 1] = m->oa_session[sizeof m->oa_session - 1] = '\0';
+        if (!g_hk_gem && m->ok == WP_MCP_OK && m->oa_subject[0]) {
+            el = strlen(a->extra);
+            snprintf(a->extra + el, sizeof a->extra - el, "\"openai_subject\":\"%s\",", px_json_str(m->oa_subject, 300, &gcut));
+        }
+        if (!g_hk_gem && m->ok == WP_MCP_OK && m->oa_session[0]) {
+            el = strlen(a->extra);
+            snprintf(a->extra + el, sizeof a->extra - el, "\"openai_session\":\"%s\",", px_json_str(m->oa_session, 300, &gcut));
+        }
+        g_defer_unheld = g_hk_gem ? "Gemini can't wait for a deferral" : "ChatGPT can't wait for a deferral";
+        g_unheld = g_hk_gem ? "Gemini can't hold a call; its grant is proposed"
+                            : "ChatGPT can't hold a call; its grant is proposed";
+    }
+    uint64_t gpt_seq = g_records;                        /* v1.57 step 2: this record's, for D7's reference */
     clock_gettime(CLOCK_MONOTONIC, &t1);
     emit_pathology(g_report_seq++, 0, a, d_raw, d_final, rule, ns_between(&t0, &t1), d_final == DEC_ALLOW ? 0 : EACCES);
+    if (gc) {
+        g_defer_unheld = NULL;
+        g_unheld = NULL;
+    }
     free(a);
     struct wp_mcpverdict v;
     memset(&v, 0, sizeof v);
+    /* v1.57 step 2 (D7): a refused tools/call is answered as the tool's
+     * error, its text naming the tool, why, and this record */
+    if (gc && !(d_final == DEC_ALLOW || dry_allow) && m->ok == WP_MCP_OK && !strcmp(m->method, "tools/call")) {
+        char tn[201];
+        snprintf(tn, sizeof tn, "%.200s", m->has_name ? m->name : "a tool call");
+        for (char *c = tn; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) *c = '?';
+        snprintf(v.hook_text, sizeof v.hook_text, "VAREK refused %s: %s (varek:%s:%" PRIu64 ")", tn, why, g_run_id,
+                 gpt_seq);
+    }
     v.type = WP_MSG_MCPVERDICT;
     v.allow = d_final == DEC_ALLOW || dry_allow;
     v.id = m->id;
@@ -1565,10 +1660,14 @@ static int proxy_service(const struct policy *p) {
         /* v1.26 review: one report per hand-off, and (TLS, HTTP) on the port
          * the agent connected to; anything else and the proxy is not
          * behaving (v1.36 step 12: a dropped one, state 3, too) */
-        if (m.id >= g_ho_cap || g_ho_state[m.id] != 1) return -1;
-        if (m.type == WP_MSG_REQUEST && m.kind != PP_KIND_CONNECT && m.port != g_ho_port[m.id]) return -1;
-        g_ho_state[m.id] = 2;
-        sub_handoff(g_ho_subj[m.id], -1);        /* v1.36 step 12 */
+        struct ho_entry *ho = ho_waiting(&g_ho, m.id);
+        if (!ho) return -1;
+        /* v1.57 step 2: a ChatGPT call's port is the front's to say (refused
+         * by px_request if it is not 80) */
+        if (m.type == WP_MSG_REQUEST && m.kind != PP_KIND_CONNECT && m.port != ho->port && !gpt_find(m.id))
+            return -1;
+        ho->state = 2;
+        sub_handoff(ho->subj, -1);        /* v1.36 step 12 */
         if (m.type == WP_MSG_REQUEST) {
             char why[8];
             if (m.port == 0 || m.port > 65535 || m.kind == PP_KIND_NONE ||

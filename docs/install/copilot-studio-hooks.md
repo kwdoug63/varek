@@ -138,6 +138,8 @@ server {
     # to 64 MiB so that it can answer that block itself, which a 413 from
     # nginx would not be (Copilot Studio would apply its error behavior).
     client_max_body_size 65m;
+    # a token may be 16 KiB, and nginx's own limit is 8 KiB a header
+    large_client_header_buffers 4 32k;
 
     location ~ ^/copilot/(validate|analyze-tool-execution)$ {
         proxy_pass http://127.0.0.1:8551;

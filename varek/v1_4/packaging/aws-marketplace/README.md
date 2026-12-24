@@ -14,6 +14,9 @@ sells as VAREK Enterprise: Amazon Linux 2023 (x86_64) with the Warden, the
 | `iam/ec2-trust.json` | Trust policy for that instance role |
 | `iam/marketplace-ami-ingestion-trust.json` | Trust policy for the role that lets AWS Marketplace copy the AMI |
 
+The Azure image for Microsoft Marketplace is built from
+[`../azure-marketplace`](../azure-marketplace/README.md), at the same release.
+
 Buyers deploy and operate the image with the
 [VAREK Enterprise on AWS deployment guide](../../../../docs/aws-deployment-guide.md).
 

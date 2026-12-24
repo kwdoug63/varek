@@ -11,13 +11,38 @@ permissions:
   contents: read
 
 jobs:
-  non-linux-fails-closed:
-    name: Verify non-Linux raises IsolationError
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # GitHub's free macOS runners are few: a job that gets none in 15 minutes
+  # is cancelled ("not acquired by Runner"), which marks a PR red though
+  # nothing ran. So the macOS job below runs on every push to main, and on a
+  # PR only when it changes a file that job reads. Anything unclear runs it.
+  changes:
+    name: Does this change need a Mac
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.files.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2    # a PR's merge commit and its two parents
+          persist-credentials: false
+      - name: Compare the PR's files with those the macOS job reads
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # what the macOS job runs or imports; add to it when that job does
+          reads='^(sandbox\.py|varek_warden\.py|conftest\.py|pyproject\.toml|tests/test_platform_gating\.py|\.github/requirements/pytest\.(in|txt)|\.github/workflows/platform-fail-closed\.yml|varek/v1_4/tests/es_probe/.*)$'
+          macos=true
+          if [ "$EVENT" = pull_request ] && git rev-parse -q --verify 'HEAD^2' > /dev/null; then
+            # against the base; a renamed file counts under both its names
+            files=$(git diff --name-only --no-renames 'HEAD^1' HEAD)
+            if [ -n "$files" ] && ! grep -qE "$reads" <<< "$files"; then macos=false; fi
+          fi
+          echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
+
+  windows-fails-closed:
+    name: Verify non-Linux raises IsolationError (windows-latest)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -40,24 +65,43 @@ jobs:
         run: pip install --require-hashes -r .github/requirements/pytest.txt
       - name: Run Linux behavior test
         run: pytest tests/test_platform_gating.py::TestLinuxBehavior -v
-  # docs/security/macos-endpoint-security.md: es_probe, the Endpoint Security
-  # client for the measurements, compiled against the macOS SDK here, so a
-  # build error is found before an EC2 Mac's 24 hours start. Signed ad hoc,
-  # without the entitlement (the Developer ID key never leaves Ken's Mac),
-  # it must stop at es_new_client as not entitled.
-  es-probe-builds-on-macos:
-    name: es_probe builds on macOS and stops without the entitlement
-    runs-on: macos-latest
+
+  # One job, so one Mac, for both macOS checks:
+  # - the runtime fails closed on macOS;
+  # - docs/security/macos-endpoint-security.md: es_probe, the Endpoint
+  #   Security client for the measurements, compiled against the macOS SDK
+  #   here, so a build error is found before an EC2 Mac's 24 hours start.
+  #   Signed ad hoc, without the entitlement (the Developer ID key never
+  #   leaves Ken's Mac), it must stop at es_new_client as not entitled.
+  # On an Intel runner: the shortage is of the Apple silicon ones. es_probe is
+  # for Apple silicon, so it is compiled for both, and the Intel one is run.
+  macos:
+    name: macOS fails closed, and es_probe builds and stops without the entitlement
+    needs: changes
+    # not on "true": should the changes job fail, this one still runs
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Build
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: pip install --require-hashes -r .github/requirements/pytest.txt
+      - name: Run platform-gating tests
+        run: pytest tests/test_platform_gating.py::TestPlatformGating -v
+      # each check's result is shown, whatever the other's
+      - name: es_probe builds
+        id: probe
+        if: ${{ !cancelled() }}
         run: |
           sw_vers
-          clang -O2 -Wall -Wextra -fblocks -o "$RUNNER_TEMP/varek-es-probe" \
+          clang -O2 -Wall -Wextra -fblocks -arch arm64 -arch x86_64 -o "$RUNNER_TEMP/varek-es-probe" \
             varek/v1_4/tests/es_probe/es_probe.c -lEndpointSecurity -lbsm 2>&1 | tee "$RUNNER_TEMP/cc.out"
-          test -x "$RUNNER_TEMP/varek-es-probe"
+          lipo "$RUNNER_TEMP/varek-es-probe" -verify_arch arm64 x86_64
           if [ -s "$RUNNER_TEMP/cc.out" ]; then echo "::warning::es_probe compiled with warnings"; fi
-      - name: Run without the entitlement
+      - name: es_probe stops without the entitlement
+        if: ${{ !cancelled() && steps.probe.outcome == 'success' }}
         run: |
           codesign -s - -f "$RUNNER_TEMP/varek-es-probe"
           rc=0; "$RUNNER_TEMP/varek-es-probe" 2> usage.err || rc=$?

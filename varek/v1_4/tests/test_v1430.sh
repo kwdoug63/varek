@@ -15,7 +15,9 @@
 #      and an unlisted tool refused with JSON-RPC errors, another path and a
 #      Host naming another port refused; TLS and plain HTTP straight to the
 #      server's port refused (gateway_host), so nothing reaches the server
-#      but the calls the policy allows; the records; and the audit.
+#      but the calls the policy allows; the records; and the audit. The
+#      audit too of runs whose gateway's name does not resolve, or only to
+#      loopback, and of inspecting mode, and three forgeries (v1.57.0).
 #      Then D10 and step 6's rehearsal: the policy `varek mcp tools --gateway`
 #      writes, with the token on its held rules, and the recorded run's agent
 #      (integrations/palantir/demo_d5.py) with an approver on the approvers'
@@ -470,6 +472,44 @@ PY
         "[r for r in recs if isinstance(r, dict) and r.get('event') == 'credential_reread'][0]['expires'] = 1") > /dev/null 2>&1
     check "the audit refuses a re-read whose MCP token expired before it" \
         sh -c "! python3 '$HERE/tools/varek_audit.py' --policy '$POL4' --checker '$CERT' '$OUT/rot_forged.log' > '$OUT/rot_forged.audit' 2>&1 && grep -q 'without an expiry after it' '$OUT/rot_forged.audit'"
+
+    # v1.57.0: the server's name does not resolve (a DNS outage), or only to an address refused:
+    # each call refused, and the audit passes the honest log; so does one of inspecting mode, its
+    # direct connections refused (gateway_host). Then the marks edited, each refused
+    sed 's/^proxy on$/proxy inspect/' "$POL" > "$OUT/insp.policy"
+    cp "$OUT/zone.json" "$OUT/zone.good"
+    gwrun() {   # gwrun NAME POLICY ZONE
+        printf '%s\n' "$3" > "$OUT/zone.json"
+        env -i PATH=/usr/bin:/bin timeout 120 "$WARDEN" "$2" --dns-server "127.0.0.1:$DP" --trust-bundle "$X/bundle.pem" -- \
+            /usr/bin/python3 "$X/agent.py" "$PS" > "$OUT/$1.out" 2> "$OUT/$1.log"
+    }
+    gwaudit() { python3 "$HERE/tools/varek_audit.py" --policy "$2" --checker "$CERT" "$OUT/$1.log" > "$OUT/$1.audit" 2>&1; }
+    ruled() { RECLOG="$OUT/$1.log" rec "sum(1 for r in R if r.get('action') == 'net.proxy' and r.get('rule') == '$2' and r.get('decision_final') == 'DENY') >= $3"; }
+    : > "$OUT/got.jsonl"
+    gwrun outage "$POL" '{"omcp.example.com": {"rcode": "servfail"}}'
+    check "the gateway's name does not resolve: each call refused (resolution_failed), the server sent nothing" \
+        sh -c "! grep -q '^CALL .*HTTP/1.1 200' '$OUT/outage.out' && [ ! -s '$OUT/got.jsonl' ]"
+    check "... recorded as refused after the policy allowed the connection" ruled outage resolution_failed 5
+    check "... and the audit passes the run" gwaudit outage "$POL"
+    gwrun loop "$POL" '{"omcp.example.com": {"ttl": 30, "a": ["127.0.0.1"]}}'
+    check "the gateway's name resolves only to loopback: refused (address_refused)" ruled loop address_refused 5
+    check "... and the audit passes the run" gwaudit loop "$POL"
+    gwrun insp "$OUT/insp.policy" "$(cat "$OUT/zone.good")"
+    check "in inspecting mode: a call allowed, the direct connections refused (gateway_host)" \
+        sh -c "grep '^CALL init ' '$OUT/insp.out' | grep -q 'HTTP/1.1 200 OK' && [ \$(grep -c '\"rule\":\"gateway_host\"' '$OUT/insp.log') -ge 2 ]"
+    check "... and the audit passes the run" gwaudit insp "$OUT/insp.policy"
+    cp "$OUT/zone.good" "$OUT/zone.json"
+    gwforge() {   # gwforge LABEL SOURCE EDIT WORDS: the stream edited, re-chained and refused, saying why
+        (cd "$HERE/tests" && python3 v1270_forge.py "$OUT/$2.log" "$OUT/gwf.log" "$3") > /dev/null 2>&1
+        check "forged: $1" sh -c "! python3 '$HERE/tools/varek_audit.py' --policy '$POL' --checker '$CERT' '$OUT/gwf.log' > '$OUT/gwf.audit' 2>&1 && grep -q '$4' '$OUT/gwf.audit'"
+    }
+    one() { echo "[r for r in recs if isinstance(r, dict) and r.get('action') == 'net.proxy' and r.get('rule') == '$1'][0]"; }
+    gwforge "the inspected mark taken off a gateway's allowed connection: refused" g "$(one proxy_dialed).pop('inspected')" \
+        "a gateway.s connection not recorded as inspected"
+    gwforge "... off one refused when its name did not resolve: refused" outage "$(one resolution_failed).pop('inspected')" \
+        "a gateway.s connection not recorded as inspected"
+    gwforge "one refused when its name did not resolve, rewritten as refused by the policy: refused" outage \
+        "$(one resolution_failed).update(rule='policy_match', decision_raw='DENY')" "was refused before it was"
 
     # a server whose certificate the bundle does not vouch for: 502, nothing sent
     kill $SRV 2>/dev/null; sleep 0.3
