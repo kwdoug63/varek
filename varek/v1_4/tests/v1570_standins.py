@@ -20,6 +20,8 @@
   dns_port()             a port for the DNS stand-in, free on UDP and TCP
   Rproxy(...)            a stand-in reverse proxy: TLS for the public name,
                          asking for a client certificate from that CA
+  CloudRun(...)          v1.58 step 3: a stand-in for a Google Cloud Run
+                         service that requires authentication
 
 On the command line (soak run J, tests/soak_shared/soak_j.sh), each until
 SIGTERM:
@@ -87,6 +89,7 @@ class Idp:
         self.keys = {k: rsa.generate_private_key(public_exponent=65537, key_size=2048)
                      for k in ("k1", "rogue", *served)}
         self.hits = []
+        self.more = {}                           # v1.58 step 3: further members of the discovery document
         idp = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -98,7 +101,7 @@ class Idp:
                 if self.path == "/idp/.well-known/openid-configuration":
                     body, code = json.dumps({"issuer": idp.iss, "jwks_uri": idp.iss + "/jwks",
                                              "authorization_endpoint": idp.iss + "/authorize",
-                                             "token_endpoint": idp.iss + "/token"}).encode(), 200
+                                             "token_endpoint": idp.iss + "/token", **idp.more}).encode(), 200
                 elif self.path == "/idp/jwks":
                     body, code = json.dumps({"keys": [rjwk(k, idp.keys[k]) for k in served]}).encode(), 200
                 else:
@@ -244,8 +247,8 @@ def gw_certs(d):
     os.chmod(os.path.join(d, "bundle.pem"), 0o644)
 
 
-def pki(d):
-    """the public name's CA and certificate (varek.example.com), and a
+def pki(d, *more):
+    """the public name's CA and certificate (varek.example.com, and any more), and a
     stand-in OpenAI Connectors CA with a client certificate (its SAN
     mtls.prod.connectors.openai.com) and one from another CA"""
     os.makedirs(d, exist_ok=True)
@@ -279,7 +282,8 @@ def pki(d):
 
     sk_, sn, sca = ca("VAREK v1.57 public-name test CA")
     k = ec.generate_private_key(ec.SECP256R1())
-    write("server", cert("varek.example.com", k, sn, sk_, False, san=[x509.DNSName("varek.example.com")]), k)
+    write("server", cert("varek.example.com", k, sn, sk_, False,
+                         san=[x509.DNSName(x) for x in ("varek.example.com", *more)]), k)
     with open(os.path.join(d, "server-ca.pem"), "wb") as f:
         f.write(sca.public_bytes(PEM))
     ok_, on, oca = ca("Stand-in OpenAI Connectors mTLS CA")
@@ -361,6 +365,113 @@ class Rproxy:
         if self.log:
             with self.lock, open(self.log, "a") as f:
                 f.write(json.dumps({"t": round(time.time(), 3), **kw}, separators=(",", ":")) + "\n")
+
+    def stop(self):
+        self.ls.close()
+
+
+class CloudRun:
+    """v1.58 step 3 (D4 (a)): a stand-in for a Google Cloud Run service at its
+    default URL. A request whose X-Serverless-Authorization (or, without one,
+    Authorization) isn't a bearer token of idtokens' callers is answered 403, or
+    401 if it is another token, as Google does, and never relayed; else its ID
+    token's signature is taken out and the request goes to to_port over HTTP.
+    public: anyone may call (allUsers). callers: {ID token: may invoke}"""
+
+    def __init__(self, server, to_port, callers, public=False):
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.ctx.load_cert_chain(*server)
+        self.to, self.callers, self.public = to_port, callers, public
+        self.passed = self.refused = 0
+        self.ls = socket.socket()
+        self.ls.bind(("127.0.0.1", 0))
+        self.ls.listen(32)
+        self.port = self.ls.getsockname()[1]
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                c, _ = self.ls.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(c,), daemon=True).start()
+
+    @staticmethod
+    def refusal(st, extra=""):
+        b = (f"<html><head><title>{st}</title></head><body><h1>Error: {'Forbidden' if st == 403 else 'Unauthorized'}"
+             "</h1><h2>Your client does not have permission to get URL from this server.</h2></body></html>").encode()
+        return (f"HTTP/1.1 {st} Refused\r\nContent-Type: text/html; charset=UTF-8\r\nServer: Google Frontend\r\n{extra}"
+                f"Content-Length: {len(b)}\r\nConnection: close\r\n\r\n").encode() + b
+
+    def one(self, c):
+        c.settimeout(30)
+        t = b = th = None
+        try:
+            t = self.ctx.wrap_socket(c, server_side=True)
+            d = b""
+            while b"\r\n\r\n" not in d:
+                x = t.recv(65536)
+                if not x:
+                    return
+                d += x
+            head, _, rest = d.partition(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            hs = {x.partition(":")[0].strip().lower(): x.partition(":")[2].strip() for x in lines[1:]}
+            name = "x-serverless-authorization" if "x-serverless-authorization" in hs else "authorization"
+            tk = hs.get(name, "")[7:] if hs.get(name, "").startswith("Bearer ") else None
+            if not self.public and self.callers.get(tk) is not True:
+                self.refused += 1
+                n = int(hs.get("content-length") or 0) - len(rest)       # read, so that the answer is not reset
+                while n > 0:
+                    n -= len(t.recv(65536)) or n
+                t.sendall(self.refusal(403) if tk is None or tk in self.callers else self.refusal(
+                    401, 'WWW-Authenticate: Bearer error="invalid_token" error_description="The access token could '
+                         'not be verified"\r\n'))
+                return
+            self.passed += 1
+            if tk in self.callers:
+                lines = [x.replace(tk.rsplit(".", 1)[1], "SIGNATURE_REMOVED_BY_GOOGLE")
+                         if x.lower().startswith(name + ":") else x for x in lines]
+            b = socket.create_connection(("127.0.0.1", self.to), 10)
+            b.settimeout(30)
+            b.sendall("\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + rest)
+
+            def up():
+                try:
+                    while True:
+                        x = t.recv(65536)
+                        if not x:
+                            break
+                        b.sendall(x)
+                except OSError:
+                    pass
+
+            th = threading.Thread(target=up, daemon=True)
+            th.start()
+            while True:
+                x = b.recv(65536)
+                if not x:
+                    break
+                t.sendall(x)
+        except (OSError, ValueError):
+            pass
+        finally:
+            # shut down, and up() ended, before any is closed: a thread still
+            # reading a closed socket reads whatever gets its number next (it
+            # took the first bytes of a file this process then opened)
+            for x in (t, b):
+                try:
+                    if x is not None:
+                        x.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            if th is not None:
+                th.join()
+            for x in (t, b, c):
+                if x is not None:
+                    x.close()
 
     def stop(self):
         self.ls.close()

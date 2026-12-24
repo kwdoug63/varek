@@ -446,7 +446,9 @@ def _header(rs, policy_path, policy_sha):
     hooks = rs.get("mode") == "hooks"
     # v1.57 step 3: a ChatGPT Warden's run_start says "platform":"chatgpt"
     plat = {"copilot-studio": ("Copilot Studio threat detection, ", "--platform copilot "),
-            "chatgpt": ("ChatGPT's custom MCP servers, ", "--platform chatgpt ")}.get(
+            "chatgpt": ("ChatGPT's custom MCP servers, ", "--platform chatgpt "),
+            # v1.58 step 3: a Gemini Warden's
+            "gemini": ("Gemini's custom MCP servers, ", "--platform gemini ")}.get(
         rs.get("platform"), ("Claude Enterprise hooks, ", ""))
     if hooks:
         mode = plat[0] + mode

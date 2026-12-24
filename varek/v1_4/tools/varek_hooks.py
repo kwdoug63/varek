@@ -51,6 +51,17 @@ route from outside: refused without OpenAI's client certificate, its
 metadata, the 401 challenge with no token and with a bad one, and, given a
 token, an initialize answered.
 
+v1.58 step 3 (docs/security/v1.58-gemini-enterprise.md, D2, D4, D9):
+`--platform gemini` is the same front for Gemini Enterprise's custom MCP
+servers, under the policy's `hook gemini` line: the Warden is asked with a
+flag of its own, and the log and the errors name gemini_request. `varek hooks
+check --platform gemini` checks, for a .run.app URL (D4 (a), the door on
+Google Cloud Run), that calls with no Google ID token, or one Google didn't
+sign, never reach VAREK; then what a ChatGPT route is checked for, with
+--id-token through the door or --front on VAREK's host; and it prints the
+values to enter in Google's console (D9), from the policy and the issuer's
+discovery document.
+
 Standard library only.
 """
 import base64
@@ -88,14 +99,19 @@ CP_DEADLINE_MS = 700                # D7: under Microsoft's 1,000 ms, 300 ms for
 CP_LIMIT_MS = 1000                  # Microsoft: "less than 1,000 ms"
 CP_API_VERSION = "2025-05-01"
 CP_ENDPOINTS = {"validate": CP_VALIDATE, "analyze-tool-execution": CP_ANALYZE}
-# v1.57 step 3: ChatGPT (warden_hooks.h WH_F_GPT, struct wh_gpt_meta)
+# v1.57 step 3: ChatGPT (warden_hooks.h WH_F_GPT, struct wh_gpt_meta); v1.58
+# step 3: Gemini, the same request with its own flag (WH_F_GEMINI)
 GPT = 4
+GEMINI = 8
+MCP_FLAG = {"chatgpt": GPT, "gemini": GEMINI}       # the platforms whose MCP server VAREK is
+WHO = {"chatgpt": "ChatGPT", "gemini": "Gemini"}
 GPT_BODY_MAX = 1 << 20              # D6: a request over 1 MiB is refused unread
 GPT_DEADLINE_MS = 1000              # D8: the Warden's answer (the token checked, a connection handed on)
 GPT_UPSTREAM_S = 60                 # D8: the MCP server's answer, relayed until then
 GPT_ROUTE_MAX = 4615                # WH_GPT_ROUTE_MAX - 1
 GPT_SESSION_MAX = 135
 GPT_WELL_KNOWN = "/.well-known/oauth-protected-resource"
+GEM_REDIRECT = "https://vertexaisearch.cloud.google.com/oauth-redirect"     # Google's pages, both products
 # the request's headers the front writes on the connection, as sent (D3: never Authorization)
 GPT_PASS = ("Content-Type", "Accept", "Mcp-Session-Id", "MCP-Protocol-Version")
 
@@ -225,9 +241,9 @@ def ask_warden(path, body, deadline, margin_s, flags=0):
         s.close()
 
 
-def ask_warden_fd(path, payload, deadline, margin_s):
-    """v1.57 step 3: the Warden's answer to a WH_F_GPT request: (bytes, fd or
-    None), the fd one end of a connection to warden-proxy, passed with the
+def ask_warden_fd(path, payload, deadline, margin_s, flag=GPT):
+    """v1.57 step 3: the Warden's answer to a WH_F_GPT request (v1.58: or a
+    WH_F_GEMINI one, flag): (bytes, fd or None), the fd one end of a connection to warden-proxy, passed with the
     answer's length. Raises socket.timeout or OSError or ValueError."""
     left = deadline - time.time()
     if left <= 0:
@@ -238,7 +254,7 @@ def ask_warden_fd(path, payload, deadline, margin_s):
         s.settimeout(left)
         s.connect(path)
         wd = int((deadline - margin_s) * 1000)
-        s.sendall(struct.pack("<IIQQ", MAGIC, GPT, len(payload), wd) + payload)
+        s.sendall(struct.pack("<IIQQ", MAGIC, flag, len(payload), wd) + payload)
         s.settimeout(max(0.001, deadline - time.time()))
         h, anc, _, _ = s.recvmsg(4, socket.CMSG_SPACE(struct.calcsize("i")))
         for lvl, typ, data in anc:
@@ -281,9 +297,10 @@ def gpt_payload(token, route, session):
     return struct.pack("<II136s", len(token), len(r), session.encode()[:GPT_SESSION_MAX]) + token + r
 
 
-def gpt_answer_ok(d, fd):
+def gpt_answer_ok(d, fd, key="chatgpt_request"):
     """(status, JSON) from the Warden's "STATUS JSON", checked: 200 only with
-    a connection and its host and path; None if not one the Warden sends"""
+    a connection and its host and path; None if not one the Warden sends. v1.58:
+    key names the request's number (gemini_request)"""
     try:
         st, sp, js = d.decode("ascii").partition(" ")
         a = json.loads(js)
@@ -295,26 +312,29 @@ def gpt_answer_ok(d, fd):
         h, p = a.get("host"), a.get("path")
         ok = (fd is not None and isinstance(h, str) and re.fullmatch(r"[a-z0-9.-]{1,253}", h) is not None and
               isinstance(p, str) and p.startswith("/") and len(p) < 4096 and
-              all(0x21 <= ord(c) <= 0x7E for c in p) and isinstance(a.get("chatgpt_request"), int))
+              all(0x21 <= ord(c) <= 0x7E for c in p) and isinstance(a.get(key), int))
         return (200, a) if ok else None
     return (int(st), a) if fd is None and isinstance(a.get("why"), str) else None
 
 
-def gpt_policy(vdp, policy):
-    """D12: (issuer, base, {route path: route}) from the policy's `hook
-    chatgpt` line and its routes, as vdp_check reads them"""
+def gpt_policy(vdp, policy, plat="chatgpt"):
+    """D12: (issuer, base, origin, {route path: route}, {audience, clients})
+    from the policy's `hook chatgpt` line (v1.58: or `hook gemini`) and its
+    routes, as vdp_check reads them"""
     try:
         h = subprocess.run([vdp, policy, "hook"], capture_output=True, text=True, timeout=60)
-        r = subprocess.run([vdp, policy, "chatgpt-routes"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([vdp, policy, plat + "-routes"], capture_output=True, text=True, timeout=60)
     except OSError as e:
         raise HooksError(f"cannot run {vdp}: {e.strerror}")
     except subprocess.TimeoutExpired:
         raise HooksError(f"{vdp} took over 60 s to read {policy}")
     w = h.stdout.split()
-    if h.returncode != 0 or len(w) != 7 or w[:2] != ["hook", "chatgpt"]:
-        raise HooksError(f"{policy}: not a policy with a `hook chatgpt` line" +
+    # hook chatgpt ISSUER BASE CLIENTS HEADER N; hook gemini ISSUER BASE AUD CLIENTS HEADER N
+    if h.returncode != 0 or len(w) != (8 if plat == "gemini" else 7) or w[:2] != ["hook", plat]:
+        raise HooksError(f"{policy}: not a policy with a `hook {plat}` line" +
                          (f" ({(h.stderr or r.stderr).strip().splitlines()[-1]})" if (h.stderr or r.stderr).strip() else ""),
-                         fix="--platform chatgpt serves the routes of a policy's `hook chatgpt issuer= base=` line")
+                         fix=f"--platform {plat} takes the routes of a policy's `hook {plat} issuer= base=" +
+                             (" clients=" if plat == "gemini" else "") + "` line")
     issuer, base = w[2], w[3]
     origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(base))
     routes = {}
@@ -324,8 +344,9 @@ def gpt_policy(vdp, policy):
             raise HooksError(f"{policy}: its routes could not be read ({line[:120]!r})")
         routes[route[len(origin):]] = route
     if not routes:
-        raise HooksError(f"{policy}: its `hook chatgpt` line has no route (no `mcp gateway` line)")
-    return issuer, base, origin, routes
+        raise HooksError(f"{policy}: its `hook {plat}` line has no route (no `mcp gateway` line)")
+    line = {"audience": w[4], "clients": w[5]} if plat == "gemini" else {"audience": "-", "clients": w[4]}
+    return issuer, base, origin, routes, {k: None if v == "-" else v for k, v in line.items()}
 
 
 def _quoted(s, n=300):
@@ -453,11 +474,11 @@ class Front:
         self.log_fh = open(a.log, "a", buffering=1) if a.log else sys.stderr
         self.margin = min(0.25, a.deadline_ms / 4000.0)
         self.counts = {"answered": 0, "refused": 0, "by_front": 0}
-        if getattr(a, "platform", "claude") in ("copilot", "chatgpt"):
+        if getattr(a, "platform", "claude") in ("copilot", *MCP_FLAG):
             self.counts["unauthorized"] = 0
-        if getattr(a, "platform", "claude") == "chatgpt":                   # v1.57 step 3
+        if getattr(a, "platform", "claude") in MCP_FLAG:                    # v1.57 step 3, v1.58 step 3
             self.counts.update(forwarded=0, metadata=0)
-            self.issuer, self.base, self.origin, self.routes = a.gpt
+            self.issuer, self.base, self.origin, self.routes, _ = a.gpt
 
     def load_keys(self):
         keys = [read_secret(self.a.secret)]
@@ -505,6 +526,8 @@ def _read_chunked(rfile, limit):
 
 def make_handler(front):
     a = front.a
+    mcp = a.platform in MCP_FLAG
+    nreq = f"{a.platform}_request"                  # the Warden's number for a request: chatgpt_request, gemini_request
 
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "varek-hooks"
@@ -526,7 +549,7 @@ def make_handler(front):
 
         def _refuse(self, code, why, t0, msg_id=None):
             front.log(event="refused", status=code, why=why,
-                      **{{"copilot": "correlation_id", "chatgpt": "path"}.get(a.platform, "webhook_id"):
+                      **{{"copilot": "correlation_id", "chatgpt": "path", "gemini": "path"}.get(a.platform, "webhook_id"):
                          (msg_id or "")[:ID_MAX]},
                       peer=self.client_address[0] if self.client_address else "", ms=round((time.time() - t0) * 1e3, 1))
             with front.lock:
@@ -534,18 +557,18 @@ def make_handler(front):
             self._send(code, (why + "\n").encode(), "text/plain; charset=utf-8")
 
         def do_GET(self):
-            if a.platform == "chatgpt":
+            if mcp:
                 return self._gpt_get(time.time())
             self._refuse(405, "only POST", time.time())
 
         def _other(self):
-            if a.platform == "chatgpt" and urllib.parse.urlsplit(self.path).path in front.routes:
+            if mcp and urllib.parse.urlsplit(self.path).path in front.routes:
                 return self._gpt_405(time.time())
             self._refuse(405, "only POST", time.time())
 
         do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _other
 
-        # ---- v1.57 step 3: ChatGPT (D3, D4, D7, D8) ----
+        # ---- v1.57 step 3: ChatGPT (D3, D4, D7, D8); v1.58 step 3: Gemini, the same ----
 
         def _gpt_405(self, t0):
             """a route takes POST only: no SSE stream of the server's own (MCP allows 405)"""
@@ -581,9 +604,11 @@ def make_handler(front):
                 front.counts["metadata"] += 1
             self._send(200, json.dumps(doc, separators=(",", ":")).encode())
 
-        def _gpt_challenge(self, route_path, why_code, desc):
-            """D3: 401 with the challenge that has ChatGPT sign the user in again"""
-            md = _quoted(front.origin + gpt_metadata_path(route_path), 8192)
+        def _gpt_challenge(self, route, why_code, desc):
+            """D3: 401 with the challenge that has ChatGPT sign the user in
+            again (v1.58 D9: Gemini may ignore it). route is the policy's,
+            never the request's path"""
+            md = _quoted(front.origin + gpt_metadata_path(route[len(front.origin):]), 8192)
             v = f'Bearer resource_metadata="{md}"' + (f', error="{_quoted(why_code, 40)}", '
                                                        f'error_description="{_quoted(desc)}"' if why_code else "")
             body = json.dumps({"error": why_code or "unauthorized", "error_description": desc},
@@ -600,7 +625,7 @@ def make_handler(front):
         def _gpt_send(self, code, body):
             self._send(code, body)
 
-        def _chatgpt(self, t0):
+        def _mcp(self, t0):
             """D2: a call on a route: the Warden checks its token and hands
             back a connection to warden-proxy; the call is written there and
             the answer relayed unchanged"""
@@ -616,7 +641,7 @@ def make_handler(front):
                     front.counts["unauthorized"] += 1
                 front.log(event="unauthorized", path=rp, status=401, by="front", why=why,
                           ms=round((time.time() - t0) * 1e3, 1))
-                return self._gpt_challenge(u.path, "invalid_request", "VAREK refused the request: " + why)
+                return self._gpt_challenge(route, "invalid_request", "VAREK refused the request: " + why)
             # the headers written on the connection: printable, one each
             hv = {}
             for k in GPT_PASS:
@@ -642,8 +667,8 @@ def make_handler(front):
             by, fd, st, ans = "warden", None, None, None
             try:
                 d, fd = ask_warden_fd(a.warden_socket, gpt_payload(tok, route, sess[:GPT_SESSION_MAX]), deadline,
-                                      front.margin)
-                r = gpt_answer_ok(d, fd)
+                                      front.margin, MCP_FLAG[a.platform])
+                r = gpt_answer_ok(d, fd, nreq)
                 if r is None:
                     raise ValueError("its Warden's answer was not one VAREK sends")
                 st, ans = r
@@ -654,21 +679,21 @@ def make_handler(front):
                 w = str(e) if isinstance(e, ValueError) and "answer" in str(e) else "its Warden is not running"
                 by, st = "front", 503
                 ans = {"why": f"VAREK could not decide the request ({w})"}
-            n = ans.get("chatgpt_request") if isinstance(ans.get("chatgpt_request"), int) else None
+            n = ans.get(nreq) if isinstance(ans.get(nreq), int) else None
             if st != 200:
                 if fd is not None:
                     os.close(fd)
                 ms = round((time.time() - t0) * 1e3, 1)
-                ref = f" (chatgpt_request {n})" if n is not None else ""
+                ref = f" ({nreq} {n})" if n is not None else ""
                 if st == 401:
                     with front.lock:
                         front.counts["unauthorized"] += 1
-                    front.log(event="unauthorized", path=rp, status=401, by=by, chatgpt_request=n, ms=ms)
+                    front.log(event="unauthorized", path=rp, status=401, by=by, **{nreq: n}, ms=ms)
                     # the token's reason is in the Warden's record, not told to the caller
                     if not tok:
-                        return self._gpt_challenge(u.path, None, "VAREK: a bearer token is required" + ref)
-                    return self._gpt_challenge(u.path, "invalid_token", "VAREK refused the token" + ref)
-                front.log(event="answered", path=rp, status=st, by=by, chatgpt_request=n,
+                        return self._gpt_challenge(route, None, "VAREK: a bearer token is required" + ref)
+                    return self._gpt_challenge(route, "invalid_token", "VAREK refused the token" + ref)
+                front.log(event="answered", path=rp, status=st, by=by, **{nreq: n},
                           why=_printable(ans.get("why"), 400), ms=ms)
                 with front.lock:
                     front.counts["answered"] += 1
@@ -720,12 +745,12 @@ def make_handler(front):
             if not sent:
                 by, status = "front", 504 if why.startswith("the MCP server") else 502
                 msg = "VAREK: " + (why or "the connection closed with no answer") + \
-                    f" (chatgpt_request {ans['chatgpt_request']})"
+                    f" ({nreq} {ans[nreq]})"
                 try:
                     self._gpt_send(status, gpt_error(msg))
                 except OSError:
                     pass
-            front.log(event="answered", path=rp, status=status, by=by, chatgpt_request=ans["chatgpt_request"],
+            front.log(event="answered", path=rp, status=status, by=by, **{nreq: ans[nreq]},
                       proxy_conn=ans.get("proxy_conn"), bytes=len(body), bytes_out=sent,
                       **({"response_sha256": out.hexdigest()} if sent else {}), **({"why": why} if why else {}),
                       ms=round((time.time() - t0) * 1e3, 1))
@@ -843,8 +868,8 @@ def make_handler(front):
             t0 = time.time()
             if a.platform == "copilot":
                 return self._copilot(t0)
-            if a.platform == "chatgpt":
-                return self._chatgpt(t0)
+            if mcp:
+                return self._mcp(t0)
             deadline = t0 + a.deadline_ms / 1000.0
             if urllib.parse.urlsplit(self.path).path != a.path:
                 return self._refuse(404, "not the hook's path", t0)
@@ -940,20 +965,24 @@ def start_warden(a):
     raise HooksError("the Warden did not listen within 10 s")
 
 
+def vdp_path(a):
+    return a.vdp_check or os.path.join(os.path.dirname(os.path.abspath(__file__)), "vdp_check")
+
+
 def serve(a):
     cp = a.platform == "copilot"
-    gpt = a.platform == "chatgpt"
+    gpt = a.platform in MCP_FLAG                    # v1.57: chatgpt; v1.58: gemini, the same front
     if a.deadline_ms is None:
         a.deadline_ms = CP_DEADLINE_MS if cp else GPT_DEADLINE_MS if gpt else DEADLINE_MS
     if cp and (a.secret or a.previous_secret):
         raise HooksError("--platform copilot takes no --secret: Copilot Studio sends an Entra token, which the "
                          "Warden checks against the policy's hook copilot line")
     if gpt and (a.secret or a.previous_secret):
-        raise HooksError("--platform chatgpt takes no --secret: ChatGPT sends each user's token from the "
-                         "organization's identity provider, which the Warden checks against the policy's hook "
-                         "chatgpt line")
+        raise HooksError(f"--platform {a.platform} takes no --secret: {WHO[a.platform]} sends each user's token from "
+                         "the organization's identity provider, which the Warden checks against the policy's hook "
+                         f"{a.platform} line")
     if not gpt and (a.routes_from or a.upstream_timeout is not None):
-        raise HooksError("--routes-from and --upstream-timeout go with --platform chatgpt")
+        raise HooksError("--routes-from and --upstream-timeout go with --platform chatgpt or gemini")
     if gpt:
         if a.upstream_timeout is None:
             a.upstream_timeout = GPT_UPSTREAM_S
@@ -963,11 +992,10 @@ def serve(a):
             raise HooksError("give --policy (the Warden started here) or --routes-from (a Warden started on its "
                              "own), not both")
         if not (a.policy or a.routes_from):
-            raise HooksError("--platform chatgpt serves the routes of the policy's hook chatgpt line: give "
+            raise HooksError(f"--platform {a.platform} serves the routes of the policy's hook {a.platform} line: give "
                              "--policy POLICY (the Warden started here) or --routes-from POLICY (the Warden's "
                              "policy, the Warden started on its own)")
-        vdp = a.vdp_check or os.path.join(os.path.dirname(os.path.abspath(__file__)), "vdp_check")
-        a.gpt = gpt_policy(vdp, a.policy or a.routes_from)
+        a.gpt = gpt_policy(vdp_path(a), a.policy or a.routes_from, a.platform)
     if not cp and not gpt and not a.secret:
         raise HooksError("--secret FILE is required: the organization's whsec_ secret (Claude Enterprise signs "
                          "each frame with it)")
@@ -977,10 +1005,11 @@ def serve(a):
         raise HooksError(f"--listen {a.listen}: give HOST:PORT")
     if not _loopback(host):
         raise HooksError(f"--listen {a.listen}: the front listens on loopback only",
-                         fix="put a reverse proxy with the public certificate in front of it "
-                             "(docs/install/claude-enterprise-hooks.md)")
+                         fix="put a reverse proxy with the public certificate in front of it (docs/install/" +
+                             ("gemini-enterprise.md)" if a.platform == "gemini" else "claude-enterprise-hooks.md)"))
     if gpt and not 100 <= a.deadline_ms <= 3000:
-        raise HooksError("--deadline-ms takes 100 to 3000 for ChatGPT (the Warden checks a token within 3 s at most)")
+        raise HooksError("--deadline-ms takes 100 to 3000 for ChatGPT and Gemini (the Warden checks a token within "
+                         "3 s at most)")
     if cp and not 100 <= a.deadline_ms <= 900:
         raise HooksError("--deadline-ms takes 100 to 900 for Copilot Studio (it waits under 1,000 ms; keep 300 for "
                          "the network)")
@@ -989,7 +1018,7 @@ def serve(a):
     if not a.path.startswith("/"):
         raise HooksError("--path is the URL's path, beginning with /")
     if gpt and a.path != "/":
-        raise HooksError("--platform chatgpt takes no --path: its paths are the routes under the policy's base=")
+        raise HooksError(f"--platform {a.platform} takes no --path: its paths are the routes under the policy's base=")
     if a.policy and not a.streams:
         raise HooksError("--policy starts the Warden here, and its stream needs a directory: give --streams DIR")
     front = Front(a)
@@ -1003,7 +1032,7 @@ def serve(a):
 
     def on_hup(sig, frame):
         if cp or gpt:
-            front.log(event="secrets_reloaded", keys=0, why=("Copilot Studio's" if cp else "ChatGPT's") +
+            front.log(event="secrets_reloaded", keys=0, why=("Copilot Studio's" if cp else WHO[a.platform] + "'s") +
                       " front holds no secret")
             return
         try:
@@ -1017,7 +1046,7 @@ def serve(a):
     signal.signal(signal.SIGHUP, on_hup)
     extra = {"issuer": front.issuer, "base": front.base, "routes": sorted(front.routes.values()),
              "upstream_timeout_s": a.upstream_timeout} if gpt else {"path": a.path}
-    front.log(event="listening", platform="copilot-studio" if cp else "chatgpt" if gpt else "claude-enterprise",
+    front.log(event="listening", platform="copilot-studio" if cp else a.platform if gpt else "claude-enterprise",
               listen=f"{host}:{srv.server_address[1]}", warden=a.warden_socket,
               deadline_ms=a.deadline_ms, keys=len(front.keys), pid=os.getpid(), **extra)
     try:
@@ -1066,21 +1095,21 @@ def post(url, key, body, msg_id=None, ts=None, sig=None, timeout=10.0, context=N
         c.close()
 
 
-def read_token(path):
+def read_token(path, opt="--token"):
     """--token FILE: a bearer token (an Entra access token for the policy's
     application and audience), from a file only its owner can read"""
     try:
         st = os.lstat(path)
     except OSError as e:
-        raise HooksError(f"--token {path}: {e.strerror}")
+        raise HooksError(f"{opt} {path}: {e.strerror}")
     if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
-        raise HooksError(f"--token {path}: a regular file readable by its owner only", fix=f"chmod 600 {path}")
+        raise HooksError(f"{opt} {path}: a regular file readable by its owner only", fix=f"chmod 600 {path}")
     with open(path, "rb") as fh:
         t = fh.read(CP_TOKEN_MAX + 64).strip()
     if t[:7].lower() == b"bearer ":
         t = t[7:].strip()
     if not t or len(t) > CP_TOKEN_MAX or any(c <= 0x20 or c >= 0x7F for c in t):
-        raise HooksError(f"--token {path}: not one token (printable, at most {CP_TOKEN_MAX} bytes)")
+        raise HooksError(f"{opt} {path}: not one token (printable, at most {CP_TOKEN_MAX} bytes)")
     return t
 
 
@@ -1250,9 +1279,99 @@ def _rpc_result(d):
     return None
 
 
-def check_chatgpt(a):
-    """`varek hooks check --platform chatgpt` (D4): a route, from outside"""
+def discover(issuer, ca_file, timeout):
+    """v1.58 step 3 (D9): the issuer's discovery document, as warden-secrets
+    asks for it. Raises OSError, http.client.HTTPException or ValueError."""
+    ctx = _tls12(ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context())
+    st, _, d, _, _ = gpt_request(issuer.rstrip("/") + "/.well-known/openid-configuration", "GET", None,
+                                 {"Accept": "application/json"}, timeout, ctx)
+    if st != 200:
+        raise ValueError(f"answered {st}")
+    j = json.loads(d)
+    if not isinstance(j, dict):
+        raise ValueError("not a JSON object")
+    return j
+
+
+def _https_url(v):
+    """v if it is an https URL that can be typed into Google's console"""
+    if not isinstance(v, str) or len(v) > 2048 or any(not 0x21 <= ord(c) <= 0x7E for c in v):
+        return None
+    u = urllib.parse.urlsplit(v)
+    return v if u.scheme == "https" and u.hostname else None
+
+
+def gemini_values(a, issuer, aud, clients, res):
+    """D9: what the administrator types into Google's console, from the
+    policy (or --issuer and --audience) and the issuer's discovery document"""
+    vals = [("Server URL", a.url)]
+    doc = None
+    if issuer:
+        try:
+            doc = discover(issuer, a.ca_file, a.timeout_ms / 1000.0)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            res(False, "the identity provider's discovery document is read",
+                f"{issuer}: {getattr(e, 'verify_message', '') or e or type(e).__name__}")
+    if doc is not None:
+        az, tk = _https_url(doc.get("authorization_endpoint")), _https_url(doc.get("token_endpoint"))
+        res(doc.get("issuer") == issuer and az is not None and tk is not None,
+            "the identity provider's discovery document names the policy's issuer, an authorization URL and a token URL",
+            f"issuer {_printable(str(doc.get('issuer')), 200)}")
+        extra = f"&audience={aud or a.url}"
+        if az:
+            z = urllib.parse.urlsplit(az)
+            # Google takes the authorization URL with no query; its own parameters go in the other field
+            vals.append(("Authorization URL", urllib.parse.urlunsplit((z.scheme, z.netloc, z.path, "", ""))))
+            extra = ("&" + z.query if z.query else "") + extra
+        vals.append(("Authorization URL Parameters", extra + "   (Auth0 reads audience=; Okta and Microsoft Entra ID "
+                                                             "don't: leave it out there)"))
+        if tk:
+            vals.append(("Token URL", tk))
+        vals.append(("Client ID", clients.replace(",", " or ") + "   (the policy's clients=)" if clients else
+                     "the client you registered for Gemini, which the policy's clients= names"))
+        vals.append(("Client Secret", "that client's secret (VAREK never needs it)"))
+        sc = doc.get("scopes_supported")
+        off = isinstance(sc, list) and "offline_access" in sc
+        vals.append(("Scopes", "offline_access" + ("" if off else " (the provider doesn't list it; use its own way to "
+                                                                  "give a refresh token)") +
+                     ", and any scope the provider needs for this audience"))
+        cc = doc.get("code_challenge_methods_supported")
+        vals.append(("Enable PKCE Support", "on" if isinstance(cc, list) and "S256" in cc else
+                     "off, unless the provider supports it (its document doesn't list S256)"))
+        am = doc.get("token_endpoint_auth_methods_supported")
+        # RFC 8414: left out, it is client_secret_basic
+        vals.append(("Use HTTP Basic Authentication", "on" if not isinstance(am, list) or "client_secret_basic" in am
+                     else "off"))
+    print("  VALUES  to enter in Google's console (the classic app: a Custom MCP Server data store; the new Gemini:\n"
+          "          Library > Connectors > Add MCP Server), OAuth 2.0:")
+    for k, v in vals:
+        print(f"            {k}: {_printable(v, 4200)}")
+    print("          and, at the identity provider, the client's redirect URI:")
+    print(f"            {GEM_REDIRECT}")
+    if doc is None:
+        print("  SKIP  the authorization and token URLs" +
+              ("" if issuer else " (give --policy POLICY, or --issuer URL and any --audience)"))
+    else:
+        hosts = sorted({urllib.parse.urlsplit(v).hostname for k, v in vals if k.endswith("URL")})
+        print("          The classic app's organization policy must allow these domains: " + ", ".join(hosts))
+
+
+def check_mcp(a):
+    """`varek hooks check --platform chatgpt` (D4) and, v1.58 step 3,
+    `--platform gemini` (D4, D9): a route, from outside"""
+    gem = a.platform == "gemini"
     u = urllib.parse.urlsplit(a.url)
+    issuer, aud, clients = a.issuer, a.audience, None
+    if a.policy:                                    # v1.58: the values to enter, and the route, from the policy
+        iss, _, _, routes, line = gpt_policy(vdp_path(a), a.policy, a.platform)
+        if a.url not in routes.values():
+            raise HooksError(f"{a.url}: not a route of {a.policy}", fix="its routes: " + ", ".join(sorted(routes.values())))
+        issuer, aud, clients = iss, line["audience"], line["clients"]
+    # D4 (a): a default Google Cloud Run URL, where Gemini also sends a Google ID token
+    door = gem and (u.hostname or "").endswith(".run.app")
+    idt = read_token(a.id_token, "--id-token").decode() if a.id_token else None
+    if idt and not door:
+        raise HooksError("--id-token goes with a .run.app URL: Gemini sends a Google ID token to no other")
     tok = read_token(a.token) if a.token else None
     results = []
 
@@ -1266,7 +1385,7 @@ def check_chatgpt(a):
             c.load_cert_chain(a.client_cert, a.client_key)
         return c
 
-    print(f"varek hooks check --platform chatgpt {a.url}")
+    print(f"varek hooks check --platform {a.platform} {a.url}")
     if u.scheme != "https":
         res(bool(a.allow_http), "the URL is https on port 443", "http" + (" (allowed with --allow-http, for a test)"
                                                                          if a.allow_http else ""))
@@ -1280,7 +1399,32 @@ def check_chatgpt(a):
                                   "clientInfo": {"name": "varek-hooks-check", "version": "1"}}}).encode()
     jh = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     targets = []
-    if a.no_mtls:
+    if door:
+        # what reaches VAREK's front answers with its challenge or its metadata; Google Cloud Run's own refusal doesn't
+        md_path = GPT_WELL_KNOWN + u.path
+        for what, h in (("no Google ID token", {}),
+                        ("an ID token Google didn't sign", {"X-Serverless-Authorization": "Bearer " + _BAD_TOKEN})):
+            try:
+                st, hd, d, _, _ = gpt_request(a.url, "POST", init, {**jh, **h, "Authorization": "Bearer " + _BAD_TOKEN},
+                                              to, ctx(), a.connect)
+                s2, _, _, _, _ = gpt_request(a.url, "GET", None, {"Accept": "application/json", **h}, to, ctx(),
+                                              a.connect, path=md_path)
+                past = ("resource_metadata=" in hd.get("www-authenticate", "") or b"VAREK" in d or
+                        b"the policy's gateways" in d or s2 == 200)
+                res(st in (401, 403) and s2 in (401, 403) and not past,
+                    f"Google Cloud Run refuses a call with {what}, before VAREK (D4: the service requires "
+                    "authentication)", f"answered {st} and {s2}" + (
+                        ": the call reached VAREK, so anyone can (deploy with --no-allow-unauthenticated)" if past else
+                        ": no such service, or its ingress is internal (then run this from inside the VPC)"
+                        if st == 404 else ""))
+            except ssl.SSLCertVerificationError as e:
+                res(False, "the certificate is one a public CA vouches for", e.verify_message or str(e))
+            except (OSError, http.client.HTTPException) as e:
+                res(False, "the URL answered", f"{type(e).__name__}: {e}")
+    elif gem:
+        print("  SKIP  the refusal of a call with no Google ID token (not a .run.app URL: Gemini sends none, and the "
+              "user's token is the only check, D4 (b))")
+    elif a.no_mtls:
         print("  SKIP  the refusal without OpenAI's client certificate (--no-mtls: the reverse proxy doesn't ask for "
               "one, or the Secure MCP Tunnel brings the calls)")
     elif u.scheme == "https":
@@ -1295,15 +1439,18 @@ def check_chatgpt(a):
             res(True, "without OpenAI's client certificate, the connection is refused (D4)", type(e).__name__)
         except (OSError, http.client.HTTPException) as e:
             res(False, "the URL answered", f"{type(e).__name__}: {e}")
-    if u.scheme != "https" or a.no_mtls or a.client_cert:
-        targets.append(("the URL", lambda m, b, h: gpt_request(a.url, m, b, h, to, ctx(bool(a.client_cert)),
+    if u.scheme != "https" or a.no_mtls or a.client_cert or (gem and (idt or not door)):
+        sa = {"X-Serverless-Authorization": "Bearer " + idt} if idt else {}
+        targets.append(("the URL", lambda m, b, h: gpt_request(a.url, m, b, {**h, **sa}, to, ctx(bool(a.client_cert)),
                                                                 a.connect, path=pth[0])))
     if a.front:
         targets.append(("the front", lambda m, b, h: gpt_request(a.front, m, b, {"Host": u.netloc, **h}, to,
                                                                   None, None, path=pth[0])))
     if not targets:
-        print("  SKIP  the metadata and the 401 challenge (give --client-cert and --client-key that the reverse "
-              "proxy accepts, or --front http://127.0.0.1:PORT on the front's host)")
+        print("  SKIP  the metadata and the 401 challenge (give " +
+              ("--id-token FILE, a Google ID token of an account that may invoke the service" if gem else
+               "--client-cert and --client-key that the reverse proxy accepts") +
+              ", or --front http://127.0.0.1:PORT on the front's host)")
     md = f"{u.scheme}://{u.netloc}{GPT_WELL_KNOWN}{u.path}"
     pth = [u.path]
     for name, go in targets:
@@ -1321,25 +1468,30 @@ def check_chatgpt(a):
             aus = j.get("authorization_servers") if j else None
             ok = (j is not None and j.get("resource") == a.url and isinstance(aus, list) and aus and
                   all(isinstance(x, str) and x.startswith("https://") for x in aus) and
-                  (not a.issuer or aus == [a.issuer]))
+                  (not issuer or aus == [issuer]))
             res(ok, f"{name}: the route's protected-resource metadata names it and the identity provider (RFC 9728)",
                 f"{st} {d[:300].decode('utf-8', 'replace')}")
             pth[0] = u.path
             st, hd, d, _, _ = go("POST", init, jh)
             wa = hd.get("www-authenticate", "")
             res(st == 401 and wa.startswith("Bearer ") and f'resource_metadata="{md}"' in wa,
-                f"{name}: with no token, 401 and the challenge naming the metadata (ChatGPT signs the user in)",
+                f"{name}: with no token, 401 and the challenge naming the metadata" +
+                ("" if gem else " (ChatGPT signs the user in)"),
                 f"{st} {wa[:300]}")
             st, hd, d, _, _ = go("POST", init, {**jh, "Authorization": "Bearer " + _BAD_TOKEN})
             wa = hd.get("www-authenticate", "")
             res(st == 401 and 'error="invalid_token"' in wa and f'resource_metadata="{md}"' in wa,
                 f"{name}: with a token no one signed, 401 invalid_token", f"{st} {wa[:300]}")
-            if tok is not None:
+            if tok is not None and gem and tok.count(b".") != 2:
+                res(False, f"{name}: with --token, a call is allowed", "the token is not a JWT: VAREK can't use an "
+                    "identity provider whose access tokens are opaque, as Google's own are (D3)")
+            elif tok is not None:
                 st, hd, d, _, _ = go("POST", init, {**jh, "Authorization": "Bearer " + tok.decode()})
                 j = _rpc_result(d)
                 res(st == 200 and j is not None and isinstance(j.get("result"), dict),
                     f"{name}: with --token, initialize is answered by the MCP server (the token is the issuer's, "
-                    "for this route, and a rule allows initialize)", f"{st} {d[:300].decode('utf-8', 'replace')}")
+                    f"for this route{' or the audience=, from a client of clients=' if gem else ''}, and a rule allows "
+                    "initialize)", f"{st} {d[:300].decode('utf-8', 'replace')}")
         except ssl.SSLCertVerificationError as e:
             res(False, f"{name}: the certificate is one a public CA vouches for", e.verify_message or str(e))
         except (OSError, http.client.HTTPException) as e:
@@ -1347,10 +1499,18 @@ def check_chatgpt(a):
     if tok is None and targets:
         print("  SKIP  a call with a real token (give --token FILE: a user's access token from the identity "
               "provider, for this route)")
-    print("  NOTE  This can't see ChatGPT's settings or your network. Check by hand: the app is connected with this\n"
-          "        URL and OAuth only; the MCP server is not also connected directly; the MCP server is reachable\n"
-          "        from VAREK's host only, and only VAREK holds its credential (docs/install/chatgpt-enterprise.md,\n"
-          "        D8, D13).")
+    if gem:
+        gemini_values(a, issuer, aud, clients, res)
+        print("  NOTE  This can't see Google's settings or your network. Check by hand: " +
+              ("only the Gemini service agent may\n        invoke the Google Cloud Run service (gcloud run services "
+               "get-iam-policy, and the project's owners and\n        editors); " if door else "") +
+              "the MCP server is not also connected directly;\n        it is reachable from VAREK's host only, and "
+              "only VAREK holds its credential (docs/install/gemini-enterprise.md,\n        D8, D14).")
+    else:
+        print("  NOTE  This can't see ChatGPT's settings or your network. Check by hand: the app is connected with this\n"
+              "        URL and OAuth only; the MCP server is not also connected directly; the MCP server is reachable\n"
+              "        from VAREK's host only, and only VAREK holds its credential (docs/install/chatgpt-enterprise.md,\n"
+              "        D8, D13).")
     ok = all(results)
     print(f"varek hooks check: {'PASS' if ok else 'FAIL'} ({sum(results)} of {len(results)})")
     return 0 if ok else 1
@@ -1359,26 +1519,35 @@ def check_chatgpt(a):
 def check(a):
     """`varek hooks check`: what can be checked from outside, and what can't"""
     gpt_only = [o for o, v in (("--client-cert", a.client_cert), ("--client-key", a.client_key),
-                               ("--front", a.front), ("--no-mtls", a.no_mtls), ("--connect", a.connect),
-                               ("--ca-file", a.ca_file), ("--issuer", a.issuer)) if v]
-    if a.platform == "chatgpt":
+                               ("--no-mtls", a.no_mtls)) if v]
+    gem_only = [o for o, v in (("--id-token", a.id_token), ("--policy", a.policy), ("--audience", a.audience)) if v]
+    both = [o for o, v in (("--front", a.front), ("--connect", a.connect), ("--ca-file", a.ca_file),
+                           ("--issuer", a.issuer)) if v]
+    if gem_only and a.platform != "gemini":
+        raise HooksError(f"{', '.join(gem_only)}: with --platform gemini only")
+    if gpt_only and a.platform == "gemini":
+        raise HooksError(f"{', '.join(gpt_only)}: with --platform chatgpt only (Gemini presents no client certificate)")
+    if a.platform in MCP_FLAG:
         if a.secret or a.tenant:
-            raise HooksError("--platform chatgpt takes no --secret or --tenant (give --token FILE to check a call "
+            raise HooksError(f"--platform {a.platform} takes no --secret or --tenant (give --token FILE to check a call "
                              "with a user's token)")
         if bool(a.client_cert) != bool(a.client_key):
             raise HooksError("give --client-cert and --client-key together")
         if a.front and not a.front.startswith("http://"):
             raise HooksError("--front is the front's own URL on its host, http://127.0.0.1:PORT")
-        return check_chatgpt(a)
-    if gpt_only:
-        raise HooksError(f"{', '.join(gpt_only)}: with --platform chatgpt only")
+        if a.policy and (a.issuer or a.audience):
+            raise HooksError("--policy gives the issuer and the audience: leave --issuer and --audience out")
+        return check_mcp(a)
+    if gpt_only + both:
+        raise HooksError(f"{', '.join(gpt_only + both)}: with --platform chatgpt" +
+                         ("" if gpt_only else " or gemini") + " only")
     if a.platform == "copilot":
         if a.secret or a.tenant:
             raise HooksError("--platform copilot takes no --secret or --tenant (give --token FILE to check /validate "
                              "with a real token)")
         return check_copilot(a)
     if a.token:
-        raise HooksError("--token goes with --platform copilot")
+        raise HooksError("--token goes with --platform copilot, chatgpt or gemini")
     if not a.secret or not a.tenant:
         raise HooksError("give --secret FILE and --tenant UUID (the organization's whsec_ secret and id)")
     key = read_secret(a.secret)
@@ -1445,14 +1614,17 @@ def check(a):
 # ---------------------------------------------------------------- the commands
 
 def add_parser(sub, wrap=lambda f: f):
-    hp = sub.add_parser("hooks", help="v1.55 to v1.57: Claude Enterprise's inference hooks, Copilot Studio's "
-                                      "threat detection and ChatGPT's custom MCP servers: the front, and a check",
+    hp = sub.add_parser("hooks", help="v1.55 to v1.58: Claude Enterprise's inference hooks, Copilot Studio's "
+                                      "threat detection, ChatGPT's and Gemini's custom MCP servers: the front, "
+                                      "and a check",
                         description="v1.55: Claude Enterprise's inference hooks "
                                     "(docs/security/v1.55-claude-enterprise.md, docs/install/claude-enterprise-hooks.md). "
                                     "v1.56: Copilot Studio's external threat detection, with --platform copilot "
                                     "(docs/security/v1.56-copilot-studio.md, docs/install/copilot-studio-hooks.md). "
                                     "v1.57: ChatGPT's custom MCP servers, with --platform chatgpt "
-                                    "(docs/security/v1.57-chatgpt-enterprise.md, docs/install/chatgpt-enterprise.md).")
+                                    "(docs/security/v1.57-chatgpt-enterprise.md, docs/install/chatgpt-enterprise.md). "
+                                    "v1.58: Gemini Enterprise's custom MCP servers, with --platform gemini "
+                                    "(docs/security/v1.58-gemini-enterprise.md, docs/install/gemini-enterprise.md).")
     hs = hp.add_subparsers(dest="hcmd", metavar="<action>")
     hp.set_defaults(fn=lambda a: (hp.print_help(), 0)[1])
     x = hs.add_parser("serve", help="the front: check each frame's signature and time, have the Warden decide it",
@@ -1460,17 +1632,19 @@ def add_parser(sub, wrap=lambda f: f):
                                   "(warden POLICY --decide-hooks SOCKET) decides. SIGHUP reads the secrets again. "
                                   "With --platform copilot: Copilot Studio's /validate and /analyze-tool-execution "
                                   "under --path, each with its Entra token, which the Warden checks. With --platform "
-                                  "chatgpt: the MCP server ChatGPT connects to, one route a gateway; the Warden checks "
+                                  "chatgpt or gemini: the MCP server ChatGPT or Gemini connects to, one route a gateway; the Warden "
+                                  "checks "
                                   "each user's token, decides each call and forwards it.")
-    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt"), default="claude",
-                   help="claude (Claude Enterprise, the default), copilot (Copilot Studio) or chatgpt (ChatGPT's "
-                        "custom MCP servers)")
+    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt", "gemini"), default="claude",
+                   help="claude (Claude Enterprise, the default), copilot (Copilot Studio), chatgpt or gemini "
+                        "(ChatGPT's or Gemini Enterprise's custom MCP servers)")
     x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (mode 600, "
                    "owned by this user); required")
-    x.add_argument("--routes-from", metavar="POLICY", help="ChatGPT, with a Warden started on its own: its policy, "
-                   "whose hook chatgpt line and gateways give the routes and the issuer (read with vdp_check)")
+    x.add_argument("--routes-from", metavar="POLICY", help="ChatGPT and Gemini, with a Warden started on its own: its "
+                   "policy, "
+                   "whose hook line and gateways give the routes and the issuer (read with vdp_check)")
     x.add_argument("--upstream-timeout", type=int, default=None, metavar="S",
-                   help="ChatGPT: relay the MCP server's answer for this many seconds at most (default 60)")
+                   help="ChatGPT and Gemini: relay the MCP server's answer for this many seconds at most (default 60)")
     x.add_argument("--vdp-check", metavar="BIN", help=argparse_suppress())
     x.add_argument("--previous-secret", metavar="FILE", help="during a rotation, the old secret, also accepted "
                    "while this file is there; write it, then send SIGHUP; remove it, then SIGHUP, to end it")
@@ -1480,10 +1654,10 @@ def add_parser(sub, wrap=lambda f: f):
                    "base URL's path, under which it posts to validate and analyze-tool-execution")
     x.add_argument("--deadline-ms", type=int, default=None,
                    help="answer deny (Copilot: block) at this many ms (default 4000, 1,000 under the Owner's timeout; "
-                        "Copilot Studio: 700; ChatGPT: 1000, for the token's check, then 503)")
+                        "Copilot Studio: 700; ChatGPT and Gemini: 1000, for the token's check, then 503)")
     x.add_argument("--log", metavar="FILE", help="the front's log, a JSON line a request (default: stderr)")
     x.add_argument("--policy", help="start the Warden here, with this policy (else it is started on its own; "
-                                    "ChatGPT: then give --routes-from)")
+                                    "ChatGPT and Gemini: then give --routes-from)")
     x.add_argument("--streams", metavar="DIR", help="with --policy: the Warden's --hooks-streams")
     x.add_argument("--dry-run", action="store_true", help="with --policy: the Warden's --dry-run (D10)")
     x.add_argument("--warden", metavar="BIN", help=argparse_suppress())
@@ -1496,26 +1670,36 @@ def add_parser(sub, wrap=lambda f: f):
                                     "no token or a bad one)")
     x.add_argument("url", help="the URL set in Claude Enterprise (https, port 443); Copilot Studio: the Endpoint "
                                "link, its base URL")
-    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt"), default="claude",
-                   help="claude (Claude Enterprise, the default), copilot (Copilot Studio) or chatgpt (a route, as "
-                        "ChatGPT is given it)")
+    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt", "gemini"), default="claude",
+                   help="claude (Claude Enterprise, the default), copilot (Copilot Studio), chatgpt or gemini (a "
+                        "route, as ChatGPT or Gemini is given it)")
     x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (required)")
     x.add_argument("--client-cert", metavar="FILE", help="ChatGPT: a client certificate the reverse proxy accepts, "
                    "to check the route behind it")
     x.add_argument("--client-key", metavar="FILE", help="ChatGPT: its key")
-    x.add_argument("--front", metavar="URL", help="ChatGPT: the front's own URL on its host (http://127.0.0.1:PORT), "
+    x.add_argument("--front", metavar="URL", help="ChatGPT and Gemini: the front's own URL on its host "
+                   "(http://127.0.0.1:PORT), "
                    "to check the metadata and the challenge there too")
     x.add_argument("--no-mtls", action="store_true", help="ChatGPT: the reverse proxy asks for no client certificate "
                    "(the Secure MCP Tunnel), so its refusal is not checked")
-    x.add_argument("--connect", metavar="HOST:PORT", help="ChatGPT: connect here instead (one node behind a load "
+    x.add_argument("--connect", metavar="HOST:PORT", help="ChatGPT and Gemini: connect here instead (one node behind a load "
                    "balancer), still naming the URL's host")
-    x.add_argument("--ca-file", metavar="FILE", help="ChatGPT: trust this CA for the URL's certificate (an internal CA)")
-    x.add_argument("--issuer", metavar="URL", help="ChatGPT: the metadata must name this issuer, the policy's")
+    x.add_argument("--ca-file", metavar="FILE", help="ChatGPT and Gemini: trust this CA for the URL's "
+                   "certificate (an internal CA); Gemini: for the issuer's too")
+    x.add_argument("--issuer", metavar="URL", help="ChatGPT and Gemini: the metadata must name this "
+                   "issuer, the policy's")
+    x.add_argument("--policy", help="Gemini: the Warden's policy, for the route, the issuer, the audience and the "
+                   "client, to print the values to enter in Google's console (read with vdp_check)")
+    x.add_argument("--audience", metavar="VALUE", help="Gemini, without --policy: its audience=, if it has one")
+    x.add_argument("--id-token", metavar="FILE", help="Gemini, a .run.app URL: a Google ID token (mode 600) of an "
+                   "account that may invoke the service, to check the route behind it")
+    x.add_argument("--vdp-check", metavar="BIN", help=argparse_suppress())
     x.add_argument("--tenant", metavar="UUID", help="Claude Enterprise: the organization's id, the policy's tenant= "
                                                     "(required)")
     x.add_argument("--token", metavar="FILE", help="Copilot Studio: an Entra access token for the policy's app and "
                                                    "audience (mode 600), to check that /validate answers OK; "
-                                                   "ChatGPT: a user's access token for the route, to check a call")
+                                                   "ChatGPT and Gemini: a user's access token for the route, to check "
+                                                   "a call")
     x.add_argument("--timeout-ms", type=int, default=5000, help="the timeout the Owner set (default 5000)")
     x.add_argument("--allow-http", action="store_true", help="a test against a front with no TLS")
     x.set_defaults(fn=wrap(check))

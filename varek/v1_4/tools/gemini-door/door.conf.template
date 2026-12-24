@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.58: the door on Google Cloud Run (Dockerfile, beside this file).
+# ${PORT} and ${VAREK_ADDR} are filled in when the container starts.
+
+# no header is logged: Authorization is a user's token
+log_format door '$time_iso8601 "$request_method $uri" $status $body_bytes_sent $request_time';
+
+server {
+    listen ${PORT};
+    server_tokens off;
+    access_log /dev/stdout door;
+
+    # a user's token may be 16 KiB, and nginx's own limit is 8 KiB a header
+    large_client_header_buffers 4 32k;
+    # VAREK's front refuses a body over 1 MiB itself (413), as a JSON-RPC error
+    client_max_body_size 2m;
+    client_body_buffer_size 2m;
+
+    location / {
+        proxy_pass https://${VAREK_ADDR};
+
+        # VAREK's host, by the one certificate the image was built with
+        proxy_ssl_trusted_certificate /etc/nginx/varek-host.pem;
+        proxy_ssl_verify on;
+        proxy_ssl_name varek-host.internal;
+        proxy_ssl_server_name on;
+        proxy_ssl_protocols TLSv1.2 TLSv1.3;
+
+        # the user's token goes on in Authorization; the Google ID token, which
+        # Google Cloud Run has already checked, stops here
+        proxy_set_header Host $host;
+        proxy_set_header X-Serverless-Authorization "";
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_buffering off;            # SSE answers stream through
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 70s;         # over the front's --upstream-timeout
+        proxy_next_upstream off;        # a call is sent once
+    }
+}

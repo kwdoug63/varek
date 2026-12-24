@@ -169,6 +169,8 @@ server {
 
     # the front refuses a body over 1 MiB itself (413), as a JSON-RPC error
     client_max_body_size 2m;
+    # a user's token may be 16 KiB, and nginx's own limit is 8 KiB a header
+    large_client_header_buffers 4 32k;
 
     location /.well-known/oauth-protected-resource/ {
         limit_except GET { deny all; }

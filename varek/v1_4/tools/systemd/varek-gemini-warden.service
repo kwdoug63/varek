@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.58: the Warden that decides and forwards Gemini's calls to the
+# organization's MCP servers (docs/install/gemini-enterprise.md). It runs no
+# agent: it listens on /run/varek-gemini/warden.sock for the front
+# (varek-gemini-front), checks each user's token, decides each call as a
+# gateway call, forwards the ones it allows through warden-proxy with the
+# credential the policy names, and writes its signed stream to
+# /var/lib/varek/gemini, a segment a day.
+#
+# Install:  useradd --system --no-create-home --shell /usr/sbin/nologin varek-gemini
+#           useradd --system --no-create-home --shell /usr/sbin/nologin varek-secrets
+#           useradd --system --no-create-home --shell /usr/sbin/nologin varek-proxy
+#           install -m 0644 -o root -g root POLICY /etc/varek/gemini.policy
+#           cp tools/systemd/varek-gemini-warden.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-gemini-warden
+# Stages (D11): first with --dry-run (as below; a dry run is refused with a
+# policy that names credentials), then without it.
+# It runs as root: it starts warden-proxy as varek-proxy, which reads and
+# decides each call and speaks TLS to the server (verified against the
+# system's CA bundle, or --trust-bundle), and warden-secrets, which fetches
+# the identity provider's keys, checks each token and holds the credentials,
+# as varek-secrets. Names are resolved by the system's resolver unless
+# --dns-server names one. It answers only the front's user (--hooks-front-uid).
+# The paths are where `make install` (PREFIX=/opt/varek) puts the Warden.
+[Unit]
+Description=VAREK Warden for Gemini's custom MCP servers
+After=network-online.target
+Wants=network-online.target
+Before=varek-gemini-front.service
+
+[Service]
+Type=simple
+RuntimeDirectory=varek-gemini
+RuntimeDirectoryMode=0755
+StateDirectory=varek/gemini
+StateDirectoryMode=0700
+# add --sign-key FILE (and its pin) to sign the stream; drop --dry-run to enforce
+ExecStart=/bin/sh -c 'exec /opt/varek/warden /etc/varek/gemini.policy \
+    --decide-hooks /run/varek-gemini/warden.sock --hooks-streams /var/lib/varek/gemini \
+    --hooks-front-uid "$(id -u varek-gemini)" --secrets-as varek-secrets --proxy-as varek-proxy --dry-run'
+Restart=always
+RestartSec=1
+UMask=0077
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

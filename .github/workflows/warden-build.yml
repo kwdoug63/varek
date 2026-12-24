@@ -171,8 +171,14 @@ jobs:
         run: sudo make -C varek/v1_4 test-v1560
       - name: v1.57 ChatGPT's calls to custom MCP servers (hook chatgpt issuer= base= [clients=] [user-header=] in both parsers and the oracle; gateways with no proxy; each gateway's route; lint; the Warden's --decide-hooks deciding and forwarding ChatGPT's calls, tokens checked by warden-secrets against a stand-in OIDC provider, the credential and user header added, refusals as the tool's error, records; the front varek hooks serve --platform chatgpt with its routes, protected-resource metadata and 401 challenge, and varek hooks check --platform chatgpt through a stand-in mTLS reverse proxy; the audit and OCSF export of ChatGPT streams with 23 forgeries refused; the cross-check against a local agent's gateway run, the same object, verdict, rule and arguments' hash)
         run: sudo make -C varek/v1_4 test-v1570
-      - name: v1.58 Gemini Enterprise's calls to custom MCP servers (hook gemini issuer= base= [audience=] clients= [user-header=] in both parsers and the oracle, its routes, lint; the Warden's --decide-hooks deciding and forwarding Gemini's calls, tokens checked by warden-secrets against a stand-in OIDC provider for their audience and client, every refusal, gemini_* records; the hand-off and capped-approval tables, bounded, against unbounded models under ASan and UBSan; a single_use call asked for again within the same second)
-        run: sudo make -C varek/v1_4 test-v1580
+      - name: v1.58 Gemini Enterprise's calls to custom MCP servers (hook gemini issuer= base= [audience=] clients= [user-header=] in both parsers and the oracle, its routes, lint; the Warden's --decide-hooks deciding and forwarding Gemini's calls, tokens checked by warden-secrets against a stand-in OIDC provider for their audience and client, every refusal, gemini_* records; the hand-off and capped-approval tables, bounded, against unbounded models under ASan and UBSan; a single_use call asked for again within the same second; varek hooks serve and check --platform gemini, behind the Google Cloud Run door's own nginx configuration and a stand-in that asks for a Google ID token)
+        run: |
+          sudo apt-get install -y --no-install-recommends nginx-light
+          # nginx is the test's to start, on ports of its own; its part must run here
+          sudo systemctl disable --now nginx || true
+          set -o pipefail
+          sudo make -C varek/v1_4 test-v1580 | tee "$RUNNER_TEMP/v1580.log"
+          ! grep -q '^  SKIP .*nginx' "$RUNNER_TEMP/v1580.log"
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.54 the RFC 3339 readers on 1,000,000 near-times and mutated times (the procedure's and the checker's under ASan and UBSan; the audit's and the oracle's against them on 200,000)
