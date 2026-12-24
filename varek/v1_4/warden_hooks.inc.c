@@ -157,7 +157,7 @@ static void hk_run_start(FILE *f, const struct policy *p) {
         fputs("\"routes\":[", f);
         static char ru[WH_GPT_ROUTE_MAX];
         for (size_t g = 0; g < p->v.ngw; g++) {
-            if (vdp_chatgpt_route(&p->v, g, ru, sizeof ru) < 0) ru[0] = '\0';
+            if (vdp_hook_route(&p->v, g, ru, sizeof ru) < 0) ru[0] = '\0';
             fprintf(f, "%s{\"route\":\"", g ? "," : "");
             json_escape(f, ru);
             fputs("\",\"gateway\":\"", f);
@@ -1272,7 +1272,7 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
     char why[600] = "", j[1200];
     int gw = -1;
     for (size_t g = 0; route_ok && g < p->v.ngw && gw < 0; g++)
-        if (vdp_chatgpt_route(&p->v, g, ru, sizeof ru) == 0 && !strcmp(ru, route)) gw = (int)g;
+        if (vdp_hook_route(&p->v, g, ru, sizeof ru) == 0 && !strcmp(ru, route)) gw = (int)g;
     if (gw < 0) {
         OPENSSL_cleanse(tok, sizeof tok);
         clock_gettime(CLOCK_MONOTONIC, &t1);

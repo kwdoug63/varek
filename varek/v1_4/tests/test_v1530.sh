@@ -5,7 +5,7 @@
 # doesn't decide on (docs/security/v1.53-bind.md).
 #
 #   1. the grammar (D1, D2, D7): the Warden reports 1.53.0 or later,
-#      require warden 1.53 loads and 1.58 is refused (1.57 from v1.57.0);
+#      require warden 1.53 loads and 1.59 is refused (1.58 from v1.58.0);
 #      `arg P bind` read alike by both parsers on step_up and defer
 #      tools/call rules; refused by both before
 #      1.53, on allow and deny rules, on a pointer named twice and as a
@@ -71,8 +71,8 @@ v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 53, 0) else 1)' "$v" &&
   pass "the Warden reports 1.53.0 or later" || flunk "version: $v"
 both g153 1.53 'allow path /usr/ readonly\n' 0 && pass "require warden 1.53 loads" || flunk "require warden 1.53"
-both g158 1.58 'allow path /usr/ readonly\n' 2 "requires Warden 1.58; this is 1.57" &&
-  pass "require warden 1.58 is refused (the grammar is 1.53 or later: 1.57 from v1.57.0)" || flunk "require warden 1.58: $(lint 2>&1)"
+both g159 1.59 'allow path /usr/ readonly\n' 2 "requires Warden 1.59; this is 1.58" &&
+  pass "require warden 1.59 is refused (the grammar is 1.53 or later: 1.58 from v1.58.0)" || flunk "require warden 1.59: $(lint 2>&1)"
 both s 1.53 "$S arg /amount range 1..500 arg /recipient bind arg /cc bind mode=hold\n" 0 &&
   grep -q $'arg\t4\t/recipient\tbind' <<<"$("$CERT" "$OUT/s.txt" args)" &&
   pass "bind on a step_up rule, beside a matcher: read alike by both parsers" || flunk "step_up bind: $("$VDP" "$OUT/s.txt" lint 2>&1)"

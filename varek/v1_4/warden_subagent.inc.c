@@ -944,7 +944,7 @@ static void sub_ended_record(int s) {
  * the launch, leaves its group empty, and its slot must not be reused under
  * it; its ancestors each hold it, nchild). */
 static void sub_reclaim(int keep) {
-    px_expire_handoffs();                        /* review: hand-offs the proxy never reported */
+    px_expire_handoffs(g_proxy_conns + 1);                        /* review: hand-offs the proxy never reported */
     for (int pass = 0; pass < SUB_MAX_DEPTH; pass++) {
         bool any = false;
         for (size_t i = 1; i < g_nsub; i++) {

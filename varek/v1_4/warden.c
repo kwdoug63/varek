@@ -140,6 +140,7 @@
 #include "warden_resolve.h"     /* v1.24 resolution table for host name rules */
 #include "shared_domains.h"     /* v1.25 wildcards over shared domains, refused at load */
 #include "warden_proxy.h"       /* v1.26 the egress proxy process */
+#include "warden_tables.h"      /* v1.58 step 1: the hand-offs and the capped approvals, bounded */
 #include "mcp_args.h"           /* v1.48 step 3: what the proxy reports of a call's arguments (MA_*) */
 #include "warden_secrets.h"     /* v1.28 the credentials' helper, warden-secrets */
 #include "warden_notify.h"      /* v1.42 step 7: the webhook poster, warden-notify */
@@ -757,7 +758,9 @@ static int policy_load(const char *path, struct policy *p) {
         /* v1.57 step 1: and a `hook chatgpt` line's values */
         p->v.hook_chatgpt != (p->c.hook_chatgpt != 0) || strcmp(p->v.hook_issuer, p->c.hook_issuer) ||
         strcmp(p->v.hook_base, p->c.hook_base) || strcmp(p->v.hook_clients, p->c.hook_clients) ||
-        strcmp(p->v.hook_user_header, p->c.hook_user_header)) {
+        strcmp(p->v.hook_user_header, p->c.hook_user_header) ||
+        /* v1.58 step 1: and whether it is a `hook gemini` line */
+        p->v.hook_gemini != (p->c.hook_gemini != 0)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
                 "the `hook` line differently; refusing to start\n", path);
         return -1;
@@ -768,6 +771,16 @@ static int policy_load(const char *path, struct policy *p) {
     /* v1.57 (docs/security/v1.57-chatgpt-enterprise.md, D2): a `hook
      * chatgpt` policy is for ChatGPT's calls to custom MCP servers, decided
      * and forwarded by --decide-hooks (step 2); every other mode refuses it */
+    /* v1.58 step 1 (docs/security/v1.58-gemini-enterprise.md, D2): a `hook
+     * gemini` policy is for Gemini Enterprise's calls to custom MCP servers;
+     * until step 2 builds that, every mode refuses it, --decide-hooks
+     * included (it fails closed) */
+    if (p->v.hook_gemini) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook gemini` makes this a policy for Gemini Enterprise's calls "
+                "to custom MCP servers; this Warden can't decide them yet (v1.58 step 2); refusing to start\n",
+                path, p->v.hook_line);
+        return -1;
+    }
     if (p->v.hook_chatgpt && !g_decide_hooks) {
         fprintf(stderr, "[warden] policy %s:%d: `hook chatgpt` makes this a policy for ChatGPT's calls to "
                 "custom MCP servers, decided and forwarded with no agent; a Warden running an agent refuses it; "

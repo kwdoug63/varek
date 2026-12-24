@@ -45,7 +45,7 @@ struct live_grant {
     bool         revoked;           /* v1.47 step 4 (D7): withdrawn; allows nothing more */
 };
 
-struct cap_tally { char id[65]; uint32_t total, used; };   /* v1.51 step 2 (D3 b): below, by cap_tally_find */
+/* struct cap_tally: warden_tables.h (v1.51 step 2, D3 b): below, by cap_tally_find */
 
 struct proposal {
     char        id[17];
@@ -433,6 +433,7 @@ static int prop_same(const char *text) {
     return -1;
 }
 
+static void prop_make_new(const vdp_rule_t *su, char *t, int64_t *until);    /* v1.58 step 1: below */
 /* A new proposal for refused call a under step_up rule a->rule_index: its
  * index in g_prop, or -1 with why (with dedupe, an open proposal of the
  * same text is named instead: *same its index). */
@@ -444,6 +445,7 @@ static int prop_make(const struct action *a, bool dedupe, const char **why, int 
     *same = -1;
     char *t = proposal_text(a, su, timeout, &until, why);
     if (!t) return -1;
+    if (!dedupe || prop_same(t) < 0) prop_make_new(su, t, &until);    /* v1.58 step 1 (D12) */
     /* both parsers must read it, as any grant, and it must allow the very
      * call it is proposed for (v1.42 step 3b: a proposal never names more
      * or less than it means) */
@@ -1917,20 +1919,31 @@ static void signed_by_json(FILE *f, int ki, const char *sig);
  * the uses of the joined grant so far, so each use is numbered across all its
  * approvals, of the joined count, as the audit recounts it (each approval is
  * a live grant of its own, which counts only its own uses). */
-/* struct cap_tally: above, by struct live_grant (v1.51.0: grant_certify reads it) */
-static struct cap_tally *g_cap_tally;
-static size_t g_ncap_tally, g_cap_tally_max;
+/* struct cap_tally: warden_tables.h (v1.51.0: grant_certify reads it) */
+static struct tally_table g_tally;       /* v1.58 step 1: bounded (warden_tables.h) */
 
-static struct cap_tally *cap_tally_find(const char *id) {
-    for (size_t i = 0; i < g_ncap_tally; i++) if (!strcmp(g_cap_tally[i].id, id)) return &g_cap_tally[i];
-    return NULL;
+static struct cap_tally *cap_tally_find(const char *id) { return tally_find(&g_tally, id); }
+
+static bool cap_tally_live(const char *id) {
+    for (size_t i = 0; i < g_nlive; i++) if (!strcmp(g_live[i]->id, id)) return true;
+    return false;
 }
 
-/* NULL, or why a further approval of grant id (count n) under su passes its cap */
-static const char *cap_tally_check(const vdp_rule_t *su, const char *id, uint32_t n, char *ans, size_t an) {
+/* NULL, or why a further approval of grant id (count n, until as its text
+ * says) under su passes its cap */
+static const char *cap_tally_check(const vdp_rule_t *su, const char *id, uint32_t n, int64_t until, char *ans,
+                                   size_t an) {
     if (!su->su_max_count) return NULL;
     const struct cap_tally *t = cap_tally_find(id);
-    if (!t) return NULL;
+    if (!t) {
+        if (!tally_unknown(&g_tally, id, until)) return NULL;
+        /* v1.58 step 1 (D12): this run has passed that time already (the clock
+         * was set back, or the approver named a time gone by), so this text
+         * may be one approved before, its tally given up since */
+        snprintf(ans, an, "refused: line %d has a cap, and this grant's until is a time this run has already passed; "
+                 "approve it with a later one, or ask again", su->line);
+        return ans;
+    }
     if (su->su_single_use)
         snprintf(ans, an, "refused: line %d is single_use, and this grant's text was approved already this run "
                  "(one approval, one call)", su->line);
@@ -1942,22 +1955,33 @@ static const char *cap_tally_check(const vdp_rule_t *su, const char *id, uint32_
 }
 
 /* After the grant is recorded: its count, tallied (0, or -1 out of memory) */
-static int cap_tally_add(const vdp_rule_t *su, const char *id, uint32_t n) {
+static int cap_tally_add(const vdp_rule_t *su, const char *id, uint32_t n, int64_t until) {
     if (!su->su_max_count) return 0;
-    struct cap_tally *t = cap_tally_find(id);
-    if (t) { t->total += n; return 0; }
-    if (g_ncap_tally == g_cap_tally_max) {
-        size_t m = g_cap_tally_max ? g_cap_tally_max * 2 : 16;
-        struct cap_tally *nt = realloc(g_cap_tally, m * sizeof *nt);
-        if (!nt) return -1;
-        g_cap_tally = nt;
-        g_cap_tally_max = m;
+    return tally_add(&g_tally, id, n, until, (int64_t)time(NULL), cap_tally_live);
+}
+
+/* v1.58 step 1 (D12): a proposal under a capped line whose text could not be
+ * approved, because the same text was already (or is of proposals still open
+ * whose approvals would fill the cap): until v1.58, a call proposed,
+ * approved, made and asked for again within one second got such a text, its
+ * until being to the second. Its until, the text's last line, is moved a
+ * second later until the text is new. */
+#define PROP_LATER_MAX 60
+static void prop_make_new(const vdp_rule_t *su, char *t, int64_t *until) {
+    if (!su->su_max_count) return;
+    size_t tl = strlen(t);
+    if (tl < 28 || memcmp(t + tl - 28, "\nuntil ", 7)) return;     /* "\nuntil YYYY-MM-DDTHH:MM:SSZ\n" */
+    for (int k = 0; k < PROP_LATER_MAX; k++) {
+        unsigned char h[32];
+        char id[65], no[300], ut[21];
+        uint64_t n = 1;
+        if (vfips_sha256(t, tl, h) != 0) return;
+        for (int i = 0; i < 32; i++) snprintf(id + 2 * i, 3, "%02x", h[i]);
+        for (size_t i = 0; i < g_nprop; i++) if (!strcmp(g_prop[i].text, t)) n++;
+        if (n <= su->su_max_count && !cap_tally_check(su, id, (uint32_t)n, *until, no, sizeof no)) return;
+        gr_utc(++*until, ut);
+        memcpy(t + tl - 21, ut, 20);
     }
-    t = &g_cap_tally[g_ncap_tally++];
-    snprintf(t->id, sizeof t->id, "%s", id);
-    t->total = n;
-    t->used = 0;
-    return 0;
 }
 
 static const char *apv_answer(const struct ucred *cr, bool approve, const char *id, const char *reason,
@@ -2056,8 +2080,8 @@ static const char *apv_answer(const struct ucred *cr, bool approve, const char *
     }
     for (int i = 0; i < 32; i++) snprintf(g->id + 2 * i, 3, "%02x", h[i]);
     /* v1.51 step 2 (D3 b): a text approved already, under a capped line */
-    const char *over = cap_tally_check(su, g->id, g->v.count, ans, an);
-    if (!over && cap_tally_add(su, g->id, g->v.count) < 0) over = "refused: out of memory";
+    const char *over = cap_tally_check(su, g->id, g->v.count, g->v.until, ans, an);
+    if (!over && cap_tally_add(su, g->id, g->v.count, g->v.until) < 0) over = "refused: out of memory";
     if (over) {
         vdp_grant_free(&g->v);
         vdpc_grant_free(&g->c);
