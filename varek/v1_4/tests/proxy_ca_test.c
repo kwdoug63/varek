@@ -7,6 +7,7 @@
 // its end, must fail the run, never drop a constraint.
 #include "../proxy_ca.h"
 
+#include <openssl/crypto.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <stdio.h>
@@ -100,5 +101,10 @@ int main(void) {
     }
 
     printf("proxy_ca_test: %d of %d CAs as wanted\n", checks - fails, checks);
+    fflush(stdout);
+    /* OpenSSL's own state, before LeakSanitizer looks at exit: RHEL 9's and
+     * Amazon Linux 2023's OpenSSL 3.5 leave the random generators it made on
+     * the first RAND_bytes (no pointer the sanitizer finds) */
+    OPENSSL_cleanup();
     return fails ? 1 : 0;
 }

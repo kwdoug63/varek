@@ -283,6 +283,8 @@ class Exporter:
         self.grant_prop = {}           # grant id -> its proposal
         self.pid_obo = {}              # agent_pid -> the obo of its last decision
         self.conn_obo = {}             # proxy_conn -> the obo of its connection's decisions
+        self.gpt = {}                  # v1.57 step 4: chatgpt_request number -> its record (the token's claims)
+        self.gpt_conn = {}             # v1.57 step 4: proxy_conn -> its forwarded request's number
         self.queue = []                # [event, waiting-for key or None, records left to wait]
         self.n = 0                     # chained records seen
         self.last_ts = 0
@@ -484,9 +486,87 @@ class Exporter:
             self._hook_who(ev, rec)
         elif rec.get("hook") == "copilot":
             self._copilot_who(ev, rec)
+        elif (self.rs or {}).get("platform") == "chatgpt":              # v1.57 step 4 (D10)
+            self._gpt_who(ev, rec)
         self._decision(ev, rec)
         if rec.get("hook") in ("claude", "copilot") and rec.get("hook_why") and rec.get("decision_final") != "ALLOW":
             ev["status_detail"] = str(rec["hook_why"])
+        return ev
+
+    # ---- v1.57 step 4 (D10): ChatGPT's calls ----
+
+    def _gpt_actor(self, q):
+        """the user the request's token names (its issuer's sub, and email),
+        with ChatGPT, as the token's client, the application acting for them"""
+        actor = {"app_name": "ChatGPT"}
+        if q.get("chatgpt_client"):
+            actor["app_uid"] = str(q["chatgpt_client"])
+        if q.get("chatgpt_sub"):
+            user = {"type_id": 1, "type": "User", "uid": str(q["chatgpt_sub"])}
+            if q.get("chatgpt_email"):
+                user["email_addr"] = str(q["chatgpt_email"])
+                user["name"] = str(q["chatgpt_email"])
+            actor["user"] = user
+        if q.get("chatgpt_iss"):
+            actor["idp"] = {"uid": str(q["chatgpt_iss"]), "name": str(q["chatgpt_iss"])}
+        if q.get("mcp_session_id"):
+            actor["session"] = {"uid": str(q["mcp_session_id"])}
+        return actor
+
+    def _gpt_who(self, ev, rec):
+        """a decision on a ChatGPT call's connection: the actor is the user
+        its request's token names, the client ChatGPT (src_endpoint, and the
+        agent, OpenAI its provider), the destination the upstream server; the
+        delegation is the user's token, by its SHA-256 (never the token)"""
+        n = rec.get("chatgpt_request")
+        if type(n) is not int:
+            n = self.gpt_conn.get(rec.get("proxy_conn"))
+        q = self.gpt.get(n) or {}
+        ev["actor"] = self._gpt_actor(q)
+        if q.get("chatgpt_token_sha256"):
+            d = {"uid": str(q["chatgpt_token_sha256"])}
+            if q.get("chatgpt_iss"):
+                d["issuer_uid"] = str(q["chatgpt_iss"])
+            ev["delegation"] = d
+        ev["src_endpoint"] = {"name": "ChatGPT", "svc_name": "chatgpt"}
+        ag = {"name": "chatgpt", "type_id": 99, "type": "Other", "ai_model": {"name": "chatgpt", "ai_provider": "OpenAI"}}
+        if rec.get("openai_session"):
+            ag["instance_uid"] = str(rec["openai_session"])
+        ev["ai_agent"] = ag
+        v = ev["unmapped"]["varek"]
+        v["chatgpt"] = {k[8:]: q[k] for k in q if k.startswith("chatgpt_")}
+        v["chatgpt"].update({k: rec[k] for k in ("chatgpt_request", "chatgpt_sub", "openai_subject", "openai_session")
+                             if k in rec})
+        if q.get("mcp_session_id"):
+            v["chatgpt"]["mcp_session_id"] = q["mcp_session_id"]
+
+    def _gpt_request_event(self, rec):
+        """a ChatGPT request as the Warden answered it (D3, D12): forwarded on
+        a connection of its own, or refused before anything of it was read:
+        its token (401), no route (404), or unavailable (503)"""
+        n = rec.get("chatgpt_request")
+        if type(n) is int:
+            self.gpt[n] = rec
+            if rec.get("answer") == "forwarded" and type(rec.get("proxy_conn")) is int:
+                self.gpt_conn[rec["proxy_conn"]] = n
+        ev = self._life(99, rec, "chatgpt_request")
+        ans = rec.get("answer")
+        ok = ans == "forwarded" and rec.get("rule") == "chatgpt_forwarded"
+        ev["action_id"], ev["action"] = (1, "Allowed") if ok else (2, "Denied")
+        self._set(ev, 1 if ok else 2, 1 if ok else 2, None if ok else (rec.get("why") or rec.get("rule")),
+                  1 if ok else 3 if ans == "unauthorized" else 2)
+        ev["policy"] = self._policy_obj(None)
+        ev["actor"] = self._gpt_actor(rec)
+        v = ev["unmapped"]["varek"]
+        v["chatgpt"] = {k[8:]: rec[k] for k in rec if k.startswith("chatgpt_")}
+        v["chatgpt"].update({k: rec[k] for k in ("answer", "rule", "mcp_gateway", "proxy_conn", "mcp_session_id",
+                                                 "why", "dry_run") if k in rec})
+        v["decision"] = "ALLOW" if ok else "DENY"
+        ev["message"] = (f"ChatGPT request {n} on {rec.get('chatgpt_route')}: " +
+                         (f"forwarded for {rec.get('chatgpt_sub')} on connection {rec.get('proxy_conn')}" if ok else
+                          {"unauthorized": "refused for its token (401)", "not_found": "on no route (404)",
+                           "refused": "unavailable (503)"}.get(ans, f"answered {ans}") +
+                          (f": {rec['why']}" if rec.get("why") else "")))
         return ev
 
     # ---- v1.55 step 3 (D9): Claude Enterprise's hooks ----
@@ -1093,6 +1173,8 @@ class Exporter:
             out_ev = self._plan_gate_event(rec)
         elif ev_name == "hook_frame":                                    # v1.55 step 3 (D9)
             out_ev = self._hook_frame_event(rec)
+        elif ev_name == "chatgpt_request":                               # v1.57 step 4 (D10)
+            out_ev = self._gpt_request_event(rec)
         elif ev_name == "hook_prompts":
             out_ev = self._life(99, rec, "hook_prompts")
             out_ev["unmapped"]["varek"]["hook_prompts"] = {k: rec.get(k) for k in ("prompts", "config_tests",

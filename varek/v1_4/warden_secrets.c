@@ -158,6 +158,7 @@ int ws_fetch_id(ws_t *w, const char *conf, size_t n, const int *store, const cha
     }
     if (idr) su.napv_issuers = (uint32_t)idr->napv;                      /* v1.47 step 2 */
     if (idr) su.nentra = (uint32_t)idr->nentra;                          /* v1.56 step 2 */
+    if (idr) su.bearer_oidc = idr->bearer_oidc;                          /* v1.57 step 2 */
     if (!send_all(w->ctl, &su, sizeof su)) { snprintf(why, wn, "the helper did not take its setup"); return -1; }
     for (size_t i = 0; want_id && i < idr->nissuers; i++) {
         struct ws_issuer m = idr->issuers[i];
@@ -334,15 +335,16 @@ int ws_approve(ws_t *w, uint32_t seq, const char *token, const char *group) {
     return ok ? 0 : -1;
 }
 
-int ws_bearer(ws_t *w, uint32_t seq, const char *token) {
+int ws_bearer(ws_t *w, uint32_t seq, const char *token, const char *aud) {
     if (w->ctl < 0) { errno = ENOTCONN; return -1; }
     static struct ws_bearer m;
-    size_t tl = strlen(token);
-    if (tl > WS_MAX_TOKEN) { errno = E2BIG; return -1; }
+    size_t tl = strlen(token), al = aud ? strlen(aud) : 0;
+    if (tl > WS_MAX_TOKEN || al >= WS_MAX_AUD) { errno = E2BIG; return -1; }
     memset(&m, 0, sizeof m);
     m.type = WS_MSG_BEARER;
     m.seq = seq;
     memcpy(m.token, token, tl + 1);
+    if (al) memcpy(m.aud, aud, al + 1);
     bool ok = send_all(w->ctl, &m, sizeof m);
     memset(m.token, 0, sizeof m.token);
     return ok ? 0 : -1;

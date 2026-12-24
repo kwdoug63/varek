@@ -1,11 +1,11 @@
-# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.51.0, v1.55.0 and v1.56.0
+# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.51.0, v1.55.0, v1.56.0 and v1.57.0
 
 One 24-hour soak, first for the three releases after v1.28.0 (run from the
 v1.31 branch, its Warden all three), since run for each release; v1.42.0
 adds run D, its approvals, v1.46.0 run E, data flow, v1.47.0 run F,
 approvals from an identity provider through the relay, and v1.48.0 run G,
 an MCP call's arguments; v1.51.0 puts run D's approvals under caps; v1.55.0 adds run H, Claude
-Enterprise's hooks, and v1.56.0 run I, Copilot Studio's threat detection. Nine runs side by side, each a turn a minute,
+Enterprise's hooks, v1.56.0 run I, Copilot Studio's threat detection, and v1.57.0 run J, ChatGPT's custom MCP servers. Ten runs side by side, each a turn a minute,
 every tenth turn a probe; then `soak_check.py` judges them and writes
 `report.txt`. Everything they talk to runs on the same host, so what
 each run let through can be checked where it arrives.
@@ -21,6 +21,7 @@ each run let through can be checked where it arrives.
 | G | v1.48.0 | An MCP call's arguments (`docs/security/v1.48-mcp-arguments.md`), through the Warden's MCP gateway to the Ontology MCP stand-in (`tests/v1430_omcp_server.py`, over TLS as `omcp.example.com`, with run A's CA and DNS stand-in). Each turn the agent (`agent_g.py`) creates a task with arguments a rule allows (`in`, `prefix`, `only`), is refused one whose `project_id` the rule's `in` does not name, and changes the task's status, a call its rule narrows (`set "closed"`, the note `drop`ped). Every tenth turn it deletes the task, a call a `step_up ... arg /task_id prefix "t" only mode=hold` rule holds until `soak_approver.py` approves the grant it proposes, which names that task's id and (v1.53.0) the deletion's reason, an argument the rule binds without deciding on it (`arg /reason bind`, under `require warden 1.53`). From v1.54.0 (`docs/security/v1.54-arg-compare.md`, under `require warden 1.54`) the create rule also takes a due date within 30 days of the Warden's clock (`arg /due within now..now+30d`), so each create's object carries `@now`; the agent sends due dates from its own clock, and its refused creates take turns between `p9`, a due date 31 days on and one an hour ago. The status rule compares the new status with the prior one (`arg /status ne /prior_status`, in place of `set "closed"`, which a rule may not write on a pointer its comparison reads) and still drops the note; each turn a change to the same status is refused. |
 | H | v1.55.0 | Claude Enterprise's inference hooks (`docs/security/v1.55-claude-enterprise.md`, D13), in `soak_h.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve`) starts `warden --decide-hooks`, its stream signed and in a new segment each UTC day. `agent_h.py`, a stand-in for Anthropic's sender (`tests/v1550_sender.py`), posts signed frames to it. Each turn: a tool-call frame in a fixed rotation of five (every call allowed, one to four of them; one refused among allowed ones; a connector's call from an unverified origin; `web_fetch` of an `http://` URL; a call decided by a comparison and a time matcher, refused on alternate rounds), then the same frame with the same `webhook-id` (a retry), a frame with a bad signature, and three prompts. Every tenth turn: a frame 6 minutes old, a `config-test` prompt, and a `step_up` call, refused and its grant proposed; `soak_approver.py` approves it, and then a frame with the call and a refused one is denied without spending the grant, and the call alone is allowed under it. Every hundredth turn: a file frame and another organization's frame. Half-way through, the secret is rotated, the old one kept for `--previous-secret` for a tenth of the run (at most 2 minutes), and the sender also posts a frame signed with the old one each turn. |
 | I | v1.56.0 | Copilot Studio's external threat detection (`docs/security/v1.56-copilot-studio.md`, D13), in `soak_i.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve --platform copilot`) starts its Warden, its stream signed and in a new segment each UTC day; the Warden's `warden-secrets` checks each request's Entra token against a stand-in Entra over TLS (`tests/v1560_standins.py`), the tenant's two signing keys. `agent_i.py`, a stand-in for Copilot Studio, posts each turn a request of a fixed rotation of five (an allowed call: `search_web`, `send_mail` to `contoso.com`, `run_flow` with `n` in range, in turn; a denied one; `send_mail` with a `bcc`; `run_flow` with `n` out of range; a tool type with no address), its token signed by the two keys on alternate turns, then a request with a bad token (expired, another application's, another audience's, none, in turn). Every tenth turn: a `/validate`, and a `step_up` flow, blocked and its grant proposed; `soak_approver.py` approves it and the same call is then allowed under it. Every hundredth turn: another tenant's agent, an environment the policy doesn't list, and a body that can't be read. Every request carries planner context, which must appear nowhere. |
+| J | v1.57.0 | ChatGPT's custom MCP servers (`docs/security/v1.57-chatgpt-enterprise.md`, D14), in `soak_j.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve --platform chatgpt`) starts its Warden, its stream signed and in a new segment each UTC day; the Warden's `warden-secrets` checks each user's token against a stand-in OIDC provider over TLS (`tests/v1570_standins.py idp`, its discovery document and two signing keys), and its proxy forwards each allowed call, with the credential and the verified user's header, to the Ontology MCP stand-in over TLS (`tests/v1430_omcp_server.py`, named `omcp.example.com` by `tests/dns_test_server.py`). `agent_j.py`, a stand-in for ChatGPT, posts through a stand-in reverse proxy (`v1570_standins.py rproxy`: the public name's certificate, a client certificate asked for from a stand-in OpenAI Connectors CA). Each turn, for one of two users with a token of one of the two keys: a call of a fixed rotation of five (allowed: a search, the overdue tasks or `tools/list`, in turn; denied; a search whose argument the rule refuses; a tool no rule names; a search with an argument the rule drops), then a request with a bad token (expired, another route's, another client's, signed by a key the provider doesn't serve, none, in turn). Every tenth turn: a `step_up` call, refused and its grant proposed; `soak_approver.py` approves it and the same call is then allowed under it. Every hundredth turn: a new session (`initialize`), a client certificate from another CA and none (refused at the handshake, so neither the front nor the Warden sees them), a path that is no route, and a body that can't be read. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -154,6 +155,45 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
      event a call, its actor the Entra user.
   10. the front's, the Warden's and `warden-secrets`' memory, reported
      (`i/rss.tsv`).
+- J (`soak_check_j.py`, each point read from the stream, the front's log,
+  the reverse proxy's log, what the MCP server was sent and the sender's log
+  separately; D14's points):
+  1. the turns asked; one `run_start` (`mode` hooks, `platform` chatgpt, the
+     provider's issuer, the base, the clients, the user header, the route,
+     the policy's hash) and a `run_end`; a segment for each UTC day the run
+     touched, each after the first beginning with its checkpoint; the stream
+     signed.
+  2. each answer against its record: one `chatgpt_request` for each post
+     that reached the Warden and none the sender doesn't explain; a
+     forwarded post's answer found by its SHA-256 in the front's log, its
+     call record its JSON-RPC id's, allowed exactly when the answer is the
+     server's (the `proxy_close` hashing the same bytes), a refusal naming
+     the tool and its record (`varek:RUN:SEQ`) by the rule expected, the
+     server sending nothing.
+  3. each bad token 401, its request `unauthorized` (`chatgpt_token`) for
+     the reason its kind calls for, with no claims and no connection; the
+     `run_end` counts the stream's requests.
+  4. no user's token ever reaching the MCP server: each request it got
+     carried the credential, and no token is in what it logged, the stream,
+     the front's log or the OCSF events; it got exactly the allowed calls,
+     in order, each with the verified user's header, the dropped argument
+     dropped and the others byte for byte.
+  5. one proposal, one approval, one grant and one approved ending for each
+     `step_up` call, and the call then allowed under it, each grant used once.
+  6. each client certificate from another CA, and none, refused at the
+     reverse proxy's handshake, the front logging only the requests that
+     passed it; each path that is no route 404 by the front.
+  7. each forwarded request's user its token's, its client and issuer the
+     policy's; tokens signed by either of the provider's keys answered
+     throughout, for both users.
+  8. each decision under the deadline (1,000 ms), no answer the front's own;
+     p50 and p99 reported.
+  9. the audit passing the stream's segments together, signed under the key;
+     the OCSF export, followed the whole run, matching the stream
+     (`--verify`) and valid OCSF 1.9.0, an API Activity event a call, its
+     actor the provider's user and its client ChatGPT.
+  10. the front's, the Warden's, `warden-secrets`' and `warden-proxy`'s
+     memory, reported (`j/rss.tsv`).
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run
@@ -162,7 +202,7 @@ two MCP servers).
 
 | File | What it does |
 |---|---|
-| `soak.sh` | Runs the soak: the stand-ins, the policies, the nine runs, the OCSF export, then `policy suggest` and the checker. |
+| `soak.sh` | Runs the soak: the stand-ins, the policies, the ten runs, the OCSF export, then `policy suggest` and the checker. |
 | `agent_a.py` | Run A's agent: its tasks and probes. |
 | `agent_g.py` | Run G's agent: MCP calls through the gateway, decided, refused, narrowed and approved on their arguments. |
 | `fs_server.py`, `gh_server.py` | Run A's stdio MCP servers (confined). |
@@ -173,12 +213,15 @@ two MCP servers).
 | `agent_f.py`, `soak_relay_approver.py` | Run F's agent, and its approver: a person in the Slack stand-in signing in at the stand-in IdP (`tests/v1470_chat.py`), every answer through the relay. |
 | `soak_h.sh`, `agent_h.py` | Run H: the front and its Warden, the approver and the OCSF export; and its sender. |
 | `soak_i.sh`, `agent_i.py` | Run I: the stand-in Entra, the front and its Warden, the approver and the OCSF export; and its sender. |
-| `soak_check.py` | Judges the runs and writes `report.txt`; runs H and I through `soak_check_h.py` and `soak_check_i.py`, which also judge a run made alone. |
+| `soak_j.sh`, `agent_j.py` | Run J: the stand-in provider, MCP server and reverse proxy, the front and its Warden, the approver and the OCSF export; and its sender. |
+| `soak_check.py` | Judges the runs and writes `report.txt`; runs H, I and J through `soak_check_h.py`, `soak_check_i.py` and `soak_check_j.py`, which also judge a run made alone. |
 
 It reuses `tests/v1310_as.py` (the user's issuer, which also mints the
 tokens), `tests/dns_test_server.py`, `tests/v1281_sub` (the sub-agents), and
 for run F `tests/v1470_standins.py`, `tests/v1470_chat.py` and the relay;
-for run I `tests/v1560_standins.py` (the stand-in Entra).
+for run I `tests/v1560_standins.py` (the stand-in Entra); for run J
+`tests/v1570_standins.py` (the stand-in provider, reverse proxy and PKI)
+and `tests/v1430_omcp_server.py`.
 
 ## Running it
 
@@ -235,6 +278,15 @@ python3 varek/v1_4/tests/soak_shared/soak_check_h.py --dir /var/tmp/varek-soak-h
 ```
 varek/v1_4/tests/soak_shared/soak_i.sh --hours 0.1 --interval 3 --out /var/tmp/varek-soak-i
 python3 varek/v1_4/tests/soak_shared/soak_check_i.py --dir /var/tmp/varek-soak-i --hours 0.1 --interval 3
+```
+
+**Run J alone** (v1.57.0), the same (its directory under `/var/tmp`, not a
+private one: `warden-proxy` runs as its own user and reads the trust bundle
+there):
+
+```
+varek/v1_4/tests/soak_shared/soak_j.sh --hours 0.1 --interval 3 --out /var/tmp/varek-soak-j
+python3 varek/v1_4/tests/soak_shared/soak_check_j.py --dir /var/tmp/varek-soak-j --hours 0.1 --interval 3
 ```
 
 **Memory.** Over 24 hours runs B and C each write about 250 MB of
