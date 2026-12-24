@@ -57,7 +57,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from v1570_standins import CloudRun, Idp, Rproxy, ask as gpt_ask, dns_port, gw_certs, pki  # noqa: E402
+from v1570_standins import (CloudRun, Idp, Rproxy, ask as gpt_ask, dns_port, google_idtoken,  # noqa: E402
+                            gw_certs, pki)
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
@@ -689,6 +690,35 @@ def main():
     if GEM:
         gemini_audience(up)
 
+    # v1.58 step 4: connections handed to the front, and no request on them (OUT/u.jsonl, for tests/v1570_audit.py)
+    h = Hooks("u", pol("u", STD))
+    u = up()
+    h.call(INIT)
+
+    def unread():
+        return [(r.get("proxy_conn"), r.get("why")) for r in h.recs() if r.get("event") == "proxy_unreadable"]
+
+    fds = [h.ask()[2] for _ in range(4)]
+    os.close(fds[0])                                     # the front gave up before it sent anything
+    os.write(fds[1], b"POST /mcp/app1 HTTP/1.1\r\nHost: om")  # ... or half of a head
+    os.close(fds[1])
+    os.write(fds[2], b"\x00\x01 not HTTP\r\n\r\n")
+    for _ in range(100):
+        if len(unread()) == 3:
+            break
+        time.sleep(0.05)
+    seen = unread()
+    rc = h.stop()                                        # fds[3]: the Warden stops first
+    end = [x for x in unread() if x not in seen]
+    for fd in fds[2:]:
+        os.close(fd)
+    check("a front that closes the connection it was handed before sending, or in the middle of the head, or sends what "
+          "is not HTTP: each a proxy_unreadable record, nothing sent on", len(seen) == 3 and up() == u + 1 and
+          dict(seen).get(2) == "closed before sending" and dict(seen).get(3) == "closed before a whole request", f"{seen}")
+    check("... and a connection still unused when the Warden stops: a proxy_unreadable record before run_end (v1.57.0 "
+          "recorded nothing)", rc == 0 and end == [(5, "the run ended before its request was decided")] and
+          h.recs()[-1].get("event") == "run_end", f"rc {rc} {end} {h.text()[-600:]}")
+
     # a DNS outage: the server's name does not resolve; the stream for tests/v1570_audit.py (OUT/n.jsonl)
     zone = os.path.join(OUT, "zone.json")
     with open(zone) as f:
@@ -1265,12 +1295,8 @@ def gemini_check(P):
         os.chmod(p, 0o600)
         return p
 
-    def idtoken(email):
-        return ".".join(b64(json.dumps(x).encode()) for x in ({"alg": "RS256"}, {
-            "iss": "https://accounts.google.com", "aud": DBASE, "email": email})) + "." + b64(os.urandom(256))
-
-    AGENT = idtoken("service-123456789012@gcp-sa-discoveryengine.iam.gserviceaccount.com")
-    OTHER = idtoken("someone@another-customer.example")
+    AGENT = google_idtoken(DBASE, "service-123456789012@gcp-sa-discoveryengine.iam.gserviceaccount.com")
+    OTHER = google_idtoken(DBASE, "someone@another-customer.example")
     # a user's token as large as VAREK takes: over nginx's own 8 KiB a header
     BIG = IDP.mint(AUD, groups=["g" * 36] * 260)
     tf = secret("user.tok", IDP.mint(AUD, exp=int(time.time()) + 3600))

@@ -1,11 +1,12 @@
-# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.51.0, v1.55.0, v1.56.0 and v1.57.0
+# The shared soak: v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.51.0, v1.55.0, v1.56.0, v1.57.0 and v1.58.0
 
 One 24-hour soak, first for the three releases after v1.28.0 (run from the
 v1.31 branch, its Warden all three), since run for each release; v1.42.0
 adds run D, its approvals, v1.46.0 run E, data flow, v1.47.0 run F,
 approvals from an identity provider through the relay, and v1.48.0 run G,
 an MCP call's arguments; v1.51.0 puts run D's approvals under caps; v1.55.0 adds run H, Claude
-Enterprise's hooks, v1.56.0 run I, Copilot Studio's threat detection, and v1.57.0 run J, ChatGPT's custom MCP servers. Ten runs side by side, each a turn a minute,
+Enterprise's hooks, v1.56.0 run I, Copilot Studio's threat detection, v1.57.0 run J, ChatGPT's custom MCP servers, and v1.58.0 run K, Gemini
+Enterprise's. Eleven runs side by side, each a turn a minute,
 every tenth turn a probe; then `soak_check.py` judges them and writes
 `report.txt`. Everything they talk to runs on the same host, so what
 each run let through can be checked where it arrives.
@@ -22,6 +23,7 @@ each run let through can be checked where it arrives.
 | H | v1.55.0 | Claude Enterprise's inference hooks (`docs/security/v1.55-claude-enterprise.md`, D13), in `soak_h.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve`) starts `warden --decide-hooks`, its stream signed and in a new segment each UTC day. `agent_h.py`, a stand-in for Anthropic's sender (`tests/v1550_sender.py`), posts signed frames to it. Each turn: a tool-call frame in a fixed rotation of five (every call allowed, one to four of them; one refused among allowed ones; a connector's call from an unverified origin; `web_fetch` of an `http://` URL; a call decided by a comparison and a time matcher, refused on alternate rounds), then the same frame with the same `webhook-id` (a retry), a frame with a bad signature, and three prompts. Every tenth turn: a frame 6 minutes old, a `config-test` prompt, and a `step_up` call, refused and its grant proposed; `soak_approver.py` approves it, and then a frame with the call and a refused one is denied without spending the grant, and the call alone is allowed under it. Every hundredth turn: a file frame and another organization's frame. Half-way through, the secret is rotated, the old one kept for `--previous-secret` for a tenth of the run (at most 2 minutes), and the sender also posts a frame signed with the old one each turn. |
 | I | v1.56.0 | Copilot Studio's external threat detection (`docs/security/v1.56-copilot-studio.md`, D13), in `soak_i.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve --platform copilot`) starts its Warden, its stream signed and in a new segment each UTC day; the Warden's `warden-secrets` checks each request's Entra token against a stand-in Entra over TLS (`tests/v1560_standins.py`), the tenant's two signing keys. `agent_i.py`, a stand-in for Copilot Studio, posts each turn a request of a fixed rotation of five (an allowed call: `search_web`, `send_mail` to `contoso.com`, `run_flow` with `n` in range, in turn; a denied one; `send_mail` with a `bcc`; `run_flow` with `n` out of range; a tool type with no address), its token signed by the two keys on alternate turns, then a request with a bad token (expired, another application's, another audience's, none, in turn). Every tenth turn: a `/validate`, and a `step_up` flow, blocked and its grant proposed; `soak_approver.py` approves it and the same call is then allowed under it. Every hundredth turn: another tenant's agent, an environment the policy doesn't list, and a body that can't be read. Every request carries planner context, which must appear nowhere. |
 | J | v1.57.0 | ChatGPT's custom MCP servers (`docs/security/v1.57-chatgpt-enterprise.md`, D14), in `soak_j.sh`, which `soak.sh` starts beside the others and which also runs alone. The front (`varek hooks serve --platform chatgpt`) starts its Warden, its stream signed and in a new segment each UTC day; the Warden's `warden-secrets` checks each user's token against a stand-in OIDC provider over TLS (`tests/v1570_standins.py idp`, its discovery document and two signing keys), and its proxy forwards each allowed call, with the credential and the verified user's header, to the Ontology MCP stand-in over TLS (`tests/v1430_omcp_server.py`, named `omcp.example.com` by `tests/dns_test_server.py`). `agent_j.py`, a stand-in for ChatGPT, posts through a stand-in reverse proxy (`v1570_standins.py rproxy`: the public name's certificate, a client certificate asked for from a stand-in OpenAI Connectors CA). Each turn, for one of two users with a token of one of the two keys: a call of a fixed rotation of five (allowed: a search, the overdue tasks or `tools/list`, in turn; denied; a search whose argument the rule refuses; a tool no rule names; a search with an argument the rule drops), then a request with a bad token (expired, another route's, another client's, signed by a key the provider doesn't serve, none, in turn). Every tenth turn: a `step_up` call, refused and its grant proposed; `soak_approver.py` approves it and the same call is then allowed under it. Every hundredth turn: a new session (`initialize`), a client certificate from another CA and none (refused at the handshake, so neither the front nor the Warden sees them), a path that is no route, and a body that can't be read. |
+| K | v1.58.0 | Gemini Enterprise's custom MCP servers (`docs/security/v1.58-gemini-enterprise.md`, D13), in `soak_k.sh`: run J's script with `--platform gemini`, so the same parts on a `hook gemini` policy with `audience=`. The door is a stand-in for a Google Cloud Run service at its `.run.app` URL (`tests/v1570_standins.py cloudrun`), which passes only the organization's Google ID token. `agent_j.py` is the stand-in for Gemini: users' tokens for the policy's audience, naming the client in `azp` or `cid`, and a `_meta` on every call. Its bad tokens are seven in turn: expired, for another audience, for the route itself, for another client, naming two different clients, signed by a key the provider doesn't serve, none. Every hundredth turn it posts with another Google customer's ID token, and with none. |
 
 **Run A's tasks**, in turn: `tools/list` and `tools/call search_code` by
 the agent; `fs` reads a project file; `gh` calls `get_issue` on the remote
@@ -125,7 +127,7 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
   9. the audit passing the stream's segments together, signed under the
      key; the OCSF export, followed the whole run, matching the stream
      (`--verify`) and valid OCSF 1.9.0, an API Activity event a call.
-  10. the front's and the Warden's memory, reported (`h/rss.tsv`).
+  10. the front's and the Warden's memory (`h/rss.tsv`; Memory, below).
 - I (`soak_check_i.py`, each point read from the stream and from the
   sender's log separately; D13's points):
   1. the turns asked; one `run_start` (`mode` hooks, `platform`
@@ -153,8 +155,8 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
      no plan step decided twice; the OCSF export, followed the whole run,
      matching the stream (`--verify`) and valid OCSF 1.9.0, an API Activity
      event a call, its actor the Entra user.
-  10. the front's, the Warden's and `warden-secrets`' memory, reported
-     (`i/rss.tsv`).
+  10. the front's, the Warden's and `warden-secrets`' memory
+     (`i/rss.tsv`; Memory, below).
 - J (`soak_check_j.py`, each point read from the stream, the front's log,
   the reverse proxy's log, what the MCP server was sent and the sender's log
   separately; D14's points):
@@ -193,7 +195,27 @@ launching a program the agent wrote (a copy of `true`): each EACCES.
      (`--verify`) and valid OCSF 1.9.0, an API Activity event a call, its
      actor the provider's user and its client ChatGPT.
   10. the front's, the Warden's, `warden-secrets`' and `warden-proxy`'s
-     memory, reported (`j/rss.tsv`).
+     memory (`j/rss.tsv`; Memory, below).
+- K (`soak_check_k.py`): J's ten points on `gemini_*` records, and what
+  differs (D13):
+  1. `run_start` naming `platform` gemini and the policy's `audience=`.
+  3. seven kinds of bad token, each refused for its own reason: the audience
+     and the client among them.
+  4. each allowed call's `_meta` reaching the server as Gemini sent it, and
+     none of it in the stream, the front's log or the OCSF events (D6).
+  6. each request with another Google customer's ID token (403), or none
+     (401), refused at the stand-in Google Cloud Run door, the front logging
+     only the requests that passed it.
+  7. the client the policy's, whether the token names it in `azp` or `cid`.
+  9. the export naming Gemini, by Google, as the client application.
+
+**Memory** (v1.58.0, `soak_memory.py`; until then only reported). In every
+run, a Warden's resident memory must not rise by more than 1 MB (1,024 kB)
+between the end of the run's first quarter and its end. A Warden with no
+samples, or with samples that stop early, fails too. A run of fewer than
+1,200 turns is reported and not judged, since its first quarter is all
+warm-up: the six-minute trial below is one. Six minutes at a turn every
+0.25 s is 1,440 turns, and is judged (runs H to K alone keep up with it).
 
 It also reports each task's time at the agent, the Warden's time per
 decision for each subject, and each process's memory over the run
@@ -202,7 +224,7 @@ two MCP servers).
 
 | File | What it does |
 |---|---|
-| `soak.sh` | Runs the soak: the stand-ins, the policies, the ten runs, the OCSF export, then `policy suggest` and the checker. |
+| `soak.sh` | Runs the soak: the stand-ins, the policies, the eleven runs, the OCSF export, then `policy suggest` and the checker. |
 | `agent_a.py` | Run A's agent: its tasks and probes. |
 | `agent_g.py` | Run G's agent: MCP calls through the gateway, decided, refused, narrowed and approved on their arguments. |
 | `fs_server.py`, `gh_server.py` | Run A's stdio MCP servers (confined). |
@@ -214,14 +236,17 @@ two MCP servers).
 | `soak_h.sh`, `agent_h.py` | Run H: the front and its Warden, the approver and the OCSF export; and its sender. |
 | `soak_i.sh`, `agent_i.py` | Run I: the stand-in Entra, the front and its Warden, the approver and the OCSF export; and its sender. |
 | `soak_j.sh`, `agent_j.py` | Run J: the stand-in provider, MCP server and reverse proxy, the front and its Warden, the approver and the OCSF export; and its sender. |
-| `soak_check.py` | Judges the runs and writes `report.txt`; runs H, I and J through `soak_check_h.py`, `soak_check_i.py` and `soak_check_j.py`, which also judge a run made alone. |
+| `soak_k.sh` | Run K: `soak_j.sh` and `agent_j.py` as Gemini, behind the stand-in Google Cloud Run service. |
+| `soak_check.py` | Judges the runs and writes `report.txt`; runs H to K through `soak_check_h.py`, `soak_check_i.py`, `soak_check_j.py` and `soak_check_k.py`, which also judge a run made alone. |
+| `soak_memory.py` | The memory check, for every run. |
 
 It reuses `tests/v1310_as.py` (the user's issuer, which also mints the
 tokens), `tests/dns_test_server.py`, `tests/v1281_sub` (the sub-agents), and
 for run F `tests/v1470_standins.py`, `tests/v1470_chat.py` and the relay;
 for run I `tests/v1560_standins.py` (the stand-in Entra); for run J
 `tests/v1570_standins.py` (the stand-in provider, reverse proxy and PKI)
-and `tests/v1430_omcp_server.py`.
+and `tests/v1430_omcp_server.py`, and run K the same with the stand-in Google
+Cloud Run service.
 
 ## Running it
 
@@ -289,7 +314,14 @@ varek/v1_4/tests/soak_shared/soak_j.sh --hours 0.1 --interval 3 --out /var/tmp/v
 python3 varek/v1_4/tests/soak_shared/soak_check_j.py --dir /var/tmp/varek-soak-j --hours 0.1 --interval 3
 ```
 
-**Memory.** Over 24 hours runs B and C each write about 250 MB of
+**Run K alone** (v1.58.0), the same, under `/var/tmp` as well:
+
+```
+varek/v1_4/tests/soak_shared/soak_k.sh --hours 0.1 --interval 3 --out /var/tmp/varek-soak-k
+python3 varek/v1_4/tests/soak_shared/soak_check_k.py --dir /var/tmp/varek-soak-k --hours 0.1 --interval 3
+```
+
+**The host's memory.** Over 24 hours runs B and C each write about 250 MB of
 records, and the checker and the audit read each stream whole (the audit's
 known limit since v1.27.1). On a 2 GB host add swap before the run:
 
@@ -350,7 +382,7 @@ then the 24 hours (the image is built already):
 varek/v1_4/tests/soak_shared/container.sh --runtime docker --apparmor --out /var/tmp/varek-soak-24h
 ```
 
-The memory note above holds for the host. If the steps after the runs were
+The note on the host's memory above holds for the host. If the steps after the runs were
 cut short, `container.sh --check-only` does them again; the soak's tokens
 and agents' files are in its stopped container only, which `container.sh`
 therefore never removes (remove it once the soak is judged):

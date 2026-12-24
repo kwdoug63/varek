@@ -62,7 +62,7 @@ The run, for the release (both charts pulled from
 `oci://ghcr.io/kwdoug63/charts`; or `--chart` and `--crds` for local ones):
 
 ```sh
-packaging/helm/certification/verify_on_openshift.sh --version 1.57.0 --out ~/chart-verifier-1.57.0 # end
+packaging/helm/certification/verify_on_openshift.sh --version 1.58.0 --out ~/chart-verifier-1.58.0 # end
 ```
 
 Before it changes anything it refuses a cluster that is not OpenShift, a

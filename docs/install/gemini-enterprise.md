@@ -405,11 +405,26 @@ Add each server's `mcp gateway` line, credential and rules, restart, and connect
 - **The Warden's stream** has one `gemini_request` record per request: its answer and rule, the route and server, the token's issuer, `sub`, `email`, client, `exp` and the SHA-256s of its `jti` and of the token, never the token. The call's `net.mcp` record carries the decision, the `gemini_request` number and the `sub`. Its `proxy_close` carries the server's status and the answer's SHA-256.
 - **A 401 on every call** is most often the audience or the client. The Warden's record says which check failed.
 - **Keys.** Your provider rolls its signing keys. A token signed with a new key fetches them again, at most once a minute. Nothing needs restarting.
-- **The audit and the OCSF export** read Gemini streams once this release's step 4 lands. Until then `varek_audit.py` fails such a stream rather than passing it.
+- **The audit.** Give the audit the policy, the key the stream is signed with (if you added `--sign-key`), and the stream's segments in order (`hooks.PID.jsonl`, then `.jsonl.2`, `.jsonl.3`, a segment each UTC day):
+
+  ```bash
+  python3 /opt/varek/tools/varek_audit.py --policy /etc/varek/gemini.policy --checker /opt/varek/tools/vdp_cert_check \
+      --pubkey /etc/varek/stream.key.pub /var/lib/varek/gemini/hooks.PID.jsonl /var/lib/varek/gemini/hooks.PID.jsonl.2
+  ```
+
+  It checks each call as any gateway call: its certificate, each grant's use, each refusal asked of the policy again, the arguments and narrowing read again. It also checks:
+  - `run_start` against the policy's `hook gemini` line, its audience and clients included, and its gateways and their routes;
+  - each request's answer against its rule and route, with none missing;
+  - that a refused token has no user and no connection, and a forwarded one the policy's issuer, a client of `clients=` and a token not expired;
+  - that each connection is a forwarded request's, dialed only to its route's server, with at most one call, by that request's user;
+  - that nothing of a call's `_meta` is recorded.
+
+  It ends `varek_audit: PASS`, or, for a dry run, `VERIFIED: DRY RUN, NOT ENFORCED` (exit 3). "N connection(s) ended before a request was read" is not a fault: the front was given a connection and sent no whole request on it, for example because it was restarted. Nothing was decided or forwarded.
+- **To a SIEM.** `varek_ocsf.py --follow /var/lib/varek/gemini/hooks.PID.jsonl --policy ... --checker ... -o events.jsonl` follows the stream across its segments. Each call becomes an OCSF API Activity event: your provider's user (`sub` and email) is its actor, Gemini is the application, with the client's ID, and your MCP server is its destination. Each request is an event too, allowed when forwarded and denied otherwise, so a burst of refused tokens shows in the SIEM.
 
 ## Trying it on one host, without Google
 
-`tests/v1570_chatgpt.py ... gemini` in the source tree (`make test-v1580`) runs all of it as root, with stand-ins: an identity provider over TLS, an MCP server over TLS, a stand-in Google Cloud Run that asks for an ID token, and the front and the Warden, as the units run them and as one command. Behind the stand-in it runs real nginx, with the door's own configuration and both of this guide's.
+`tests/v1570_chatgpt.py ... gemini` in the source tree (`make test-v1580`) runs all of it as root, with stand-ins: an identity provider over TLS, an MCP server over TLS, a stand-in Google Cloud Run that asks for an ID token, and the front and the Warden, as the units run them and as one command. Behind the stand-in it runs real nginx, with the door's own configuration and both of this guide's. `tests/soak_shared/soak_k.sh` runs the stand-ins for hours, a stand-in Gemini posting through the stand-in Google Cloud Run every interval, and `soak_check_k.py` judges the run (`tests/soak_shared/README.md`).
 
 A trial can also run without systemd: `varek hooks serve --platform gemini --policy FILE --streams DIR --warden-socket PATH` starts the Warden itself and stops it with the front.
 
@@ -419,7 +434,7 @@ A trial can also run without systemd: `varek hooks serve --platform gemini --pol
 - **No identity provider with opaque access tokens**, Google's own sign-in included.
 - **With door (b), the user's token is the only check** on who is calling.
 - **One `audience=` covers every route of the policy.** Leave it out, or give each server its own policy, front and Warden, to keep a token to one server.
-- **No rules by user.** Each record names the user, and `user-header=` tells the server.
+- **No rules by user** in v1.58. Each record names the user, and `user-header=` tells the server.
 - **Responses are not decided** (D6). A tool that returns secrets returns them to Gemini.
 - **No holds:** `step_up` is refused at once and its grant proposed; the user asks again once it's approved.
 - **The dry run can't hold credentials**, so stage 1 needs a server that takes VAREK's calls without one.

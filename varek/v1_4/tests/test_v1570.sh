@@ -64,7 +64,9 @@
 #      asks for a client certificate from a stand-in OpenAI CA: PASS with
 #      one, a token and --front, FAIL with another CA's, FAIL where no
 #      certificate is asked for unless --no-mtls, FAIL on another issuer;
-#      and a signed run (--sign-key), for section 8.
+#      and a signed run (--sign-key), for section 8. v1.58 step 4: a
+#      connection its front sends no whole request on, or that is unused when
+#      the Warden stops, is recorded.
 #   8. step 4 (tests/v1570_audit.py): `varek_audit` on those streams (D10):
 #      each request numbered, answered by its answer's rule, on a route of the
 #      policy or not_found, a token that failed with no claims and no
@@ -76,7 +78,7 @@
 #      again, arguments and narrowing read again), its close with the
 #      server's status and the answer's SHA-256; run_start and run_end a
 #      ChatGPT run's; the dry run verified, not enforced; the signed run
-#      under its pinned key. Then 23 forgeries, each refused. The OCSF export
+#      under its pinned key. Then 27 forgeries, each refused. The OCSF export
 #      (each call an API Activity event, the IdP's user the actor, ChatGPT the
 #      client, the upstream the destination; each request an event), valid
 #      OCSF 1.9.0 and --verify'd.

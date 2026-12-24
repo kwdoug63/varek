@@ -26,8 +26,9 @@
 #      (tests/tables_test.c); a call under a single_use line, proposed,
 #      approved, made and asked for again within one second, and two such
 #      calls held within one second: each approval taken, each allowing one
-#      read, the audit passing (tests/v1580_single_use.py; v1.57.0 refused
-#      the second approval). Step 2: an approval that reaches the Warden with
+#      read, the audit passing, and the Warden's heap within 2 MB, a grant's
+#      working memory given back (tests/v1580_single_use.py; v1.57.0 refused
+#      the second approval, and its heap kept 6.7 MB). Step 2: an approval that reaches the Warden with
 #      an identical call from another process goes to the held call it was
 #      given for (tests/v1580_twin.py; until v1.58 the other took it); a
 #      person who may approve nothing reads the Warden's reason in `varek`,
@@ -58,6 +59,18 @@
 #      --platform gemini`: a service open to anyone, a wrong account, a wrong
 #      audience, an opaque token and a provider whose document is wrong each
 #      FAIL, and it prints the values to enter in Google's console (D9).
+#   9. step 4, `varek audit` and the OCSF export (D10; tests/v1570_audit.py
+#      ... gemini), as test_v1570.sh's section 8, on sections 3 to 8's
+#      streams: each passes; a run whose front sent nothing on connections it
+#      was handed passes, each counted; run_start's audience another than the
+#      policy's, or none, a field of another platform's or of a call's _meta,
+#      and each forgery of v1.57's are refused; the export names Gemini, by
+#      Google, as the client application.
+#   10. step 4, the cross-check (tests/v1570_cross.py ... gemini), as
+#      test_v1570.sh's section 9: 240 random calls through a hook gemini
+#      Warden and a local agent's gateway run: the same decisions.
+#   11. step 4, the soak's memory check (D13; tests/v1580_soak.py): a Warden
+#      that rises by more than 1 MB after a run's first quarter fails it.
 #
 #   test_v1580.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -288,8 +301,28 @@ if [ -n "${GMP:-}" ]; then
     n=$((n + ${k:-0}))
     [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_chatgpt.py gemini did not finish"; tail -5 "$OUT/gemini.log"; }; }
 else
-    skip "sections 3 to 8 (they need root, ./warden, warden-proxy, warden-hooks and warden-secrets built, and the cryptography package)"
+    skip "sections 3 to 10 (they need root, ./warden, warden-proxy, warden-hooks and warden-secrets built, and the cryptography package)"
 fi
+
+# 9 to 11: step 4 (each script prints its own section)
+part() {     # part NAME PID: a script run in the background, its output in NAME.log, its checks counted
+    wait "$2"; r=$?
+    grep -v "^$1:" "$OUT/$1.log"
+    k="$(sed -n "s/^$1: \([0-9]*\) checks.*/\1/p" "$OUT/$1.log")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/$1.py did not finish"; tail -5 "$OUT/$1.log"; }; }
+}
+if [ -n "${GMP:-}" ]; then
+    python3 -I "$HERE/tests/v1570_audit.py" "$OUT/gemini" "$OUT/audit" gemini > "$OUT/v1570_audit.log" 2>&1 &
+    AUP=$!
+    # SEED=N repeats one
+    python3 -I "$HERE/tests/v1570_cross.py" "$WARDEN" "$OUT/cross" gemini > "$OUT/v1570_cross.log" 2>&1 &
+    CRP=$!
+    part v1570_audit "$AUP"
+    part v1570_cross "$CRP"
+fi
+python3 -I "$HERE/tests/v1580_soak.py" "$OUT/soak" > "$OUT/v1580_soak.log" 2>&1 &
+part v1580_soak $!
 
 [ "$fail" = 0 ] && echo "test_v1580: all $n passed" || echo "test_v1580: FAILED ($n checks)"
 exit "$fail"

@@ -28,7 +28,9 @@ Warden's stream and from the sender's own log (agent_h.py) separately:
      the deadline;
   9. the audit passes the stream, its segments together; the OCSF export
      followed the whole run, matches it (--verify) and is valid OCSF 1.9.0;
- 10. memory, reported (rss.tsv), not judged.
+ 10. memory (rss.tsv, soak_memory.py; judged from v1.58.0): the Warden's
+     rises by no more than 1 MB between the end of the first quarter and
+     the end of the run.
 
 As a module, soak_check.py calls check_h(a, say, problems, D) on D/h. On
 its own (a trial of run H alone, soak_h.sh's DIR):
@@ -48,6 +50,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import soak_memory  # noqa: E402
+
 V14 = os.path.abspath(os.path.join(HERE, "..", ".."))
 TOOLS = os.path.join(V14, "tools")
 TENANT = "0b6c2f1e-4a1d-4c5e-9f00-1234567890ab"
@@ -381,17 +386,8 @@ def judge(a, say, problems, W, pubkey=None):
         P(f"H: {len(api)} API Activity events for {len(calls)} calls")
 
     # ---- 10. memory -----------------------------------------------------------------------------
-    try:
-        lines = open(os.path.join(W, "rss.tsv")).read().splitlines()
-        head = lines[0].split("\t")
-        rows = [ln.split("\t") for ln in lines[1:]]
-        for i, name in enumerate(head[1:], 1):
-            xs = [int(r[i]) for r in rows if len(r) > i and r[i].isdigit()]
-            if xs:
-                say(f"  10. memory, {name}: {xs[0]} kB at the start, {max(xs)} kB at most, {xs[-1]} kB at the end "
-                    f"({len(xs)} samples)")
-    except (OSError, IndexError):
-        say("  10. memory: no h/rss.tsv")
+    soak_memory.judge(os.path.join(W, "rss.tsv"), say, problems, "H", ["warden_h"], a.hours, a.interval,
+                      "  10. ")
 
 
 def main():

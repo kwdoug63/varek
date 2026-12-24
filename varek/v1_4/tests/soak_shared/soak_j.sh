@@ -21,6 +21,9 @@
 #   sudo varek/v1_4/tests/soak_shared/soak_j.sh --hours 0.1 --interval 3 --out DIR [--sign-key KEY]
 #   python3 varek/v1_4/tests/soak_shared/soak_check_j.py --dir DIR --hours 0.1 --interval 3
 #
+# v1.58.0: run K, Gemini Enterprise's custom MCP servers, is this script with
+# --platform gemini (soak_k.sh, which says what differs).
+#
 # Without --sign-key it makes a key of its own (DIR/sec/j.key), so the
 # stream is always signed. It writes DIR/: policy.txt, front.jsonl (the
 # front's log), streams/hooks.PID.jsonl[.N] (the Warden's stream, a segment
@@ -31,42 +34,49 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 V14="$(cd "$HERE/../.." && pwd)"
-HOURS=24 INTERVAL=60 OUT="" KEY=""
+HOURS=24 INTERVAL=60 OUT="" KEY="" PLAT=chatgpt
 while [ $# -gt 0 ]; do
     case "$1" in
         --hours) HOURS="$2"; shift 2 ;;
         --interval) INTERVAL="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --sign-key) KEY="$2"; shift 2 ;;
+        --platform) PLAT="$2"; shift 2 ;;
         *) echo "soak_j.sh: unknown option $1"; exit 2 ;;
     esac
 done
-[ "$(id -u)" = 0 ] || { echo "soak_j.sh: run as root (the Warden starts warden-secrets and warden-proxy as their own users; the approver answers on its socket as root)"; exit 2; }
-[ -n "$OUT" ] || { echo "soak_j.sh: give --out DIR"; exit 2; }
+case "$PLAT" in
+    chatgpt) L=j BASE="https://varek.example.com" AUD="" REQ=1.57 WHAT="v1.57.0's ChatGPT custom MCP servers"
+             DOOR="the reverse proxy" ;;
+    gemini)  L=k BASE="https://varek-gemini-door-123456789012.us-central1.run.app" AUD="api://varek-soak" REQ=1.58
+             WHAT="v1.58.0's Gemini Enterprise custom MCP servers" DOOR="the Google Cloud Run stand-in" ;;
+    *) echo "soak_j.sh: --platform chatgpt or gemini, not $PLAT"; exit 2 ;;
+esac
+ME="soak_$L.sh" RUN="run $(echo "$L" | tr a-z A-Z)" CLIENT="$PLAT-connector-1"
+[ "$(id -u)" = 0 ] || { echo "$ME: run as root (the Warden starts warden-secrets and warden-proxy as their own users; the approver answers on its socket as root)"; exit 2; }
+[ -n "$OUT" ] || { echo "$ME: give --out DIR"; exit 2; }
 for b in warden warden-hooks warden-secrets warden-proxy tools/varek_keygen tools/vdp_cert_check; do
-    [ -x "$V14/$b" ] || { echo "soak_j.sh: build first: make -C $V14 all"; exit 2; }
+    [ -x "$V14/$b" ] || { echo "$ME: build first: make -C $V14 all"; exit 2; }
 done
 python3 -I -c 'import cryptography' 2>/dev/null ||
-    { echo "soak_j.sh: the stand-ins need Python's cryptography package (apt-get install python3-cryptography)"; exit 2; }
+    { echo "$ME: the stand-ins need Python's cryptography package (apt-get install python3-cryptography)"; exit 2; }
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
-    echo "soak_j.sh: $OUT is not empty: give run J a directory of its own"; exit 2
+    echo "$ME: $OUT is not empty: give $RUN a directory of its own"; exit 2
 fi
 SECS=$(python3 -c "print(int(float('$HOURS') * 3600))")
 mkdir -p "$OUT/streams" "$OUT/sec" "$OUT/idp" "$OUT/rp" "$OUT/up"
 chmod 755 "$OUT" "$OUT/idp" "$OUT/up"; chmod 700 "$OUT/sec" "$OUT/streams" "$OUT/rp"
-CLIENT="chatgpt-connector-1"
-BASE="https://varek.example.com"
 PIDS=""
 stop() { for p in $PIDS; do kill "$p" 2>/dev/null; done; }
 trap stop EXIT
 
 # the MCP server: its certificate from a test CA (in the Warden's --trust-bundle), on the host's address
 python3 -I "$V14/tests/v1570_standins.py" upstream "$OUT/up" > "$OUT/up.out" 2>&1 ||
-    { cat "$OUT/up.out"; echo "soak_j.sh: no certificate for the MCP server"; exit 1; }
+    { cat "$OUT/up.out"; echo "$ME: no certificate for the MCP server"; exit 1; }
 HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
 PS=$(python3 -c "import socket; s = socket.socket(); s.bind(('$HOSTIP', 0)); print(s.getsockname()[1])")
 DP=$(python3 -I "$V14/tests/v1570_standins.py" dnsport)     # free on UDP and TCP
-[ -n "$DP" ] || { echo "soak_j.sh: no free port for the DNS stand-in"; exit 1; }
+[ -n "$DP" ] || { echo "$ME: no free port for the DNS stand-in"; exit 1; }
 python3 -c "import os, sys; print('omcp-token-' + os.urandom(12).hex())" > "$OUT/up/tok"
 chmod 600 "$OUT/up/tok"
 python3 -I "$V14/tests/v1430_omcp_server.py" --host "$HOSTIP" --port "$PS" --path /mcp/app1 \
@@ -84,17 +94,17 @@ for _ in $(seq 200); do
     [ -s "$OUT/idp/iss" ] && [ -e "$OUT/up/dns.ready" ] && python3 -c "import socket; socket.create_connection(('$HOSTIP', $PS), 0.2)" 2>/dev/null && break
     sleep 0.1
 done
-[ -s "$OUT/idp/iss" ] || { cat "$OUT/idp.out"; echo "soak_j.sh: the stand-in provider did not start"; exit 1; }
-[ -e "$OUT/up/dns.ready" ] || { cat "$OUT/up/dns.log"; echo "soak_j.sh: the DNS stand-in did not start"; exit 1; }
+[ -s "$OUT/idp/iss" ] || { cat "$OUT/idp.out"; echo "$ME: the stand-in provider did not start"; exit 1; }
+[ -e "$OUT/up/dns.ready" ] || { cat "$OUT/up/dns.log"; echo "$ME: the DNS stand-in did not start"; exit 1; }
 python3 -c "import socket; socket.create_connection(('$HOSTIP', $PS), 1)" 2>/dev/null ||
-    { cat "$OUT/up/srv.log"; echo "soak_j.sh: the MCP server did not start"; exit 1; }
+    { cat "$OUT/up/srv.log"; echo "$ME: the MCP server did not start"; exit 1; }
 ISS="$(cat "$OUT/idp/iss")"
 GU="https://omcp.example.com:$PS/mcp/app1"
 ROUTE="$BASE/omcp.example.com:$PS/mcp/app1"
 cat > "$OUT/policy.txt" <<EOF
-# the shared soak, run J (soak_j.sh): v1.57.0's ChatGPT custom MCP servers
-require warden 1.57
-hook chatgpt issuer=$ISS base=$BASE clients=$CLIENT user-header=X-Varek-User
+# the shared soak, $RUN ($ME): $WHAT
+require warden $REQ
+hook $PLAT issuer=$ISS base=$BASE ${AUD:+audience=$AUD }clients=$CLIENT user-header=X-Varek-User
 credential tok from file:$OUT/up/tok audience=$GU opaque
 mcp gateway $GU
 allow mcp $GU initialize credential=tok
@@ -107,11 +117,11 @@ step_up mcp $GU tools/call create-osdk-todo-task arg /project_id in ["ENG"] cred
 EOF
 chmod 644 "$OUT/policy.txt"
 if [ -z "$KEY" ]; then
-    KEY="$OUT/sec/j.key"
+    KEY="$OUT/sec/$L.key"
     "$V14/tools/varek_keygen" "$KEY" > "$OUT/keygen.out" 2>&1 || { cat "$OUT/keygen.out"; exit 1; }
 fi
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-python3 -I "$V14/tools/varek_hooks.py" serve --platform chatgpt --warden-socket "$OUT/sec/w.sock" \
+python3 -I "$V14/tools/varek_hooks.py" serve --platform "$PLAT" --warden-socket "$OUT/sec/w.sock" \
     --listen "127.0.0.1:$PORT" --log "$OUT/front.jsonl" \
     --policy "$OUT/policy.txt" --streams "$OUT/streams" --warden-arg=--sign-key "--warden-arg=$KEY" \
     "--warden-arg=--secrets-conf" "--warden-arg=$OUT/idp/conf" \
@@ -126,14 +136,19 @@ for _ in $(seq 300); do
 done
 ST="$(ls "$OUT"/streams/hooks.*.jsonl 2>/dev/null | head -1)"
 if ! grep -q '"event":"listening"' "$OUT/front.jsonl" 2>/dev/null || [ -z "$ST" ]; then
-    cat "$OUT/front.err"; echo "soak_j.sh: the front or its Warden did not start"
+    cat "$OUT/front.err"; echo "$ME: the front or its Warden did not start"
     kill "$WFR" 2>/dev/null; exit 1
 fi
-# the reverse proxy: the public name's certificate, a client certificate from the stand-in OpenAI CA
-python3 -I "$V14/tests/v1570_standins.py" rproxy "$OUT/rp" "$PORT" > "$OUT/rp.out" 2>&1 &
+# the reverse proxy: the public name's certificate, a client certificate from the stand-in OpenAI CA; or
+# (gemini) the stand-in Google Cloud Run service, which asks for the organization's Google ID token
+if [ "$PLAT" = gemini ]; then
+    python3 -I "$V14/tests/v1570_standins.py" cloudrun "$OUT/rp" "$PORT" "${BASE#https://}" > "$OUT/rp.out" 2>&1 &
+else
+    python3 -I "$V14/tests/v1570_standins.py" rproxy "$OUT/rp" "$PORT" > "$OUT/rp.out" 2>&1 &
+fi
 WRP=$!; PIDS="$PIDS $WRP"
 for _ in $(seq 200); do [ -s "$OUT/rp/port" ] && break; sleep 0.1; done
-[ -s "$OUT/rp/port" ] || { cat "$OUT/rp.out"; echo "soak_j.sh: the reverse proxy did not start"; kill "$WFR"; exit 1; }
+[ -s "$OUT/rp/port" ] || { cat "$OUT/rp.out"; echo "$ME: $DOOR did not start"; kill "$WFR"; exit 1; }
 RPP="$(cat "$OUT/rp/port")"
 WPID="$(pgrep -f "^$V14/warden $OUT/policy.txt --decide-hooks" | head -1)"
 # warden-secrets and warden-proxy leave the Warden (their parent is init):
@@ -146,16 +161,16 @@ python3 "$V14/tools/varek_ocsf.py" --follow "$ST" --policy "$OUT/policy.txt" --c
     -o "$OUT/events.jsonl" > "$OUT/ocsf.out" 2>&1 &
 WO=$!
 SAMPLE=$(python3 -c "print(max(int(10 * float('$INTERVAL')), 30))")
-( printf 't\tfront_j\twarden_j\tsecrets_j\tproxy_j\n'
+( printf 't\tfront_%s\twarden_%s\tsecrets_%s\tproxy_%s\n' "$L" "$L" "$L" "$L"
   rss() { [ -n "$1" ] && ps -o rss= -p "$1" 2>/dev/null | tr -d ' '; }
   while kill -0 "$WFR" 2>/dev/null; do
       printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(rss "$WFR")" "$(rss "$WPID")" "$(rss "$SPID")" "$(rss "$PPID_")"
       sleep "$SAMPLE"
   done ) > "$OUT/rss.tsv" &
 WR=$!; PIDS="$PIDS $WR"
-echo "soak_j.sh: run J, $HOURS h, a turn every $INTERVAL s, the reverse proxy on 127.0.0.1:$RPP to the front on 127.0.0.1:$PORT, the route $ROUTE, into $OUT"
+echo "$ME: $RUN, $HOURS h, a turn every $INTERVAL s, $DOOR on 127.0.0.1:$RPP to the front on 127.0.0.1:$PORT, the route $ROUTE, into $OUT"
 python3 -I "$HERE/agent_j.py" --url "https://127.0.0.1:$RPP" --pki "$OUT/rp" --idp "$OUT/idp" --client "$CLIENT" \
-    --route "$ROUTE" --approvals "$OUT/approvals.jsonl" --interval "$INTERVAL" --seconds "$SECS" \
+    --platform "$PLAT" ${AUD:+--audience "$AUD"} --route "$ROUTE" --approvals "$OUT/approvals.jsonl" --interval "$INTERVAL" --seconds "$SECS" \
     --out "$OUT/agent.jsonl" > "$OUT/agent.out" 2>&1
 RJ=$?
 kill -TERM "$WFR" 2>/dev/null
@@ -165,5 +180,5 @@ for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 stop
 trap - EXIT
-[ -e "$KEY.pub" ] && cp "$KEY.pub" "$OUT/j.key.pub"
-echo "soak_j.sh: run J finished (the sender exit $RJ, the front exit $RF)"
+[ -e "$KEY.pub" ] && cp "$KEY.pub" "$OUT/$L.key.pub"
+echo "$ME: $RUN finished (the sender exit $RJ, the front exit $RF)"

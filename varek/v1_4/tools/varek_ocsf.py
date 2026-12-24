@@ -99,6 +99,9 @@ import varek_cyclonedx as cdx      # noqa: E402  the stream's parser and chain c
 OCSF_VERSION = "1.9.0"
 PROFILES = ["security_control", "ai_operation", "host"]
 VENDOR = "Sober Agentic Infrastructure, Inc."
+# v1.57 step 4 (v1.58 step 4): the platforms whose calls the Warden forwards, by
+# run_start's platform: (its records' prefix, its name, its AI provider)
+GPT_PLATFORMS = {"chatgpt": ("chatgpt_", "ChatGPT", "OpenAI"), "gemini": ("gemini_", "Gemini", "Google")}
 HOLD = 64                          # records an event waits at most for what folds into it
 
 # class: (class_uid, category_uid, class_name, category_name)
@@ -283,7 +286,7 @@ class Exporter:
         self.grant_prop = {}           # grant id -> its proposal
         self.pid_obo = {}              # agent_pid -> the obo of its last decision
         self.conn_obo = {}             # proxy_conn -> the obo of its connection's decisions
-        self.gpt = {}                  # v1.57 step 4: chatgpt_request number -> its record (the token's claims)
+        self.gpt = {}                  # v1.57 step 4: PLATFORM_request number -> its record (the token's claims)
         self.gpt_conn = {}             # v1.57 step 4: proxy_conn -> its forwarded request's number
         self.queue = []                # [event, waiting-for key or None, records left to wait]
         self.n = 0                     # chained records seen
@@ -486,29 +489,37 @@ class Exporter:
             self._hook_who(ev, rec)
         elif rec.get("hook") == "copilot":
             self._copilot_who(ev, rec)
-        elif (self.rs or {}).get("platform") == "chatgpt":              # v1.57 step 4 (D10)
+        elif (self.rs or {}).get("platform") in (*GPT_PLATFORMS,):      # v1.57 step 4 (D10), v1.58 step 4
             self._gpt_who(ev, rec)
         self._decision(ev, rec)
         if rec.get("hook") in ("claude", "copilot") and rec.get("hook_why") and rec.get("decision_final") != "ALLOW":
             ev["status_detail"] = str(rec["hook_why"])
         return ev
 
-    # ---- v1.57 step 4 (D10): ChatGPT's calls ----
+    # ---- v1.57 step 4 (D10): ChatGPT's calls (v1.58 step 4: and Gemini's) ----
+
+    def _gpt_plat(self):
+        """the run's platform: its records' prefix, its name in a sentence,
+        its AI provider (v1.58, D10: a gemini run's gemini_* are a chatgpt
+        run's chatgpt_*)"""
+        return GPT_PLATFORMS.get(str((self.rs or {}).get("platform"))) or GPT_PLATFORMS["chatgpt"]
 
     def _gpt_actor(self, q):
         """the user the request's token names (its issuer's sub, and email),
-        with ChatGPT, as the token's client, the application acting for them"""
-        actor = {"app_name": "ChatGPT"}
-        if q.get("chatgpt_client"):
-            actor["app_uid"] = str(q["chatgpt_client"])
-        if q.get("chatgpt_sub"):
-            user = {"type_id": 1, "type": "User", "uid": str(q["chatgpt_sub"])}
-            if q.get("chatgpt_email"):
-                user["email_addr"] = str(q["chatgpt_email"])
-                user["name"] = str(q["chatgpt_email"])
+        with ChatGPT (or Gemini), as the token's client, the application
+        acting for them"""
+        p, who, _ = self._gpt_plat()
+        actor = {"app_name": who}
+        if q.get(p + "client"):
+            actor["app_uid"] = str(q[p + "client"])
+        if q.get(p + "sub"):
+            user = {"type_id": 1, "type": "User", "uid": str(q[p + "sub"])}
+            if q.get(p + "email"):
+                user["email_addr"] = str(q[p + "email"])
+                user["name"] = str(q[p + "email"])
             actor["user"] = user
-        if q.get("chatgpt_iss"):
-            actor["idp"] = {"uid": str(q["chatgpt_iss"]), "name": str(q["chatgpt_iss"])}
+        if q.get(p + "iss"):
+            actor["idp"] = {"uid": str(q[p + "iss"]), "name": str(q[p + "iss"])}
         if q.get("mcp_session_id"):
             actor["session"] = {"uid": str(q["mcp_session_id"])}
         return actor
@@ -517,53 +528,56 @@ class Exporter:
         """a decision on a ChatGPT call's connection: the actor is the user
         its request's token names, the client ChatGPT (src_endpoint, and the
         agent, OpenAI its provider), the destination the upstream server; the
-        delegation is the user's token, by its SHA-256 (never the token)"""
-        n = rec.get("chatgpt_request")
+        delegation is the user's token, by its SHA-256 (never the token).
+        v1.58: Gemini and Google in their place in a gemini run"""
+        p, who, maker = self._gpt_plat()
+        n = rec.get(p + "request")
         if type(n) is not int:
             n = self.gpt_conn.get(rec.get("proxy_conn"))
         q = self.gpt.get(n) or {}
         ev["actor"] = self._gpt_actor(q)
-        if q.get("chatgpt_token_sha256"):
-            d = {"uid": str(q["chatgpt_token_sha256"])}
-            if q.get("chatgpt_iss"):
-                d["issuer_uid"] = str(q["chatgpt_iss"])
+        if q.get(p + "token_sha256"):
+            d = {"uid": str(q[p + "token_sha256"])}
+            if q.get(p + "iss"):
+                d["issuer_uid"] = str(q[p + "iss"])
             ev["delegation"] = d
-        ev["src_endpoint"] = {"name": "ChatGPT", "svc_name": "chatgpt"}
-        ag = {"name": "chatgpt", "type_id": 99, "type": "Other", "ai_model": {"name": "chatgpt", "ai_provider": "OpenAI"}}
+        ev["src_endpoint"] = {"name": who, "svc_name": p[:-1]}
+        ag = {"name": p[:-1], "type_id": 99, "type": "Other", "ai_model": {"name": p[:-1], "ai_provider": maker}}
         if rec.get("openai_session"):
             ag["instance_uid"] = str(rec["openai_session"])
         ev["ai_agent"] = ag
         v = ev["unmapped"]["varek"]
-        v["chatgpt"] = {k[8:]: q[k] for k in q if k.startswith("chatgpt_")}
-        v["chatgpt"].update({k: rec[k] for k in ("chatgpt_request", "chatgpt_sub", "openai_subject", "openai_session")
-                             if k in rec})
+        v[p[:-1]] = {k[len(p):]: q[k] for k in q if k.startswith(p)}
+        v[p[:-1]].update({k: rec[k] for k in (p + "request", p + "sub", "openai_subject", "openai_session")
+                          if k in rec})
         if q.get("mcp_session_id"):
-            v["chatgpt"]["mcp_session_id"] = q["mcp_session_id"]
+            v[p[:-1]]["mcp_session_id"] = q["mcp_session_id"]
 
     def _gpt_request_event(self, rec):
         """a ChatGPT request as the Warden answered it (D3, D12): forwarded on
         a connection of its own, or refused before anything of it was read:
         its token (401), no route (404), or unavailable (503)"""
-        n = rec.get("chatgpt_request")
+        p, who, _ = self._gpt_plat()
+        n = rec.get(p + "request")
         if type(n) is int:
             self.gpt[n] = rec
             if rec.get("answer") == "forwarded" and type(rec.get("proxy_conn")) is int:
                 self.gpt_conn[rec["proxy_conn"]] = n
-        ev = self._life(99, rec, "chatgpt_request")
+        ev = self._life(99, rec, p + "request")
         ans = rec.get("answer")
-        ok = ans == "forwarded" and rec.get("rule") == "chatgpt_forwarded"
+        ok = ans == "forwarded" and rec.get("rule") == p + "forwarded"
         ev["action_id"], ev["action"] = (1, "Allowed") if ok else (2, "Denied")
         self._set(ev, 1 if ok else 2, 1 if ok else 2, None if ok else (rec.get("why") or rec.get("rule")),
                   1 if ok else 3 if ans == "unauthorized" else 2)
         ev["policy"] = self._policy_obj(None)
         ev["actor"] = self._gpt_actor(rec)
         v = ev["unmapped"]["varek"]
-        v["chatgpt"] = {k[8:]: rec[k] for k in rec if k.startswith("chatgpt_")}
-        v["chatgpt"].update({k: rec[k] for k in ("answer", "rule", "mcp_gateway", "proxy_conn", "mcp_session_id",
-                                                 "why", "dry_run") if k in rec})
+        v[p[:-1]] = {k[len(p):]: rec[k] for k in rec if k.startswith(p)}
+        v[p[:-1]].update({k: rec[k] for k in ("answer", "rule", "mcp_gateway", "proxy_conn", "mcp_session_id",
+                                              "why", "dry_run") if k in rec})
         v["decision"] = "ALLOW" if ok else "DENY"
-        ev["message"] = (f"ChatGPT request {n} on {rec.get('chatgpt_route')}: " +
-                         (f"forwarded for {rec.get('chatgpt_sub')} on connection {rec.get('proxy_conn')}" if ok else
+        ev["message"] = (f"{who} request {n} on {rec.get(p + 'route')}: " +
+                         (f"forwarded for {rec.get(p + 'sub')} on connection {rec.get('proxy_conn')}" if ok else
                           {"unauthorized": "refused for its token (401)", "not_found": "on no route (404)",
                            "refused": "unavailable (503)"}.get(ans, f"answered {ans}") +
                           (f": {rec['why']}" if rec.get("why") else "")))
@@ -1173,7 +1187,7 @@ class Exporter:
             out_ev = self._plan_gate_event(rec)
         elif ev_name == "hook_frame":                                    # v1.55 step 3 (D9)
             out_ev = self._hook_frame_event(rec)
-        elif ev_name == "chatgpt_request":                               # v1.57 step 4 (D10)
+        elif ev_name in ("chatgpt_request", "gemini_request"):           # v1.57 step 4 (D10), v1.58 step 4
             out_ev = self._gpt_request_event(rec)
         elif ev_name == "hook_prompts":
             out_ev = self._life(99, rec, "hook_prompts")
@@ -1197,6 +1211,12 @@ class Exporter:
             out_ev["src_endpoint"] = {"name": self.device["name"]}
             if ho:
                 self._who(out_ev, ho)
+            # v1.58 step 4: or one a ChatGPT or Gemini request was forwarded on: its user, to its route's gateway
+            q = self.gpt.get(self.gpt_conn.get(rec.get("proxy_conn"))) if type(rec.get("proxy_conn")) is int else None
+            if q:
+                out_ev["dst_endpoint"] = _endpoint(str(q.get("mcp_gateway") or "").split("/")[2:3][0]
+                                                   if str(q.get("mcp_gateway") or "").count("/") >= 2 else None)
+                self._gpt_who(out_ev, rec)
             out_ev["action_id"], out_ev["action"] = 2, "Denied"
             out_ev["disposition_id"], out_ev["disposition"] = 2, "Blocked"
             out_ev["status_id"], out_ev["status"], out_ev["status_detail"] = 2, "Failure", str(rec.get("why") or "")

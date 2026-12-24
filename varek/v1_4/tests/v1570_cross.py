@@ -22,7 +22,11 @@ the server must be sent the same calls, byte for byte. Needs root, the
 Warden, warden-proxy, warden-secrets, warden-hooks, openssl and the
 cryptography package.
 
-    v1570_cross.py WARDEN WORKDIR
+    v1570_cross.py WARDEN WORKDIR [gemini]
+
+v1.58 step 4 (docs/security/v1.58-gemini-enterprise.md, D2 and D5;
+test_v1580.sh's section 10): with `gemini`, each call a Gemini request, under
+a `hook gemini` line.
 """
 import json
 import os
@@ -38,10 +42,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
+PL = sys.argv[3] if len(sys.argv) > 3 else "chatgpt"
+WHO = {"chatgpt": "ChatGPT", "gemini": "Gemini"}[PL]
+GEM = PL == "gemini"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.dirname(WARDEN)
 BASE = "https://varek.example.com"
-CLIENT = "chatgpt-connector-1"
+CLIENT = f"{PL}-connector-1"
 os.makedirs(OUT, exist_ok=True)
 
 n = 0
@@ -51,6 +58,7 @@ failed = False
 def check(label, ok, why=""):
     global n, failed
     n += 1
+    label = label.replace("ChatGPT", WHO)
     if ok:
         print(f"  PASS   {label}")
     else:
@@ -64,7 +72,7 @@ def finish():
 
 
 SEED = int(os.environ.get("SEED", str(int(time.time()))))
-print(f"== 9. the cross-check: ChatGPT's calls and a local agent's, decided alike (SEED={SEED}) ==")
+print(f"== {10 if GEM else 9}. the cross-check: {WHO}'s calls and a local agent's, decided alike (SEED={SEED}) ==")
 need = [x for x in (WARDEN, *(os.path.join(BIN, b) for b in ("warden-proxy", "warden-secrets", "warden-hooks")))
         if not os.access(x, os.X_OK)]
 try:
@@ -73,7 +81,7 @@ try:
 except ImportError:
     have_crypto = False
 if os.geteuid() != 0 or need or not shutil.which("openssl") or not have_crypto:
-    print("  SKIP   section 9 (needs root, the warden, warden-proxy, warden-secrets, warden-hooks, openssl and the "
+    print(f"  SKIP   section {10 if GEM else 9} (needs root, the warden, warden-proxy, warden-secrets, warden-hooks, openssl and the "
           "cryptography package)")
     finish()
 from v1570_standins import Idp, ask, dns_port, forward, gw_certs  # noqa: E402
@@ -128,8 +136,8 @@ answers = {}
 GOT = os.path.join(OUT, "got.jsonl")
 if os.path.exists(GOT):
     os.unlink(GOT)
-clog = os.path.join(OUT, "cross-chatgpt.jsonl")
-cpol = os.path.join(OUT, "cross-chatgpt.txt")
+clog = os.path.join(OUT, f"cross-{PL}.jsonl")
+cpol = os.path.join(OUT, f"cross-{PL}.txt")
 try:
     gw_certs(X)
     tok = "omcp-token-" + os.urandom(12).hex()
@@ -168,7 +176,8 @@ try:
 
     # the ChatGPT Warden's policy: the proxy's rules, the same credential on the same gateway
     with open(cpol, "w") as f:
-        f.write(f"require warden 1.57\nhook chatgpt issuer={idp.iss} base={BASE}\n"
+        f.write((f"require warden 1.58\nhook gemini issuer={idp.iss} base={BASE} clients={CLIENT}\n" if GEM else
+                 f"require warden 1.57\nhook chatgpt issuer={idp.iss} base={BASE}\n") +
                 f"credential tok from file:{X}/tok audience={U} opaque\nmcp gateway {U}\n"
                 f"allow mcp {U} initialize credential=tok\nallow mcp {U} notifications/initialized credential=tok\n")
         for r_ in RULES:
@@ -179,14 +188,14 @@ try:
          "--trust-bundle", os.path.join(X, "bundle.pem")],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(clog, "w")))
     for _ in range(300):
-        if "deciding and forwarding ChatGPT's calls" in open(clog, errors="replace").read() or \
+        if f"deciding and forwarding {WHO}'s calls" in open(clog, errors="replace").read() or \
                 procs[-1].poll() is not None:
             break
         time.sleep(0.05)
 
     def gpt(tag, body, session=""):
         """one call, as the front hands it on: (front's status, HTTP status, headers, body)"""
-        a = ask(sock, idp.mint(ROUTE), ROUTE, session)
+        a = ask(sock, idp.mint(ROUTE), ROUTE, session, flags=8 if GEM else 4)      # WH_F_GEMINI, WH_F_GPT
         if a is None or a[2] is None:
             answers[tag] = (a and a[0], None, {}, b"")
             return answers[tag]
@@ -210,11 +219,11 @@ finally:
 crec = [json.loads(x) for x in open(clog, errors="replace") if x.startswith("{")]
 ccalls = [x for x in crec if x.get("action") == "net.mcp" and x.get("mcp_method") == "tools/call"]
 cby = {int(x["rpc_id"]): x for x in ccalls if str(x.get("rpc_id", "")).isdigit()}
-creqs = [x for x in crec if x.get("event") == "chatgpt_request"]
+creqs = [x for x in crec if x.get("event") == PL + "_request"]
 check("the ChatGPT Warden's run: the session opened, each call a request forwarded with a token for the server's "
       "route, one record each",
       bool(session) and answers.get("init", (0, 0))[1] == 200 and len(creqs) == len(CALLS) + 2 and
-      all(x.get("chatgpt_request") is not None and x.get("answer") == "forwarded" for x in creqs) and
+      all(x.get(PL + "_request") is not None and x.get("answer") == "forwarded" for x in creqs) and
       all(a[0] == 200 for a in answers.values()) and len(ccalls) == len(CALLS) - 1 and DUP + 10 not in cby,
       f"session {session!r}, {len(creqs)} requests, {len(ccalls)} records, "
       f"{[(k, v[:2]) for k, v in answers.items() if v[0] != 200][:5]}\n" + open(clog, errors='replace').read()[-800:])
@@ -248,7 +257,7 @@ for i, (tag, tool, args) in enumerate(CALLS):
     pv = (p.get("resolved"), p.get("decision_final"), p.get("rule"), rule_text(plines, p), p.get("args_sha256"))
     cv = (c.get("resolved"), c.get("decision_final"), c.get("rule"), rule_text(clines, c), c.get("args_sha256"))
     if pv != cv or p.get("resolved") is None:
-        diffs.append(f"{tag}:\n    proxy   {pv}\n    chatgpt {cv}")
+        diffs.append(f"{tag}:\n    proxy   {pv}\n    {PL} {cv}")
     n_allow += p.get("decision_final") == "ALLOW"
     n_args += "#/" in str(p.get("resolved"))
     hs, bd = answers.get(tag, (None, None, {}, b""))[1::2]
@@ -282,7 +291,7 @@ def sent(path):
 ps_, cs_ = sent(os.path.join(pout, "got.jsonl")), sent(GOT)
 check(f"the server was sent the same calls both ways, byte for byte ({len(ps_ or [])} tools/call bodies of the same "
       f"SHA-256), and only the allowed ones",
-      ps_ is not None and ps_ == cs_ and len(ps_) == n_allow, f"proxy {ps_}\nchatgpt {cs_}")
+      ps_ is not None and ps_ == cs_ and len(ps_) == n_allow, f"proxy {ps_}\n{PL} {cs_}")
 rc = subprocess.run([sys.executable, os.path.join(HERE, "tools", "varek_audit.py"), "--policy", cpol, "--checker",
                      os.path.join(HERE, "tools", "vdp_cert_check"), clog], capture_output=True, text=True)
 check("the ChatGPT Warden's stream passes the audit, its record-args=hash calls recorded by their digest",

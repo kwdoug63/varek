@@ -11,7 +11,8 @@ read proposes its grant; hold: pairs of reads held at once), and an approver
 answers each proposal at once with the proposal's own text. Every approval
 must be taken, each must allow one read, and the audit must pass. Until
 v1.58 a second proposal within the same second had the first one's text and
-was refused. Prints what happened; exit 0, or 1 with the reasons."""
+was refused. Reading each grant borrows 3 MB, which must go back to the
+kernel (step 4): the Warden's heap may hold no more than 2 MB. Prints what happened; exit 0, or 1 with the reasons."""
 import glob
 import json
 import os
@@ -59,6 +60,22 @@ def ask(path, text):
 with open(log, "w") as lf, open(log + ".out", "w") as of:
     w = subprocess.Popen([WARDEN, pol, "--", "/bin/bash", agent], stdout=of, stderr=lf)
 answers, texts, seen, sock, errs = [], [], set(), None, []
+
+
+def heap():
+    """the Warden's heap, resident, kB (None once it has ended)"""
+    try:
+        with open(f"/proc/{w.pid}/smaps") as f:
+            it = iter(f)
+            for l in it:
+                if l.rstrip().endswith("[heap]"):
+                    return next(int(x.split()[1]) for x in it if x.startswith("Rss:"))
+    except (OSError, StopIteration):
+        pass
+    return None
+
+
+mem = []
 end = time.time() + 45
 try:
     while w.poll() is None and time.time() < end:
@@ -75,6 +92,7 @@ try:
                 seen.add(p["id"])
                 texts.append(p["proposal"])
                 answers.append(ask(sock, f"approve {p['id']}\n{p['proposal']}").strip())
+                mem.append(heap())
         except OSError as e:                             # the run has ended, or why the approver could not ask
             errs.append(f"{type(e).__name__}: {e}")
         if any(a.startswith("refused") for a in answers) and MODE == "grant":
@@ -109,10 +127,13 @@ if len(set(texts)) != len(texts):
     why.append(f"{len(texts) - len(set(texts))} proposals had another's text")
 if not same:
     why.append("no two proposals fell within one second, so nothing was tested")
+mem = [x for x in mem if x]
+if not mem or max(mem) > 2048:
+    why.append(f"the Warden's heap: at most 2,048 kB allowed, samples {mem}")
 if au.returncode != 0:
     why.append("the audit: " + next((l for l in au.stdout.splitlines() if "PROBLEM" in l), au.stderr[-300:])[:300])
 print(f"{len(answers)} proposals ({same} within a second of another), {len(answers) - len(bad)} approved, {ok} reads "
-      f"allowed, untils {until[0] if until else '-'} to {until[-1] if until else '-'}")
+      f"allowed, the Warden's heap at most {max(mem, default=None)} kB, untils {until[0] if until else '-'} to {until[-1] if until else '-'}")
 for x in why:
     print("  " + x)
 sys.exit(1 if why else 0)
