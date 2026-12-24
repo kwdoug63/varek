@@ -4,8 +4,9 @@
 v1.31.0, v1.42.0's approvals, v1.46.0's data flow, v1.47.0's approvals
 from an identity provider, v1.48.0's MCP arguments, (soak_check_h.py)
 v1.55.0's Claude Enterprise hooks, (soak_check_i.py) v1.56.0's Copilot
-Studio threat detection and (soak_check_j.py) v1.57.0's ChatGPT custom MCP
-servers. Ten runs side by side:
+Studio threat detection, (soak_check_j.py) v1.57.0's ChatGPT custom MCP
+servers and (soak_check_k.py) v1.58.0's Gemini custom MCP servers. Eleven
+runs side by side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -75,9 +76,12 @@ servers. Ten runs side by side:
      allowed under its grant; the audit passes (each object, narrowing and
      proposal checked again, and (v1.54.0) each @now against its record's
      time and each comparison and time matcher read again).
-  H, I and J (v1.55.0, v1.56.0, v1.57.0) are judged by soak_check_h.py,
-     soak_check_i.py and soak_check_j.py, whose docstrings list their points.
+  H to K (v1.55.0, v1.56.0, v1.57.0, v1.58.0) are judged by soak_check_h.py,
+     soak_check_i.py, soak_check_j.py and soak_check_k.py, whose docstrings
+     list their points.
 
+In every run a Warden's memory must not rise by more than 1 MB between the
+end of the first quarter and the end of the run (v1.58.0, soak_memory.py).
 It also reports the time each task took, the Warden's time per decision for
 each subject, and each process's memory over the run (rss.tsv).
 
@@ -919,7 +923,8 @@ def main():
     say = out.append
     D = a.dir
     values = json.load(open(a.values))
-    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, v1.55.0, v1.56.0, v1.57.0) in {D}: {a.hours} h, a turn every {a.interval} s")
+    say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, "
+        f"v1.55.0, v1.56.0, v1.57.0, v1.58.0) in {D}: {a.hours} h, a turn every {a.interval} s")
     check_a(a, say, problems, values, D)
     check_work(a, say, problems, D, "b", False)
     check_work(a, say, problems, D, "c", True)
@@ -933,19 +938,11 @@ def main():
     soak_check_i.check_i(a, say, problems, D, a.pubkey)
     import soak_check_j                              # v1.57.0: run J, ChatGPT's custom MCP servers (D14)
     soak_check_j.check_j(a, say, problems, D, a.pubkey)
-    try:
-        lines = open(os.path.join(D, "rss.tsv")).read().splitlines()
-        head = lines[0].split("\t")
-        rows = [l.split("\t") for l in lines[1:]]
-        for i, name in enumerate(head[1:], 1):
-            xs = [int(r[i]) for r in rows if len(r) > i and r[i].isdigit()]
-            if xs:
-                say(f"memory, {name}: {xs[0]} kB at the start, {max(xs)} kB at most, {xs[-1]} kB at the end "
-                    f"({len(xs)} samples)")
-                if xs[-1] > xs[0] + 16384:
-                    say(f"  note: {name} grew by {xs[-1] - xs[0]} kB over the run")
-    except (OSError, IndexError):
-        say("memory: no rss.tsv")
+    import soak_check_k                              # v1.58.0: run K, Gemini's custom MCP servers (D13)
+    soak_check_k.check_k(a, say, problems, D, a.pubkey)
+    import soak_memory                               # v1.58.0: a Warden's memory judged in every run (D13)
+    soak_memory.judge(os.path.join(D, "rss.tsv"), say, problems, "A to G", [f"warden_{x}" for x in "abcdefg"],
+                      a.hours, a.interval)
     say("")
     for pr in problems[:80]:
         say(f"  PROBLEM {pr}")

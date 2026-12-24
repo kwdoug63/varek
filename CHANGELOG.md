@@ -7,6 +7,77 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.58.0] - 2026-12-24 — Gemini Enterprise's tool calls, decided by VAREK (preview)
+
+Gemini Enterprise, the classic app and the new Gemini on business plans,
+calls custom MCP servers by their URL with the user's token from the
+organization's identity provider. By v1.57's path, VAREK is that server:
+`varek hooks serve --platform gemini` and `warden POLICY --decide-hooks
+SOCKET` check each token, decide each request as a gateway call, and forward
+what is allowed with a credential only the Warden holds. A door on Google
+Cloud Run admits only the organization's own Gemini. A preview until a live
+run passes; the 24-hour soak hasn't run yet. The grammar is 1.58. See
+`RELEASE-v1.58.0.md`, `docs/security/v1.58-gemini-enterprise.md` and
+`docs/install/gemini-enterprise.md`.
+
+### Added
+
+- `hook gemini issuer=URL base=URL [audience=VALUE] clients=ID,...
+  [user-header=X-NAME]` (D2, D3, D11), under `require warden 1.58`, in both
+  parsers and the oracle; `vdp_check POLICY gemini-routes`. Lint notes an
+  `audience=` that several gateways share.
+- The token's audience and client (D3): with `audience=`, `aud` must hold it
+  on every route; each of `azp`, `client_id`, `cid` and `appid` a token has
+  must name one client, which `clients=` lists.
+- `varek hooks serve --platform gemini` and `varek hooks check --platform
+  gemini` (D4, D9), the check also printing the values to enter in Google's
+  settings. Two systemd units,
+  `tools/systemd/varek-gemini-{warden,front}.service`.
+- `tools/gemini-door` (D4): the Google Cloud Run service's image, nginx as an
+  ordinary user, which reaches VAREK's host over TLS by its pinned
+  certificate, drops Google's ID token and logs no header.
+- Records (D10): v1.57's as `gemini_*`, `"platform":"gemini"`, `audience` in
+  `run_start`; nothing of a call's `_meta` (D6).
+- The audit and the OCSF export read Gemini streams (D10). The audit refuses
+  a field of another platform's in either kind of run.
+- `docs/install/gemini-enterprise.md`, with the coverage table (D14).
+- `make test-v1580` (`tests/test_v1580.sh`, eleven sections), in CI; the
+  cross-check's `--fuzz-v158`; the shared soak's run K
+  (`tests/soak_shared/soak_k.sh`, `soak_check_k.py`, D13).
+
+### Changed
+
+- The soak fails if any run's Warden rises by more than 1 MB of resident
+  memory after the run's first quarter (`tests/soak_shared/soak_memory.py`,
+  D13). It was only reported.
+- The Warden returns large blocks to the kernel when it frees them. Reading
+  a grant (3 MB) or narrowing an MCP call (2 MB) no longer raises its resident
+  memory.
+- The grammar is 1.58; the Warden reports 1.58.0. The charts, the images,
+  the plan adapter, funding.json, the RHEL 9 guide and SECURITY.md's table
+  name 1.58.
+
+### Fixed
+
+- `varek audit` failed an honest ChatGPT log ("forwarded, never decided") in
+  which the front was handed a connection and sent no whole request on it.
+  The Warden had recorded it (`proxy_unreadable`); the audit now counts it.
+- A connection still unused when a `--decide-hooks` Warden stopped had no
+  record; it gets a `proxy_unreadable` one before `run_end`.
+- Two tables that grew until the Warden restarted, one entry for each proxied
+  connection and each capped approval, are bounded (D12).
+- A `single_use` call proposed again within the same second had its first
+  proposal's text, and could not be approved until that timed out (D12).
+- An approval could be taken by an identical call another process made at the
+  same moment, and the held call it was given for refused. It now goes to the
+  held call.
+- `varek`, the approval relay and its bridge could tell a person who may not
+  approve "Broken pipe" instead of the Warden's reason.
+- The ChatGPT and Copilot Studio guides' nginx examples refused a token over
+  8 KiB.
+
+---
+
 ## [1.57.0] - 2026-12-21 — ChatGPT's tool calls, decided by VAREK (preview)
 
 ChatGPT Enterprise and Business call custom MCP servers by their URL and have

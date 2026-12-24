@@ -6,9 +6,9 @@
 # identity provider through the relay, from v1.48.0, an MCP call's
 # arguments, from v1.51.0, caps on grants (run D), from v1.55.0, Claude
 # Enterprise's hooks (run H), from v1.56.0, Copilot Studio's threat
-# detection (run I) and, from v1.57.0, ChatGPT's custom MCP servers (run J):
-# ten runs of the Warden side by side for 24 hours, then soak_check.py
-# judges them.
+# detection (run I), from v1.57.0, ChatGPT's custom MCP servers (run J) and,
+# from v1.58.0, Gemini Enterprise's (run K): eleven runs of the Warden side by
+# side for 24 hours, then soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
 #      Warden verified, the egress proxy in inspecting mode: two confined MCP
@@ -96,6 +96,11 @@
 #      hundredth a new session, another CA's certificate and none, a path
 #      that is no route and a body that can't be read. The OCSF export
 #      follows its stream.
+#   K  (v1.58.0) Gemini Enterprise's custom MCP servers (soak_k.sh): run J's
+#      parts on a `hook gemini` policy with audience=, behind a stand-in for a
+#      Google Cloud Run service that asks for the organization's Google ID
+#      token; its bad tokens seven in turn, and every hundredth turn another
+#      Google customer's ID token and none.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
 # program built (make -C varek/v1_4 all tests/v1281_sub), with
@@ -563,8 +568,8 @@ GOPTS=(--dns-server "127.0.0.1:$DP" --trust-bundle "$OUT/a/bundle.pem")
 "$V14/warden" "$POLG" "${GOPTS[@]}" --check-startup > "$OUT/g/check.out" 2>&1 ||
     { cat "$OUT/g/check.out"; echo "soak.sh: run G's Warden would not start"; exit 1; }
 
-# --- the ten runs -------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G, H, I and J), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- the eleven runs -------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G to K), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 # run H (v1.55.0): its own script, which can also run alone (soak_h.sh)
 "$HERE/soak_h.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/h" ${KEY:+--sign-key "$KEY"} \
@@ -578,6 +583,10 @@ WI=$!
 "$HERE/soak_j.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/j" ${KEY:+--sign-key "$KEY"} \
     > "$OUT/j.out" 2>&1 &
 WJ=$!
+# run K (v1.58.0): run J's script on the other platform (soak_k.sh)
+"$HERE/soak_k.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/k" ${KEY:+--sign-key "$KEY"} \
+    > "$OUT/k.out" 2>&1 &
+WK=$!
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
     > "$OUT/a/agent.jsonl" 2> "$OUT/a/verdicts.log" &
@@ -653,12 +662,14 @@ wait "$WG"; RG=$?
 wait "$WH"; RH=$?
 wait "$WI"; RI=$?
 wait "$WJ"; RJ=$?
+wait "$WK"; RK=$?
 wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI, J exit $RJ)"
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI, J exit $RJ, K exit $RK)"
 # a run of its own script that failed says why in its own output
 [ "$RH" = 0 ] || tail -20 "$OUT/h.out"
 [ "$RI" = 0 ] || tail -20 "$OUT/i.out"
 [ "$RJ" = 0 ] || tail -20 "$OUT/j.out"
+[ "$RK" = 0 ] || tail -20 "$OUT/k.out"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 

@@ -1680,6 +1680,8 @@ static int proxy_service(const struct policy *p) {
             fprintf(g_log, "[warden] proxy: connection %llu (%s) refused by the proxy: %s\n",
                     (unsigned long long)m.id, pp_kind_name((pp_kind_t)m.kind), m.why);
             px_unreadable_record(m.id, (pp_kind_t)m.kind, m.why);
+            struct gpt_conn *gc = gpt_find(m.id);        /* v1.58 step 4: its slot freed, as it is never opened */
+            if (gc) gc->used = false;
         }
     }
 }
@@ -1688,7 +1690,9 @@ static int proxy_service(const struct policy *p) {
  * lookup or a dial are refused (rule run_ended); the proxy closes every
  * connection and reports each relayed one, within 2 s; a relay it never
  * reported is recorded "unreported". So every proxy_dialed has one
- * proxy_close in a complete stream. */
+ * proxy_close in a complete stream. v1.58 step 4: and every connection a
+ * hook run's front was handed (a "forwarded" request's) has its decision or
+ * its proxy_unreadable, this one's saying the run ended first. */
 static void px_finish(void) {
     for (int k = 0; k < PX_MAX_DIAL; k++)
         if (g_px[k].used) px_refuse(&g_px[k], DEC_ALLOW, "run_ended", EACCES);
@@ -1719,5 +1723,11 @@ static void px_finish(void) {
     while (g_px_nopen) {
         uint64_t id = g_px_open[--g_px_nopen].id;
         px_close_record(id, "unreported", NULL);
+    }
+    for (uint64_t id = g_ho.low; g_hk_gpt && id <= g_proxy_conns; id++) {
+        struct ho_entry *ho = ho_waiting(&g_ho, id);
+        if (!ho) continue;
+        ho->state = 3;
+        px_unreadable_record(id, PP_KIND_NONE, "the run ended before its request was decided");
     }
 }

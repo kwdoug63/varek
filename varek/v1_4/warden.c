@@ -111,6 +111,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <dirent.h>
+#ifdef __GLIBC__
+#include <malloc.h>                                 /* mallopt (wmem_init) */
+#endif
 #include <limits.h>
 #include "varek_keyspec.h"       /* v1.49 step 3: how a signing key is named (shared with the tools) */
 #include "varek_fips.h"          /* v1.41: all hashing/signing via the host OpenSSL provider
@@ -6803,7 +6806,20 @@ static const char *dry_refusal(const struct policy *p, bool plan, bool flow) {
            subs ? "a policy that names sub-agents (subagent=)" : NULL;
 }
 
+/* v1.58 step 4: a large block (reading a grant takes 3 MB, narrowing an MCP
+ * call 2 MB) comes from the kernel and goes back to it when it is freed.
+ * Left to itself, glibc takes such blocks from the heap once one has been
+ * freed, wherever there is room: a Warden's resident memory then rose by 3 MB
+ * at a time, when chance placed one on pages not yet touched. */
+static void wmem_init(void) {
+#ifdef __GLIBC__
+    mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+    mallopt(M_TRIM_THRESHOLD, 512 * 1024);
+#endif
+}
+
 int main(int argc, char **argv) {
+    wmem_init();
     /* v1.24: the resolver helper is this program re-executed (a clean address
      * space, without the signing key); see warden_resolve.h. */
     if (argc >= 2 && !strcmp(argv[1], "--resolver-helper")) return wr_helper_exec_main(argc, argv);

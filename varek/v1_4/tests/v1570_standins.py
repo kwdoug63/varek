@@ -33,6 +33,11 @@ SIGTERM:
   v1570_standins.py rproxy DIR TO_PORT    pki(DIR), then the reverse proxy to
       127.0.0.1:TO_PORT, its port in DIR/port, each handshake a line of
       DIR/rproxy.jsonl
+  v1570_standins.py cloudrun DIR TO_PORT NAME
+      v1.58 step 4 (soak run K): pki(DIR) for NAME too, then the stand-in
+      Google Cloud Run service, its port in DIR/port, each request a line of
+      DIR/door.jsonl; a Google ID token that may call it in DIR/agent.idt, and
+      one of another Google customer in DIR/other.idt
   v1570_standins.py upstream DIR          gw_certs(DIR), then exits
 """
 import base64
@@ -378,7 +383,8 @@ class CloudRun:
     token's signature is taken out and the request goes to to_port over HTTP.
     public: anyone may call (allUsers). callers: {ID token: may invoke}"""
 
-    def __init__(self, server, to_port, callers, public=False):
+    def __init__(self, server, to_port, callers, public=False, log=None):
+        self.log, self.lock = log, threading.Lock()
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         self.ctx.load_cert_chain(*server)
@@ -423,6 +429,7 @@ class CloudRun:
             tk = hs.get(name, "")[7:] if hs.get(name, "").startswith("Bearer ") else None
             if not self.public and self.callers.get(tk) is not True:
                 self.refused += 1
+                self.note(door="refused", status=403 if tk is None or tk in self.callers else 401)
                 n = int(hs.get("content-length") or 0) - len(rest)       # read, so that the answer is not reset
                 while n > 0:
                     n -= len(t.recv(65536)) or n
@@ -431,6 +438,7 @@ class CloudRun:
                          'not be verified"\r\n'))
                 return
             self.passed += 1
+            self.note(door="passed")
             if tk in self.callers:
                 lines = [x.replace(tk.rsplit(".", 1)[1], "SIGNATURE_REMOVED_BY_GOOGLE")
                          if x.lower().startswith(name + ":") else x for x in lines]
@@ -473,8 +481,19 @@ class CloudRun:
                 if x is not None:
                     x.close()
 
+    def note(self, **kw):
+        if self.log:
+            with self.lock, open(self.log, "a") as f:
+                f.write(json.dumps({"t": round(time.time(), 3), **kw}, separators=(",", ":")) + "\n")
+
     def stop(self):
         self.ls.close()
+
+
+def google_idtoken(aud, email):
+    """a stand-in for a Google-signed ID token: its shape, with no real signature"""
+    return ".".join(b64(json.dumps(x).encode()) for x in ({"alg": "RS256"}, {
+        "iss": "https://accounts.google.com", "aud": aud, "email": email})) + "." + b64(os.urandom(256))
 
 
 def main():
@@ -498,11 +517,28 @@ def main():
             f.write(f"{rp.port}\n")
         os.rename(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
         print(f"v1570_standins: the reverse proxy on 127.0.0.1:{rp.port}, to 127.0.0.1:{sys.argv[3]}", flush=True)
+    elif what == "cloudrun":
+        name = sys.argv[4]
+        certs, _, _ = pki(d, name)
+        idt = {"agent": google_idtoken("https://" + name,
+                                       "service-123456789012@gcp-sa-discoveryengine.iam.gserviceaccount.com"),
+               "other": google_idtoken("https://" + name, "someone@another-customer.example")}
+        for k, v in idt.items():
+            with open(os.path.join(d, k + ".idt"), "w") as f:
+                f.write(v + "\n")
+            os.chmod(os.path.join(d, k + ".idt"), 0o600)
+        cr = CloudRun(certs["server"], int(sys.argv[3]), {idt["agent"]: True, idt["other"]: False},
+                      log=os.path.join(d, "door.jsonl"))
+        with open(os.path.join(d, "port.tmp"), "w") as f:
+            f.write(f"{cr.port}\n")
+        os.rename(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
+        print(f"v1570_standins: the Google Cloud Run stand-in on 127.0.0.1:{cr.port}, to 127.0.0.1:{sys.argv[3]}",
+              flush=True)
     elif what == "upstream":
         gw_certs(d)
         return 0
     else:
-        print(f"v1570_standins: idp, rproxy or upstream, not {what}", file=sys.stderr)
+        print(f"v1570_standins: idp, rproxy, cloudrun or upstream, not {what}", file=sys.stderr)
         return 2
     done.wait()
     return 0

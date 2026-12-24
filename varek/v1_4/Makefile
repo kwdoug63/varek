@@ -443,7 +443,9 @@ test-v1570: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tool
 # v1.58.0: Gemini Enterprise's calls to custom MCP servers
 # (docs/security/v1.58-gemini-enterprise.md); step 1, the grammar and three
 # Warden fixes: two tables bounded (tests/tables_test.c, under ASan and UBSan)
-# and a single_use call asked for again within the same second
+# and a single_use call asked for again within the same second; steps 2 and 3,
+# the Warden, the front and the Google Cloud Run door with stand-ins; step 4,
+# the audit, the OCSF export, the cross-check and the soak's memory check
 tests/tables_test: tests/tables_test.c warden_tables.h
 	$(CC) -O1 -g -std=c11 -Wall -Wextra -Wshadow -Werror -D_GNU_SOURCE -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/tables_test.c
 

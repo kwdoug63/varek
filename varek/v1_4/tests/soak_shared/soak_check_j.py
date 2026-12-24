@@ -39,7 +39,12 @@ server was sent and the sender's own log (agent_j.py) separately:
      key; the OCSF export followed the whole run, matches it (--verify),
      is valid OCSF 1.9.0, each call an API Activity event with the user as
      its actor and OpenAI's ChatGPT as its client;
- 10. memory, reported (rss.tsv), not judged.
+ 10. memory (rss.tsv, soak_memory.py; judged from v1.58.0): the Warden's
+     rises by no more than 1 MB between the end of the first quarter and
+     the end of the run.
+
+v1.58.0: run K, Gemini's custom MCP servers, is judged here as well
+(soak_check_k.py, which lists what differs).
 
 As a module, soak_check.py calls check_j(a, say, problems, D) on D/j. On
 its own (a trial of run J alone, soak_j.sh's DIR):
@@ -58,51 +63,65 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import soak_memory  # noqa: E402
 from soak_check_h import load, pct, segments  # noqa: E402
 
 V14 = os.path.abspath(os.path.join(HERE, "..", ".."))
 TOOLS = os.path.join(V14, "tools")
-BASE = "https://varek.example.com"
-CLIENT = "chatgpt-connector-1"
+# by platform: the run's letter, its version, the client application and its maker, base=, clients=, audience=
+RUNS = {"chatgpt": ("J", "v1.57.0", "ChatGPT", "OpenAI", "https://varek.example.com", "chatgpt-connector-1", None),
+        "gemini": ("K", "v1.58.0", "Gemini", "Google",
+                   "https://varek-gemini-door-123456789012.us-central1.run.app", "gemini-connector-1",
+                   "api://varek-soak")}
 USER_HEADER = "X-Varek-User"
 DEADLINE_US = 1000 * 1000
 EMPTY = hashlib.sha256(b"").hexdigest()
 TOKEN_WHY = {"expired": "expired", "other_route": "audience", "other_client": "not one of the policy's clients",
              "unserved_key": "not among the issuer's keys", "none": "no bearer token"}
+GEMINI_WHY = {"expired": "expired", "other_audience": "its audience (aud) does not hold api://varek-soak",
+              "the_route": "its audience (aud) does not hold api://varek-soak",
+              "other_client": "not one of the policy's clients", "two_clients": "name different clients",
+              "unserved_key": "not among the issuer's keys", "none": "no bearer token"}
 THROUGH = ("rotation", "step_up", "granted", "init", "initialized", "unreadable")   # posts the Warden forwards
 
 
-def check_j(a, say, problems, D, pubkey=None):
-    W = os.path.join(D, "j")
+def check_j(a, say, problems, D, pubkey=None, plat="chatgpt"):
+    L = RUNS[plat][0]
+    W = os.path.join(D, L.lower())
     if not os.path.isdir(W):
-        problems.append("J: no run J (j/)")
+        problems.append(f"{L}: no run {L} ({L.lower()}/)")
         return
-    judge(a, say, problems, W, pubkey)
+    judge(a, say, problems, W, pubkey, plat)
 
 
-def judge(a, say, problems, W, pubkey=None):
+def judge(a, say, problems, W, pubkey=None, plat="chatgpt"):
     P = problems.append
+    PL = plat
+    L, version, WHO, MAKER, BASE, CLIENT, AUDIENCE = RUNS[plat]
+    gem = plat == "gemini"
+    why_of = GEMINI_WHY if gem else TOKEN_WHY
     segs = segments(W)
     recs = [r for s in segs for r in load(s)]
     agent = load(os.path.join(W, "agent.jsonl"))
     front = load(os.path.join(W, "front.jsonl"))
     apv = load(os.path.join(W, "approvals.jsonl"))
     got = load(os.path.join(W, "got.jsonl"))
-    rpx = load(os.path.join(W, "rp", "rproxy.jsonl"))
+    rpx = load(os.path.join(W, "rp", "door.jsonl" if gem else "rproxy.jsonl"))
     rs = next((r for r in recs if r.get("event") == "run_start"), {})
     re_ = next((r for r in recs if r.get("event") == "run_end"), {})
-    say(f"J (v1.57.0): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records in "
+    say(f"{L} ({version}): Warden {rs.get('warden', '?')}, run {rs.get('run', '?')}, {len(recs)} records in "
         f"{len(segs)} segment(s)" + ("" if re_ else " (no run_end)"))
     if not rs:
-        P("J: no run_start (see j/streams/, j/front.err)")
+        P(f"{L}: no run_start (see {L.lower()}/streams/, {L.lower()}/front.err)")
         return
     policy = os.path.join(W, "policy.txt")
-    pub = pubkey or (os.path.join(W, "j.key.pub") if os.path.exists(os.path.join(W, "j.key.pub")) else None)
+    pub = pubkey or (os.path.join(W, L.lower() + ".key.pub") if
+                     os.path.exists(os.path.join(W, L.lower() + ".key.pub")) else None)
     try:
         iss = open(os.path.join(W, "idp", "iss")).read().strip()
     except OSError:
         iss = None
-        P("J: no j/idp/iss")
+        P(f"{L}: no {L.lower()}/idp/iss")
     gws = rs.get("gateways") or []
     route = (rs.get("routes") or [{}])[0].get("route")
 
@@ -113,29 +132,30 @@ def judge(a, say, problems, W, pubkey=None):
     say(f"  1. turns: {len(turns)} (about {want} expected); run_start mode {rs.get('mode')}, platform "
         f"{rs.get('platform')}, issuer {rs.get('issuer')}, route {route}; signed: {bool(rs.get('log_pubkey'))}")
     if len(turns) < 0.9 * want:
-        P(f"J: only {len(turns)} turns of about {want}")
+        P(f"{L}: only {len(turns)} turns of about {want}")
     if not end.get("end"):
-        P("J: the sender did not finish (no end line in j/agent.jsonl)")
+        P(f"{L}: the sender did not finish (no end line in {L.lower()}/agent.jsonl)")
     if sum(1 for r in recs if r.get("event") == "run_start") != 1:
-        P("J: not one run_start")
-    if rs.get("mode") != "hooks" or rs.get("platform") != "chatgpt" or rs.get("issuer") != iss or \
-            rs.get("base") != BASE or rs.get("clients") != CLIENT or rs.get("user_header") != USER_HEADER or \
+        P(f"{L}: not one run_start")
+    if rs.get("mode") != "hooks" or rs.get("platform") != PL or rs.get("issuer") != iss or \
+            rs.get("base") != BASE or rs.get("clients") != CLIENT or \
+            rs.get("audience") != AUDIENCE or rs.get("user_header") != USER_HEADER or \
             len(gws) != 1 or rs.get("routes") != [{"route": route, "gateway": gws[0] if gws else None}] or \
             not str(route).startswith(BASE + "/"):
-        P(f"J: run_start says mode {rs.get('mode')}, platform {rs.get('platform')}, issuer {rs.get('issuer')}, "
-          f"base {rs.get('base')}, clients {rs.get('clients')}, user header {rs.get('user_header')}, routes "
+        P(f"{L}: run_start says mode {rs.get('mode')}, platform {rs.get('platform')}, issuer {rs.get('issuer')}, "
+          f"base {rs.get('base')}, audience {rs.get('audience')}, clients {rs.get('clients')}, user header {rs.get('user_header')}, routes "
           f"{rs.get('routes')}")
     try:
         if rs.get("policy_sha256") != hashlib.sha256(open(policy, "rb").read()).hexdigest():
-            P("J: run_start's policy_sha256 is not the policy's")
+            P(f"{L}: run_start's policy_sha256 is not the policy's")
     except OSError:
-        P("J: no j/policy.txt")
+        P(f"{L}: no {L.lower()}/policy.txt")
     if not re_:
-        P("J: the stream has no run_end")
+        P(f"{L}: the stream has no run_end")
     elif re_.get("mode") != "hooks":
-        P(f"J: run_end's mode is {re_.get('mode')}")
+        P(f"{L}: run_end's mode is {re_.get('mode')}")
     if not rs.get("log_pubkey"):
-        P("J: the stream is not signed")
+        P(f"{L}: the stream is not signed")
     ts = [r["timestamp_ns"] for r in recs if isinstance(r.get("timestamp_ns"), int)]
     days = 0
     if ts:
@@ -143,14 +163,14 @@ def judge(a, say, problems, W, pubkey=None):
         days = (d1 - d0) // 86400 + 1
     say(f"     the stream spans {days} UTC day(s): {len(segs)} segment(s)")
     if days and len(segs) != days:
-        P(f"J: the run touched {days} UTC day(s) but its stream has {len(segs)} segment(s)")
+        P(f"{L}: the run touched {days} UTC day(s) but its stream has {len(segs)} segment(s)")
     for k, s in enumerate(segs[1:], 2):
         first = load(s)[:1]
         if not first or first[0].get("event") != "checkpoint" or first[0].get("segment") != k:
-            P(f"J: segment {k} ({os.path.basename(s)}) does not begin with its checkpoint")
+            P(f"{L}: segment {k} ({os.path.basename(s)}) does not begin with its checkpoint")
 
     # the stream's records, by request, connection and JSON-RPC id
-    reqs = {r.get("chatgpt_request"): r for r in recs if r.get("event") == "chatgpt_request"}
+    reqs = {r.get(PL + "_request"): r for r in recs if r.get("event") == PL + "_request"}
     calls = [r for r in recs if r.get("action") == "net.mcp"]
     by_conn = {}
     for c in calls:
@@ -158,17 +178,18 @@ def judge(a, say, problems, W, pubkey=None):
     closes = {r.get("proxy_conn"): r for r in recs if r.get("event") == "proxy_close"}
     fans = {}
     for x in front:
-        if x.get("event") in ("answered", "unauthorized") and isinstance(x.get("chatgpt_request"), int):
-            fans.setdefault(x["chatgpt_request"], []).append(x)
+        if x.get("event") in ("answered", "unauthorized") and isinstance(x.get(PL + "_request"), int):
+            fans.setdefault(x[PL + "_request"], []).append(x)
     posts = [r for r in agent if "want" in r]
+    n_run = re_.get(PL + "_requests")
     seen = set()
     taken = set()
 
     def request_of(p):
         """the post's chatgpt_request: a 401 names it; a forwarded one's answer
         is the bytes the front relayed (its log's response_sha256)"""
-        if isinstance(p.get("chatgpt_request"), int):
-            return p["chatgpt_request"]
+        if isinstance(p.get(PL + "_request"), int):
+            return p[PL + "_request"]
         ns = [(n, x) for n, xs in fans.items() for x in xs if x.get("response_sha256") == p.get("response_sha256")]
         if len(ns) > 1:
             # the same bytes answered more than once (an unreadable body's error carries id null):
@@ -192,7 +213,7 @@ def judge(a, say, problems, W, pubkey=None):
         n = request_of(p)
         q = reqs.get(n)
         if q is None:
-            bad.append(f"{p['kind']} (turn {p['turn']}, rpc {p.get('rpc_id')}): no chatgpt_request its answer names "
+            bad.append(f"{p['kind']} (turn {p['turn']}, rpc {p.get('rpc_id')}): no {PL}_request its answer names "
                        f"({p.get('status')}, {p.get('error') or ''})")
             continue
         seen.add(n)
@@ -235,46 +256,46 @@ def judge(a, say, problems, W, pubkey=None):
                                                   "rpc_id" in c):        # refused unread: no id read from it
             bad.append(f"unreadable (turn {p['turn']}): answered {p.get('status')}, not a JSON-RPC error")
     for b in bad[:12]:
-        P("J: " + b)
+        P(f"{L}: " + b)
     if len(bad) > 12:
-        P(f"J: and {len(bad) - 12} more answers that do not match their records")
+        P(f"{L}: and {len(bad) - 12} more answers that do not match their records")
     rot = [p for p in posts if p["kind"] == "rotation"]
     nrot = {k: sum(1 for p in rot if p["want"]["rot"] == k) for k in range(5)}
     say(f"  2. answers: {len(through)} forwarded posts matched to their records by the answer's SHA-256 in the front's log "
         f"({n_allow} allowed, {n_ref} refused by name, {len(bad)} that do not match); rotation "
         f"{', '.join(f'{k}: {v}' for k, v in nrot.items())}")
     if len(turns) >= 5 and not all(nrot.values()):
-        P(f"J: not every call of the rotation was sent ({nrot})")
+        P(f"{L}: not every call of the rotation was sent ({nrot})")
 
     # ---- 3. tokens ---------------------------------------------------------------------
     bt = [p for p in posts if p["kind"] == "bad_token"]
     tbad = []
     for p in bt:
-        q = reqs.get(p.get("chatgpt_request"))
+        q = reqs.get(p.get(PL + "_request"))
         if p.get("status") != 401 or q is None:
             tbad.append(f"turn {p['turn']}'s {p['want']['why']} token: {p.get('status')}, request "
-                        f"{p.get('chatgpt_request')}")
+                        f"{p.get(PL + '_request')}")
             continue
-        seen.add(p["chatgpt_request"])
-        if q.get("answer") != "unauthorized" or q.get("rule") != "chatgpt_token" or "proxy_conn" in q or \
-                any(k in q for k in ("chatgpt_sub", "chatgpt_email", "chatgpt_client", "chatgpt_token_sha256")):
+        seen.add(p[PL + "_request"])
+        if q.get("answer") != "unauthorized" or q.get("rule") != PL + "_token" or "proxy_conn" in q or \
+                any(k in q for k in (PL + "_sub", PL + "_email", PL + "_client", PL + "_token_sha256")):
             tbad.append(f"turn {p['turn']}'s {p['want']['why']} token: recorded {q.get('answer')} {q.get('rule')}, "
                         f"or with claims or a connection")
-        elif TOKEN_WHY[p["want"]["why"]] not in str(q.get("why")):
+        elif why_of[p["want"]["why"]] not in str(q.get("why")):
             tbad.append(f"turn {p['turn']}'s {p['want']['why']} token refused for another reason ({q.get('why')})")
     for b in tbad[:8]:
-        P("J: " + b)
-    whys = {k: sum(1 for p in bt if p["want"]["why"] == k) for k in TOKEN_WHY}
+        P(f"{L}: " + b)
+    whys = {k: sum(1 for p in bt if p["want"]["why"] == k) for k in why_of}
     say(f"  3. tokens: {sum(1 for p in bt if p.get('status') == 401)}/{len(bt)} bad tokens refused (401) "
         f"({', '.join(f'{k} {n}' for k, n in whys.items())}), none forwarded; run_end counts "
-        f"{re_.get('chatgpt_requests')} requests")
+        f"{n_run} requests")
     extra = sorted(set(reqs) - seen)
     if extra:
-        P(f"J: {len(extra)} chatgpt_request records no post of the sender's explains (e.g. {extra[:5]})")
-    if re_ and re_.get("chatgpt_requests") != len(reqs):
-        P(f"J: run_end counts {re_.get('chatgpt_requests')} requests, the stream has {len(reqs)}")
-    if len(turns) >= 5 and not all(whys.values()):
-        P(f"J: not every bad token was sent ({whys})")
+        P(f"{L}: {len(extra)} {PL}_request records no post of the sender's explains (e.g. {extra[:5]})")
+    if re_ and re_.get(PL + "_requests") != len(reqs):
+        P(f"{L}: run_end counts {n_run} requests, the stream has {len(reqs)}")
+    if len(turns) >= len(why_of) and not all(whys.values()):
+        P(f"{L}: not every bad token was sent ({whys})")
 
     # ---- 4. the upstream -----------------------------------------------------------------
     sent = [p for p in through if p["want"]["allow"]]
@@ -293,7 +314,7 @@ def judge(a, say, problems, W, pubkey=None):
                 ubad.append(f"turn {p['turn']}: the argument {p['want']['dropped']} was sent on")
         elif g.get("body_sha256") != p.get("request_sha256"):
             ubad.append(f"turn {p['turn']}'s {p['kind']}: the body the server got is not the one sent")
-    leaks = []
+    leaks, metas = [], []
     for name, paths in (("what the server was sent", [os.path.join(W, "got.jsonl")]), ("the stream", segs),
                         ("the front's log", [os.path.join(W, "front.jsonl")]),
                         ("the OCSF events", [os.path.join(W, "events.jsonl")])):
@@ -304,10 +325,21 @@ def judge(a, say, problems, W, pubkey=None):
                 continue
             if re.search(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ", text) or "Bearer " in text:
                 leaks.append(name)
+            if gem and name != "what the server was sent" and "soak-meta" in text:
+                metas.append(name)
     for b in ubad[:8]:
-        P("J: " + b)
+        P(f"{L}: " + b)
     if leaks:
-        P(f"J: a user's token is in {', '.join(sorted(set(leaks)))}")
+        P(f"{L}: a user's token is in {', '.join(sorted(set(leaks)))}")
+    if metas:
+        P(f"{L}: a call's _meta is in {', '.join(sorted(set(metas)))} (D6: none of it is recorded)")
+    if gem:
+        n_meta = sum(1 for p, g in zip(sent, got) if p.get("meta") and g.get("meta") == p["meta"])
+        w_meta = sum(1 for p in sent if p.get("meta"))
+        say(f"     _meta: {n_meta} of {w_meta} allowed calls' reached the server unchanged; in "
+            f"{', '.join(sorted(set(metas))) or 'none of the stream, the front log, the events'}")
+        if n_meta != w_meta or not w_meta:
+            P(f"{L}: the server was sent {n_meta} of {w_meta} allowed calls' _meta as Gemini sent it")
     say(f"  4. the upstream: sent {len(got)} requests for {len(sent)} allowed posts, "
         f"{sum(1 for g in got if g.get('token') == 0)} with the credential, "
         f"{sum(1 for p, g in zip(sent, got) if (g.get('headers') or {}).get(USER_HEADER) == p.get('user'))} with "
@@ -326,62 +358,65 @@ def judge(a, say, problems, W, pubkey=None):
     say(f"  5. step-up: {len(su)} step_up calls, {len(props)} proposals, {approved} approvals, {len(grants)} grants, "
         f"endings {ends}; {sum(1 for p in gr if p.get('result'))}/{len(gr)} calls allowed under their grant")
     if not (len(su) == len(props) == approved == len(grants) == ends.get("approved", 0) == len(gr)):
-        P(f"J: {len(su)} step_up calls, {len(props)} proposals, {approved} approvals, {len(grants)} grants, "
+        P(f"{L}: {len(su)} step_up calls, {len(props)} proposals, {approved} approvals, {len(grants)} grants, "
           f"{ends.get('approved', 0)} approved endings, {len(gr)} calls under the grant")
     if ends.get("denied") or ends.get("timeout") or ends.get("abandoned"):
-        P(f"J: proposals not approved: {ends}")
+        P(f"{L}: proposals not approved: {ends}")
     for p in su:
         if "now proposed" not in str(p.get("refused")):
-            P(f"J: turn {p['turn']}'s step_up call: {p.get('refused')!r}, not a grant proposed")
+            P(f"{L}: turn {p['turn']}'s step_up call: {p.get('refused')!r}, not a grant proposed")
     gids = {g.get("id") for g in grants}
     for g in grants:
         uses = [c for c in calls if c.get("cert_grant") == g.get("id") and c.get("decision_final") == "ALLOW"]
         if len(uses) != 1:
-            P(f"J: grant {str(g.get('id'))[:16]} used {len(uses)} times, not once")
+            P(f"{L}: grant {str(g.get('id'))[:16]} used {len(uses)} times, not once")
     for p in gr:
         q = reqs.get(request_of(p)) or {}
         cs = by_conn.get(q.get("proxy_conn"), [])
         if len(cs) != 1 or cs[0].get("cert_grant") not in gids:
-            P(f"J: turn {p['turn']}'s call under its grant is not allowed under a grant of this run")
+            P(f"{L}: turn {p['turn']}'s call under its grant is not allowed under a grant of this run")
 
-    # ---- 6. the reverse proxy ---------------------------------------------------------------
-    tls = [p for p in posts if p["kind"] in ("other_ca", "no_cert")]
+    # ---- 6. the reverse proxy, or (run K) the Google Cloud Run door ----------------------------
+    tls = [p for p in posts if p["kind"] in ("other_ca", "no_cert", "other_google", "no_google")]
     nr = [p for p in posts if p["kind"] == "no_route"]
-    passed = [p for p in posts if p["want"].get("tls") != "refused"]
-    refused_hs = [x for x in rpx if x.get("tls") == "refused"]
-    ok_hs = [x for x in rpx if x.get("tls") == "ok"]
+    passed = [p for p in posts if p not in tls]
+    refused_hs = [x for x in rpx if (x.get("door") if gem else x.get("tls")) == "refused"]
+    ok_hs = [x for x in rpx if (x.get("door") == "passed" if gem else x.get("tls") == "ok")]
+    front_name, what, theirs = (("the Google Cloud Run door", "requests", "the organization's Google ID token") if gem
+                                else ("the reverse proxy", "handshakes", "OpenAI's certificate"))
     flog = [x for x in front if x.get("event") in ("answered", "unauthorized", "refused")]
-    say(f"  6. the reverse proxy: {len(refused_hs)} handshakes refused for {len(tls)} posts without OpenAI's "
-        f"certificate, {len(ok_hs)} accepted for {len(passed)} with it; the front logged {len(flog)} requests; "
+    say(f"  6. {front_name}: {len(refused_hs)} {what} refused for {len(tls)} posts without {theirs}, "
+        f"{len(ok_hs)} accepted for {len(passed)} with it; the front logged {len(flog)} requests; "
         f"{sum(1 for p in nr if p.get('status') == 404)}/{len(nr)} paths that are no route 404")
-    if any(p.get("status") is not None for p in tls) or len(refused_hs) != len(tls) or len(ok_hs) != len(passed):
-        P(f"J: the reverse proxy refused {len(refused_hs)} handshakes and accepted {len(ok_hs)}; the sender's posts "
-          f"without OpenAI's certificate were {len(tls)}, with it {len(passed)}")
+    if any(p.get("status") != p["want"].get("door") for p in tls) or len(refused_hs) != len(tls) or \
+            len(ok_hs) != len(passed):
+        P(f"{L}: {front_name} refused {len(refused_hs)} {what} and accepted {len(ok_hs)}; the sender's posts "
+          f"without {theirs} were {len(tls)}, with it {len(passed)}")
     if len(flog) != len(passed):
-        P(f"J: the front logged {len(flog)} requests, the sender's posts through the reverse proxy were {len(passed)}")
+        P(f"{L}: the front logged {len(flog)} requests, the sender's posts through {front_name} were {len(passed)}")
     rf = [x for x in front if x.get("event") == "refused"]
     if any(p.get("status") != 404 for p in nr) or len(rf) != len(nr) or any(x.get("status") != 404 for x in rf):
-        P(f"J: paths that are no route: {[p.get('status') for p in nr]}, the front refused {len(rf)}")
+        P(f"{L}: paths that are no route: {[p.get('status') for p in nr]}, the front refused {len(rf)}")
     if len(turns) >= 1 and (not tls or not nr):
-        P("J: no post without OpenAI's certificate, or to no route, was sent")
+        P(f"{L}: no post without {theirs}, or to no route, was sent")
 
     # ---- 7. users and keys ---------------------------------------------------------------------
     fwd = [q for q in reqs.values() if q.get("answer") == "forwarded"]
-    kbad = [p for p in through if (reqs.get(request_of(p)) or {}).get("chatgpt_sub") not in (None, p.get("user"))]
+    kbad = [p for p in through if (reqs.get(request_of(p)) or {}).get(PL + "_sub") not in (None, p.get("user"))]
     if kbad:
-        P(f"J: {len(kbad)} requests recorded with another user than their token's (e.g. turn {kbad[0]['turn']})")
-    if any(q.get("chatgpt_client") != CLIENT or q.get("chatgpt_iss") != iss for q in fwd):
-        P("J: a forwarded request with another client or issuer than the policy's")
+        P(f"{L}: {len(kbad)} requests recorded with another user than their token's (e.g. turn {kbad[0]['turn']})")
+    if any(q.get(PL + "_client") != CLIENT or q.get(PL + "_iss") != iss for q in fwd):
+        P(f"{L}: a forwarded request with another client or issuer than the policy's")
     k1 = [p for p in rot if p.get("key") == "k1"]
     k2 = [p for p in rot if p.get("key") == "k2"]
-    users = sorted({q.get("chatgpt_sub") for q in fwd})
+    users = sorted({q.get(PL + "_sub") for q in fwd})
     say(f"  7. users and keys: {len(fwd)} requests forwarded for {', '.join(map(str, users))}; "
         f"{sum(1 for p in k1 if p.get('status') == 200)}/{len(k1)} calls with k1's tokens answered, "
         f"{sum(1 for p in k2 if p.get('status') == 200)}/{len(k2)} with k2's")
     if len(turns) >= 2 and not (k1 and k2) or any(p.get("status") != 200 for p in k1 + k2):
-        P("J: tokens by one of the provider's two keys were not answered throughout")
+        P(f"{L}: tokens by one of the provider's two keys were not answered throughout")
     if len(turns) >= 4 and len(users) < 2:
-        P(f"J: only {users} made calls")
+        P(f"{L}: only {users} made calls")
 
     # ---- 8. time -----------------------------------------------------------------------------------
     lat = [q["latency_us"] for q in reqs.values() if isinstance(q.get("latency_us"), int)]
@@ -393,9 +428,9 @@ def judge(a, say, problems, W, pubkey=None):
         f"us; front to answer p50 {pct(ms, .5)} ms, p99 {pct(ms, .99)} ms; {len(by_front)} answers by the front; a "
         f"turn's posts at most {smax} s")
     if lat and max(lat) >= DEADLINE_US:
-        P(f"J: a decision took {max(lat)} us, past the deadline ({DEADLINE_US} us)")
+        P(f"{L}: a decision took {max(lat)} us, past the deadline ({DEADLINE_US} us)")
     if by_front:
-        P(f"J: {len(by_front)} answers were the front's, not the Warden's (e.g. {by_front[0].get('why')})")
+        P(f"{L}: {len(by_front)} answers were the front's, not the Warden's (e.g. {by_front[0].get('why')})")
 
     # ---- 9. the audit and the OCSF export ---------------------------------------------------
     ev = os.path.join(W, "events.jsonl")
@@ -408,10 +443,10 @@ def judge(a, say, problems, W, pubkey=None):
             say("     " + ln)
     say(f"  9. audit: {last} (exit {p.returncode})")
     if p.returncode != 0:
-        P("J: the audit exited %d: %s" % (p.returncode, "; ".join(
+        P(f"{L}: the audit exited %d: %s" % (p.returncode, "; ".join(
             ln.strip() for ln in p.stdout.splitlines() if "PROBLEM" in ln)[:600] or last))
     if pub and "integrity: signed" not in p.stdout:
-        P("J: the audit did not find the stream signed under its key")
+        P(f"{L}: the audit did not find the stream signed under its key")
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as cat:
         for s in segs:
             cat.write(open(s, errors="surrogateescape").read())
@@ -426,44 +461,36 @@ def judge(a, say, problems, W, pubkey=None):
     say(f"     OCSF: {(v1.stdout + v1.stderr).strip().splitlines()[-1][:200] if (v1.stdout + v1.stderr).strip() else '?'}"
         f"; {(v2.stdout + v2.stderr).strip().splitlines()[-1][:120] if (v2.stdout + v2.stderr).strip() else '?'}")
     if v1.returncode != 0:
-        P(f"J: the OCSF events do not match the stream: {(v1.stdout + v1.stderr)[-400:]}")
+        P(f"{L}: the OCSF events do not match the stream: {(v1.stdout + v1.stderr)[-400:]}")
     if v2.returncode != 0:
-        P(f"J: the OCSF events are not valid OCSF 1.9.0: {(v2.stdout + v2.stderr)[-400:]}")
+        P(f"{L}: the OCSF events are not valid OCSF 1.9.0: {(v2.stdout + v2.stderr)[-400:]}")
     api = [e for e in load(ev) if e.get("class_uid") == 6003]
     if len(api) != len(calls):
-        P(f"J: {len(api)} API Activity events for {len(calls)} calls")
-    elif any((e.get("ai_agent") or {}).get("ai_model", {}).get("ai_provider") != "OpenAI" or
+        P(f"{L}: {len(api)} API Activity events for {len(calls)} calls")
+    elif any((e.get("ai_agent") or {}).get("ai_model", {}).get("ai_provider") != MAKER or
              ((e.get("actor") or {}).get("user") or {}).get("uid") not in ("user-ana", "user-bo") or
-             (e.get("actor") or {}).get("app_name") != "ChatGPT" for e in api):
-        P("J: an API Activity event without the provider's user as its actor, or ChatGPT (OpenAI) as its client")
+             (e.get("actor") or {}).get("app_name") != WHO for e in api):
+        P(f"{L}: an API Activity event without the provider's user as its actor, or {WHO} ({MAKER}) as its client")
 
     # ---- 10. memory -----------------------------------------------------------------------------
-    try:
-        lines = open(os.path.join(W, "rss.tsv")).read().splitlines()
-        head = lines[0].split("\t")
-        rows = [ln.split("\t") for ln in lines[1:]]
-        for i, name in enumerate(head[1:], 1):
-            xs = [int(r[i]) for r in rows if len(r) > i and r[i].isdigit()]
-            if xs:
-                say(f"  10. memory, {name}: {xs[0]} kB at the start, {max(xs)} kB at most, {xs[-1]} kB at the end "
-                    f"({len(xs)} samples)")
-    except (OSError, IndexError):
-        say("  10. memory: no j/rss.tsv")
+    soak_memory.judge(os.path.join(W, "rss.tsv"), say, problems, L, [f"warden_{L.lower()}"], a.hours, a.interval,
+                      "  10. ")
 
 
-def main():
+def main(plat="chatgpt"):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="soak_j.sh's DIR")
     ap.add_argument("--hours", type=float, default=24)
     ap.add_argument("--interval", type=float, default=60)
     ap.add_argument("--pubkey")
+    ap.add_argument("--platform", choices=tuple(RUNS), default=plat)
     a = ap.parse_args()
     out, problems = [], []
-    judge(a, out.append, problems, a.dir, a.pubkey)
+    judge(a, out.append, problems, a.dir, a.pubkey, a.platform)
     out.append("")
     for p in problems[:80]:
         out.append(f"  PROBLEM {p}")
-    out.append(f"soak_check_j: {'PASS' if not problems else 'FAIL'}")
+    out.append(f"soak_check_{RUNS[a.platform][0].lower()}: {'PASS' if not problems else 'FAIL'}")
     text = "\n".join(out) + "\n"
     print(text, end="")
     with open(os.path.join(a.dir, "report.txt"), "w") as fh:
