@@ -30,6 +30,12 @@ headers, and which of its tokens it was given.
      proxy asking for a client certificate from a stand-in OpenAI CA
 
     v1570_chatgpt.py WARDEN WORKDIR      (as root; prints PASS / FAIL / SKIP lines)
+    v1570_chatgpt.py WARDEN WORKDIR gemini
+
+v1.58 step 2 (docs/security/v1.58-gemini-enterprise.md): with `gemini`,
+sections 2 to 4 again under a `hook gemini` policy (test_v1580.sh's 3 to 5): the
+same calls and refusals, the front's flag WH_F_GEMINI and the records
+gemini_*; and what differs, D3's checks (gemini_tokens below).
 """
 import base64
 import hashlib
@@ -51,12 +57,15 @@ from v1570_standins import Idp, Rproxy, ask as gpt_ask, dns_port, gw_certs, pki 
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
+PL = sys.argv[3] if len(sys.argv) > 3 else "chatgpt"       # v1.58 step 2: or gemini
+WHO = {"chatgpt": "ChatGPT", "gemini": "Gemini"}[PL]
+GEM = PL == "gemini"
 MAGIC = 0x314B4857
-GPT = 4
+GPT = 8 if GEM else 4           # WH_F_GEMINI, WH_F_GPT
 SD = tempfile.mkdtemp(prefix="v1570s.")
 os.chmod(SD, 0o711)
 BASE = "https://varek.example.com"
-CLIENT = "chatgpt-connector-1"
+CLIENT = f"{PL}-connector-1"
 
 n = 0
 failed = False
@@ -65,6 +74,7 @@ failed = False
 def check(label, ok, why=""):
     global n, failed
     n += 1
+    label = label.replace("ChatGPT", WHO).replace("chatgpt", PL)
     if ok:
         print(f"  PASS   {label}")
     else:
@@ -104,7 +114,7 @@ SRV = subprocess.Popen([sys.executable, os.path.join(HERE, "v1430_omcp_server.py
                        stdout=subprocess.DEVNULL, stderr=open(os.path.join(OUT, "srv.log"), "w"))
 DP = dns_port()
 with open(os.path.join(OUT, "zone.json"), "w") as f:
-    json.dump({"omcp.example.com": {"ttl": 30, "a": [HOSTIP]}}, f)
+    json.dump({x: {"ttl": 30, "a": [HOSTIP]} for x in ("omcp.example.com", "omcp2.example.com")}, f)
 DNS = subprocess.Popen([sys.executable, os.path.join(HERE, "dns_test_server.py"), "--port", str(DP),
                         "--zone", os.path.join(OUT, "zone.json"), "--log", os.path.join(OUT, "q.log"),
                         "--ready", os.path.join(OUT, "dns.ready")], stdout=subprocess.DEVNULL,
@@ -136,11 +146,11 @@ def got():
 
 
 # ---------------------------------------------------------------------------
-def pol(name, rules, hook=None, version="1.57", head=""):
+def pol(name, rules, hook=None, version="1.58" if GEM else "1.57", head=""):
     path = os.path.join(OUT, name + ".txt")
     with open(path, "w") as f:
         f.write(f"require warden {version}\n" +
-                (hook if hook is not None else f"hook chatgpt issuer={ISS} base={BASE} clients={CLIENT},other "
+                (hook if hook is not None else f"hook {PL} issuer={ISS} base={BASE} clients={CLIENT},other "
                                                f"user-header=X-Varek-User\n") +
                 head + f"credential tok from file:{X}/tok audience={GU} opaque\nmcp gateway {GU}\n" + rules)
     return path
@@ -204,7 +214,7 @@ class Hooks:
     def ready(self):
         try:
             with open(self.log) as f:
-                return "deciding and forwarding ChatGPT's calls" in f.read()
+                return f"deciding and forwarding {WHO}'s calls" in f.read()
         except OSError:
             return False
 
@@ -276,7 +286,7 @@ class Hooks:
         return [json.loads(x) for x in self.text().splitlines() if x.startswith("{")]
 
     def reqs(self):
-        return [r for r in self.recs() if r.get("event") == "chatgpt_request"]
+        return [r for r in self.recs() if r.get("event") == PL + "_request"]
 
     def calls(self):
         return [r for r in self.recs() if r.get("action") == "net.mcp"]
@@ -297,11 +307,83 @@ def last(lst):
     return lst[-1] if lst else {}
 
 
+GINIT = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "gemini-enterprise", "version": "1"}})
+
+
+def gemini_clients(h, tok_refused):
+    """D3: the client, by whichever claim the identity provider names it in"""
+    I = IDP.mint
+    for label, claims in (("cid (Okta)", {"cid": CLIENT}), ("appid (Entra's v1.0 tokens)", {"appid": CLIENT}),
+                          ("client_id (RFC 9068)", {"client_id": CLIENT}),
+                          ("all four, alike", {k: CLIENT for k in ("azp", "client_id", "cid", "appid")})):
+        r = h.call(GINIT, token=I(ROUTE, **{"azp": None, **claims}))
+        q = last(h.reqs())
+        check(f"taken: a token naming its client in {label}, recorded as gemini_client (D3)",
+              r[0] == 200 and r[2] == 200 and q.get("gemini_client") == CLIENT, f"{r[:3]} {json.dumps(q)}")
+    names = ("azp", "client_id", "cid", "appid")
+    for i, x in enumerate(names):
+        for y in names[i + 1:]:
+            tok_refused(f"a token whose {x} and {y} differ: 401, though the policy names both clients",
+                        I(ROUTE, **{"azp": None, x: CLIENT, y: "other"}), f"its {x} and its {y} name different clients")
+    for label, v in (("a number", 7), ("empty", ""), ("a list", [CLIENT]), ("not printable ASCII", "caf\u00e9"),
+                     ("256 bytes long", "c" * 256)):
+        tok_refused(f"a token whose appid is {label}, its azp a client of the policy's: 401", I(ROUTE, appid=v),
+                    "its client (appid) is malformed")
+    tok_refused("a token whose cid is another client: 401", I(ROUTE, drop=("azp",), cid="someone-else"),
+                "not one of the policy's clients=")
+    tok_refused("a token whose client differs from the policy's in case: 401", I(ROUTE, azp=CLIENT.upper()),
+                "not one of the policy's clients=")
+    tok_refused("a token naming no client in any of the four: 401", I(ROUTE, drop=("azp",)),
+                "names no client (azp, client_id, cid or appid)")
+
+
+def gemini_audience(up):
+    """D3: audience=, what the identity provider puts in every route's tokens"""
+    I = IDP.mint
+    aud = "api://default"
+    gu2 = GU.replace("omcp.", "omcp2.")
+    route2 = ROUTE.replace("omcp.", "omcp2.")
+    h = Hooks("aud", pol("aud", STD + f"mcp gateway {gu2}\nallow mcp {gu2} initialize\n",
+                         hook=f"hook gemini issuer={ISS} base={BASE} audience={aud} clients={CLIENT}\n"))
+    rs = next((r for r in h.recs() if r.get("event") == "run_start"), {})
+    check("audience=: the Warden starts, run_start naming it with both routes",
+          h.ready() and rs.get("platform") == "gemini" and rs.get("audience") == aud and
+          [x["route"] for x in rs.get("routes", [])] == [ROUTE, route2], f"{json.dumps(rs)[:700]} {h.text()[-300:]}")
+    r = h.call(GINIT, token=I(aud))
+    check("taken: a token whose aud is audience=, forwarded", r[0] == 200 and r[2] == 200, f"{r[:3]} {r[1]}")
+    r = h.call(GINIT, token=I(["https://x.example.com", aud]))
+    check("... or a list holding it", r[0] == 200 and r[2] == 200, f"{r[:3]} {r[1]}")
+    a = h.ask(token=I(aud), route=route2)
+    if a and a[2] is not None:
+        os.close(a[2])
+    q = last(h.reqs())
+    check("... on the policy's other route as well (one audience for every route)",
+          a is not None and a[0] == 200 and q.get("gemini_route") == route2 and q.get("mcp_gateway") == gu2, f"{a} {q}")
+    for label, t in (("whose aud is the route: 401 (audience= is the audience)", I(ROUTE)),
+                     ("with audience= in its resource claim alone: 401 (aud must hold it)", I(ROUTE, resource=aud)),
+                     ("with no aud: 401", I(aud, drop=("aud",))),
+                     ("whose aud differs from audience= in case: 401", I("API://default")),
+                     ("whose aud begins with audience=: 401", I(aud + "/")),
+                     ("whose aud is a list of others: 401", I([ROUTE, aud + "x"]))):
+        u0 = up()
+        a = h.ask(token=t)
+        q = last(h.reqs())
+        check(f"refused under audience=: a token {label}",
+              a is not None and a[0] == 401 and a[2] is None and "its audience (aud) does not hold api://default" in
+              a[1].get("why", "") and up() == u0 and q.get("answer") == "unauthorized" and
+              q.get("rule") == "gemini_token" and "proxy_conn" not in q, f"{a} {q}")
+    rc = h.stop()
+    check("... and the Warden stops cleanly, no record of a gemini run naming another platform",
+          rc == 0 and "chatgpt" not in h.text().lower(), f"rc {rc} " + str([x[:200] for x in h.text().splitlines()
+                                                                         if "chatgpt" in x.lower()][:2]))
+
+
 def main():
     if os.geteuid() != 0:
         print("  SKIP   sections 2 to 4 (need root)")
         return
-    print("== 2. the start and the token ==")
+    print(f"== {2 + GEM}. the start and the token ==")
     # refused at the start: what a chatgpt policy can't have under --decide-hooks
     for label, path, words in (
             ("a chatgpt policy with `proxy on` (its calls come from ChatGPT, not an agent)",
@@ -319,14 +401,14 @@ def main():
     p = subprocess.run([WARDEN, cl, "--decide-hooks", os.path.join(SD, "r.sock"), "--dns-server", f"127.0.0.1:{DP}"],
                        capture_output=True, text=True, timeout=60)
     check("--dns-server and --trust-bundle go with --decide-hooks only for a chatgpt policy",
-          p.returncode == 2 and "only for a `hook chatgpt` policy" in p.stderr, p.stderr.strip()[-300:])
+          p.returncode == 2 and "only for a `hook chatgpt` or `hook gemini` policy" in p.stderr, p.stderr.strip()[-300:])
 
     h = Hooks("a", pol("a", STD))
     check("the Warden starts on a chatgpt policy, with its proxy, and decides on its socket", h.ready(),
           h.text()[-600:])
     rs = next((r for r in h.recs() if r.get("event") == "run_start"), {})
     check("run_start names the platform, the issuer, the base, the clients, the user header and each route (D10)",
-          rs.get("mode") == "hooks" and rs.get("platform") == "chatgpt" and rs.get("issuer") == ISS and
+          rs.get("mode") == "hooks" and rs.get("platform") == PL and rs.get("issuer") == ISS and
           rs.get("base") == BASE and rs.get("clients") == f"{CLIENT},other" and
           rs.get("user_header") == "X-Varek-User" and rs.get("routes") == [{"route": ROUTE, "gateway": GU}] and
           rs.get("gateways") == [GU] and rs.get("proxy", {}).get("uid") not in (None, 0), json.dumps(rs)[:900])
@@ -335,13 +417,13 @@ def main():
         return len(got())
 
     def tok_refused(label, token, words, route=ROUTE, status=401, err="invalid_token", ans="unauthorized",
-                    rule="chatgpt_token", **kw):
+                    rule=PL + "_token", **kw):
         u0 = up()
         a = h.ask(token=token, route=route, **kw)
         q = last(h.reqs())
         ok = (a is not None and a[0] == status and a[1].get("error") == err and words in a[1].get("why", "") and
               a[2] is None and up() == u0 and q.get("answer") == ans and q.get("rule") == rule and
-              q.get("chatgpt_request") == a[1].get("chatgpt_request") and "proxy_conn" not in q)
+              q.get(PL + "_request") == a[1].get(PL + "_request") and "proxy_conn" not in q)
         if a is not None and a[2] is not None:
             os.close(a[2])
         check(label, ok, f"{a[:2] if a else a} / {q}")
@@ -366,14 +448,19 @@ def main():
                 "not one of the policy's clients=")
     tok_refused("a token naming no client, when the policy names its clients: 401", I(ROUTE, drop=("azp",)),
                 "names no client")
+    if GEM:
+        gemini_clients(h, tok_refused)
+    else:
+        tok_refused("a token naming its client only in cid, which a chatgpt line doesn't read: 401",
+                    I(ROUTE, drop=("azp",), cid=CLIENT), "names no client (azp or client_id)")
     tok_refused("a route no gateway has: 404, the token not even checked", I(ROUTE), "no gateway",
-                route=ROUTE + "/x", status=404, err="not_found", ans="not_found", rule="chatgpt_route")
+                route=ROUTE + "/x", status=404, err="not_found", ans="not_found", rule=PL + "_route")
     tok_refused("a route for the gateway under another base: 404", I(ROUTE), "no gateway",
                 route=ROUTE.replace("varek.example.com", "varek.example.org"), status=404, err="not_found",
-                ans="not_found", rule="chatgpt_route")
+                ans="not_found", rule=PL + "_route")
     tok_refused("a request past the front's deadline: 503 (could not be checked in time)", I(ROUTE), "in time",
                 deadline=int(time.time() * 1000) - 1000, status=503, err="unavailable", ans="refused",
-                rule="chatgpt_unavailable")
+                rule=PL + "_unavailable")
 
     INIT = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                               "clientInfo": {"name": "openai-mcp", "version": "1"}})
@@ -389,10 +476,12 @@ def main():
     check("a request too short for its meta: no answer", a is None, str(a))
     a = h.ask(flags=GPT | 1)
     check("a request with other flags beside WH_F_GPT: no answer", a is None, str(a))
+    a = h.ask(flags=12 - GPT)
+    check("a request from the other platform's front (ChatGPT's and Gemini's differ): no answer", a is None, str(a))
     a = h.ask(magic=0x12345678)
     check("a request with the wrong magic: no answer", a is None, str(a))
 
-    print("== 3. calls ==")
+    print(f"== {3 + GEM}. calls ==")
     u0 = up()
     SESS = "sess-" + os.urandom(4).hex()
     tk = I(ROUTE)
@@ -414,20 +503,20 @@ def main():
           all(k.lower() != "authorization" for k in gh), str(gh))
     q = last(h.reqs())
     check("chatgpt_request: forwarded, with the route, gateway, connection, claims and session (D10)",
-          q.get("answer") == "forwarded" and q.get("rule") == "chatgpt_forwarded" and q.get("chatgpt_route") == ROUTE
+          q.get("answer") == "forwarded" and q.get("rule") == PL + "_forwarded" and q.get(PL + "_route") == ROUTE
           and q.get("mcp_gateway") == GU and q.get("proxy_conn") == r[1].get("proxy_conn") and
-          q.get("chatgpt_iss") == ISS and q.get("chatgpt_sub") == "user-ana" and
-          q.get("chatgpt_email") == "ana@example.com" and q.get("chatgpt_client") == CLIENT and
-          q.get("chatgpt_token_sha256") == hashlib.sha256(tk.encode()).hexdigest() and
+          q.get(PL + "_iss") == ISS and q.get(PL + "_sub") == "user-ana" and
+          q.get(PL + "_email") == "ana@example.com" and q.get(PL + "_client") == CLIENT and
+          q.get(PL + "_token_sha256") == hashlib.sha256(tk.encode()).hexdigest() and
           q.get("mcp_session_id") == SESS and q.get("dry_run") is False, json.dumps(q))
-    check("... the token's jti kept only as its SHA-256", re.fullmatch(r"[0-9a-f]{64}", q.get("chatgpt_jti_sha256", ""))
+    check("... the token's jti kept only as its SHA-256", re.fullmatch(r"[0-9a-f]{64}", q.get(PL + "_jti_sha256", ""))
           is not None and "jti-" not in h.text(), json.dumps(q))
     check("... and the token never in the stream", tk not in h.text() and tk.split(".")[2] not in h.text())
     check("the credential's value is never in the stream", TOKV not in h.text())
     c = last(h.calls())
     check("net.mcp: decided as a gateway call, linked to its request (D5)",
           c.get("target") == f"{GU}#initialize#" and c.get("decision_final") == "ALLOW" and
-          c.get("chatgpt_request") == q.get("chatgpt_request") and c.get("chatgpt_sub") == "user-ana" and
+          c.get(PL + "_request") == q.get(PL + "_request") and c.get(PL + "_sub") == "user-ana" and
           c.get("credential") == "tok" and c.get("proxy_conn") == q.get("proxy_conn"), json.dumps(c))
 
     def tc(name, args=None, meta=None, rid=7, **kw):
@@ -448,10 +537,15 @@ def main():
           f"{g[0].get('arguments') if g else g} {json.dumps(c)[:500]}")
     pc = c.get("proxy_conn")
     raw1 = h.raw
-    check("... its record has the tool, and _meta's openai/subject and openai/session (D6), not the location",
-          c.get("target", "").startswith(f"{GU}#tools/call#search-osdk-todo-task") and
-          c.get("openai_subject") == "oa-subj-1" and c.get("openai_session") == "oa-sess-1" and
-          "Austin" not in json.dumps(c), json.dumps(c))
+    if GEM:
+        check("... its record has the tool, and nothing of its _meta (D6), which is passed on as sent",
+              c.get("target", "").startswith(f"{GU}#tools/call#search-osdk-todo-task") and
+              not any(w in h.text() for w in ("openai", "oa-subj-1", "oa-sess-1", "Austin")), json.dumps(c))
+    else:
+        check("... its record has the tool, and _meta's openai/subject and openai/session (D6), not the location",
+              c.get("target", "").startswith(f"{GU}#tools/call#search-osdk-todo-task") and
+              c.get("openai_subject") == "oa-subj-1" and c.get("openai_session") == "oa-sess-1" and
+              "Austin" not in json.dumps(c), json.dumps(c))
 
     def refused_call(label, name, args=None, words="", rule=None):
         rr, gg, cc = tc(name, args)
@@ -487,7 +581,7 @@ def main():
           json.dumps(cc))
     t0 = time.monotonic()
     cc = refused_call("a defer rule's tool, its marker absent: refused at once, ChatGPT can't wait",
-                      "archive-osdk-todo-task", {"id": "t1"}, words="deferred by policy line 13, and ChatGPT can't wait")
+                      "archive-osdk-todo-task", {"id": "t1"}, words=f"deferred by policy line 13, and {WHO} can't wait")
     check("... recorded as not deferred, saying why", time.monotonic() - t0 < 5 and cc.get("defer") == "none" and
           "can't wait" in cc.get("defer_why", ""), json.dumps(cc)[:500])
     r, g, c = tc("get-overdue-osdk-todo-tasks", {"as_of": "2026-12-01"})
@@ -533,25 +627,25 @@ def main():
     check("a connection takes one request: the second on it is refused (one call, one record)",
           out.count(b"HTTP/1.1 ") <= 2 and up() - u == 1, f"{out[:400]} {got()[u:]}")
 
-    print("== 4. records ==")
+    print(f"== {4 + GEM}. records ==")
     time.sleep(0.5)
     recs = h.recs()
-    reqs = [x for x in recs if x.get("event") == "chatgpt_request"]
+    reqs = [x for x in recs if x.get("event") == PL + "_request"]
     fwd = [x for x in reqs if x.get("answer") == "forwarded"]
     closes = {x.get("proxy_conn"): x for x in recs if x.get("event") == "proxy_close"}
     mcps = {}
     for x in recs:
         if x.get("action") == "net.mcp":
-            mcps.setdefault(x.get("chatgpt_request"), []).append(x)
+            mcps.setdefault(x.get(PL + "_request"), []).append(x)
     check("every request is one chatgpt_request record, numbered in order",
-          [x["chatgpt_request"] for x in reqs] == list(range(1, len(reqs) + 1)), str([x["chatgpt_request"] for x in reqs]))
+          [x[PL + "_request"] for x in reqs] == list(range(1, len(reqs) + 1)), str([x[PL + "_request"] for x in reqs]))
     pxs = {x.get("proxy_conn"): x for x in recs if x.get("action") == "net.proxy"}
-    bad = [x["chatgpt_request"] for x in fwd if pxs.get(x.get("proxy_conn"), {}).get("chatgpt_request") !=
-           x["chatgpt_request"]]
+    bad = [x[PL + "_request"] for x in fwd if pxs.get(x.get("proxy_conn"), {}).get(PL + "_request") !=
+           x[PL + "_request"]]
     check("each forwarded request's connection is one net.proxy record naming the request",
           not bad and len(fwd) > 5, str(bad))
-    bad = [x["chatgpt_request"] for x in fwd if pxs.get(x.get("proxy_conn"), {}).get("decision_final") == "ALLOW" and
-           (x.get("proxy_conn") not in closes or closes[x["proxy_conn"]].get("chatgpt_request") != x["chatgpt_request"])]
+    bad = [x[PL + "_request"] for x in fwd if pxs.get(x.get("proxy_conn"), {}).get("decision_final") == "ALLOW" and
+           (x.get("proxy_conn") not in closes or closes[x["proxy_conn"]].get(PL + "_request") != x[PL + "_request"])]
     check("... and each one allowed closes on a proxy_close record naming it", not bad, str(bad))
     ok200 = [closes[x["proxy_conn"]] for x in fwd if x.get("proxy_conn") in closes and
              closes[x["proxy_conn"]].get("upstream_http_status")]
@@ -566,11 +660,12 @@ def main():
     rc = h.stop()
     end = next((x for x in h.recs() if x.get("event") == "run_end"), {})
     check("the Warden stops on SIGTERM, run_end counting its ChatGPT requests",
-          rc == 0 and end.get("chatgpt_requests") == len(reqs), f"rc {rc} {json.dumps(end)[:300]}")
+          rc == 0 and end.get(PL + "_requests") == len(reqs), f"rc {rc} {json.dumps(end)[:300]}")
 
     # --dry-run (no credentials with it): a refusal is recorded, the call forwarded (D10)
     with open(os.path.join(OUT, "d.txt"), "w") as f:
-        f.write(f"require warden 1.57\nhook chatgpt issuer={ISS} base={BASE}\nmcp gateway {GU}\n"
+        f.write((f"require warden 1.58\nhook gemini issuer={ISS} base={BASE} clients={CLIENT}\n" if GEM else
+                 f"require warden 1.57\nhook chatgpt issuer={ISS} base={BASE}\n") + f"mcp gateway {GU}\n"
                 f"allow mcp {GU} initialize\ndeny mcp {GU} tools/call delete-osdk-todo-task\n")
     h = Hooks("d", os.path.join(OUT, "d.txt"), "--dry-run")
     u = up()
@@ -586,7 +681,9 @@ def main():
     rc = h.stop()
     end = next((x for x in h.recs() if x.get("event") == "run_end"), {})
     check("... and run_end says it was a dry run", rc == 0 and end.get("dry_run") is True and
-          end.get("chatgpt_requests") == 2, f"rc {rc} {json.dumps(end)[:300]}")
+          end.get(PL + "_requests") == 2, f"rc {rc} {json.dumps(end)[:300]}")
+    if GEM:
+        gemini_audience(up)
 
     # a DNS outage: the server's name does not resolve; the stream for tests/v1570_audit.py (OUT/n.jsonl)
     zone = os.path.join(OUT, "zone.json")
@@ -1051,7 +1148,7 @@ def front_main():
 
 try:
     main()
-    if os.geteuid() == 0:
+    if os.geteuid() == 0 and not GEM:                      # v1.58 step 3 adds Gemini's front
         front_main()
 finally:
     for p in LIVE:
@@ -1064,5 +1161,5 @@ finally:
     for p in (SRV, DNS):
         p.terminate()
     subprocess.run(["rm", "-rf", "--", X, SD])
-print(f"v1570_chatgpt: {n} checks, {'FAILED' if failed else 'all passed'}")
+print(f"v1570_{PL}: {n} checks, {'FAILED' if failed else 'all passed'}")
 sys.exit(1 if failed else 0)

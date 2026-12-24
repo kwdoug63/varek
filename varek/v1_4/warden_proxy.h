@@ -317,7 +317,8 @@ struct wp_conn {
     uint32_t from_port;
     uint64_t id;                 /* the Warden's connection id (records: proxy_conn) */
     int32_t  tid;                /* the agent's thread */
-    uint32_t hook;               /* v1.57 step 2: 1, a ChatGPT call the Warden's front hands on (D2) */
+    uint32_t hook;               /* v1.57 step 2: 1, a ChatGPT call the Warden's front hands on (D2);
+                                  * v1.58 step 2: 2, a Gemini one */
     char     dest[64];           /* the agent's destination, as decided ("a.b.c.d:port") */
     /* v1.57 step 2 (D3), a ChatGPT call: the header the verified user is
      * sent upstream in, and its value ("" : none) */
@@ -478,9 +479,10 @@ int wp_announce(const wp_t *w, uint64_t id, unsigned from_port, pid_t tid, const
 /* v1.57 step 2 (D2): announce a ChatGPT call's connection (from the Warden
  * itself, for its front): the proxy refuses an Authorization header or the
  * user's header on it, sends the user header (user_hdr "" : none), takes one
- * request, and answers a refused tools/call as the verdict's hook_text says */
+ * request, and answers a refused tools/call as the verdict's hook_text says.
+ * v1.58 step 2: gemini, a Gemini call's: the proxy's reasons name Gemini */
 int wp_announce_hook(const wp_t *w, uint64_t id, unsigned from_port, const char *dest, const char *user_hdr,
-                     const char *user_val);
+                     const char *user_val, bool gemini);
 
 /* Step 5: tell the proxy the verdict on connection id. Never blocks. 0 or -1. */
 int wp_verdict(const wp_t *w, uint64_t id, bool allow);

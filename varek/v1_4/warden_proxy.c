@@ -131,14 +131,14 @@ int wp_announce(const wp_t *w, uint64_t id, unsigned from_port, pid_t tid, const
 }
 
 int wp_announce_hook(const wp_t *w, uint64_t id, unsigned from_port, const char *dest, const char *user_hdr,
-                     const char *user_val) {
+                     const char *user_val, bool gemini) {
     if (w->ctl < 0) { errno = ENOTCONN; return -1; }
     struct wp_conn m;
     memset(&m, 0, sizeof m);
     m.type = WP_MSG_CONN;
     m.from_port = from_port;
     m.id = id;
-    m.hook = 1;
+    m.hook = gemini ? 2u : 1u;                   /* v1.58 step 2 */
     if (strlen(dest) >= sizeof m.dest || strlen(user_hdr) >= sizeof m.user_hdr || strlen(user_val) >= sizeof m.user_val) {
         errno = E2BIG;
         return -1;

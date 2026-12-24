@@ -60,7 +60,8 @@ static int64_t mono_ms(void) {
  * connections it holds. A held connection is read (step 5) until the parser
  * has a name, then waits for the Warden's verdict. */
 struct wp_ann  { bool used; uint32_t from_port; unsigned dport; uint64_t id; int64_t at;
-                 bool hook; char user_hdr[65]; char user_val[256]; };    /* v1.57 step 2: a ChatGPT call's */
+                 bool hook; char user_hdr[65]; char user_val[256];       /* v1.57 step 2: a ChatGPT call's */
+                 bool gemini; };                                          /* v1.58 step 2: or a Gemini one's */
 enum { WH_READING = 0, WH_WAITING = 1, WH_RELAY = 2, WH_UPSTREAM = 3, WH_TLS = 4 /* v1.26.1 */ };
 /* v1.26.1, step 4: an inspected connection's stages: the server's handshake
  * (verified), then the client's (with a leaf from the run's CA), then its
@@ -149,6 +150,7 @@ struct wp_held {
      * header sent; a refused tools/call's answer text; the server's answer
      * hashed, and its status */
     bool      hook;
+    bool      gemini;                    /* v1.58 step 2: a Gemini call: its refusals say so */
     char      user_hdr[65];
     char      user_val[256];
     char      hook_text[512];
@@ -947,7 +949,8 @@ static void gate_run(struct wp_held *h) {
             continue;
         }
         if (h->ig == IG_HEAD) {
-            if (h->hook && h->seq) { gate_stop(h, "a ChatGPT call's connection takes one request"); break; }   /* v1.57 step 2 */
+            if (h->hook && h->seq) { gate_stop(h, h->gemini ? "a Gemini call's connection takes one request"
+                                                            : "a ChatGPT call's connection takes one request"); break; }   /* v1.57 step 2 */
             pp_req_t q;
             pp_status_t st = pp_request(h->buf + h->fwd, h->len - h->fwd, h->cs || h->ss ? "https" : "http",
                                         h->name, h->rport, &q);
@@ -1489,7 +1492,7 @@ static int wp_drain_ctl(int ctl) {
         }
         if (slot < 0) slot = oldest;                    /* full: the oldest goes */
         /* v1.57 step 2: a ChatGPT call's, with the user header to send */
-        if (m.c.hook > 1 || !memchr(m.c.user_hdr, 0, sizeof m.c.user_hdr) || !memchr(m.c.user_val, 0, sizeof m.c.user_val) ||
+        if (m.c.hook > 2 || !memchr(m.c.user_hdr, 0, sizeof m.c.user_hdr) || !memchr(m.c.user_val, 0, sizeof m.c.user_val) ||
             (!m.c.hook && (m.c.user_hdr[0] || m.c.user_val[0])) || (!m.c.user_hdr[0] != !m.c.user_val[0]))
             continue;
         bool hdr_ok = true;
@@ -1497,7 +1500,7 @@ static int wp_drain_ctl(int ctl) {
         for (const char *c = m.c.user_val; *c; c++) hdr_ok = hdr_ok && *c >= 0x20 && *c <= 0x7e;
         if (!hdr_ok) continue;
         g_ann[slot] = (struct wp_ann){ .used = true, .from_port = m.c.from_port, .dport = dport,
-                                       .id = m.c.id, .at = now, .hook = m.c.hook != 0 };
+                                       .id = m.c.id, .at = now, .hook = m.c.hook != 0, .gemini = m.c.hook == 2 };
         memcpy(g_ann[slot].user_hdr, m.c.user_hdr, sizeof g_ann[slot].user_hdr);
         memcpy(g_ann[slot].user_val, m.c.user_val, sizeof g_ann[slot].user_val);
     }
@@ -1514,7 +1517,8 @@ static void wp_accepted(int c, const struct sockaddr_in *peer) {
     if (found < 0 || g_nheld >= g_max_held) { close(c); return; }
     g_ann[found].used = false;
     g_held[g_nheld++] = (struct wp_held){ .fd = c, .id = g_ann[found].id, .dport = g_ann[found].dport,
-                                          .state = WH_READING, .since = now, .up = -1, .hook = g_ann[found].hook };
+                                          .state = WH_READING, .since = now, .up = -1, .hook = g_ann[found].hook,
+                                         .gemini = g_ann[found].gemini };
     memcpy(g_held[g_nheld - 1].user_hdr, g_ann[found].user_hdr, sizeof g_held[g_nheld - 1].user_hdr);   /* v1.57 step 2 */
     memcpy(g_held[g_nheld - 1].user_val, g_ann[found].user_val, sizeof g_held[g_nheld - 1].user_val);
 }

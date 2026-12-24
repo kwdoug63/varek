@@ -15,6 +15,12 @@
  * certificate and narrowing, the credential put in by the proxy and the
  * answer relayed back as it came (D6). This file holds what the Warden
  * keeps of each such connection, and its records (D10).
+ *
+ * v1.58 step 2 (docs/security/v1.58-gemini-enterprise.md, D2): Gemini
+ * Enterprise's calls, under a `hook gemini` line, go through the same
+ * functions. What differs: the token's checks (D3, hk_gpt_token), the
+ * records' names (gemini_* for chatgpt_*, D10; HK_PLAT), what a refusal says
+ * (HK_WHO), and that nothing of a call's _meta is recorded (D6).
  */
 
 static const char *g_unheld;             /* warden_grant.inc.c's (D7: nothing is held for ChatGPT) */
@@ -68,7 +74,8 @@ static const char *gpt_gw_path(const struct policy *p, int g) {
  *    ..,"chatgpt_email":..,"chatgpt_client":..,"chatgpt_jti_sha256":..,
  *    "chatgpt_token_sha256":..,"chatgpt_token_exp":..,]["mcp_session_id":..,]
  *    ["why":W,]"latency_us":L,"timestamp_ns":TS}
- * The token itself is never written; its jti is hashed. */
+ * The token itself is never written; its jti is hashed. v1.58 step 2: a
+ * gemini policy's is a gemini_request, each chatgpt_* above gemini_*. */
 struct gpt_claims {
     bool     ok;
     char     iss[256], sub[256], email[256], client[256], jti[256], token_sha256[65];
@@ -81,8 +88,9 @@ static void gpt_request_record(uint64_t n, const char *answer, const char *rule,
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     FILE *f = rec_begin();
-    fprintf(f, "{\"event\":\"chatgpt_request\",\"run\":\"%s\",\"chatgpt_request\":%" PRIu64 ",\"answer\":\"%s\","
-               "\"rule\":\"%s\",\"chatgpt_route\":\"", g_run_id, n, answer, rule);
+    const char *pl = HK_PLAT;                    /* v1.58 step 2: gemini_* for a gemini policy's */
+    fprintf(f, "{\"event\":\"%s_request\",\"run\":\"%s\",\"%s_request\":%" PRIu64 ",\"answer\":\"%s\","
+               "\"rule\":\"%s\",\"%s_route\":\"", pl, g_run_id, pl, n, answer, rule, pl);
     json_escape(f, route);
     fputs("\",", f);
     if (gw >= 0 && p) {
@@ -92,11 +100,11 @@ static void gpt_request_record(uint64_t n, const char *answer, const char *rule,
     }
     if (conn) fprintf(f, "\"proxy_conn\":%" PRIu64 ",", conn);
     if (c && c->ok) {
-        const char *k[] = { "chatgpt_iss", "chatgpt_sub", "chatgpt_email", "chatgpt_client" };
+        const char *k[] = { "iss", "sub", "email", "client" };
         const char *v[] = { c->iss, c->sub, c->email, c->client };
         for (int i = 0; i < 4; i++) {
             if (!v[i][0]) continue;
-            fprintf(f, "\"%s\":\"", k[i]);
+            fprintf(f, "\"%s_%s\":\"", pl, k[i]);
             json_escape(f, v[i]);
             fputs("\",", f);
         }
@@ -104,9 +112,9 @@ static void gpt_request_record(uint64_t n, const char *answer, const char *rule,
             unsigned char d[VFIPS_SHA256_LEN];
             char hx[65] = "";
             if (vfips_sha256(c->jti, strlen(c->jti), d) == 0) vfips_bin2hex(hx, sizeof hx, d, sizeof d);
-            fprintf(f, "\"chatgpt_jti_sha256\":\"%s\",", hx);
+            fprintf(f, "\"%s_jti_sha256\":\"%s\",", pl, hx);
         }
-        fprintf(f, "\"chatgpt_token_sha256\":\"%s\",\"chatgpt_token_exp\":%lld,", c->token_sha256, (long long)c->exp);
+        fprintf(f, "\"%s_token_sha256\":\"%s\",\"%s_token_exp\":%lld,", pl, c->token_sha256, pl, (long long)c->exp);
     }
     if (session && session[0]) {
         fputs("\"mcp_session_id\":\"", f);

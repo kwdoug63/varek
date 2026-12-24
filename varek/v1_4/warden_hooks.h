@@ -198,6 +198,11 @@ struct wh_cp {
  *     503 {"error":"unavailable","why":W,"chatgpt_request":N}: the Warden
  *       could not check the token in time, or hand on a connection. */
 #define WH_F_GPT          4u
+/* v1.58 step 2 (docs/security/v1.58-gemini-enterprise.md, D2): Gemini
+ * Enterprise's, to a Warden whose policy has a `hook gemini` line: the same
+ * request and answers, "gemini_request" for "chatgpt_request". A front and
+ * a Warden of different platforms get no answer from one another. */
+#define WH_F_GEMINI       8u
 #define WH_GPT_ROUTE_MAX  4616           /* = WS_MAX_AUD (VDP_HOOK_ROUTE_MAX, and its NUL) */
 struct wh_gpt_meta {
     uint32_t token_len;                  /* at most WH_CP_TOKEN_MAX */
