@@ -407,7 +407,7 @@ class CloudRun:
 
     def one(self, c):
         c.settimeout(30)
-        t = b = None
+        t = b = th = None
         try:
             t = self.ctx.wrap_socket(c, server_side=True)
             d = b""
@@ -448,7 +448,8 @@ class CloudRun:
                 except OSError:
                     pass
 
-            threading.Thread(target=up, daemon=True).start()
+            th = threading.Thread(target=up, daemon=True)
+            th.start()
             while True:
                 x = b.recv(65536)
                 if not x:
@@ -457,6 +458,17 @@ class CloudRun:
         except (OSError, ValueError):
             pass
         finally:
+            # shut down, and up() ended, before any is closed: a thread still
+            # reading a closed socket reads whatever gets its number next (it
+            # took the first bytes of a file this process then opened)
+            for x in (t, b):
+                try:
+                    if x is not None:
+                        x.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            if th is not None:
+                th.join()
             for x in (t, b, c):
                 if x is not None:
                     x.close()

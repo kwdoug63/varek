@@ -1203,6 +1203,7 @@ def swap(text, *pairs):
 def tls_echo(cert, seen):
     """a TLS server that keeps each request's head and answers 200: (port, stop)"""
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.minimum_version = ssl.TLSVersion.TLSv1_2
     c.load_cert_chain(*cert)
     ls = socket.create_server(("127.0.0.1", 0))
 
@@ -1290,8 +1291,9 @@ def gemini_check(P):
 
     def post(port, name, path, body, headers):
         """one POST over TLS to 127.0.0.1:port as name: (status, headers, body)"""
-        c = ssl.create_default_context(cafile=cab).wrap_socket(
-            socket.create_connection(("127.0.0.1", port), 20), server_hostname=name)
+        x = ssl.create_default_context(cafile=cab)
+        x.minimum_version = ssl.TLSVersion.TLSv1_2
+        c = x.wrap_socket(socket.create_connection(("127.0.0.1", port), 20), server_hostname=name)
         try:
             h = {"Host": name, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                  "Content-Length": str(len(body)), "Connection": "close", **headers}
@@ -1375,6 +1377,10 @@ def gemini_check(P):
               "Google ID token", st == 200 and q[0] == "POST /a.example.com:8443/x%2Fy/mcp HTTP/1.1" and
               "Authorization: Bearer " + BIG in q and "Mcp-Session-Id: s1" in q and
               "serverless" not in seen[0].lower(), f"{st} {seen[0][:300] if seen else None}")
+        for _ in range(100):                     # nginx logs a request just after it has answered it
+            if "POST /a.example.com" in d2.why():
+                break
+            time.sleep(0.05)
         check("... and logs no header", BIG[:60] not in (d2.why() + open(d2.err).read()) and "POST /a.example.com" in
               d2.why(), d2.why())
         estop()

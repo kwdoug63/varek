@@ -604,10 +604,11 @@ def make_handler(front):
                 front.counts["metadata"] += 1
             self._send(200, json.dumps(doc, separators=(",", ":")).encode())
 
-        def _gpt_challenge(self, route_path, why_code, desc):
+        def _gpt_challenge(self, route, why_code, desc):
             """D3: 401 with the challenge that has ChatGPT sign the user in
-            again (v1.58 D9: Gemini may ignore it)"""
-            md = _quoted(front.origin + gpt_metadata_path(route_path), 8192)
+            again (v1.58 D9: Gemini may ignore it). route is the policy's,
+            never the request's path"""
+            md = _quoted(front.origin + gpt_metadata_path(route[len(front.origin):]), 8192)
             v = f'Bearer resource_metadata="{md}"' + (f', error="{_quoted(why_code, 40)}", '
                                                        f'error_description="{_quoted(desc)}"' if why_code else "")
             body = json.dumps({"error": why_code or "unauthorized", "error_description": desc},
@@ -640,7 +641,7 @@ def make_handler(front):
                     front.counts["unauthorized"] += 1
                 front.log(event="unauthorized", path=rp, status=401, by="front", why=why,
                           ms=round((time.time() - t0) * 1e3, 1))
-                return self._gpt_challenge(u.path, "invalid_request", "VAREK refused the request: " + why)
+                return self._gpt_challenge(route, "invalid_request", "VAREK refused the request: " + why)
             # the headers written on the connection: printable, one each
             hv = {}
             for k in GPT_PASS:
@@ -690,8 +691,8 @@ def make_handler(front):
                     front.log(event="unauthorized", path=rp, status=401, by=by, **{nreq: n}, ms=ms)
                     # the token's reason is in the Warden's record, not told to the caller
                     if not tok:
-                        return self._gpt_challenge(u.path, None, "VAREK: a bearer token is required" + ref)
-                    return self._gpt_challenge(u.path, "invalid_token", "VAREK refused the token" + ref)
+                        return self._gpt_challenge(route, None, "VAREK: a bearer token is required" + ref)
+                    return self._gpt_challenge(route, "invalid_token", "VAREK refused the token" + ref)
                 front.log(event="answered", path=rp, status=st, by=by, **{nreq: n},
                           why=_printable(ans.get("why"), 400), ms=ms)
                 with front.lock:
