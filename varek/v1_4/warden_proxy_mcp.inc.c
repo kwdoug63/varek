@@ -246,10 +246,10 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
         int ra = mcp_header(h, "Authorization", &pv, &pvn);
         int ru = h->user_hdr[0] ? mcp_header(h, h->user_hdr, &pv, &pvn) : 0;
         if (ra != 0) {
-            snprintf(why, sizeof why, "a ChatGPT call carries an Authorization header");
+            snprintf(why, sizeof why, "a %s call carries an Authorization header", h->gemini ? "Gemini" : "ChatGPT");
             ok = WP_MCP_HEADERS;
         } else if (ru != 0) {
-            snprintf(why, sizeof why, "a ChatGPT call carries the user's header %.40s", h->user_hdr);
+            snprintf(why, sizeof why, "a %s call carries the user's header %.40s", h->gemini ? "Gemini" : "ChatGPT", h->user_hdr);
             ok = WP_MCP_HEADERS;
         }
     }
@@ -522,7 +522,8 @@ static void mcp_verdict(struct wp_held *h, const struct wp_mcpverdict *v) {
             else {
                 const uint8_t *pv;
                 size_t pvn;
-                if (mcp_header(h, v->hdr, &pv, &pvn) != 0) w = "a ChatGPT call carries its credential's header";
+                if (mcp_header(h, v->hdr, &pv, &pvn) != 0) w = h->gemini ? "a Gemini call carries its credential's header"
+                                                                          : "a ChatGPT call carries its credential's header";
                 else {
                     snprintf(line, sizeof line, "%s: %s%s%s\r\n", v->hdr, v->scheme, v->scheme[0] ? " " : "", g_ph[idx]);
                     w = hook_head_add(h, line);

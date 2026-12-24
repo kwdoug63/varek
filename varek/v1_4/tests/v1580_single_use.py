@@ -71,10 +71,6 @@ try:
         try:
             ps = [json.loads(l) for l in ask(sock, "pending").splitlines() if l.startswith("{")]
             new = [p for p in ps if p.get("id") and "proposal" in p and p["id"] not in seen]
-            # hold: once both of a pair are held. Were one approved before the other call arrives, that call
-            # could take the grant (a grant names the call, not the process), and the held one be refused.
-            if MODE == "hold" and len(new) < 2:
-                new = []
             for p in new:
                 seen.add(p["id"])
                 texts.append(p["proposal"])

@@ -15,9 +15,9 @@
 #      no clients=, with each value malformed in turn, out of order, missing
 #      one, or with a word after it; its gateways need no proxy, and it may
 #      name credentials; a grant's mcp line is read under the line; each
-#      gateway's route; the Warden refuses a gemini policy in every mode,
-#      --decide-hooks included (until step 2); lint: a rule on no gateway, on
-#      a hook address, and a rule but an mcp rule can never fire, and an
+#      gateway's route; the Warden refuses a gemini policy when it checks a
+#      run's start or runs an agent (--decide-hooks takes it: section 3);
+#      lint: a rule on no gateway, on a hook address, and a rule but an mcp rule can never fire, and an
 #      audience= shared by several gateways is noted; the cross-check's v1.58
 #      stream (the oracle, the procedure and the checker read the line alike,
 #      decide its policy's calls alike, and give each gateway the same route).
@@ -27,7 +27,24 @@
 #      approved, made and asked for again within one second, and two such
 #      calls held within one second: each approval taken, each allowing one
 #      read, the audit passing (tests/v1580_single_use.py; v1.57.0 refused
-#      the second approval).
+#      the second approval). Step 2: an approval that reaches the Warden with
+#      an identical call from another process goes to the held call it was
+#      given for (tests/v1580_twin.py; until v1.58 the other took it); a
+#      person who may approve nothing reads the Warden's reason in `varek`,
+#      the approval relay and its bridge, though the Warden closed before
+#      their request was read (tests/v1580_refused.py; until v1.58 it could be
+#      "Broken pipe").
+#   3. to 5. step 2 (tests/v1570_chatgpt.py ... gemini, as root, with a
+#      stand-in OIDC provider over TLS on localhost, the v1.43 MCP stand-in
+#      over TLS behind a test DNS server and CA): test_v1570.sh's sections 2
+#      to 4 under a gemini policy, its front's flag WH_F_GEMINI and its
+#      records gemini_*: every refusal and answer v1.57 has, nothing of a
+#      call's _meta recorded; and what differs (D3): the client read from azp,
+#      client_id, cid or appid, a token in which any two of them differ
+#      refused though the policy names both, and one malformed; with
+#      audience=, a token's aud must hold it on every route, and its resource
+#      claim is not enough; the platforms' fronts get no answer from one
+#      another's Warden; no record of a gemini run names another platform.
 #
 #   test_v1580.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
@@ -53,8 +70,15 @@ TBP=$!
 if [ -x "$WARDEN" ] && [ "$(id -u)" = 0 ]; then
     python3 "$HERE/tests/v1580_single_use.py" "$WARDEN" "$CERT" "$OUT/su-grant" grant > "$OUT/su-grant.log" 2>&1 &
     SGP=$!
+    python3 -I "$HERE/tests/v1580_twin.py" "$WARDEN" "$CERT" "$OUT/su-twin" > "$OUT/su-twin.log" 2>&1 &
+    TWP=$!
     python3 "$HERE/tests/v1580_single_use.py" "$WARDEN" "$CERT" "$OUT/su-hold" hold > "$OUT/su-hold.log" 2>&1 &
     SHP=$!
+fi
+if [ -x "$WARDEN" ] && [ "$(id -u)" = 0 ] && python3 -I -c 'import cryptography' 2>/dev/null; then
+    mkdir -p "$OUT/gemini"; chmod 755 "$OUT/gemini"
+    python3 -I "$HERE/tests/v1570_chatgpt.py" "$WARDEN" "$OUT/gemini" gemini > "$OUT/gemini.log" 2>&1 &
+    GMP=$!
 fi
 
 IS='https://login.example.com'
@@ -177,12 +201,12 @@ o="$("$VDP" "$OUT/rt.txt" chatgpt-routes 2>&1)"; r=$?
 
 if [ -x "$WARDEN" ]; then
     pol w1 1.58 "$HC\n$G\n$A\n"
-    for how in "--check-startup" "--decide-hooks $OUT/s.sock"; do
+    for how in "--check-startup" "-- /bin/true"; do
         # shellcheck disable=SC2086
         o="$(timeout 10 "$WARDEN" "$OUT/w1.txt" $how 2>&1)"; r=$?
-        [ "$r" != 0 ] && grep -qF "w1.txt:2: \`hook gemini\` makes this a policy for Gemini Enterprise's calls to custom MCP servers" <<<"$o" &&
+        [ "$r" != 0 ] && grep -qF "w1.txt:2: \`hook gemini\` makes this a policy for Gemini Enterprise's calls to custom MCP servers, decided and forwarded with no agent" <<<"$o" &&
           grep -qF "refusing to start" <<<"$o" &&
-          pass "the Warden refuses a gemini policy (${how%% *}; until step 2 decides its calls)" || flunk "the Warden on a gemini policy: $o"
+          pass "the Warden refuses a gemini policy with $how (--decide-hooks takes it: section 3)" || flunk "the Warden on a gemini policy: $o"
     done
     pol w2 1.58 "proxy inspect\n$G\n$A\nallow path /usr/ readonly\n"
     o="$("$WARDEN" "$OUT/w2.txt" --check-startup 2>&1)"
@@ -231,6 +255,27 @@ if [ -n "${SGP:-}" ]; then
       flunk "single_use, mode=hold: $(tr '\n' ' ' < "$OUT/su-hold.log" | cut -c1-600)"
 else
     skip "single_use under a live Warden (needs root and ./warden)"
+fi
+if [ -n "${TWP:-}" ]; then
+    wait "$TWP" && pass "an approval that arrives with an identical call goes to the held call it was given for: $(head -1 "$OUT/su-twin.log")" ||
+      flunk "a held call and its twin: $(tr '\n' ' ' < "$OUT/su-twin.log" | cut -c1-600)"
+fi
+o="$(python3 -I "$HERE/tests/v1580_refused.py" 2>&1)"; r=$?
+grep -v '^v1580_refused:' <<<"$o"
+k="$(sed -n 's/^v1580_refused: \([0-9]*\) checks.*/\1/p' <<<"$o")"
+n=$((n + ${k:-0}))
+[ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1580_refused.py did not finish"; }
+
+echo
+# 3 to 5: step 2 (tests/v1570_chatgpt.py prints its own sections)
+if [ -n "${GMP:-}" ]; then
+    wait "$GMP"; r=$?
+    grep -v '^v1570_gemini:' "$OUT/gemini.log"
+    k="$(sed -n 's/^v1570_gemini: \([0-9]*\) checks.*/\1/p' "$OUT/gemini.log")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/v1570_chatgpt.py gemini did not finish"; tail -5 "$OUT/gemini.log"; }; }
+else
+    skip "sections 3 to 5 (they need root, ./warden, warden-proxy, warden-hooks and warden-secrets built, and the cryptography package)"
 fi
 
 [ "$fail" = 0 ] && echo "test_v1580: all $n passed" || echo "test_v1580: FAILED ($n checks)"

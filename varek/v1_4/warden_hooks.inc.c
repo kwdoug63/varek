@@ -67,14 +67,18 @@ static int hk_policy_check(const struct policy *p, const char *path) {
      * least: both parsers say so) and may name credentials: the Warden
      * forwards ChatGPT's calls to the gateways through its own proxy, which
      * the policy does not turn on (there is no agent) */
-    const bool gpt = p->v.hook_chatgpt;
+    const bool gpt = vdp_hook_forwards(&p->v);                              /* v1.58 step 2: or gemini */
+    const bool gem = p->v.hook_gemini;
     if (!p->v.hook_line)
-        no = "has no `hook claude tenant=` line (nor a `hook copilot` or `hook chatgpt` one): --decide-hooks decides a "
+        no = "has no `hook claude tenant=` line (nor a `hook copilot`, `hook chatgpt` or `hook gemini` one): --decide-hooks decides a "
              "policy written for the hook";
     else if (p->v.nlabels) { no = "declares labels, which are a run's and the hook has no run"; line = p->v.labels[0].line; }
     else if (gpt && p->v.proxy)
-        no = "turns the egress proxy on: a `hook chatgpt` policy's calls go through the Warden's own, with no agent";
-    else if (gpt && !p->v.ngw) no = "has `hook chatgpt` and no `mcp gateway` line, so nothing to forward to";
+        no = gem ? "turns the egress proxy on: a `hook gemini` policy's calls go through the Warden's own, with no agent"
+                 : "turns the egress proxy on: a `hook chatgpt` policy's calls go through the Warden's own, with no agent";
+    else if (gpt && !p->v.ngw)
+        no = gem ? "has `hook gemini` and no `mcp gateway` line, so nothing to forward to"
+                 : "has `hook chatgpt` and no `mcp gateway` line, so nothing to forward to";
     else if (!gpt && (p->v.proxy || p->v.ngw)) no = "names the egress proxy or a gateway, which the hook does not use";
     else if (!gpt && p->v.ncreds) { no = "names a credential, which the hook can't attach to a call"; line = p->v.creds[0].line; }
     else if (p->v.nsubjects) no = "names confined subjects or MCP servers, which are a run's";
@@ -149,9 +153,10 @@ static int hk_streams_open(void) {
 }
 
 static void hk_run_start(FILE *f, const struct policy *p) {
-    if (p->v.hook_chatgpt) {                     /* v1.57 step 2 (D10): its line, and each gateway's route */
-        fprintf(f, "\"mode\":\"hooks\",\"platform\":\"chatgpt\",\"issuer\":\"%s\",\"base\":\"%s\",", p->v.hook_issuer,
+    if (vdp_hook_forwards(&p->v)) {              /* v1.57 step 2 (D10): its line, and each gateway's route */
+        fprintf(f, "\"mode\":\"hooks\",\"platform\":\"%s\",\"issuer\":\"%s\",\"base\":\"%s\",", HK_PLAT, p->v.hook_issuer,
                 p->v.hook_base);
+        if (p->v.hook_gemini && p->v.hook_aud[0]) fprintf(f, "\"audience\":\"%s\",", p->v.hook_aud);   /* v1.58 step 2 */
         if (p->v.hook_clients[0]) fprintf(f, "\"clients\":\"%s\",", p->v.hook_clients);
         if (p->v.hook_user_header[0]) fprintf(f, "\"user_header\":\"%s\",", p->v.hook_user_header);
         fputs("\"routes\":[", f);
@@ -183,7 +188,7 @@ static void hk_run_end(char *b, size_t n) {
     int l = snprintf(b, n, "\"mode\":\"hooks\",\"frames\":%" PRIu64 ",\"helper_restarts\":%" PRIu64 ",",
                      g_hk_frames, g_hk_restarts);
     if (g_hk_gpt && l > 0 && (size_t)l < n)                     /* v1.57 step 2 */
-        l += snprintf(b + l, n - (size_t)l, "\"chatgpt_requests\":%" PRIu64 ",", g_gpt_reqs);
+        l += snprintf(b + l, n - (size_t)l, "\"%s_requests\":%" PRIu64 ",", HK_PLAT, g_gpt_reqs);
     if (g_hk_copilot && l > 0 && (size_t)l < n)                 /* v1.56 step 2 */
         l += snprintf(b + l, n - (size_t)l, "\"validates\":%" PRIu64 ",\"unauthorized\":%" PRIu64 ",", g_hk_validates,
                       g_hk_unauthorized);
@@ -1165,7 +1170,8 @@ static int hk_listen_open(const char *path) {
 /* ---- v1.57 step 2: ChatGPT's calls (warden_chatgpt.inc.c) ---- */
 
 /* D3: the bearer token, by warden-secrets, for the request's route (its aud
- * or resource), from the policy's issuer; then clients=. 0 (c filled), -1
+ * or resource; v1.58 step 2: for a gemini line's audience=, its aud alone),
+ * from the policy's issuer; then clients=. 0 (c filled), -1
  * with why (the token fails: 401), or -2 with why (it could not be checked:
  * 503) */
 static int hk_gpt_token(const struct policy *p, const char *tok, const char *route, struct gpt_claims *c,
@@ -1177,7 +1183,7 @@ static int hk_gpt_token(const struct policy *p, const char *tok, const char *rou
     if (g_secrets.ctl < 0) { snprintf(why, wn, "warden-secrets is not running"); return -2; }
     uint32_t seq = ++g_bearer_seq;
     g_bearer_have = false;
-    if (ws_bearer(&g_secrets, seq, tok, route) < 0) { snprintf(why, wn, "warden-secrets did not take the token"); return -2; }
+    if (ws_bearer(&g_secrets, seq, tok, g_hk_gem && p->v.hook_aud[0] ? p->v.hook_aud : route) < 0) { snprintf(why, wn, "warden-secrets did not take the token"); return -2; }
     while (!(g_bearer_have && g_bearer_reply.seq == seq)) {
         long long left = until_ms - hk_now_ms();
         if (left <= 0) { snprintf(why, wn, "warden-secrets did not answer in time"); return -2; }
@@ -1199,7 +1205,11 @@ static int hk_gpt_token(const struct policy *p, const char *tok, const char *rou
     if (res.issuer != 0 || strcmp(res.iss, p->v.hook_issuer)) { snprintf(why, wn, "its token: not the policy's issuer"); return -1; }
     if (!res.sub[0]) { snprintf(why, wn, "its token has no subject (sub)"); return -1; }
     if (p->v.hook_clients[0]) {
-        if (!res.client[0]) { snprintf(why, wn, "its token names no client (azp or client_id), and the policy names its clients"); return -1; }
+        if (!res.client[0]) {
+            snprintf(why, wn, "its token names no client (%s), and the policy names its clients",
+                     g_hk_gem ? "azp, client_id, cid or appid" : "azp or client_id");
+            return -1;
+        }
         bool in = false;
         size_t cl = strlen(res.client);
         for (const char *s = p->v.hook_clients; *s && !in;) {
@@ -1269,17 +1279,20 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
     for (char *x = route; *x; x++) if (*x < 0x21 || *x > 0x7e) { *x = '?'; route_ok = false; }
     uint64_t n = ++g_gpt_reqs;
     struct timespec t1;
-    char why[600] = "", j[1200];
+    char why[600] = "", j[1200], rn[32], rt[32], ru_[32];              /* v1.58 step 2: the platform's rules */
+    snprintf(rn, sizeof rn, "%s_route", HK_PLAT);
+    snprintf(rt, sizeof rt, "%s_token", HK_PLAT);
+    snprintf(ru_, sizeof ru_, "%s_unavailable", HK_PLAT);
     int gw = -1;
     for (size_t g = 0; route_ok && g < p->v.ngw && gw < 0; g++)
         if (vdp_hook_route(&p->v, g, ru, sizeof ru) == 0 && !strcmp(ru, route)) gw = (int)g;
     if (gw < 0) {
         OPENSSL_cleanse(tok, sizeof tok);
         clock_gettime(CLOCK_MONOTONIC, &t1);
-        gpt_request_record(n, "not_found", "chatgpt_route", route, -1, 0, NULL, meta.session_id,
+        gpt_request_record(n, "not_found", rn, route, -1, 0, NULL, meta.session_id,
                            "no gateway of the policy has this route", ns_between(t0, &t1));
         snprintf(j, sizeof j, "{\"error\":\"not_found\",\"why\":\"no gateway of the policy has this route\","
-                 "\"chatgpt_request\":%" PRIu64 "}", n);
+                 "\"%s_request\":%" PRIu64 "}", HK_PLAT, n);
         hk_gpt_answer(c, 404, j, -1);
         return;
     }
@@ -1297,10 +1310,10 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
     bool cut = false;
     if (tr < 0) {
         clock_gettime(CLOCK_MONOTONIC, &t1);
-        gpt_request_record(n, tr == -1 ? "unauthorized" : "refused", tr == -1 ? "chatgpt_token" : "chatgpt_unavailable",
+        gpt_request_record(n, tr == -1 ? "unauthorized" : "refused", tr == -1 ? rt : ru_,
                            route, gw, 0, NULL, meta.session_id, why, ns_between(t0, &t1));
-        snprintf(j, sizeof j, "{\"error\":\"%s\",\"why\":\"%s\",\"chatgpt_request\":%" PRIu64 "}",
-                 tr == -1 ? "invalid_token" : "unavailable", px_json_str(why, 900, &cut), n);
+        snprintf(j, sizeof j, "{\"error\":\"%s\",\"why\":\"%s\",\"%s_request\":%" PRIu64 "}",
+                 tr == -1 ? "invalid_token" : "unavailable", px_json_str(why, 900, &cut), HK_PLAT, n);
         hk_gpt_answer(c, tr == -1 ? 401 : 503, j, -1);
         return;
     }
@@ -1310,7 +1323,7 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
     int s = -1;
     uint64_t id = 0;
     if (g_proxy.ctl < 0) fail = "warden-proxy is not running";
-    else if (!gc) fail = "too many ChatGPT calls are in flight (256)";
+    else if (!gc) fail = g_hk_gem ? "too many Gemini calls are in flight (256)" : "too many ChatGPT calls are in flight (256)";
     else {
         struct sockaddr_in me = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
         socklen_t ml = sizeof me;
@@ -1319,8 +1332,8 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
             fail = "cannot make a connection to warden-proxy";
         else {
             id = ++g_proxy_conns;
-            if (wp_announce_hook(&g_proxy, id, ntohs(me.sin_port), "chatgpt:80", p->v.hook_user_header,
-                                 p->v.hook_user_header[0] ? cl.sub : "") < 0)
+            if (wp_announce_hook(&g_proxy, id, ntohs(me.sin_port), g_hk_gem ? "gemini:80" : "chatgpt:80",
+                                 p->v.hook_user_header, p->v.hook_user_header[0] ? cl.sub : "", g_hk_gem) < 0)
                 fail = "warden-proxy did not take the connection";
             else {
                 gc->used = true;
@@ -1343,14 +1356,14 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
     clock_gettime(CLOCK_MONOTONIC, &t1);
     if (fail) {
         if (s >= 0) close(s);
-        gpt_request_record(n, "refused", "chatgpt_unavailable", route, gw, 0, &cl, meta.session_id, fail, ns_between(t0, &t1));
-        snprintf(j, sizeof j, "{\"error\":\"unavailable\",\"why\":\"%s\",\"chatgpt_request\":%" PRIu64 "}", fail, n);
+        gpt_request_record(n, "refused", ru_, route, gw, 0, &cl, meta.session_id, fail, ns_between(t0, &t1));
+        snprintf(j, sizeof j, "{\"error\":\"unavailable\",\"why\":\"%s\",\"%s_request\":%" PRIu64 "}", fail, HK_PLAT, n);
         hk_gpt_answer(c, 503, j, -1);
         return;
     }
-    gpt_request_record(n, "forwarded", "chatgpt_forwarded", route, gw, id, &cl, meta.session_id, NULL, ns_between(t0, &t1));
-    snprintf(j, sizeof j, "{\"proxy_conn\":%" PRIu64 ",\"chatgpt_request\":%" PRIu64 ",\"host\":\"%s\",\"path\":\"%s\"}",
-             id, n, p->v.gw_host[gw], gpt_gw_path(p, gw));
+    gpt_request_record(n, "forwarded", g_hk_gem ? "gemini_forwarded" : "chatgpt_forwarded", route, gw, id, &cl, meta.session_id, NULL, ns_between(t0, &t1));
+    snprintf(j, sizeof j, "{\"proxy_conn\":%" PRIu64 ",\"%s_request\":%" PRIu64 ",\"host\":\"%s\",\"path\":\"%s\"}",
+             id, HK_PLAT, n, p->v.gw_host[gw], gpt_gw_path(p, gw));
     hk_gpt_answer(c, 200, j, s);
     close(s);
 }
@@ -1371,8 +1384,11 @@ static void hk_serve_one(const struct policy *p) {
     char *ans = NULL;
     uint8_t *body = NULL;
     if (hk_io(c, &q, sizeof q, false, 2000) < 0 || q.magic != WH_MAGIC) { close(c); return; }
-    /* v1.57 step 2: ChatGPT's requests, to a Warden whose policy is ChatGPT's, only */
-    if (g_hk_gpt != (q.flags == WH_F_GPT)) { close(c); return; }
+    /* v1.57 step 2: ChatGPT's requests, to a Warden whose policy is ChatGPT's, only (v1.58 step 2: so Gemini's) */
+    if (g_hk_gpt ? q.flags != (g_hk_gem ? WH_F_GEMINI : WH_F_GPT) : q.flags == WH_F_GPT || q.flags == WH_F_GEMINI) {
+        close(c);
+        return;
+    }
     if (g_hk_gpt) {
         hk_gpt_request(p, c, &q, &t0);
         close(c);
@@ -1477,9 +1493,9 @@ static int hk_main(const struct policy *p) {
     g_hk_count_at = hk_now_ms();
     hk_day_check();
     log_line_start();
-    if (p->v.hook_chatgpt)                       /* v1.57 step 2 */
-        fprintf(g_log, "[warden] deciding and forwarding ChatGPT's calls to %zu MCP server(s), users from %s, on %s%s\n",
-                p->v.ngw, p->v.hook_issuer, g_hk_sock_path,
+    if (vdp_hook_forwards(&p->v))                /* v1.57 step 2 */
+        fprintf(g_log, "[warden] deciding and forwarding %s's calls to %zu MCP server(s), users from %s, on %s%s\n",
+                HK_WHO, p->v.ngw, p->v.hook_issuer, g_hk_sock_path,
                 g_dry ? " (DRY RUN: every authenticated call forwarded, would-be verdicts recorded)" : "");
     else if (p->v.hook_copilot)                  /* v1.56 step 2 */
         fprintf(g_log, "[warden] deciding Copilot Studio's tool calls for tenant %s, application %s, on %s%s\n",
@@ -1533,7 +1549,7 @@ static int hk_main(const struct policy *p) {
             px_service(p, &pf[8], npx);
             if (g_secrets.ctl >= 0 && (pf[7].revents & (POLLIN | POLLHUP | POLLERR)) && secrets_service(p) < 0) {
                 log_line_start();
-                fprintf(g_log, "[warden] warden-secrets has gone: ChatGPT's tokens can no longer be checked\n");
+                fprintf(g_log, "[warden] warden-secrets has gone: %s's tokens can no longer be checked\n", HK_WHO);
                 ws_stop(&g_secrets);
             }
             if (g_proxy.ctl >= 0 && (pf[5].revents & (POLLIN | POLLHUP | POLLERR)) && proxy_service(p) < 0) {

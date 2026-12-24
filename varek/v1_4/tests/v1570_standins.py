@@ -144,9 +144,8 @@ class Idp:
         now = int(time.time())
         c = {"iss": self.iss, claim: aud, "sub": "user-ana", "azp": self.client, "email": "ana@example.com",
              "iat": now - 5, "nbf": now - 5, "exp": now + 3600, "jti": "jti-" + os.urandom(6).hex()}
-        c.update(kw)
-        for x in drop:
-            c.pop(x, None)
+        c.update(kw)                             # v1.58 step 2: a claim given as None is left out
+        c = {k: v for k, v in c.items() if v is not None and k not in drop}
         h = {"alg": "RS256", "typ": "JWT", "kid": kid}
         si = (b64(json.dumps(h).encode()) + "." + b64(json.dumps(c).encode())).encode()
         return si.decode() + "." + b64(self.keys[key].sign(si, padding.PKCS1v15(), hashes.SHA256()))

@@ -1825,6 +1825,7 @@ static bool aud_holds(const char *pay, const char *pe, const char *want) {
  * the skew allowed on its times (300 s: exp, nbf, iat) */
 static const char *g_want_aud;
 static int64_t g_skew = -1;
+static bool g_aud_only;                        /* v1.58 step 2: in its aud alone (WS_BEARER_AUD_ONLY) */
 
 /* v1.47 step 2: an issuer's keys: its jwks URL (jwks_cfg), or the one its
  * discovery document names. 0 (*ks malloc'd, *kl), or -1 with why. */
@@ -2034,9 +2035,9 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
         const char *wa = g_mcpres[g_found[i].res].aud[0] ? g_mcpres[g_found[i].res].aud : g_mcpres[g_found[i].res].url;
         if (aud_holds(pay, pe, wa)) { aud_ok = true; fx = (int)i; want_aud = wa; }
     }
-    if (!aud_ok && g_want_aud && fx < 0 && claim_has(pay, pe, "resource", want_aud)) aud_ok = true;   /* v1.57 step 2 */
+    if (!aud_ok && g_want_aud && !g_aud_only && fx < 0 && claim_has(pay, pe, "resource", want_aud)) aud_ok = true;   /* v1.57 step 2 */
     if (!aud_ok) {
-        snprintf(why, wn, "its audience (aud%s) does not hold %.400s", g_want_aud && fx < 0 ? ", or resource" : "", want_aud);
+        snprintf(why, wn, "its audience (aud%s) does not hold %.400s", g_want_aud && !g_aud_only && fx < 0 ? ", or resource" : "", want_aud);
         return -1;
     }
     int64_t exp = 0, nbf = -1, iat = -1, now = (int64_t)time(NULL);
@@ -2198,7 +2199,30 @@ static void approve_one(struct ws_approve *a) {
  * WS_MSG_BEARER_OK with the claims the Warden checks and records (tid, the
  * client application, ver, sub, oid), never the token. The Warden decides
  * whether they are its policy's. */
-static bool g_bearer_oidc;                     /* v1.57 step 2: setup's bearer_oidc */
+static uint32_t g_bearer_oidc;                 /* v1.57 step 2: setup's bearer_oidc (v1.58 step 2: WS_BEARER_*) */
+
+/* v1.58 step 2 (D3): the client application a token names, by whichever of
+ * the four claims identity providers use it has: azp (OpenID Connect, Entra
+ * v2.0, Auth0), client_id (RFC 9068), cid (Okta), appid (Entra v1.0). 1 (out
+ * filled), 0 when it has none, or -1 with why: one is not a printable string,
+ * or two differ, so which client asked can't be told. */
+static int bearer_client(const char *pay, const char *pe, char *out, size_t on, char *why, size_t wn) {
+    static const char *const kName[] = { "azp", "client_id", "cid", "appid" };
+    static char v[256];
+    const char *from = NULL;
+    out[0] = '\0';
+    for (size_t i = 0; i < sizeof kName / sizeof kName[0]; i++) {
+        int k = jgets(pay, pe, kName[i], v, sizeof v);
+        if (k == 0) continue;
+        if (k < 0 || !v[0] || !printable(v)) { snprintf(why, wn, "its client (%s) is malformed", kName[i]); return -1; }
+        if (from && strcmp(v, out)) {
+            snprintf(why, wn, "its %s and its %s name different clients", from, kName[i]);
+            return -1;
+        }
+        if (!from) { from = kName[i]; snprintf(out, on, "%s", v); }
+    }
+    return from != NULL;
+}
 
 static void bearer_one(struct ws_bearer *b) {
     static struct ws_bearer_ok r;
@@ -2220,18 +2244,27 @@ static void bearer_one(struct ws_bearer *b) {
          * route, with 300 s of skew on its times */
         g_want_aud = g_bearer_oidc ? b->aud : NULL;
         g_skew = g_bearer_oidc ? 300 : -1;
+        g_aud_only = (g_bearer_oidc & WS_BEARER_AUD_ONLY) != 0;         /* v1.58 step 2 */
         rc = verify_jwt(b->token, g_entra_tab, g_nentra, false, WS_MAX_APV, &id, why, sizeof why);
         g_want_aud = NULL;
         g_skew = -1;
+        g_aud_only = false;
         g_deadline = 0;
     }
     if (rc == 0 && g_bearer_oidc) {
         /* v1.57 step 2: the client (azp, else client_id) and email, if any;
          * the Warden checks the client against clients= */
         const char *pay = g_pay, *pe = g_pay + strlen(g_pay);
-        int k = jgets(pay, pe, "azp", r.client, sizeof r.client);
-        if (k == 0) k = jgets(pay, pe, "client_id", r.client, sizeof r.client);
-        if (k < 0 || (k == 1 && (!r.client[0] || !printable(r.client)))) {
+        int k;
+        if (g_bearer_oidc & WS_BEARER_CLIENTS) {                        /* v1.58 step 2 */
+            k = bearer_client(pay, pe, r.client, sizeof r.client, why, sizeof why);
+        } else {
+            k = jgets(pay, pe, "azp", r.client, sizeof r.client);
+            if (k == 0) k = jgets(pay, pe, "client_id", r.client, sizeof r.client);
+        }
+        if (k < 0 && why[0]) {
+            rc = -1;
+        } else if (k < 0 || (k == 1 && (!r.client[0] || !printable(r.client)))) {
             snprintf(why, sizeof why, "its client (azp or client_id) is malformed");
             rc = -1;
         } else if (k == 0) {
@@ -2588,7 +2621,8 @@ int main(int argc, char **argv) {
         !memchr(su.conf, '\0', sizeof su.conf) || !memchr(su.token, '\0', sizeof su.token) ||
         !memchr(su.svid, '\0', sizeof su.svid) || su.nissuers > WS_MAX_ISSUERS || su.nspiffe > WS_MAX_SPIFFE ||
         su.nmcpres > WS_MAX_MCPRES || (su.nmcpres && !su.token[0] && !su.svid[0]) || su.napv_issuers > WS_MAX_APV ||
-        su.nentra > WS_MAX_ENTRA || su.bearer_oidc > 1 || (su.bearer_oidc && su.nentra != 1))
+        su.nentra > WS_MAX_ENTRA || su.bearer_oidc > (WS_BEARER_OIDC | WS_BEARER_CLIENTS | WS_BEARER_AUD_ONLY) ||
+        (su.bearer_oidc && (!(su.bearer_oidc & WS_BEARER_OIDC) || su.nentra != 1)))
         return 2;
     g_bearer_oidc = su.bearer_oidc;           /* v1.57 step 2 */
     /* v1.28.1: the trusted issuers and trust domains */

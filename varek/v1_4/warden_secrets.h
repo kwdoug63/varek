@@ -151,8 +151,18 @@ struct ws_setup {
     uint32_t nentra;                  /* v1.56 step 2: Entra issuers (WS_MSG_ENTRA_ISSUER) */
     uint32_t bearer_oidc;             /* v1.57 step 2: the one "Entra" issuer is any OIDC issuer (a
                                        * `hook chatgpt` line's): its jwks "" (its discovery document's),
-                                       * its aud "" (each request's own, ws_bearer.aud) */
+                                       * its aud "" (each request's own, ws_bearer.aud); v1.58 step 2:
+                                       * WS_BEARER_* bits, WS_BEARER_OIDC among them (0: none) */
 };
+/* v1.58 step 2 (docs/security/v1.58-gemini-enterprise.md, D3): how an OIDC
+ * bearer token is read. OIDC: any OIDC issuer's (v1.57). CLIENTS: its client
+ * is what azp, client_id, cid (Okta) and appid (Entra's v1.0 tokens) say, and
+ * a token in which two of them differ is refused (without it: azp, else
+ * client_id). AUD_ONLY: the audience must be in aud (without it: in aud, or
+ * the resource claim). */
+#define WS_BEARER_OIDC     1u
+#define WS_BEARER_CLIENTS  2u
+#define WS_BEARER_AUD_ONLY 4u
 
 /* v1.31: an MCP server whose authorization servers the policy trusts as the
  * user's issuers */
@@ -222,7 +232,8 @@ struct ws_bearer {
     uint32_t seq;                     /* its answer carries it */
     char     token[WS_MAX_TOKEN + 1];
     char     aud[WS_MAX_AUD];         /* v1.57 step 2: the audience it must hold ("" : the issuer's,
-                                       * as given at setup); its aud, or its resource claim */
+                                       * as given at setup); its aud, or its resource claim (v1.58
+                                       * step 2: its aud alone, under WS_BEARER_AUD_ONLY) */
     char     pad[7];
 };
 
@@ -246,7 +257,8 @@ struct ws_bearer_ok {
     char     pad[7];
     char     why[480];
     /* v1.57 step 2: an OIDC issuer's token (bearer_oidc; "" : absent). client
-     * is azp, else client_id; iss as the token has it */
+     * is azp, else client_id (v1.58 step 2: or cid or appid, under
+     * WS_BEARER_CLIENTS); iss as the token has it */
     char     iss[256];
     char     client[256];
     char     email[256];
@@ -414,7 +426,8 @@ typedef struct {
     /* v1.56 step 2: the Entra issuers whose bearer tokens Copilot Studio sends */
     const struct ws_apv_issuer *entra;
     size_t nentra;
-    bool bearer_oidc;                 /* v1.57 step 2: entra[0] is a `hook chatgpt` line's issuer */
+    uint32_t bearer_oidc;             /* v1.57 step 2: entra[0] is a `hook chatgpt` line's issuer (v1.58
+                                       * step 2: or a `hook gemini` one's; WS_BEARER_* bits) */
 } ws_idreq_t;
 
 /* ws_fetch, and the identities: a token or an SVID that fails a check makes
