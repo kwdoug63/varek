@@ -2445,21 +2445,38 @@ def cmd_revoke(args):
 APV_DIR = "/run/varek-approve"
 
 
+def unix_ask(s, request, cap=None):
+    """Send a request on s, a connected approvers' socket, and read the answer
+    (to its end, or cap bytes). The Warden answers a peer who may approve
+    nothing at once and closes, before the request is sent: the send or a read
+    then fails, but the answer waits to be read (v1.58). With no answer the
+    failure is raised, and a timeout always is."""
+    err, out = None, b""
+    try:
+        s.sendall(request)
+        s.shutdown(socket.SHUT_WR)
+    except ConnectionError as e:
+        err = e
+    try:
+        while cap is None or len(out) < cap:
+            b = s.recv(65536 if cap is None else cap)
+            if not b:
+                break
+            out += b
+    except ConnectionError as e:
+        err = err or e
+    if err and not out:
+        raise err
+    return out
+
+
 def apv_ask(run, request):
     """The Warden's answer to one request, or None when no run by that id is running."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(30)
     try:
         s.connect(os.path.join(APV_DIR, run + ".sock"))
-        s.sendall(request.encode("utf-8"))
-        s.shutdown(socket.SHUT_WR)
-        out = b""
-        while True:
-            b = s.recv(65536)
-            if not b:
-                break
-            out += b
-        return out.decode("utf-8", "replace")
+        return unix_ask(s, request.encode("utf-8")).decode("utf-8", "replace")
     except (FileNotFoundError, ConnectionRefusedError):
         return None
     except OSError as e:
