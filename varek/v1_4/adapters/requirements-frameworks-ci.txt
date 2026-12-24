@@ -863,9 +863,9 @@ openai==3.72.0 \
     #   -r requirements-frameworks.txt
     #   langchain-openai
     #   openai-agents
-openai-agents==0.26.2 \
-    --hash=sha256:407be549b076d5f9d8172ed09a664cc26dd66a083a64a55fe4a54d248ab42f26 \
-    --hash=sha256:4475fdbb8851dd0767eb12fc3d8060147cd1ef0faed6c3749d273d9952c617cd
+openai-agents==0.27.0 \
+    --hash=sha256:0156cdb28f363b097b13fc975323326d39fa15c1030c7b5d0fbd0140df189ec3 \
+    --hash=sha256:8cc6728294a5d76ef2d1aa84f447c131928c5a1fd321e21866e287a3d0118c47
     # via -r requirements-frameworks.txt
 opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
