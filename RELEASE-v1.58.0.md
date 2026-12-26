@@ -97,7 +97,16 @@ Policies that ran under 1.57.0 run the same, and decide the same. To decide Gemi
   - The Warden's decision: p50 496 µs, p99 8.2 ms. Front to answer: p50 4.5 ms, p99 10.2 ms.
   - The audit passed, signed, and the OCSF export's 847 events are exactly those its records give, all valid OCSF 1.9.0.
 - **The memory check, judged:** runs H to K alone at a turn every 0.25 s, 1,440 turns each, all pass. After the first quarter their Wardens rose by 440, 20, 260 and 0 kB (1,024 allowed), to 12.0 to 12.5 MB. The same runs before the change to the Warden's memory ended at 18.2 to 18.5 MB. The median decision took no longer (J: 493 to 428 µs; K: 478 to 484 µs).
-- **The 24-hour soak:** not run yet. Its result goes here when it has.
+- **The 24-hour soak:** `soak_check: PASS`, which it says only when every run had about the turns its time called for, every run's audit passed (run C's saying DRY RUN, NOT ENFORCED, exit 3, as a dry run's must), and no Warden's memory rose past the limit. Run December 25 to 26, 2026 (UTC), on a Google Cloud VM from this release's code in main, 6ff68b24, after its six-minute trial passed there: eleven runs, 1,440 turns each, every one under Warden 1.58.0. Run K:
+  - Its stream crossed UTC midnight: 15,111 records in 2 segments, signed, and the audit passed across both.
+  - 1,773 forwarded requests were each matched to their records by the answer's SHA-256: 750 allowed, 1,008 refused by name, 15 unreadable bodies refused unread. Tokens by either key were answered, 720 and 720.
+  - 1,440 of 1,440 bad tokens got 401 (expired, for another audience, for the route itself, for another client, and naming two clients: 206 each; signed by an unserved key, and none: 205 each), none forwarded. `run_end` counted the same 3,213 requests.
+  - The server got 750 requests for the 750 allowed, each with the run's credential and the user's header. All 735 `_meta` sent on an allowed call reached it unchanged. Neither `_meta` nor any user's token was in the stream, the front's log or the OCSF events, and no user's token reached the server.
+  - 144 `step_up` calls were refused and proposed, approved, and each then allowed under its grant, used once.
+  - 30 requests without the organization's Google ID token were refused at the stand-in for Google Cloud Run; 3,228 with it were accepted, and the front logged 3,228. 15 of 15 paths that are no route got 404.
+  - The Warden's decision: p50 391 µs, p99 7.0 ms, at most 8.8 ms. Front to answer: p50 3.9 ms, p99 7.3 ms. None answered by the front itself.
+  - The OCSF export followed the stream across both segments: 10,074 events, exactly those its records give, all valid OCSF 1.9.0.
+- **Memory over the 24 hours,** 144 samples a run: after the first quarter no Warden rose by more than 452 kB (1,024 allowed). That was H's, whose store of answers for retries fills until it holds 4,096; F's rose by 72 kB and the other nine's by none. The Wardens ended at 12.4 to 14.6 MB. In v1.57.0's soak those that approve grants during the run (E, G, H, I and J) ended at 18.4 to 20.4 MB, and here at 12.4 to 13.9 MB. D's, which rose by 1.6 MB then as its table of approvals grew, rose by 0.2 MB.
 
 ## Known limits
 
