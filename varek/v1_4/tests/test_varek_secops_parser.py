@@ -133,10 +133,10 @@ class Google(http.server.BaseHTTPRequestHandler):
         if self.status != 200:
             out = {"error": {"status": "PERMISSION_DENIED", "message": "denied on projects/proj-7/instances/inst-9"}}
         else:
-            prog = cbn.Reader(base64.b64decode(body["parser"]["cbn"]).decode()).program()
+            assert base64.b64decode(body["parser"]["cbn"]).decode() == CONF     # the repository's, and it is run
             res = []
             for x in body["log"]:
-                evs = cbn.parse(prog, base64.b64decode(x).decode())
+                evs = cbn.parse(PROG, base64.b64decode(x).decode())
                 for e in evs:
                     e["metadata"]["logType"] = "DUMMY_LOGTYPE"
                     e["metadata"]["eventTimestamp"] = e["metadata"]["eventTimestamp"].replace("Z", "000Z")
