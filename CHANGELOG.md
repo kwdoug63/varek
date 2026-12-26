@@ -14,8 +14,8 @@ a webhook feed or `logs:import`, and a parser in this repository turns each
 line into the UDM event `varek export --format secops` writes, so the same
 rules and dashboard read both. The Warden's decisions, its certificates, the
 checkers and the grammar (1.58) are 1.58.0's, so there is no 24-hour soak
-(D10); the release waits for its live run in Google's development instance
-(D9). See `RELEASE-v1.59.0.md`, `docs/security/v1.59-secops-feed.md` and
+(D10). Its live run in Google's development instance passed on December 26,
+2026 (D9): 5,428 events sent, each found once and unchanged. See `RELEASE-v1.59.0.md`, `docs/security/v1.59-secops-feed.md` and
 `docs/install/google-secops.md`.
 
 ### Added

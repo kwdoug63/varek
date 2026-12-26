@@ -2,7 +2,7 @@
 
 Many security teams take logs into Google Security Operations (Google SecOps) only through a data feed. VAREK now has one. `varek export --format secops-feed` sends a run's events to a webhook feed in your own Google SecOps instance, as the OCSF lines VAREK already writes. A parser, in this repository, turns each line into the same event that `varek export --format secops` has sent since v1.46.0, so the same five detection rules and the same dashboard read both. The Warden reports 1.59.0. What it decides, its certificates, the independent checker and the grammar (1.58) are 1.58.0's. The design, its decisions and what was built are in [`docs/security/v1.59-secops-feed.md`](./docs/security/v1.59-secops-feed.md); setting it up is in [`docs/install/google-secops.md`](./docs/install/google-secops.md).
 
-**The live run (D9).** *Not finished. This release waits for it, and its results go here and under Tested.*
+**The live run (D9): passed,** December 26, 2026, in Google's development instance. VAREK sent real runs by each of the four ways below: 5,428 events. All of them were found in Google SecOps, once each, with every field as VAREK wrote it. A feed turned off in the middle of an hour's run lost nothing, and each of the five rules raised its detection. The numbers are under Tested.
 
 MIT · github.com/kwdoug63/varek
 
@@ -63,14 +63,20 @@ Install 1.59.0 over 1.58.0. No policy changes, and `require warden 1.58` is stil
 - **The ways to send:** a stand-in for Google, built from its published pages, gets a real run by each of them. What it received, put through the parser, is what `--format secops` sends. The tests also turn the feed off and on again, lose an answer, refuse a batch as a duplicate, as too large and as too many, and send a redirect.
 - **`--follow` before and after its fix:** the same events, byte for byte, on 85 streams with 1.2 million events.
 - **No 24-hour soak (D10).** The soak looks for the Warden's memory growth and drift, and the Warden is 1.58.0's, whose soak passed on December 26, 2026.
-- **The live run:** *to come.*
+- **The live run (D9)** (December 26, 2026, in Google's development instance, from a Google Cloud VM built from main):
+  - **Four ways, 1,115 events each:** a webhook feed, `logs:import`, `events:import`, and a feed of the log type `UDM`. With four small runs for the rules, that is 4,514 events. Google took each run in 5 seconds or less. A search found all of them within 3 minutes and 20 seconds, with none lost, none there twice and no field different.
+  - **An hour's run, followed:** 914 events. The feed was turned off about 10 minutes in, and on again some 6 minutes later. Google answered `HTTP 403` while it was off. The export named the position to resume from, and every event was found afterwards, once.
+  - **The rules:** all five raised a detection for the run made for them, within 8 minutes of sending.
+  - **The dashboard:** all eight panels drew the day's runs with the time range at 1 day. At its default of 7 days, the two panels in view had found no data, 8 and 23 minutes after the runs were sent.
+  - **Google's validation script** for its parser repository: all 184 sample events matched, "No failures found".
+  - **The wait for a new parser:** Google's console called it active after a minute. A test event sent 40 minutes after it was submitted wasn't parsed. Those sent an hour and 46 minutes after it were.
 
 ## Known limits
 
 - **The log type is one you make yourself** until Google adds `VAREK` for every customer. Google gives no date for that.
 - **Google doesn't support custom parsers.** Ask VAREK for help with this one.
-- **Lines sent before the parser is active** are kept but not parsed, and sending them again does nothing, because Google refuses a batch it already has. Ask Google for a log replay. A parser takes 15 to 30 minutes to become active.
+- **Lines sent before the parser is active** are kept but not parsed, and sending them again does nothing, because Google refuses a batch it already has. Ask Google for a log replay. Google says that a parser takes 15 to 30 minutes to become active. It took more than 40 in the live run, though the console already called it active. Send runs only once a test event has been found with VAREK's fields.
 - **Whoever has both of a feed's keys and its address** can send false events to that feed. They can't read anything. The run's own signed stream, on VAREK's host, is the evidence, and `varek audit` checks it.
-- **A new event can be searched after a minute or more.** The time is Google's.
+- **A new event can be searched after some minutes:** up to 3 minutes and 20 seconds in the live run. The time is Google's.
 
 Google SecOps and Google Cloud are products of Google. VAREK is made by Sober Agentic Infrastructure, Inc. Google hasn't endorsed VAREK or this parser.
