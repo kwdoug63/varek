@@ -29,6 +29,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from free_port import free_port  # noqa: E402
+
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -174,7 +177,7 @@ try:
     s.connect(("10.255.255.255", 1))
     hostip = s.getsockname()[0]
     s.close()
-    ps = 43000 + os.getpid() % 5000
+    ps = free_port()
     sh = lambda *a: subprocess.run(list(a), cwd=X, check=True, capture_output=True)  # noqa: E731
     sh("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout",
        "tca.key", "-out", "tca.pem", "-days", "2", "-subj", "/CN=VAREK v1.55 test root", "-addext",
@@ -198,7 +201,7 @@ try:
         [sys.executable, os.path.join(HERE, "tests", "v1430_omcp_server.py"), "--host", hostip, "--port", str(ps),
          "--path", "/", "--token", tok, "--log", os.path.join(OUT, "got.jsonl"), "--tls", os.path.join(X, "s.pem"),
          os.path.join(X, "s.key")], stdout=subprocess.DEVNULL, stderr=open(os.path.join(OUT, "srv.log"), "w")))
-    dp = 20000 + os.getpid() % 20000
+    dp = free_port()
     with open(os.path.join(OUT, "zone.json"), "w") as f:
         json.dump({"omcp.example.com": {"ttl": 30, "a": [hostip]}}, f)
     ready = os.path.join(OUT, "dns.ready")
@@ -215,6 +218,9 @@ try:
         except OSError:
             pass
         time.sleep(0.1)
+    else:
+        check("the stand-in server and DNS start", False, open(os.path.join(OUT, "srv.log")).read()[-500:])
+        finish()
     U = f"https://omcp.example.com:{ps}/"
     if os.environ.get("V1550_CROSS_CALLS"):       # v1.56 step 4: tests/v1560_cross.py decides them too
         with open(os.environ["V1550_CROSS_CALLS"], "w") as f:

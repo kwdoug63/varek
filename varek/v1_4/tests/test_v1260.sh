@@ -623,7 +623,7 @@ else
     rm -rf "$W"; mkdir -p "$W"; chmod 755 "$W"
     # a name never leads to loopback: the servers listen on this machine's own address
     HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
-    HP=$((40000 + RANDOM % 5000)); TP=$((HP + 1))
+    HP=$(python3 "$HERE/tests/free_port.py" 3); TP=$((HP + 1))
     openssl req -x509 -newkey rsa:2048 -nodes -keyout "$OUT/key.pem" -out "$OUT/cert.pem" -days 1 \
         -subj /CN=api.example.com > /dev/null 2>&1
     python3 - "$HOSTIP" "$TP" "$OUT/cert.pem" "$OUT/key.pem" <<'PY' > "$OUT/tlssrv.out" 2>&1 &
@@ -927,7 +927,7 @@ PY
         SQUID=$(command -v squid || echo /usr/sbin/squid)
         SQ=/tmp/varek_v1260sq.$$
         rm -rf "$SQ"; mkdir -p "$SQ"; chmod 777 "$SQ"
-        SP=$((45500 + RANDOM % 3000))
+        SP=$(python3 "$HERE/tests/free_port.py")
         printf '%s api.example.com\n%s blocked.example.com\n' "$HOSTIP" "$HOSTIP" > "$SQ/hosts"
         { printf 'http_port %s:%s\n' "$HOSTIP" "$SP"
           printf 'acl blocked dstdomain blocked.example.com\nhttp_access deny blocked\nhttp_access allow all\n'
