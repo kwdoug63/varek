@@ -39,6 +39,7 @@ gemini_*; and what differs, D3's checks (gemini_tokens below). Step 3: sections
 5 and 6 again as `--platform gemini` (test_v1580.sh's 6 and 7), and its 8,
 gemini_check below: the door and `varek hooks check --platform gemini`.
 """
+import atexit
 import base64
 import hashlib
 import json
@@ -1221,6 +1222,57 @@ class Nginx:
         self.p.wait(15)
 
 
+class DoorImage(Nginx):
+    """the door as it is deployed: tools/gemini-door's own Dockerfile, built with `cert` and run with docker, PORT and
+    VAREK_ADDR given to it as Google Cloud Run gives them (VAREK_DOOR_IMAGE=1, in CI)"""
+
+    def __init__(self, name, to, port, cert):
+        d = os.path.join(OUT, "image-" + name)
+        shutil.copytree(os.path.join(os.path.dirname(HERE), "tools", "gemini-door"), d)
+        shutil.copy(cert, os.path.join(d, "varek-host.pem"))
+        os.chmod(os.path.join(d, "varek-host.pem"), 0o644)
+        self.err = os.path.join(d, "stdout.log")           # the image sends its error log there too
+        self.port, self.ok = port, False
+        self.name = f"varek-door-{os.getpid()}-{name}"
+        for n in range(3):                                 # the base image may have to be pulled
+            time.sleep(5 * n)
+            r = subprocess.run(["docker", "build", "-q", "-t", self.name, d], capture_output=True, text=True, timeout=300)
+            if r.returncode == 0:
+                break
+        self.out = open(self.err, "w")
+        if r.returncode:
+            self.out.write(r.stderr)
+            self.out.flush()
+        self.p = subprocess.Popen(["docker", "run", "--rm", "--network", "host", "--name", self.name, "-e",
+                                   f"PORT={port}", "-e", f"VAREK_ADDR=127.0.0.1:{to}", self.name],
+                                  stdin=subprocess.DEVNULL, stdout=self.out, stderr=self.out)
+        LIVE.append(self.p)
+        atexit.register(self.remove)
+        for _ in range(300):
+            if self.p.poll() is not None:
+                break
+            try:
+                socket.create_connection(("127.0.0.1", port), 0.2).close()
+                self.ok = True
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    def remove(self):
+        for c in (["rm", "-f"], ["rmi", "-f"]):
+            subprocess.run(["docker", *c, self.name], capture_output=True, timeout=60)
+
+    def version(self):
+        """(nginx's version, the user it runs as), asked of the running container"""
+        r = subprocess.run(["docker", "exec", self.name, "sh", "-c", "nginx -v 2>&1; id -u"], capture_output=True,
+                           text=True, timeout=60)
+        return (r.stdout.split() + ["?", "?"])[-4:-2] if r.returncode == 0 else ["no answer", "?"]
+
+    def stop(self):
+        self.remove()
+        self.p.wait(30)
+
+
 def swap(text, *pairs):
     """text with each old one, which must be there, as the new one"""
     for a, b in pairs:
@@ -1362,11 +1414,17 @@ def gemini_check(P):
               r.stderr[-300:] if nh is None else nh.why())
 
         def door(name, to, port, cert=hc):
+            if os.environ.get("VAREK_DOOR_IMAGE") == "1":
+                return DoorImage(name, to, port, cert)
             return Nginx(name, swap(door_conf, ("${PORT}", str(port)), ("${VAREK_ADDR}", f"127.0.0.1:{to}"),
                                     ("/etc/nginx/varek-host.pem", cert)), port)
 
         nd = door("door", hport, dport)
         check("the door's configuration (tools/gemini-door) starts", nd.ok, nd.why())
+        if isinstance(nd, DoorImage):
+            v = nd.version()
+            check(f"... in the image its Dockerfile builds, as an ordinary user: {v[0]}",
+                  v[0].startswith("nginx/") and v[-1] == "101", v)
         cr = CloudRun(certs["server"], dport, {AGENT: True, OTHER: False})
         DP2 = DROUTE[len(DBASE):]
         INIT = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},

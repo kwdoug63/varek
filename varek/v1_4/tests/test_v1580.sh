@@ -51,7 +51,9 @@
 #      door (D4): tools/gemini-door's nginx configuration behind a stand-in
 #      Google Cloud Run that asks for a Google ID token, and both of the
 #      nginx configurations of docs/install/gemini-enterprise.md, run by the
-#      machine's nginx as they are given (skipped, and said, without one): a
+#      machine's nginx as they are given (skipped, and said, without one;
+#      with VAREK_DOOR_IMAGE=1, as in CI, the door is the image its
+#      Dockerfile builds, run by docker): a
 #      call from Gemini's service agent with a user's token over 8 KiB goes
 #      through all of it, one with no ID token or another customer's never
 #      reaches VAREK, the ID token stops at the door, no token is logged, and a
