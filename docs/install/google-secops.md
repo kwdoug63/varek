@@ -4,11 +4,11 @@ VAREK v1.59. The design, with its decisions (D1 to D12), is [docs/security/v1.59
 
 VAREK supervises an AI agent from outside it. It decides each action the agent takes that its policy covers, and records each decision in a stream that can be checked afterwards. This guide sends those records to Google Security Operations (Google SecOps). You can then search them, raise detections on them and see them on a dashboard, next to the rest of your security data.
 
-> **Not yet checked in a live instance.** The feed, the parser and `logs:import` have been tested against a stand-in for Google, built from Google's documentation. The live run comes before v1.59.0 is released, and this note goes with it.
+**Checked in a live instance** on December 26, 2026: VAREK's own development instance of Google SecOps. Real runs were sent by each way in this guide, 5,428 events in all, and each was found once, with every field as VAREK wrote it. The [release notes](../../RELEASE-v1.59.0.md) have the numbers.
 
-**What it costs you to set up:** a log type, a parser to paste in, and either a feed with two keys or a Google Cloud identity. Allow an hour, most of it waiting for Google to make the parser active.
+**What it costs you to set up:** a log type, a parser to paste in, and either a feed with two keys or a Google Cloud identity. Allow two hours, most of it waiting for Google to make the parser active.
 
-The names of Google's settings are as its pages gave them on December 26, 2026: [log types](https://docs.cloud.google.com/chronicle/docs/event-processing/request-log-type), [webhook feeds](https://docs.cloud.google.com/chronicle/docs/administration/feed-management) and [parsers](https://docs.cloud.google.com/chronicle/docs/event-processing/configure-custom-parsers). On a SIEM-only platform, leave out **Data Management** from the paths below.
+The names of Google's settings are the ones its console showed on December 26, 2026. Google's pages use other names for some of them, and those are given in brackets: [log types](https://docs.cloud.google.com/chronicle/docs/event-processing/request-log-type), [webhook feeds](https://docs.cloud.google.com/chronicle/docs/administration/feed-management) and [parsers](https://docs.cloud.google.com/chronicle/docs/event-processing/configure-custom-parsers). Where the paths below say **SIEM Settings**, your console may say **Data Management**, as Google's pages do.
 
 ## 1. Choose how to send
 
@@ -24,8 +24,8 @@ All three give the same UDM events, so the rules and the dashboard work with eac
 
 A parser belongs to a log type. Make one of your own:
 
-1. In Google SecOps, open **Settings > Data Management > Available Log Types**.
-2. Click **Create Custom Log Type**.
+1. In Google SecOps, open **Settings > SIEM Settings > Available Log Types**.
+2. Click **Add New Log Type** (Create Custom Log Type).
 3. For **Vendor/Product**, enter `Sober Agentic Infrastructure VAREK`. For **Log Type**, enter `VAREK`.
 4. Click **Create Log Type**. Google adds `_CUSTOM`, so the log type is **`VAREK_CUSTOM`**.
 5. Wait 10 minutes, as Google asks, before you use it.
@@ -34,11 +34,12 @@ A parser belongs to a log type. Make one of your own:
 
 The parser is one file, on the host at `/opt/varek/integrations/secops/parser/cbn/default_varek.conf`, and in [VAREK's repository](../../varek/v1_4/integrations/secops/parser/cbn/default_varek.conf).
 
-1. Open **Settings > Data Management > Parsers** and click **Create Parser**.
-2. For **Log Source**, select your `VAREK_CUSTOM` log type. Choose **Start with Raw Logs Only**, then click **Create**.
+1. Open **Settings > SIEM Settings > Parsers** and click **Add New Parser** (Create Parser).
+2. For **Log Source**, select your `VAREK_CUSTOM` log type. If you are offered **Start with Raw Logs Only**, choose it. A new log type may show "No results found" there instead. Then click **Create**.
 3. If it asks for a raw log, paste one line of `varek export --format ocsf`'s output.
-4. Paste the whole file into the **Parser Code Terminal**. Click **Preview**, then **Submit**.
-5. Allow 15 to 30 minutes for it to become active everywhere, before you send anything. Raw logs that arrive earlier are kept, but aren't parsed.
+4. Paste the whole file into **Parser Code** (Parser Code Terminal). Click **Show UDM Output** (Preview) and see that it makes one event, with no error.
+5. Click **Validate**. On a new log type this fails with "No sample logs exist for this log type in the last 30 days", because Google has none of your logs yet. Google's way past it is to [skip the validation](https://docs.cloud.google.com/chronicle/docs/event-processing/bypass-log-validations): click **Skip log validation**, confirm, then **Submit**. For any other failure, don't skip it: ask VAREK.
+6. **Wait before you send any runs.** Google says that a parser takes 15 to 30 minutes to reach all of its servers. In VAREK's live run it took more than 40, though the console called it **Active** after one. Raw logs that arrive earlier are kept, but aren't parsed. Send a test event first (section 4) and go on once it is found.
 
 **When you update VAREK,** compare the file with the one you installed, and paste the new one if it changed. Google doesn't support custom parsers. This one is VAREK's to maintain.
 
@@ -46,11 +47,11 @@ The parser is one file, on the host at `/opt/varek/integrations/secops/parser/cb
 
 **In Google SecOps, make the feed:**
 
-1. Open **Settings > Data Management > Feeds** and click **Add new**.
+1. Open **Settings > SIEM Settings > Feeds** and click **Add New Feed** (Add new).
 2. For **Source type**, select **Webhook**. For **Log type**, select `VAREK_CUSTOM`. Click **Next**.
-3. For **Split delimiter**, enter `\n`. Click **Next**, then **Submit**.
-4. Click **Generate Secret Key** and keep it for the next step: Google shows it once.
-5. On the **Details** tab, copy the whole **Endpoint Information** address. It ends in `:importPushLogs`.
+3. For **Split delimiter**, enter `\n`. Click **Next**, then **Add Feed** (Submit).
+4. Click **Generate Secret Key** and keep it until the test event below has been found: Google shows it once.
+5. Open the feed's three-dot menu, then **View feed**. On the **Details** tab, copy the whole **Endpoint Information** address. It ends in `:importPushLogs`.
 
 **In the Google Cloud console, make the API key.** Use the project your Google SecOps instance is linked to, where the Chronicle API is enabled.
 
@@ -63,7 +64,7 @@ The parser is one file, on the host at `/opt/varek/integrations/secops/parser/cb
 sudo varek secops setup
 ```
 
-It writes them to `/etc/varek/secops-feed.conf`, which only root can read, and offers to send a test event. It also prints the search that finds that event. Say yes. If the event can't be found after 10 minutes, see section 8.
+It writes them to `/etc/varek/secops-feed.conf`, which only root can read, and offers to send a test event. It also prints the search that finds that event. Say yes. If the event can't be found after 10 minutes, the parser is most likely not in use yet. Wait half an hour, run the command again, and look for the new event. If that one can't be found either, see section 8.
 
 **Send the last run:**
 
@@ -90,6 +91,7 @@ sudo varek export --format secops --secops-content raw --secops-project PROJECT 
 - On a Google Compute Engine VM, it signs in as the VM's service account. Elsewhere, set `GOOGLE_APPLICATION_CREDENTIALS` to a key file.
 - `CUSTOMER_ID` is in **Settings > SIEM Settings > Profile**.
 - `--secops-log-type` names another log type than `VAREK_CUSTOM`.
+- There is no test event for this way. After installing the parser, send one short run first, and send the rest once it can be found (section 7).
 - `--follow` works as in section 4.
 
 ## 6. Send UDM events, with no parser
@@ -105,7 +107,7 @@ sudo varek export --format secops --secops-content raw --secops-project PROJECT 
 metadata.vendor_name = "Sober Agentic Infrastructure" AND metadata.product_name = "VAREK"
 ```
 
-Events can take some minutes to be searchable. In an earlier check, of UDM events, the first took about two minutes.
+Events can take some minutes to be searchable. In the live run, 1,115 events sent at once were all found within 3 minutes and 20 seconds.
 
 To find what VAREK refused, add `AND security_result.action = "BLOCK"`. Each event names its run, its place in the run, the policy line that decided it and the policy's SHA-256.
 
@@ -125,14 +127,16 @@ An export that Google stops taking ends with exit status 1. It says how many eve
 
 | What you see | What to do |
 |---|---|
-| `HTTP 403` or `HTTP 400` from the feed | Check that the feed is enabled, that the secret key is the last one generated, and that the API key is allowed the Chronicle API. `sudo varek secops setup` takes new keys. |
+| `HTTP 403` or `HTTP 400` from the feed | While a feed is off, Google answers `HTTP 403`, "The caller does not have permission". Check that the feed is enabled, that the secret key is the last one generated, and that the API key is allowed the Chronicle API. `sudo varek secops setup` takes new keys. |
 | `HTTP 404` | The endpoint is wrong. Copy it again from the feed's **Details** tab. The console's own address doesn't work. |
 | `HTTP 429` | Google asks to slow down. VAREK waits 30 seconds or more and tries again by itself. |
 | "A redirect is not followed" | Something between the host and Google, such as a proxy, answers in Google's place. Allow the endpoint's host name directly. |
-| The export is accepted, but the search finds nothing | The parser isn't active yet, or the feed has another log type. Search the raw logs for `VAREK`. If the lines are there, check the parser in **Settings > Data Management > Parsers**. |
-| Everything is counted twice | The run was sent in two ways. Choose one. |
+| The export is accepted, but the search finds nothing | The parser isn't in use yet, whatever the console says (section 3), or the feed has another log type. Search the raw logs for `VAREK`. If the lines are there, wait and send a new test event, then check the parser in **Settings > SIEM Settings > Parsers**. |
+| The dashboard finds no data soon after a run was sent | Click **Refresh**: an opened dashboard shows its last result, which can be hours old. If it still finds nothing, set the time range to **1 day**, and refresh the longer one later. In the live run, 7 days still found nothing 23 minutes after the runs were sent, while 1 day drew. |
+| Everything is counted twice | The run was sent in two ways, or exported twice. Send each run once, in one way. |
+| "were sent again after Google gave no clear answer" | Nothing is missing, but those events may be there twice. Two copies have the same `metadata.product_log_id`. The rules count them once, and the dashboard twice. |
 
-**Running the same export again** sends the same batches. Google refuses a batch it already has for the log type. If a new parser should read old lines, ask Google for a log replay, because sending them again does nothing.
+**Don't run the same export again** if it was accepted. Google answers as if all was well, but a feed and UDM events then have every event twice. `logs:import` kept one of two identical batches when we tried it. If a new parser should read old lines, ask Google for a log replay.
 
 ## 9. Keep it safe
 
