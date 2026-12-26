@@ -453,7 +453,7 @@ test-tables: tests/tables_test
 	./tests/tables_test
 
 test-v1580: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tools/vdp_cert_check tools/varek_keygen tests/tables_test
-	@sudo ./tests/test_v1580.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
+	@sudo VAREK_DOOR_IMAGE="$(VAREK_DOOR_IMAGE)" ./tests/test_v1580.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.

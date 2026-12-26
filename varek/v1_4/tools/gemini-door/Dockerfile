@@ -11,7 +11,8 @@
 # deploy, set VAREK_ADDR to the host's private address and port; without it
 # nginx doesn't start, and the deploy fails.
 #
-# nginx 1.30.6, as an ordinary user (uid 101), pinned by digest
+# nginx, as an ordinary user (uid 101), pinned by digest. Dependabot updates it;
+# CI builds this image and runs test_v1580's door checks on it
 FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 # Google Cloud Run sets PORT itself
 ENV PORT=8080
