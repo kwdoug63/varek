@@ -185,9 +185,14 @@ line into a UDM event.
 
 [`parser/cbn`](./parser/cbn/README.md) has one (v1.59). It writes the event
 that section 2's export sends, so the rules and the dashboard read both. Its
-layout is the one Google's repository of parsers uses. It has not been run
-at Google yet: `parser/run_parser.py` does that, in Google Cloud Shell, and
-compares each answer with the export's event.
+layout is the one Google's repository of parsers uses.
+[The guide](../../../../docs/install/google-secops.md) has the whole setup,
+step by step.
+
+Neither the parser nor the two ways to send has been run at Google yet. Two
+scripts do that: `parser/run_parser.py` tries the parser on its samples, and
+`live_run.py` sends whole runs, searches the instance for them, and compares
+each event found with the export's.
 
 Google SecOps' default parser for the log type `OCSF` isn't enough for the
 rules. It fills the file, the decision and other common values. It has no
@@ -197,8 +202,7 @@ the rest of VAREK's values into one text that no rule here reads.
 The log type is yours to make: in Google SecOps, Settings > Data Management >
 Available Log Types > Create Custom Log Type, named `VAREK`. Google adds
 `_CUSTOM`. The parser goes on that log type. Then send the lines in one of
-two ways (v1.59). Both have been tested against a stand-in for Google, not
-in an instance yet.
+two ways (v1.59).
 
 **With the sign-in of section 1,** through the Chronicle API's `logs:import`:
 
