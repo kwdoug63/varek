@@ -41,6 +41,9 @@ checkers and the grammar (1.58) are 1.58.0's, so there is no 24-hour soak
 
 ### Changed
 
+- The Google SecOps exports say how many events were sent again after a 5xx or
+  no answer: Google answers a repeated request with 200, and a feed and
+  `events:import` keep both copies (same `metadata.product_log_id`).
 - The Gemini door (`tools/gemini-door`) is on nginx 1.31, and CI runs its
   checks in the image its Dockerfile builds.
 - The Warden reports 1.59.0; the grammar stays 1.58. The charts, the images,

@@ -39,7 +39,7 @@ The parser is one file, on the host at `/opt/varek/integrations/secops/parser/cb
 3. If it asks for a raw log, paste one line of `varek export --format ocsf`'s output.
 4. Paste the whole file into **Parser Code** (Parser Code Terminal). Click **Show UDM Output** (Preview) and see that it makes one event, with no error.
 5. Click **Validate**. On a new log type this fails with "No sample logs exist for this log type in the last 30 days", because Google has none of your logs yet. Google's way past it is to [skip the validation](https://docs.cloud.google.com/chronicle/docs/event-processing/bypass-log-validations): click **Skip log validation**, confirm, then **Submit**. For any other failure, don't skip it: ask VAREK.
-6. **Wait before you send any runs.** Google says that a parser takes 15 to 30 minutes to reach all of its servers. In VAREK's live run it took more than 40, though the console called it **Active** after one. Raw logs that arrive earlier are kept, but aren't parsed, and sending them again doesn't help. Send a test event first (section 4) and go on once it is found.
+6. **Wait before you send any runs.** Google says that a parser takes 15 to 30 minutes to reach all of its servers. In VAREK's live run it took more than 40, though the console called it **Active** after one. Raw logs that arrive earlier are kept, but aren't parsed. Send a test event first (section 4) and go on once it is found.
 
 **When you update VAREK,** compare the file with the one you installed, and paste the new one if it changed. Google doesn't support custom parsers. This one is VAREK's to maintain.
 
@@ -132,10 +132,11 @@ An export that Google stops taking ends with exit status 1. It says how many eve
 | `HTTP 429` | Google asks to slow down. VAREK waits 30 seconds or more and tries again by itself. |
 | "A redirect is not followed" | Something between the host and Google, such as a proxy, answers in Google's place. Allow the endpoint's host name directly. |
 | The export is accepted, but the search finds nothing | The parser isn't in use yet, whatever the console says (section 3), or the feed has another log type. Search the raw logs for `VAREK`. If the lines are there, wait and send a new test event, then check the parser in **Settings > SIEM Settings > Parsers**. |
-| The dashboard finds no data soon after a run was sent | Set its time range to **1 day**, and look at the longer one later. In the live run, two panels found nothing over 7 days, 23 minutes after the runs were sent, while 1 day drew. |
-| Everything is counted twice | The run was sent in two ways. Choose one. |
+| The dashboard finds no data soon after a run was sent | Click **Refresh**: an opened dashboard shows its last result, which can be hours old. If it still finds nothing, set the time range to **1 day**, and refresh the longer one later. In the live run, 7 days still found nothing 23 minutes after the runs were sent, while 1 day drew. |
+| Everything is counted twice | The run was sent in two ways, or exported twice. Send each run once, in one way. |
+| "were sent again after Google gave no clear answer" | Nothing is missing, but those events may be there twice. Two copies have the same `metadata.product_log_id`. The rules count them once, and the dashboard twice. |
 
-**Running the same export again** sends the same batches. Google refuses a batch it already has for the log type. If a new parser should read old lines, ask Google for a log replay, because sending them again does nothing.
+**Don't run the same export again** if it was accepted. Google answers as if all was well, but a feed and UDM events then have every event twice. `logs:import` kept one of two identical batches when we tried it. If a new parser should read old lines, ask Google for a log replay.
 
 ## 9. Keep it safe
 

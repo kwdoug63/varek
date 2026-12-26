@@ -34,6 +34,8 @@ sudo varek export --format secops-feed --follow /var/log/varek/STREAM.log
 
 **When Google refuses (D7).** The export retries what a retry can mend, and waits 30 seconds or more after a 429. A request that is too large is split. Otherwise the export stops with exit 1, says why, and names the position to resume from with `--from-position`. While a feed is turned off, Google refuses what it's sent and can't fetch it later. VAREK's own stream keeps it, and the resumed export sends it.
 
+**When Google's answer is lost (D7).** The export sends the batch again, so nothing goes missing. If Google had taken it the first time, a feed and `--format secops` then have those events twice, with the same `metadata.product_log_id`. `logs:import` keeps one. The export ends by saying how many events that may be. The five rules count an event once by that id. The dashboard's totals count it twice.
+
 **An accepted export means that Google has the lines, not that they were parsed (D7).** The last line says so, and the guide has a search that shows whether they were.
 
 **The parser (D4).** It writes the event v1.46.0's export writes, with two values left out because the raw line has them: `ocsf_event` and `varek_mcp_arguments`. No rule or dashboard panel reads either. A field it doesn't know never makes it drop an event. Google doesn't support custom parsers. This one is VAREK's to maintain, and each release has the parser that goes with it.
@@ -60,14 +62,15 @@ Install 1.59.0 over 1.58.0. No policy changes, and `require warden 1.58` is stil
 
 - **Google's own engine ran the parser** (December 26, 2026, in Google's development instance, through the Chronicle API's `runParser`, which installs nothing). It answered all 184 sample events without an error. Its answers are in `integrations/secops/parser/google_answers.json`, and CI holds them to the parser, to the samples and to what `varek export --format secops` writes for the same events. They differ in one way: Google copies a `hostname` or `ip` into `asset`. The samples cover every class of event, dry runs, failed audits, approvals, labels, the four platforms, quotes, non-ASCII letters, a position past a billion, and text an agent chose to look like VAREK's own.
 - **The parser against the export, on more events:** no difference on 19,829 events from 98 test runs, on the tests' own stand-in for Google's engine.
-- **The ways to send:** a stand-in for Google, built from its published pages, gets a real run by each of them. What it received, put through the parser, is what `--format secops` sends. The tests also turn the feed off and on again, lose an answer, refuse a batch as a duplicate, as too large and as too many, and send a redirect.
+- **The ways to send:** a stand-in for Google, built from its published pages, gets a real run by each of them. What it received, put through the parser, is what `--format secops` sends. The tests also turn the feed off and on again, lose an answer, send a batch twice, refuse one as a duplicate, as too large and as too many, and send a redirect.
 - **`--follow` before and after its fix:** the same events, byte for byte, on 85 streams with 1.2 million events.
 - **No 24-hour soak (D10).** The soak looks for the Warden's memory growth and drift, and the Warden is 1.58.0's, whose soak passed on December 26, 2026.
 - **The live run (D9)** (December 26, 2026, in Google's development instance, from a Google Cloud VM built from main):
   - **Four ways, 1,115 events each:** a webhook feed, `logs:import`, `events:import`, and a feed of the log type `UDM`. With four small runs for the rules, that is 4,514 events. Google took each run in 5 seconds or less. A search found all of them within 3 minutes and 20 seconds, with none lost, none there twice and no field different.
   - **An hour's run, followed:** 914 events. The feed was turned off about 10 minutes in, and on again some 6 minutes later. Google answered `HTTP 403` while it was off. The export named the position to resume from, and every event was found afterwards, once.
   - **The rules:** all five raised a detection for the run made for them, within 8 minutes of sending.
-  - **The dashboard:** all eight panels drew the day's runs with the time range at 1 day. At its default of 7 days, the two panels in view had found no data, 8 and 23 minutes after the runs were sent.
+  - **The dashboard:** all eight panels drew the day's runs with the time range at 1 day. At its default of 7 days, the two panels in view had found no data, 8 and 23 minutes after the runs were sent. An hour and 38 minutes after, one click of Refresh drew all eight.
+  - **The same request, twice:** Google answered `HTTP 200` both times. Of three events sent twice, a feed and `events:import` kept both copies, and `logs:import` kept one. Google's pages say that it refuses the second. The export's message about this (above) was added after the live run, and is tested on the stand-in, which now answers as Google did.
   - **Google's validation script** for its parser repository: all 184 sample events matched, "No failures found".
   - **The wait for a new parser:** Google's console called it active after a minute. A test event sent 40 minutes after it was submitted wasn't parsed. Those sent an hour and 46 minutes after it were.
 
@@ -75,7 +78,8 @@ Install 1.59.0 over 1.58.0. No policy changes, and `require warden 1.58` is stil
 
 - **The log type is one you make yourself** until Google adds `VAREK` for every customer. Google gives no date for that.
 - **Google doesn't support custom parsers.** Ask VAREK for help with this one.
-- **Lines sent before the parser is active** are kept but not parsed, and sending them again does nothing, because Google refuses a batch it already has. Ask Google for a log replay. Google says that a parser takes 15 to 30 minutes to become active. It took more than 40 in the live run, though the console already called it active. Send runs only once a test event has been found with VAREK's fields.
+- **Lines sent before the parser is active** are kept but not parsed. Ask Google for a log replay. Through `logs:import`, sending them again doesn't help, because Google keeps one of two identical batches. Google says that a parser takes 15 to 30 minutes to become active. It took more than 40 in the live run, though the console already called it active. Send runs only once a test event has been found with VAREK's fields.
+- **An event can be there twice** after an answer from Google was lost, or after a run was exported again. Count events by `metadata.product_log_id`, as the rules do. The dashboard doesn't.
 - **Whoever has both of a feed's keys and its address** can send false events to that feed. They can't read anything. The run's own signed stream, on VAREK's host, is the evidence, and `varek audit` checks it.
 - **A new event can be searched after some minutes:** up to 3 minutes and 20 seconds in the live run. The time is Google's.
 

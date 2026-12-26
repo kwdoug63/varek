@@ -111,6 +111,10 @@ Usage:
     the events not sent begin at (their record's, unmapped.varek.position):
     `varek export --from-position N` sends them, and the stream's events from
     there on.
+    After a 5xx or no answer, Google may have taken the request already. Sent
+    again, a feed's and events:import's events are then in the instance twice,
+    with the same product_log_id; logs:import keeps one (measured December 26,
+    2026). The export ends by saying how many events that may be.
 
 Exit status: 0 every event sent and accepted; 1 an event not accepted; 2 the
 input is not OCSF events, or the arguments or settings are wrong.
@@ -121,6 +125,7 @@ import datetime
 import json
 import os
 import re
+import socket
 import ssl
 import stat
 import sys
@@ -622,11 +627,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class Importer:
     """events:import: POSTs a request of UDM events, with retries"""
     slow_429 = False                 # v1.59: raw logs and a feed: 30 seconds or more after a 429
+    keeps_one = False                # v1.59: Google keeps one of two identical requests (it answers 200 to both)
 
     def __init__(self, url, token, ctx=None, timeout=10.0, retries=5, sleep=time.sleep):
         self.url, self.token, self.ctx = url, token, ctx
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
         self.requests = 0
+        self.again = self.unclear = 0          # v1.59: events sent again, or not, after a try Google may have taken
         self.opener = urllib.request.build_opener(
             _NoRedirect, *([urllib.request.HTTPSHandler(context=ctx)] if ctx else []))
 
@@ -668,6 +675,8 @@ class Importer:
                 with self.opener.open(req, timeout=self.timeout) as r:
                     r.read()
                 self.requests += 1
+                if unsure and not self.keeps_one:
+                    self.again += len(events)
                 return
             except urllib.error.HTTPError as e:
                 text = e.read().decode("utf-8", "replace")
@@ -678,11 +687,13 @@ class Importer:
                     self.send(events[half:])
                     return
                 if unsure and self.slow_429 and e.code < 500 and (e.code == 409 or "duplicate" in text.lower()):
-                    return           # Google refuses an identical batch: it has the one whose answer was lost
+                    return           # as Google's pages say it refuses a duplicate: it has the one it had not answered
                 if e.code == 401 and not renewed and self.renew():
                     renewed = True
                     continue
                 if e.code not in RETRY_STATUS or attempt >= self.retries:
+                    if unsure or e.code in RETRY_STATUS and e.code != 429:
+                        self.unclear += len(events)
                     raise SecOpsError(self.refusal(e.code, text, len(events)))
                 ra = e.headers.get("Retry-After") if e.headers else None
                 wait = float(ra) if ra and ra.isdigit() else delay
@@ -694,9 +705,12 @@ class Importer:
                           file=sys.stderr)
             except (urllib.error.URLError, OSError) as e:
                 reason = getattr(e, "reason", e)
+                # not where no connection was made: then nothing was sent
+                unsure = unsure or not isinstance(reason, (ConnectionRefusedError, socket.gaierror, ssl.SSLError))
                 if isinstance(reason, ssl.SSLError) or attempt >= self.retries:
+                    self.unclear += len(events) if unsure else 0
                     raise SecOpsError(f"no answer from {self.where()}: {reason}")
-                wait, unsure = delay, True
+                wait = delay
             attempt += 1
             self.sleep(min(wait, most))
             delay = min(delay * 2, most)
@@ -710,7 +724,7 @@ def _raw(ev, line):
 
 class LogImporter(Importer):
     """v1.59 (D2 (b)): logs:import: the OCSF lines as raw logs of a log type"""
-    slow_429 = True
+    slow_429 = keeps_one = True
 
     @staticmethod
     def body(items):
@@ -785,8 +799,8 @@ def open_feed(a, env, ctx):
 
 
 def test_event(now=None):
-    """an OCSF event that says only that the feed was tried: of no run, and no two alike (an identical batch is
-    refused as a duplicate)"""
+    """an OCSF event that says only that the feed was tried: of no run, and no two alike (Google keeps
+    one of two identical batches of logs:import)"""
     ms = int((now or time.time()) * 1000)
     uid = "feed-test/" + os.urandom(8).hex()
     return {"class_uid": 6002, "class_name": "Application Lifecycle", "category_uid": 6,
@@ -917,6 +931,15 @@ def main(argv=None, env=None):
         pending, where, done = [], [], 0
         last = time.monotonic()
 
+    def twice():
+        if api.again:
+            print(f"varek_secops: {api.again} event(s) were sent again after Google gave no clear answer. If it had taken "
+                  "them the first time, the instance has them twice, with the same metadata.product_log_id",
+                  file=sys.stderr)
+        if api.unclear:
+            print(f"varek_secops: Google may have taken {api.unclear} of the events not sent, without saying so. Sending "
+                  "them again can put them in the instance twice, with the same metadata.product_log_id", file=sys.stderr)
+
     try:
         api.sign_in()                # a refusal of the credentials before anything is read
         for line in lines_of(fh, a.interval):
@@ -937,8 +960,10 @@ def main(argv=None, env=None):
         flush()
     except SecOpsError as e:
         rest = where[done] if done < len(where) else None
+        twice()
         print(f"varek_secops: {e} ({sent} events sent before{resume_note(rest)})", file=sys.stderr)
         return 1
+    twice()
     print(f"varek_secops: {sent} events sent to {api.where()} in {api.requests} request(s)", file=sys.stderr)
     if sent and (a.feed or a.content == "raw"):
         print("varek_secops: Google has them; that is not yet that it parsed them. To see that it did, search the "

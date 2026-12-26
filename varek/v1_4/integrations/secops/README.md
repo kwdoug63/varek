@@ -240,7 +240,11 @@ sudo varek export --format secops-feed /var/log/varek/RUN.jsonl
 - An accepted export means that Google has the lines, not that it parsed
   them. Search for `metadata.product_name = "VAREK"` to see that it did.
 
-Send a run one way only: the same run sent two ways is counted twice.
+Send a run once, and one way only: the same run sent again, or two ways, is
+counted twice. A batch sent again after Google's answer was lost can be there
+twice too; the export says so. Two copies have the same
+`metadata.product_log_id`, by which the rules count an event once. The
+dashboard counts both.
 
 ## 6. Checked only at the ship gate
 
