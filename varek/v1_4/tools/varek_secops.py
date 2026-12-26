@@ -40,7 +40,18 @@ A UDM event carries (G4):
     OCSF event as JSON in
     ocsf_event, so nothing the OCSF export says is lost on the way.
 
-Every request to a Google API (events:import, and a service account's token
+v1.59 (docs/security/v1.59-secops-feed.md) adds two ways to send the OCSF
+lines themselves, as raw logs, which VAREK's parser in the instance
+(integrations/secops/parser) turns into the same UDM event:
+  * --content raw: the Chronicle API's logs:import, with the same sign-in, as
+    the log type --log-type names;
+  * --feed: a webhook data feed of the instance's, its endpoint and two keys
+    from the settings file `varek secops setup` writes, or from the
+    environment. --content udm sends a feed of the log type UDM the finished
+    events instead.
+Google accepting a raw log says that it has it, not that it was parsed.
+
+Every request to a Google API (events:import, logs:import, a feed's endpoint, and a service account's token
 from oauth2.googleapis.com) names VAREK: the header `x-app-name: VAREK` and a
 User-Agent `VAREK varek-secops`. The metadata server is the VM's own, not a
 Google API, and gets neither.
@@ -73,10 +84,28 @@ Usage:
         A credential is never taken from a command line.
         --ca: certificate authorities to trust, if not the system's (the
         names are always checked).
-        --max-bytes: a request's body at most (default 900000).
+        --max-bytes: a request's body at most (default 900000; raw logs and a
+        feed 2000000, and 1000 lines: what Google calls optimal).
+    varek_secops.py [EVENTS | -] --content raw [--log-type VAREK_CUSTOM] ...
+        The rest as above; --api-version is v1.
+    varek_secops.py [EVENTS | -] --feed [--feed-settings FILE] [--content raw|udm] ...
+        --feed-settings: default SECOPS_FEED_SETTINGS, else
+        /etc/varek/secops-feed.conf. Its lines, each of which an environment
+        variable of the same name takes the place of:
+          SECOPS_FEED_URL=      the feed's endpoint, ending in :importPushLogs
+          SECOPS_FEED_API_KEY=  the API key, restricted to the Chronicle API
+          SECOPS_FEED_SECRET=   the feed's secret key
+          SECOPS_FEED_CONTENT=  raw (the default) or udm
+        A file that others can read or write is refused. The endpoint must be
+        https, on a Chronicle API host.
+    varek_secops.py --setup [--feed-settings FILE] [--content raw|udm]
+        Asks for the endpoint and both keys at a terminal, the keys not shown,
+        writes the file, and offers to send one test event.
+    A redirect is never followed: a credential goes to no other host.
     A request refused for a reason a retry can mend (429, 500, 502, 503, 504,
     or no answer) is sent again, --retries times at most, waiting longer each
-    time (or as Retry-After says); a request too large (413, or a 400 that
+    time (or as Retry-After says; raw logs and a feed wait 30 seconds or more
+    after a 429, as Google asks); a request too large (413, or a 400 that
     says its payload exceeds the limit) is split; a 401 gets a new token
     once; any other refusal ends the export with exit 1, naming the position
     the events not sent begin at (their record's, unmapped.varek.position):
@@ -91,8 +120,11 @@ import base64
 import datetime
 import json
 import os
+import re
 import ssl
+import stat
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -114,6 +146,11 @@ PRODUCT = "VAREK"
 APP_NAME = "VAREK"
 API_HEADERS = {"x-app-name": APP_NAME, "User-Agent": APP_NAME + " varek-secops"}
 RETRY_STATUS = (429, 500, 502, 503, 504)
+RAW_API_VERSION = "v1"         # v1.59: logs:import is in it; events:import is v1alpha's only
+LOG_TYPE = "VAREK_CUSTOM"      # v1.59 (D3): what Google makes of a custom log type named VAREK
+RAW_BODY, RAW_LINES = 2_000_000, 1000        # v1.59: a batch of raw logs, "optimal" on Google's page
+FEED_SETTINGS = "/etc/varek/secops-feed.conf"
+FEED_NAMES = ("SECOPS_FEED_URL", "SECOPS_FEED_API_KEY", "SECOPS_FEED_SECRET", "SECOPS_FEED_CONTENT")
 MAX_BODY = 900_000             # well inside Google's limit, measured in the development instance
                                # (December 11, 2026, section 6): a 4.37 MB request and a 3.9 MB event
                                # taken, a 4.3 MB event and a 9 MB request refused
@@ -309,14 +346,19 @@ def body_of(events):
                       separators=(",", ":")).encode()
 
 
-def batches(events, limit=MAX_BODY, most=100):
-    """UDM events -> lists whose request body stays under `limit` bytes"""
-    out, size = [], len(body_of([]))
+def _udm_size(e):
+    return len(json.dumps({"udm": e}, separators=(",", ":"))) + 1
+
+
+def batches(events, limit=MAX_BODY, most=100, body=body_of, size_of=_udm_size):
+    """events -> lists whose request body stays under `limit` bytes"""
+    empty = len(body([]))
+    out, size = [], empty
     for e in events:
-        n = len(json.dumps({"udm": e}, separators=(",", ":"))) + 1
+        n = size_of(e)
         if out and (size + n > limit or len(out) >= most):
             yield out
-            out, size = [], len(body_of([]))
+            out, size = [], empty
         out.append(e)
         size += n
     if out:
@@ -336,9 +378,114 @@ def import_url(project, region, customer, api_version=API_VERSION, endpoint=None
     p = urllib.parse.urlsplit(base)
     if p.scheme != "https" and p.hostname not in ("127.0.0.1", "localhost"):
         raise SecOpsError(f"{base}: not an https URL")
-    q = lambda s: urllib.parse.quote(str(s), safe="")             # noqa: E731
-    return (f"{base}/{q(api_version)}/projects/{q(project)}/locations/{q(region)}"
-            f"/instances/{q(customer)}/events:import")
+    return (f"{base}/{_q(api_version)}/projects/{_q(project)}/locations/{_q(region)}"
+            f"/instances/{_q(customer)}/events:import")
+
+
+def _q(x):
+    return urllib.parse.quote(str(x), safe="")
+
+
+def logs_url(project, region, customer, log_type, api_version=RAW_API_VERSION, endpoint=None):
+    """v1.59: logs:import's, for raw logs of a log type"""
+    if not re.fullmatch(r"[A-Z0-9_]{1,128}", log_type or ""):
+        raise SecOpsError(f"the log type {log_type!r}: capital letters, digits and _")
+    url = import_url(project, region, customer, api_version, endpoint)
+    return url[:-len("/events:import")] + f"/logTypes/{log_type}/logs:import"
+
+
+# ------------------------------------------------- v1.59: a feed's settings --
+
+def feed_url(url):
+    """the endpoint a feed's Details tab gives, checked: the keys go nowhere else"""
+    p = urllib.parse.urlsplit(url or "")
+    try:
+        host, port = p.hostname or "", p.port
+    except ValueError:
+        host, port = "", None
+    if p.query or p.fragment or p.username is not None or p.password is not None:
+        raise SecOpsError("the feed's endpoint has more than an address in it: give the URL alone, without a key "
+                          "(everything up to and including :importPushLogs)")
+    here = p.scheme == "http" and host in ("127.0.0.1", "localhost")                   # tests: a stand-in
+    google = p.scheme == "https" and port in (None, 443) and re.fullmatch(
+        r"(?:[a-z0-9-]+-)?chronicle\.googleapis\.com|chronicle\.[a-z0-9-]+\.rep\.googleapis\.com", host)
+    if not here and not google:
+        raise SecOpsError(f"the feed's endpoint is on {p.scheme or 'no scheme'}://{host or '(no host)'}: it must be https, on a "
+                          "Chronicle API host (REGION-chronicle.googleapis.com)")
+    if not re.fullmatch(r"/[A-Za-z0-9._~/-]+:importPushLogs", p.path):
+        raise SecOpsError("the feed's endpoint does not end in :importPushLogs: copy it whole from the feed's Details "
+                          "tab (Endpoint Information), not the console's address")
+    return url
+
+
+def _feed_key(name, val):
+    if not val:
+        raise SecOpsError(f"no {name}: run `varek secops setup`, or set it in the environment")
+    if not re.fullmatch(r"[\x21-\x7e]{8,4096}", val):
+        raise SecOpsError(f"{name} is not a key: 8 or more characters, with no space or line break")
+    return val
+
+
+def read_feed_settings(path):
+    """the settings file's values; {} if there is none. One others can read or write is refused"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        raise SecOpsError(f"{path} can't be read: {e.strerror}")
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise SecOpsError(f"{path} is not a file")
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as fh:
+        if st.st_mode & 0o077 or st.st_uid not in (0, os.geteuid()):
+            raise SecOpsError(f"{path} holds the feed's keys and others can read or change it: it must be its owner's "
+                              f"alone (chmod 600), and yours or root's")
+        text = fh.read(65536)
+    out = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, eq, v = line.partition("=")
+        if not eq or k.strip() not in FEED_NAMES or k.strip() in out:
+            raise SecOpsError(f"{path} line {n}: one each of {', '.join(x + '=' for x in FEED_NAMES)}")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def feed_settings(path, env):
+    """(endpoint, API key, secret key, content), from the environment, else the file"""
+    names = FEED_NAMES[:3]
+    kept = {} if all(env.get(n) for n in names) else read_feed_settings(path)
+    got = {n: env.get(n) or kept.get(n) for n in FEED_NAMES}
+    if not any(got[n] for n in names):
+        raise SecOpsError(f"no feed is set up (no {path}): run `varek secops setup`")
+    content = got["SECOPS_FEED_CONTENT"] or "raw"
+    if content not in ("raw", "udm"):
+        raise SecOpsError("SECOPS_FEED_CONTENT is raw or udm")
+    if not got["SECOPS_FEED_URL"]:
+        raise SecOpsError("no SECOPS_FEED_URL: run `varek secops setup`, or set it in the environment")
+    return (feed_url(got["SECOPS_FEED_URL"]), _feed_key("SECOPS_FEED_API_KEY", got["SECOPS_FEED_API_KEY"]),
+            _feed_key("SECOPS_FEED_SECRET", got["SECOPS_FEED_SECRET"]), content)
+
+
+def write_feed_settings(path, url, key, secret, content):
+    """its owner's alone from the first byte, and whole or not at all"""
+    text = ("# VAREK: a Google Security Operations webhook feed (varek secops setup). Keep it secret.\n"
+            f"SECOPS_FEED_URL={url}\nSECOPS_FEED_API_KEY={key}\nSECOPS_FEED_SECRET={secret}\n"
+            f"SECOPS_FEED_CONTENT={content}\n")
+    fd, tmp = tempfile.mkstemp(prefix=".secops-feed-", dir=os.path.dirname(os.path.abspath(path)))   # 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def _b64(b):
@@ -465,23 +612,60 @@ def _refusal(code, text, n):
     return msg
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """v1.59: a redirect is an answer, not a place to send a credential to"""
+
+    def redirect_request(self, *a, **k):
+        return None
+
+
 class Importer:
     """events:import: POSTs a request of UDM events, with retries"""
+    slow_429 = False                 # v1.59: raw logs and a feed: 30 seconds or more after a 429
 
     def __init__(self, url, token, ctx=None, timeout=10.0, retries=5, sleep=time.sleep):
         self.url, self.token, self.ctx = url, token, ctx
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
         self.requests = 0
+        self.opener = urllib.request.build_opener(
+            _NoRedirect, *([urllib.request.HTTPSHandler(context=ctx)] if ctx else []))
+
+    body, size_of = staticmethod(body_of), staticmethod(_udm_size)
+
+    def item(self, ev, line):
+        """an OCSF event and its line -> what one request carries many of"""
+        return udm(ev, line)
+
+    def headers(self):
+        return {"Authorization": "Bearer " + self.token.get(), "Content-Type": "application/json", **API_HEADERS}
+
+    def sign_in(self):
+        """a refusal of the credentials before anything is read"""
+        self.token.get()
+
+    def renew(self):
+        """a new token after a 401, if there can be one"""
+        if self.token.auth == "token":
+            return False
+        self.token.get(fresh=True)
+        return True
+
+    def refusal(self, code, text, n):
+        return _refusal(code, text, n)
+
+    def where(self):
+        return self.url
 
     def send(self, events):
         """send events; a request too large is split in two"""
         delay, renewed, attempt = 1.0, False, 0
-        body = body_of(events)
+        unsure = False               # v1.59: an earlier try of these bytes may have been taken
+        body = self.body(events)
         while True:
-            req = urllib.request.Request(self.url, data=body, method="POST", headers={
-                "Authorization": "Bearer " + self.token.get(), "Content-Type": "application/json", **API_HEADERS})
+            req = urllib.request.Request(self.url, data=body, method="POST", headers=self.headers())
+            most = 30.0
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
+                with self.opener.open(req, timeout=self.timeout) as r:
                     r.read()
                 self.requests += 1
                 return
@@ -493,25 +677,175 @@ class Importer:
                     self.send(events[:half])
                     self.send(events[half:])
                     return
-                if e.code == 401 and not renewed and self.token.auth != "token":
-                    self.token.get(fresh=True)
+                if unsure and self.slow_429 and e.code < 500 and (e.code == 409 or "duplicate" in text.lower()):
+                    return           # Google refuses an identical batch: it has the one whose answer was lost
+                if e.code == 401 and not renewed and self.renew():
                     renewed = True
                     continue
                 if e.code not in RETRY_STATUS or attempt >= self.retries:
-                    raise SecOpsError(_refusal(e.code, text, len(events)))
+                    raise SecOpsError(self.refusal(e.code, text, len(events)))
                 ra = e.headers.get("Retry-After") if e.headers else None
                 wait = float(ra) if ra and ra.isdigit() else delay
+                unsure = unsure or e.code != 429
+                if e.code == 429 and self.slow_429:
+                    most = 300.0                               # the burst limit's window is five minutes
+                    wait = delay = max(wait, delay, 30.0)
+                    print(f"varek_secops: Google asks to slow down (HTTP 429): waiting {min(wait, most):.0f} seconds",
+                          file=sys.stderr)
             except (urllib.error.URLError, OSError) as e:
                 reason = getattr(e, "reason", e)
                 if isinstance(reason, ssl.SSLError) or attempt >= self.retries:
-                    raise SecOpsError(f"no answer from {self.url}: {reason}")
-                wait = delay
+                    raise SecOpsError(f"no answer from {self.where()}: {reason}")
+                wait, unsure = delay, True
             attempt += 1
-            self.sleep(min(wait, 30.0))
-            delay = min(delay * 2, 30.0)
+            self.sleep(min(wait, most))
+            delay = min(delay * 2, most)
+
+
+def _raw(ev, line):
+    if not isinstance(ev, dict) or "class_uid" not in ev:
+        raise SecOpsError("not an OCSF event (no class_uid)")
+    return line
+
+
+class LogImporter(Importer):
+    """v1.59 (D2 (b)): logs:import: the OCSF lines as raw logs of a log type"""
+    slow_429 = True
+
+    @staticmethod
+    def body(items):
+        return json.dumps({"inline_source": {"logs": items}}, separators=(",", ":")).encode()
+
+    @staticmethod
+    def size_of(item):
+        return len(json.dumps(item, separators=(",", ":"))) + 1
+
+    def item(self, ev, line):
+        _raw(ev, line)
+        now, t = time.time() * 1000, ev.get("time")
+        t = t if isinstance(t, (int, float)) and t > 0 else now
+        return {"data": base64.b64encode(line.encode("utf-8")).decode(), "log_entry_time": _iso(t),
+                "collection_time": _iso(max(now, t + 1))}               # Google: after the entry's
+
+
+class Feed(Importer):
+    """v1.59 (D1, D2 (a)): a webhook data feed: one JSON object a line"""
+    slow_429 = True
+
+    def __init__(self, url, key, secret, content="raw", ctx=None, timeout=10.0, retries=5, sleep=time.sleep):
+        super().__init__(url, None, ctx, timeout, retries, sleep)
+        self.key, self.secret, self.content = key, secret, content
+
+    @staticmethod
+    def body(items):
+        return "\n".join(items).encode("utf-8")
+
+    @staticmethod
+    def size_of(item):
+        return len(item.encode("utf-8")) + 1
+
+    def item(self, ev, line):
+        if self.content == "udm":
+            return json.dumps(udm(ev, line), separators=(",", ":"), ensure_ascii=True)
+        return _raw(ev, line)
+
+    def headers(self):
+        return {"X-goog-api-key": self.key, "X-Webhook-Access-Key": self.secret, "Content-Type": "application/json",
+                **API_HEADERS}
+
+    def sign_in(self):
+        pass
+
+    def renew(self):
+        return False
+
+    def where(self):
+        return "the feed at " + (urllib.parse.urlsplit(self.url).hostname or "")
+
+    def refusal(self, code, text, n):
+        for k in (self.key, self.secret):                                # should an answer repeat one
+            text = text.replace(k, "...")
+        msg = _refusal(code, text, n).replace("the Chronicle API refused", self.where() + " refused", 1)
+        if code in (400, 401, 403):
+            msg += (". Check that the feed is enabled, and that both keys are its current ones: a new secret key ends "
+                    "the one before it, and the API key must be allowed the Chronicle API. `varek secops setup` "
+                    "takes new ones")
+        elif code == 404:
+            msg += ". Check the endpoint against the feed's Details tab"
+        elif 300 <= code < 400:
+            msg += ". A redirect is not followed: the keys go to the feed's own address only"
+        return msg
 
 
 # ------------------------------------------------------------------- main --
+
+def open_feed(a, env, ctx):
+    url, key, secret, content = feed_settings(a.feed_settings, env)
+    return Feed(url, key, secret, a.content or content, ctx if url.startswith("https:") else None, a.timeout, a.retries)
+
+
+def test_event(now=None):
+    """an OCSF event that says only that the feed was tried: of no run, and no two alike (an identical batch is
+    refused as a duplicate)"""
+    ms = int((now or time.time()) * 1000)
+    uid = "feed-test/" + os.urandom(8).hex()
+    return {"class_uid": 6002, "class_name": "Application Lifecycle", "category_uid": 6,
+            "category_name": "Application Activity", "activity_id": 99, "activity_name": "Other", "type_uid": 600299,
+            "type_name": "Application Lifecycle: Other", "time": ms, "severity_id": 1, "severity": "Informational",
+            "message": "a test of the feed, sent by `varek secops setup`",
+            "metadata": {"version": "1.9.0", "uid": uid, "log_name": "VAREK feed test",
+                         "product": {"name": "VAREK Warden", "vendor_name": VENDOR}},
+            "app": {"name": "VAREK feed test", "vendor_name": VENDOR},
+            "device": {"type_id": 0, "type": "Unknown", "name": os.uname().nodename},
+            "unmapped": {"varek": {"event": "feed_test"}}}
+
+
+def setup(a, env):
+    """v1.59 (D6): `varek secops setup`"""
+    import getpass
+    if not sys.stdin.isatty():
+        print("varek_secops: setup asks for the keys at a terminal, where they aren't shown: run it in one (or write "
+              f"{a.feed_settings} yourself, mode 600)", file=sys.stderr)
+        return 2
+    path = a.feed_settings
+    where = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(where) or not os.access(where, os.W_OK):
+        print(f"varek_secops: {where} is not a directory you can write in: run it with sudo, or give --feed-settings "
+              "FILE", file=sys.stderr)
+        return 2
+    try:
+        print("The endpoint is on the feed's Details tab in Google SecOps (Endpoint Information). The API key is made "
+              "in the Google Cloud console and restricted to the Chronicle API. The secret key is the feed's "
+              "(Generate Secret Key).")
+        if os.path.lexists(path):
+            print(f"{path} exists: it is replaced when you finish.")
+        url = feed_url(input("Feed endpoint URL: ").strip())
+        key = _feed_key("SECOPS_FEED_API_KEY", getpass.getpass("API key (not shown): ").strip())
+        secret = _feed_key("SECOPS_FEED_SECRET", getpass.getpass("Feed secret key (not shown): ").strip())
+        write_feed_settings(path, url, key, secret, a.content or "raw")
+        print(f"Written: {path} (only its owner can read it)")
+        if input("Send one test event now? [y/N] ").strip().lower() not in ("y", "yes"):
+            return 0
+        if a.ca and not os.path.isfile(a.ca):
+            raise SecOpsError(f"--ca {a.ca}: no such file")
+        ctx = ssl.create_default_context(cafile=a.ca)
+        api = Feed(url, key, secret, a.content or "raw", ctx if url.startswith("https:") else None, a.timeout, 1)
+        ev = test_event()
+        api.send([api.item(ev, json.dumps(ev, sort_keys=True, separators=(",", ":")))])
+        print("Google accepted the test event. In a few minutes, search the instance for:\n"
+              f"  metadata.product_name = \"VAREK\" AND metadata.product_log_id = \"{ev['metadata']['uid']}\"\n"
+              "If nothing is found, the feed works and its log type has no active VAREK parser yet.")
+        return 0
+    except (KeyboardInterrupt, EOFError):
+        print("\nvarek_secops: stopped", file=sys.stderr)
+        return 1
+    except SecOpsError as e:
+        print(f"varek_secops: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"varek_secops: {path}: {e.strerror}", file=sys.stderr)
+        return 1
+
 
 def main(argv=None, env=None):
     env = os.environ if env is None else env
@@ -520,28 +854,49 @@ def main(argv=None, env=None):
     ap.add_argument("--project", help="the Google Cloud project (default: SECOPS_PROJECT, else GOOGLE_CLOUD_PROJECT)")
     ap.add_argument("--customer-id", help="the instance's customer id (default: SECOPS_CUSTOMER_ID)")
     ap.add_argument("--region", help="the instance's region (default: SECOPS_REGION, else us)")
-    ap.add_argument("--api-version", default=API_VERSION, help=f"the Chronicle API's version (default {API_VERSION})")
+    ap.add_argument("--content", choices=("udm", "raw"), help="v1.59: finished UDM events, or the OCSF lines as raw logs "
+                    "(default: udm; with --feed the settings', else raw)")
+    ap.add_argument("--log-type", default=LOG_TYPE, help=f"--content raw: the log type (default {LOG_TYPE})")
+    ap.add_argument("--feed", action="store_true", help="v1.59: send to a webhook data feed")
+    ap.add_argument("--setup", action="store_true", help="v1.59: ask for a feed's endpoint and keys, and keep them")
+    ap.add_argument("--feed-settings", metavar="FILE", default=env.get("SECOPS_FEED_SETTINGS") or FEED_SETTINGS,
+                    help=f"the feed's settings (default: SECOPS_FEED_SETTINGS, else {FEED_SETTINGS})")
+    ap.add_argument("--api-version", help=f"the Chronicle API's version (default {API_VERSION}; --content raw: "
+                    f"{RAW_API_VERSION})")
     ap.add_argument("--endpoint", help="the API's base URL (default: https://REGION-chronicle.googleapis.com)")
     ap.add_argument("--auth", default="auto", choices=("auto", "metadata", "key-file", "token"))
     ap.add_argument("--token-env", default="GOOGLE_OAUTH_ACCESS_TOKEN", metavar="ENVVAR")
     ap.add_argument("--ca", help="certificate authorities to trust, if not the system's")
-    ap.add_argument("--batch", type=int, default=100, help="events in one request at most (default 100)")
-    ap.add_argument("--max-bytes", type=int, default=MAX_BODY, help=f"a request's body at most (default {MAX_BODY})")
+    ap.add_argument("--batch", type=int, help=f"events in one request at most (default 100; raw logs and a feed {RAW_LINES})")
+    ap.add_argument("--max-bytes", type=int, help=f"a request's body at most (default {MAX_BODY}; raw logs and a feed "
+                    f"{RAW_BODY})")
     ap.add_argument("--interval", type=float, default=1.0, help="seconds an event waits at most (default 1)")
-    ap.add_argument("--timeout", type=float, default=10.0)
+    ap.add_argument("--timeout", type=float, help="seconds to wait for an answer (default 10; raw logs and a feed 60)")
     ap.add_argument("--retries", type=int, default=5)
     a = ap.parse_args(argv)
+    big = a.feed or a.setup or a.content == "raw"
+    a.timeout = a.timeout if a.timeout is not None else 60.0 if big else 10.0           # Google: 60 for a batch of logs
+    if a.setup:
+        return setup(a, env)
+    a.batch = a.batch if a.batch is not None else RAW_LINES if big else 100
+    a.max_bytes = a.max_bytes if a.max_bytes is not None else RAW_BODY if big else MAX_BODY
     try:
-        url = import_url(a.project or env.get("SECOPS_PROJECT") or env.get("GOOGLE_CLOUD_PROJECT"),
-                         a.region or env.get("SECOPS_REGION") or REGION,
-                         a.customer_id or env.get("SECOPS_CUSTOMER_ID"), a.api_version, a.endpoint)
+        if not a.feed:
+            inst = (a.project or env.get("SECOPS_PROJECT") or env.get("GOOGLE_CLOUD_PROJECT"),
+                    a.region or env.get("SECOPS_REGION") or REGION, a.customer_id or env.get("SECOPS_CUSTOMER_ID"))
+            url = (logs_url(*inst, a.log_type, a.api_version or RAW_API_VERSION, a.endpoint) if a.content == "raw" else
+                   import_url(*inst, a.api_version or API_VERSION, a.endpoint))
         if a.ca and not os.path.isfile(a.ca):
             raise SecOpsError(f"--ca {a.ca}: no such file")
         if a.batch < 1 or a.max_bytes < 1000:
             raise SecOpsError("--batch is 1 or more, --max-bytes 1000 or more")
         ctx = ssl.create_default_context(cafile=a.ca)
-        token = Token(a.auth, env, a.token_env, ctx, a.timeout)
-        api = Importer(url, token, ctx if url.startswith("https:") else None, a.timeout, a.retries)
+        if a.feed:
+            api = open_feed(a, env, ctx)
+        else:
+            token = Token(a.auth, env, a.token_env, ctx, a.timeout)
+            api = (LogImporter if a.content == "raw" else Importer)(
+                url, token, ctx if url.startswith("https:") else None, a.timeout, a.retries)
     except (SecOpsError, ssl.SSLError) as e:
         print(f"varek_secops: {e}", file=sys.stderr)
         return 2
@@ -552,9 +907,9 @@ def main(argv=None, env=None):
     def flush():
         nonlocal pending, where, sent, last, done
         done = 0
-        for b in batches(pending, a.max_bytes, a.batch):
-            if len(b) == 1 and len(body_of(b)) > a.max_bytes:
-                raise SecOpsError(f"an event is {len(body_of(b))} bytes, over --max-bytes {a.max_bytes}: "
+        for b in batches(pending, a.max_bytes, a.batch, api.body, api.size_of):
+            if len(b) == 1 and len(api.body(b)) > a.max_bytes:
+                raise SecOpsError(f"an event is {len(api.body(b))} bytes, over --max-bytes {a.max_bytes}: "
                                   "not sent")
             api.send(b)              # one too large is split; a part accepted before a refusal is sent again
             sent += len(b)
@@ -563,13 +918,13 @@ def main(argv=None, env=None):
         last = time.monotonic()
 
     try:
-        token.get()                  # a refusal of the credentials before anything is read
+        api.sign_in()                # a refusal of the credentials before anything is read
         for line in lines_of(fh, a.interval):
             if line is not None and line.strip():
                 n += 1
                 try:
                     ev = json.loads(line)
-                    pending.append(udm(ev, line.strip()))
+                    pending.append(api.item(ev, line.strip()))
                     where.append(position_of(ev))
                 except ValueError:
                     print(f"varek_secops: line {n} is not JSON", file=sys.stderr)
@@ -584,7 +939,10 @@ def main(argv=None, env=None):
         rest = where[done] if done < len(where) else None
         print(f"varek_secops: {e} ({sent} events sent before{resume_note(rest)})", file=sys.stderr)
         return 1
-    print(f"varek_secops: {sent} events sent to {url} in {api.requests} request(s)", file=sys.stderr)
+    print(f"varek_secops: {sent} events sent to {api.where()} in {api.requests} request(s)", file=sys.stderr)
+    if sent and (a.feed or a.content == "raw"):
+        print("varek_secops: Google has them; that is not yet that it parsed them. To see that it did, search the "
+              'instance for metadata.product_name = "VAREK"', file=sys.stderr)
     return 0
 
 
