@@ -707,7 +707,7 @@ if [ ! -x "$HERE/warden-proxy" ] || [ ! -x "$HERE/warden-secrets" ] || ! command
 else
     C="$OUT/cr"; mkdir -m 755 "$C"
     HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
-    PS=$((43000 + RANDOM % 5000)); DP=$((20000 + RANDOM % 20000))
+    PS=$(python3 "$HERE/tests/free_port.py" 2); DP=$((PS + 1))
     ( cd "$C" &&
       openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 2 \
           -subj "/CN=VAREK v1.35 test root" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" &&

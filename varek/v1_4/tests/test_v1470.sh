@@ -430,7 +430,7 @@ else
     SSP=$!
     for _ in $(seq 100); do [ -s "$S/port" ] && break; sleep 0.1; done
     SP="$(cat "$S/port")"; ISS3="https://localhost:$SP/idp"
-    RP=$((30000 + RANDOM % 20000)); RB="http://127.0.0.1:$RP"
+    RP=$(python3 "$HERE/tests/free_port.py"); RB="http://127.0.0.1:$RP"
     NTOK="nt$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     SSEC="ss$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     CSEC="cs$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -645,7 +645,7 @@ else
     TPW="tp$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     printf '{"app_id": "%s", "password": "%s", "tenant": "%s"}\n' "$APP" "$TPW" "$TEN" > "$S/teams_app.json"
     printf '%s\n' "$TPW" > "$Q/teamspw"; chown "0:$RU" "$Q/teamspw"; chmod 640 "$Q/teamspw"
-    RP4=$((30000 + RANDOM % 20000)); [ "$RP4" = "$RP" ] && RP4=$((RP4 + 1)); RB4="http://127.0.0.1:$RP4"
+    RP4=$(python3 "$HERE/tests/free_port.py"); [ "$RP4" = "$RP" ] && RP4=$((RP4 + 1)); RB4="http://127.0.0.1:$RP4"
     printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB4" > "$S/client.json"
     { printf 'listen 127.0.0.1:%s\npublic_url %s\nnotify_token_file %s/notify\nca_file %s/ca.pem\n' "$RP4" "$RB4" "$Q" "$Q"
       printf 'teams_app_id %s\nteams_app_password_file %s/teamspw\nteams_tenant_id %s\n' "$APP" "$Q" "$TEN"
@@ -780,7 +780,7 @@ else
     trap 'kill $ASP $WPID $SSP $RPID $WPID3 $RPID4 $WPID4 $RPID5 $WPID5 2> /dev/null; [ -n "${KEEP:-}" ] && echo "kept ${W:-} ${A:-} $X $S $Q ${Y:-} $Z" || rm -rf "$T" "${W:-}" "${A:-}" "$X" "$S" "$Q" "${Y:-}" "$Z"' EXIT
     # both stand-in IdPs: section 2's (tokens minted here) and section 3's (the relay's sign-in)
     cat "$A/ca.pem" "$S/ca.pem" > "$S/both.pem"; printf 'oidc_ca = %s/both.pem\n' "$S" > "$S/conf5"; chmod 600 "$S/conf5"
-    RP5=$((30000 + RANDOM % 20000)); while [ "$RP5" = "$RP" ] || [ "$RP5" = "${RP4:-0}" ]; do RP5=$((RP5 + 1)); done
+    RP5=$(python3 "$HERE/tests/free_port.py"); while [ "$RP5" = "$RP" ] || [ "$RP5" = "${RP4:-0}" ]; do RP5=$((RP5 + 1)); done
     RB5="http://127.0.0.1:$RP5"
     printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB5" > "$S/client.json"
     sed -e "s|^listen .*|listen 127.0.0.1:$RP5|" -e "s|^public_url .*|public_url $RB5|" "$Q/relay.conf" > "$Q/relay5.conf"

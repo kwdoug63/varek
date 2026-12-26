@@ -318,7 +318,7 @@ else
     rm -rf "$X"; mkdir -p "$X/o"; chmod 755 "$X"; chmod 777 "$X/o"
     trap 'kill $SRV $S3 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $OUT ${T:-} $X" || rm -rf "$OUT" "${T:-}" "$X"' EXIT
     HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
-    PS=$((43000 + RANDOM % 5000))
+    PS=$(python3 "$HERE/tests/free_port.py")
     ( cd "$X" &&
       openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout tca.key -out tca.pem -days 2 \
           -subj "/CN=VAREK v1.28 test root" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" &&
@@ -360,7 +360,7 @@ while True:
 PY
     python3 "$OUT/srv3.py" "$HOSTIP" "$PS" "$X/s.pem" "$X/s.key" "$OUT/got.jsonl" > "$OUT/srv3.log" 2>&1 &
     S3=$!
-    DP=$((20000 + RANDOM % 20000))
+    DP=$(python3 "$HERE/tests/free_port.py")
     printf '{"api.example.com": {"ttl": 30, "a": ["%s"]}}\n' "$HOSTIP" > "$OUT/zone3.json"
     python3 "$HERE/tests/dns_test_server.py" --port "$DP" --zone "$OUT/zone3.json" --log "$OUT/q3.log" --ready "$OUT/ready3" > /dev/null 2>&1 &
     S3="$S3 $!"
@@ -785,7 +785,7 @@ else
         sh -c "! grep -qx 0 '$OUT/lf.rc' && grep -q 'vault PUT revoke database/creds/ro/AbC123 token=ok' '$SD/requests.log'"
     # the stub resolver after a revocation: refused, nothing looked up
     printf '{"before.example.com": {"ttl": 30, "a": ["192.0.2.1"]}, "after-udp.example.com": {"ttl": 30, "a": ["192.0.2.2"]}, "after-tcp.example.com": {"ttl": 30, "a": ["192.0.2.3"]}}\n' > "$OUT/zone6.json"
-    DP6=$((20000 + RANDOM % 20000))
+    DP6=$(python3 "$HERE/tests/free_port.py")
     python3 "$HERE/tests/dns_test_server.py" --port "$DP6" --zone "$OUT/zone6.json" --log "$OUT/q6.log" --ready "$OUT/ready6" > /dev/null 2>&1 &
     DNS6=$!
     for _ in $(seq 50); do [ -e "$OUT/ready6" ] && break; sleep 0.1; done

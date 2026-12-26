@@ -388,7 +388,7 @@ else
     X="$(mktemp -d /tmp/varek_v1310m.XXXXXX)"; chmod 755 "$X"
     trap 'kill $SRV 2>/dev/null; [ -n "${KEEP:-}" ] && echo "kept $OUT ${B:-} $X" || rm -rf "$OUT" "${B:-}" "$X"' EXIT
     HOSTIP=$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
-    PS=$((43000 + RANDOM % 5000))
+    PS=$(python3 "$HERE/tests/free_port.py")
     ( cd "$X" &&
       openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout tca.key -out tca.pem -days 2 \
           -subj "/CN=VAREK v1.31 test root" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" &&
@@ -399,7 +399,7 @@ else
     chmod 644 "$X"/*.pem
     python3 "$HERE/tests/v1310_mcp_server.py" "$HOSTIP" "$PS" "$X/s.pem" "$X/s.key" "$OUT/got.jsonl" > "$OUT/srv.log" 2>&1 &
     SRV=$!
-    DP=$((20000 + RANDOM % 20000))
+    DP=$(python3 "$HERE/tests/free_port.py")
     printf '{"mcp.example.com": {"ttl": 30, "a": ["%s"]}}\n' "$HOSTIP" > "$OUT/zone3.json"
     python3 "$HERE/tests/dns_test_server.py" --port "$DP" --zone "$OUT/zone3.json" --log "$OUT/q3.log" --ready "$OUT/ready3" > /dev/null 2>&1 &
     SRV="$SRV $!"
