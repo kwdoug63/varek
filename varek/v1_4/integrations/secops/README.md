@@ -89,7 +89,7 @@ line (G3):
 - **A service account's key file**, the one `GOOGLE_APPLICATION_CREDENTIALS`
   names (`--secops-auth key-file`, or `auto`).
 - **A token from the environment**, `GOOGLE_OAUTH_ACCESS_TOKEN`
-  (`--secops-auth token`). In Cloud Shell, a person's own credentials
+  (`--secops-auth token`). In Google Cloud Shell, a person's own credentials
   give one with `gcloud auth print-access-token`, or a service account's
   through impersonation (`--impersonate-service-account=...`), with no key
   file. The export can't renew it, so a run must finish within the
@@ -194,7 +194,45 @@ rules. It fills the file, the decision and other common values. It has no
 entry for the policy line, its text or the policy's SHA-256, and it puts
 the rest of VAREK's values into one text that no rule here reads.
 
-Send a run one way only: the same run sent both ways is counted twice.
+The log type is yours to make: in Google SecOps, Settings > Data Management >
+Available Log Types > Create Custom Log Type, named `VAREK`. Google adds
+`_CUSTOM`. The parser goes on that log type. Then send the lines in one of
+two ways (v1.59). Both have been tested against a stand-in for Google, not
+in an instance yet.
+
+**With the sign-in of section 1,** through the Chronicle API's `logs:import`:
+
+```
+varek export --format secops --secops-content raw /var/log/varek/RUN.jsonl
+```
+
+`--secops-log-type` names another log type than `VAREK_CUSTOM`. The identity
+needs the permission `chronicle.logs.import` for this.
+
+**Through a webhook feed,** for a host with no sign-in to Google Cloud. In
+Google SecOps, add a feed with the source type Webhook and the log type
+above, and generate its secret key. In the Google Cloud console, make an API
+key and restrict it to the Chronicle API. Then:
+
+```
+sudo varek secops setup
+sudo varek export --format secops-feed /var/log/varek/RUN.jsonl
+```
+
+- `setup` asks for the feed's endpoint and both keys at the terminal, without
+  showing the keys. It writes them to `/etc/varek/secops-feed.conf`, which
+  only its owner can read, and offers to send one test event.
+- The environment variables `SECOPS_FEED_URL`, `SECOPS_FEED_API_KEY` and
+  `SECOPS_FEED_SECRET` take the place of the file's lines.
+- `--follow` and `--from-position` work as in section 2.
+- A feed of the log type `UDM` takes finished events and needs no parser:
+  choose it with `--feed-content udm`, in `setup` or in the export.
+- A disabled feed refuses what it is sent, and Google can't recover it. The
+  export then stops with exit 1 and names the position to resume from.
+- An accepted export means that Google has the lines, not that it parsed
+  them. Search for `metadata.product_name = "VAREK"` to see that it did.
+
+Send a run one way only: the same run sent two ways is counted twice.
 
 ## 6. Checked only at the ship gate
 

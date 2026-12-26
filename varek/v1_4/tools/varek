@@ -3350,6 +3350,30 @@ def cmd_export_falcon(args):
     return _export_sent(args, fa, "the run's events sent to Falcon Next-Gen SIEM")
 
 
+def cmd_export_secops_feed(args):
+    """v1.59: `varek export --format secops-feed`: the run's OCSF events (audited,
+    as --format ocsf writes them) sent to a Google Security Operations webhook
+    data feed, as raw logs or as UDM events; its endpoint and keys from
+    `varek secops setup`'s file or the environment"""
+    go = [sys.executable, tool("varek_secops.py"), "-", "--feed"]
+    for flag, val in (("--feed-settings", args.feed_settings), ("--content", args.feed_content), ("--ca", args.ca)):
+        if val:
+            go += [flag, val]
+    if args.endpoint:
+        raise CliError("--endpoint is not for --format secops-feed: the feed's endpoint is kept with its keys",
+                       fix="run `varek secops setup`, or set SECOPS_FEED_URL")
+    return _export_sent(args, go, "the run's events sent to the Google Security Operations feed")
+
+
+def cmd_secops_setup(args):
+    """v1.59: `varek secops setup`: a webhook feed's endpoint and keys, asked for at the terminal"""
+    argv = [sys.executable, tool("varek_secops.py"), "--setup"]
+    for flag, val in (("--feed-settings", args.feed_settings), ("--content", args.feed_content), ("--ca", args.ca)):
+        if val:
+            argv += [flag, val]
+    return run_cmd(argv, check=False).returncode
+
+
 def cmd_export_secops(args):
     """v1.44: `varek export --format secops`: the run's OCSF events (audited,
     as --format ocsf writes them) sent to a Google Security Operations
@@ -3358,7 +3382,8 @@ def cmd_export_secops(args):
     go = [sys.executable, tool("varek_secops.py"), "-"]
     for flag, val in (("--endpoint", args.endpoint), ("--project", args.secops_project),
                       ("--region", args.secops_region), ("--customer-id", args.secops_customer_id),
-                      ("--auth", args.secops_auth), ("--ca", args.ca)):
+                      ("--auth", args.secops_auth), ("--ca", args.ca),
+                      ("--content", args.secops_content), ("--log-type", args.secops_log_type)):      # v1.59
         if val:
             go += [flag, val]
     return _export_sent(args, go, "the run's events sent to Google Security Operations")
@@ -3485,10 +3510,12 @@ def cmd_export(args):
         return cmd_export_falcon(args)
     if getattr(args, "format", "cyclonedx") == "secops":                # v1.44
         return cmd_export_secops(args)
+    if getattr(args, "format", "cyclonedx") == "secops-feed":           # v1.59
+        return cmd_export_secops_feed(args)
     if args.follow:
-        raise CliError("--follow is for --format ocsf, otlp, splunk, sentinel, falcon and secops")
+        raise CliError("--follow is for --format ocsf, otlp, splunk, sentinel, falcon, secops and secops-feed")
     if args.from_position is not None:
-        raise CliError("--from-position is for --format ocsf, otlp, splunk, sentinel, falcon and secops",
+        raise CliError("--from-position is for --format ocsf, otlp, splunk, sentinel, falcon, secops and secops-feed",
                        fix="the CycloneDX evidence is one document, written whole")
     if args.verify:
         cfg = load_config(required=False)
@@ -4616,13 +4643,15 @@ def build_parser():
 
     sp = add("export", cmd_export, "write CycloneDX 1.6 authorization evidence, or OCSF 1.9.0 events, for a run")
     sp.add_argument("log", nargs="?", help="a verdict log (default: the last run)")
-    sp.add_argument("--format", choices=("cyclonedx", "ocsf", "otlp", "splunk", "sentinel", "falcon", "secops"), default="cyclonedx",
+    sp.add_argument("--format", choices=("cyclonedx", "ocsf", "otlp", "splunk", "sentinel", "falcon", "secops",
+                                           "secops-feed"), default="cyclonedx",
                     help="cyclonedx (default); ocsf: OCSF 1.9.0 events, one per line (v1.31); otlp: those "
                          "events sent to an OpenTelemetry collector as log records (v1.39); splunk: sent to "
                          "a Splunk HTTP Event Collector, sourcetype varek:ocsf (v1.39); sentinel: to Microsoft "
                          "Sentinel's workspace, table VarekOCSF_CL, through the Logs Ingestion API (v1.40); falcon: to "
                          "a CrowdStrike Falcon Next-Gen SIEM HTTP Event Collector connector (v1.41); secops: to a Google "
-                         "Security Operations instance as UDM events, through the Chronicle API (v1.44)")
+                         "Security Operations instance as UDM events, through the Chronicle API (v1.44); secops-feed: to a "
+                         "Google Security Operations webhook data feed (v1.59; `varek secops setup` first)")
     sp.add_argument("--endpoint", help="otlp: the collector's OTLP/HTTP logs URL (default: "
                     "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT, or http://localhost:4318/v1/logs); "
                     "splunk: the HTTP Event Collector's URL, https://HOST:8088 (default: SPLUNK_HEC_URL); "
@@ -4658,7 +4687,17 @@ def build_parser():
     sp.add_argument("--secops-auth", choices=("auto", "metadata", "key-file", "token"),
                     help="secops: auto (the default: the key file GOOGLE_APPLICATION_CREDENTIALS names, else the "
                          "VM's service account), metadata (the VM's), key-file, or token (GOOGLE_OAUTH_ACCESS_TOKEN)")
-    sp.add_argument("--ca", metavar="FILE", help="splunk, sentinel, falcon, secops: certificate authorities to trust for the "
+    sp.add_argument("--secops-content", choices=("udm", "raw"),
+                    help="secops: udm (the default), or raw: the OCSF events as raw logs, for VAREK's parser in the "
+                         "instance (v1.59)")
+    sp.add_argument("--secops-log-type", metavar="TYPE", help="secops --secops-content raw: the log type the parser is "
+                    "for (default: VAREK_CUSTOM)")
+    sp.add_argument("--feed-content", choices=("raw", "udm"),
+                    help="secops-feed: raw (the default: the OCSF events, for a feed of VAREK's log type), or udm (for "
+                         "a feed of the log type UDM)")
+    sp.add_argument("--feed-settings", metavar="FILE", help="secops-feed: the file `varek secops setup` wrote (default: "
+                    "SECOPS_FEED_SETTINGS, else /etc/varek/secops-feed.conf)")
+    sp.add_argument("--ca", metavar="FILE", help="splunk, sentinel, falcon, secops, secops-feed: certificate authorities to trust for the "
                     "endpoint's certificate (default: the system's)")
     sp.add_argument("--hec-ack", action="store_true",
                     help="splunk: wait for Splunk to acknowledge each batch as indexed (the token's indexer "
@@ -4666,10 +4705,10 @@ def build_parser():
     sp.add_argument("--otlp-header", action="append", metavar="NAME=ENVVAR",
                     help="otlp: send header NAME with the value of the environment variable ENVVAR "
                          "(an API key: never on the command line); repeatable")
-    sp.add_argument("--follow", metavar="STREAM", help="ocsf, otlp, splunk, sentinel, falcon, secops: tail a live run's stream, writing (or "
+    sp.add_argument("--follow", metavar="STREAM", help="ocsf, otlp, splunk, sentinel, falcon, secops, secops-feed: tail a live run's stream, writing (or "
                     "sending) each event as its record is chained (to stdout, or -o)")
     sp.add_argument("--from-position", type=int, metavar="N",
-                    help="ocsf, otlp, splunk, sentinel, falcon, secops: the rest of an export that failed partway: the events "
+                    help="ocsf, otlp, splunk, sentinel, falcon, secops, secops-feed: the rest of an export that failed partway: the events "
                          "from the first whose record is at position N or later (the position the failed "
                          "send named); the stream is audited whole all the same (v1.40)")
     sp.add_argument("--policy", help="ocsf: the policy file the run used (default: found from the log)")
@@ -4725,6 +4764,21 @@ def build_parser():
     sp.add_argument("--json", action="store_true", help="print the results as JSON instead of the report")
     sp.add_argument("--keep", action="store_true",
                     help="keep the bench's files, policy and verdict streams (printed at the end)")
+
+    so = sub.add_parser("secops", help="v1.59: set up a Google Security Operations webhook feed",
+                        description="v1.59: Google Security Operations (docs/security/v1.59-secops-feed.md).")
+    sosub = so.add_subparsers(dest="socmd", metavar="<action>")
+    so.set_defaults(fn=lambda a: (so.print_help(), 0)[1])
+    x = sosub.add_parser("setup", help="ask for a feed's endpoint and keys, keep them, and offer a test event",
+                         description="Ask for the webhook feed's endpoint, API key and secret key at the terminal (the "
+                                     "keys are not shown), write them to a file only its owner can read, and offer to "
+                                     "send one test event. `varek export --format secops-feed` uses the file.")
+    x.add_argument("--feed-settings", metavar="FILE", help="the file to write (default: SECOPS_FEED_SETTINGS, else "
+                   "/etc/varek/secops-feed.conf)")
+    x.add_argument("--feed-content", choices=("raw", "udm"), help="what the feed takes: raw (the default: a feed of "
+                   "VAREK's log type), or udm (a feed of the log type UDM)")
+    x.add_argument("--ca", metavar="FILE", help="certificate authorities to trust (default: the system's)")
+    x.set_defaults(fn=cmd_secops_setup)
 
     mc = sub.add_parser("mcp", help="v1.43: rules for an MCP server from its own tool list",
                         description="v1.43: MCP servers (docs/security/v1.43-palantir-ontology-mcp.md).")
