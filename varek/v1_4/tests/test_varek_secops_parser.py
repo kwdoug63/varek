@@ -136,7 +136,7 @@ class Google(http.server.BaseHTTPRequestHandler):
             assert base64.b64decode(body["parser"]["cbn"]).decode() == CONF     # the repository's, and it is run
             res = []
             for x in body["log"]:
-                evs = cbn.parse(PROG, base64.b64decode(x).decode())
+                evs = [cbn.at_google(e) for e in cbn.parse(PROG, base64.b64decode(x).decode())]
                 for e in evs:
                     e["metadata"]["logType"] = "DUMMY_LOGTYPE"
                     e["metadata"]["eventTimestamp"] = e["metadata"]["eventTimestamp"].replace("Z", "000Z")
@@ -184,7 +184,11 @@ def test_run_parser_says_what_differs(google, tmp_path, capsys):
     Google.change = "elsewhere"
     out = tmp_path / "a.json"
     assert rp.main(["--endpoint", google, "--out", str(out)], dict(ENV)) == 1
-    assert '$.principal.hostname: wanted "node-1", got "elsewhere"' in capsys.readouterr().out and out.exists()
+    said = capsys.readouterr().out
+    n = sum("principal" in cbn.wanted(line) for _, _, line in LINES)     # each field once, with how often it differs
+    assert re.search(rf"(?m)^  \$\.principal\.hostname: {n} times, first in \w+ line 1: "
+                     r'wanted "node-1", got "elsewhere"$', said) and out.exists()
+    assert said.count("$.principal.hostname") == 1
 
 
 def test_run_parser_refused(google, tmp_path, capsys):

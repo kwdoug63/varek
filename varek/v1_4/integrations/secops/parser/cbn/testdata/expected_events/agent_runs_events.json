@@ -26,6 +26,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -83,6 +86,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -138,6 +144,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -194,6 +203,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -249,6 +261,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -305,6 +320,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -360,6 +378,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -417,6 +438,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -466,6 +490,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -520,6 +547,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -574,6 +604,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -629,6 +662,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "4269"
@@ -648,6 +684,11 @@
               }
             ],
             "target": {
+              "asset": {
+                "ip": [
+                  "127.0.0.1"
+                ]
+              },
               "ip": [
                 "127.0.0.1"
               ],
@@ -686,6 +727,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "65534"
@@ -704,6 +748,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 47252
             }
@@ -740,6 +787,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "65534"
@@ -758,6 +808,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 47252,
               "resource": {
@@ -797,6 +850,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "65534"
@@ -813,6 +869,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 47252,
               "resource": {
@@ -852,6 +911,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "65534"
@@ -868,6 +930,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 47252,
               "resource": {
@@ -908,6 +973,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "65534"
@@ -926,6 +994,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 47252,
               "resource": {
@@ -967,6 +1038,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "65534"
@@ -985,6 +1059,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 47252,
               "resource": {
@@ -1020,6 +1097,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1058,6 +1138,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1102,6 +1185,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1147,6 +1233,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1188,6 +1277,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1226,6 +1318,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [

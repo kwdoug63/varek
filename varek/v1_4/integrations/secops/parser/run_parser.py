@@ -5,12 +5,13 @@ parser at Google, on every sample, and keep Google's answers.
 
 Google SecOps runs a parser on raw logs without saving either (the Chronicle
 API's logTypes.runParser). This sends cbn/default_varek.conf with each file in
-cbn/testdata/raw_logs, and compares each event Google answers with the one
-tools/varek_secops.py writes for the same line (cbn/testdata/expected_events).
+cbn/testdata/raw_logs, and compares each event Google answers with the
+expected one (cbn/testdata/expected_events): the event tools/varek_secops.py
+writes for the same line, with the asset Google makes of a hostname or address.
 
 In Google Cloud Shell, signed in as someone with the permission
-chronicle.parsers.run (it is in the role Chronicle API Admin,
-roles/chronicle.admin), with SECOPS_PROJECT, SECOPS_REGION and
+chronicle.parsers.runParser (it is in the roles Chronicle API Admin,
+roles/chronicle.admin, and Owner, roles/owner), with SECOPS_PROJECT, SECOPS_REGION and
 SECOPS_CUSTOMER_ID set:
 
     python3 integrations/secops/parser/run_parser.py
@@ -115,6 +116,16 @@ def compare(case, results):
     return out
 
 
+def by_field(bad):
+    """the differences, one line for each field: how often, and the first"""
+    seen = {}
+    for d in bad:
+        where, _, what = d.partition(": ")
+        field, _, how = what.partition(": ")
+        seen.setdefault(field if field.startswith("$") else what, []).append((where, how))
+    return [f"{f}: {len(v)} times, first in {v[0][0]}: {v[0][1]}" for f, v in seen.items()]
+
+
 def token(env):
     if env.get("GOOGLE_OAUTH_ACCESS_TOKEN"):
         return env["GOOGLE_OAUTH_ACCESS_TOKEN"]
@@ -184,7 +195,7 @@ def main(argv=None, env=None):
         text = text.replace(private, "...")
     with open(a.out, "w", encoding="utf-8") as fh:
         fh.write(text)
-    for d in bad[:40]:
+    for d in by_field(bad)[:40]:
         print("  " + d[:600])
     print(f"run_parser: {n} lines, " + (f"{len(bad)} differences" if bad else "every event as expected") +
           f"; Google's answers are in {a.out}")

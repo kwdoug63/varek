@@ -23,6 +23,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -71,6 +74,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -87,6 +93,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371
             }
@@ -123,6 +132,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -141,6 +153,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -183,6 +198,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -201,6 +219,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -241,6 +262,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -259,6 +283,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -298,6 +325,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -314,6 +344,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -349,6 +382,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -387,6 +423,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -433,6 +472,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -450,6 +492,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -489,6 +534,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -505,6 +553,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -544,6 +595,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -560,6 +614,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -604,6 +661,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -620,6 +680,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "url": "https://omcp.example.com:43371/mcp/app2"
@@ -656,6 +719,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -672,6 +738,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "other.example.com"
+              },
               "hostname": "other.example.com",
               "port": 80
             }
@@ -712,6 +781,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -728,6 +800,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "url": "https://omcp.example.com:43371/mcp/app1"
@@ -764,6 +839,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -780,6 +858,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371
             }
@@ -810,6 +891,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -822,6 +906,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp2.example.com"
+              },
               "hostname": "omcp2.example.com",
               "port": 43371
             }
@@ -859,6 +946,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -877,6 +967,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -919,6 +1012,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -936,6 +1032,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -976,6 +1075,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -993,6 +1095,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 43371,
               "resource": {
@@ -1034,6 +1139,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1052,6 +1160,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44947,
               "resource": {
@@ -1091,6 +1202,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1104,6 +1218,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 35901
             }
@@ -1140,6 +1257,9 @@
             },
             "principal": {
               "application": "gemini",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1154,6 +1274,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 35901,
               "resource": {

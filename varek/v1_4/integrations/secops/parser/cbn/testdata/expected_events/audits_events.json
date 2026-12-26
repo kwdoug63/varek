@@ -21,6 +21,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -62,6 +65,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -103,6 +109,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -143,6 +152,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [

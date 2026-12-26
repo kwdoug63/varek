@@ -19,10 +19,10 @@ wrote it.
 | `time` | `metadata.event_timestamp` |
 | the class and activity | `metadata.event_type`, `metadata.product_event_type` |
 | the run and the position in it | `metadata.product_log_id` (`RUN/POSITION`) |
-| the host | `principal.hostname` |
+| the host | `principal.hostname`, which Google also puts in `principal.asset` |
 | the agent, its process | `principal.application`, `principal.process.pid` |
 | who it acts for | `principal.user.userid`; name and email when an identity provider signed them in |
-| the file, process, address or URL | `target.*` |
+| the file, process, address or URL | `target.*`; Google also puts its host or address in `target.asset` |
 | the tool or operation called | `target.resource.name` |
 | the decision | `security_result.action`: `BLOCK`, or `ALLOW` |
 | the policy line and its text | `security_result.rule_name`, `rule_id`, `summary` |
