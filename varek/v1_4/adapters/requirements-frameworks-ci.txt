@@ -12,9 +12,9 @@ annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
     # via pydantic
-anthropic==2.10.0 \
-    --hash=sha256:1b91b2b4aa2bab44db8712e8a9053454bcff6daa3e6f5f11d85dc38b37d0a2a3 \
-    --hash=sha256:6f3ffbdc6eb0a09a197be2eabdc62b8395a13d692710b8cdfa0393a80b355585
+anthropic==2.24.0 \
+    --hash=sha256:41f9a0a83715a6eb117717a4050ea7f81e20a9699413bc57de7787f68101425e \
+    --hash=sha256:bb6f35e449a472d7ae2997c4228e4e6b61b88260e0a4f92ac7b1e0e5f63d2c4b
     # via
     #   -r requirements-frameworks.txt
     #   langchain-anthropic
@@ -37,13 +37,13 @@ attrs==26.1.0 \
     # via
     #   jsonschema
     #   referencing
-boto3==1.44.3 \
-    --hash=sha256:8c9c4844c7ce184494b102983696d6cdb09f5307ec7f238ca4ad5849fb14e26b \
-    --hash=sha256:bba566b5cba78db05c5f6c44d219c8f6fb2cd2b923106f767289e4cd0b87b093
+boto3==1.45.8 \
+    --hash=sha256:0e86307c47e7306b8625554d3c611e5a13024864c7bca670dd25211f20977b22 \
+    --hash=sha256:a431015e3ceb770c82c8742c43ab0371045576f36931ed9701698602d20dd974
     # via langchain-aws
-botocore==1.44.3 \
-    --hash=sha256:44d86fff55ce2d014bd72183ebc164b21b36598253b8234d4f59e8600e09b8b3 \
-    --hash=sha256:793eac2a7ca167e9376b136cf000e1675e9ffe8d7ec609160cc1ee00b93ace28
+botocore==1.45.8 \
+    --hash=sha256:5f17347946d1d13293c2ffba1b8c3ea614adf7a1e55f15190db1325527f05464 \
+    --hash=sha256:af24fc2f48b7219ebf327d277c0f1be9bced28151f8a3635e98a5c3c8f4f48b6
     # via
     #   boto3
     #   s3transfer
@@ -628,17 +628,17 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
-langchain==1.7.0 \
-    --hash=sha256:3bc542540004ad1af9390593f774e16601068eb6e82e1f36364a3b89ef5d74d4 \
-    --hash=sha256:5ba88989e2d3f06e25f82f71bbf9f62f1a7813a9363ff532416f21d23552c89e
+langchain==1.7.1 \
+    --hash=sha256:23d3d32b8e8b1eb0409f14d27acf0edbfd606831ee3cfc43ed9e5cfc56cec9fa \
+    --hash=sha256:764a3f4827b328217d213df3f3e984bc3af2ea74644a3a9bcffecf6329931cd1
     # via -r requirements-frameworks.txt
 langchain-anthropic==1.9.0 \
     --hash=sha256:308a9ede7adc4b0c0a33c764cfe3fd05cbcd667fb79bf96587cdf14fe7ec14c6 \
     --hash=sha256:61d092f5d2be2d6d82d2ce8274db70121bf07e6195a2ed37faab8a4a49b89e06
     # via -r requirements-frameworks.txt
-langchain-aws==1.9.3 \
-    --hash=sha256:7b23c0dff0190c94094a7aa285118d219eeb9ed4f2d005caf554a5800a10e915 \
-    --hash=sha256:d37b442a16ffdc52ead72a92b8225bf8c66eb76ee91368e5ffe65eabca3dd8c1
+langchain-aws==1.10.4 \
+    --hash=sha256:5ca9dd69367e5e1156521dfc530a4d2758f42e32b0318612f586adb668f690e7 \
+    --hash=sha256:884a89adc9bf63cee101ea21b97e27255a1ee378c9ddc82278426f7a04e08a40
     # via -r requirements-frameworks.txt
 langchain-core==1.9.4 \
     --hash=sha256:024eab72cff607554e5e4ac87d06459c92124c60a17c0f6626a43258f36c3a29 \
@@ -856,9 +856,9 @@ ollama==0.6.5 \
     --hash=sha256:0d1eb35e5ed7ab98c87a08b2f9012abb491ce96cedfcc06ee3985f384d5284cd \
     --hash=sha256:0f728db8cfe36eb84e7b0cecdc320033dd6a9ccd4444fd0fdb82fd06c07fca8c
     # via langchain-ollama
-openai==3.72.0 \
-    --hash=sha256:81a0b6989d73d526a3ea44db9cb2567655c84d137f94019e4eafdc2361790c1b \
-    --hash=sha256:f61827ddd51b8bbbe9f889633630f26a0faad93cd3e1aeac6db43578b53d68dd
+openai==3.74.1 \
+    --hash=sha256:9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a \
+    --hash=sha256:d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba
     # via
     #   -r requirements-frameworks.txt
     #   langchain-openai
