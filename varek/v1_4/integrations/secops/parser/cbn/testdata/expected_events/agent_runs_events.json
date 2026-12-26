@@ -1,0 +1,1248 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "3",
+              "varek_rule": "bootstrap_exec_allow",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: Process Activity: Launch /usr/bin/python3 (bootstrap_exec_allow)",
+              "eventTimestamp": "2026-12-18T17:18:46.926Z",
+              "eventType": "PROCESS_LAUNCH",
+              "productEventType": "Process Activity: Launch",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/3",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by bootstrap_exec_allow",
+                "ruleName": "bootstrap_exec_allow",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "process": {
+                "file": {
+                  "fullPath": "/usr/bin/python3"
+                },
+                "pid": "4269"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.926Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "4",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Get Attributes /etc/ld.so.preload (default_deny_unknown)",
+              "eventTimestamp": "2026-12-18T17:18:46.927Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "File System Activity: Get Attributes",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/4",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/etc/ld.so.preload"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.927Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_line": "17",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "5",
+              "varek_rule": "resolved_fd_injection",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Open /etc/ld.so.cache (policy line 17: allow path /etc/ld.so.cache readonly)",
+              "eventTimestamp": "2026-12-18T17:18:46.927Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/5",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by resolved_fd_injection",
+                "ruleId": "17",
+                "ruleName": "policy line 17",
+                "severity": "INFORMATIONAL",
+                "summary": "allow path /etc/ld.so.cache readonly"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/etc/ld.so.cache"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.927Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "10",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Open /proc/sys/vm/overcommit_memory (default_deny_unknown)",
+              "eventTimestamp": "2026-12-18T17:18:46.928Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/10",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/proc/sys/vm/overcommit_memory"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.928Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_line": "15",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "18",
+              "varek_rule": "metadata_answered",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Read /usr/bin/python3 (policy line 15: allow path /usr/ readonly)",
+              "eventTimestamp": "2026-12-18T17:18:46.930Z",
+              "eventType": "FILE_READ",
+              "productEventType": "File System Activity: Read",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/18",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by metadata_answered",
+                "ruleId": "15",
+                "ruleName": "policy line 15",
+                "severity": "INFORMATIONAL",
+                "summary": "allow path /usr/ readonly"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/usr/bin/python3"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.930Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "19",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Read /etc/alternatives/python3 (default_deny_unknown)",
+              "eventTimestamp": "2026-12-18T17:18:46.930Z",
+              "eventType": "FILE_READ",
+              "productEventType": "File System Activity: Read",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/19",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/etc/alternatives/python3"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.930Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_line": "15",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "29",
+              "varek_rule": "metadata_answered",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Get Attributes /usr/lib/python3.13/os.py (policy line 15: allow path /usr/ readonly)",
+              "eventTimestamp": "2026-12-18T17:18:46.930Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "File System Activity: Get Attributes",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/29",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by metadata_answered",
+                "ruleId": "15",
+                "ruleName": "policy line 15",
+                "severity": "INFORMATIONAL",
+                "summary": "allow path /usr/ readonly"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/usr/lib/python3.13/os.py"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.930Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "63",
+              "varek_rule": "resolution_failed",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse (resolution_failed)",
+              "eventTimestamp": "2026-12-18T17:18:46.937Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/63",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by resolution_failed",
+                "ruleName": "resolution_failed",
+                "severity": "MEDIUM"
+              }
+            ]
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.937Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "66",
+              "varek_rule": "metadata_ancestor",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Get Attributes / (metadata_ancestor)",
+              "eventTimestamp": "2026-12-18T17:18:46.937Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "File System Activity: Get Attributes",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/66",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by metadata_ancestor",
+                "ruleName": "metadata_ancestor",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.937Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "67",
+              "varek_rule": "nsswitch_view",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Open /etc/nsswitch.conf (nsswitch_view)",
+              "eventTimestamp": "2026-12-18T17:18:46.937Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/67",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNKNOWN: ALLOW by nsswitch_view",
+                "ruleName": "nsswitch_view",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/etc/nsswitch.conf"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.937Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "123",
+              "varek_rule": "metadata_ancestor",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Read /tmp (metadata_ancestor)",
+              "eventTimestamp": "2026-12-18T17:18:46.941Z",
+              "eventType": "FILE_READ",
+              "productEventType": "File System Activity: Read",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/123",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by metadata_ancestor",
+                "ruleName": "metadata_ancestor",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/tmp"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.941Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "278",
+              "varek_rule": "proxy_handoff",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Allowed: Network Activity: Open 127.0.0.1:60141 (proxy_handoff)",
+              "eventTimestamp": "2026-12-18T17:18:46.960Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/278",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "process": {
+                "pid": "4269"
+              },
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNKNOWN: ALLOW by proxy_handoff",
+                "ruleName": "proxy_handoff",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "ip": [
+                "127.0.0.1"
+              ],
+              "port": 60141
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.960Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "6",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "279",
+              "varek_rule": "proxy_dialed",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: Network Activity: Open omcp.example.com:47252 (policy line 6: allow host omcp.example.com:47252)",
+              "eventTimestamp": "2026-12-18T17:18:46.960Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/279",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by proxy_dialed",
+                "ruleId": "6",
+                "ruleName": "policy line 6",
+                "severity": "INFORMATIONAL",
+                "summary": "allow host omcp.example.com:47252"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 47252
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.960Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "7",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "280",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 7: allow mcp https://omcp.example.com:47252/ initialize credential=tok)",
+              "eventTimestamp": "2026-12-18T17:18:46.962Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/280",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "7",
+                "ruleName": "policy line 7",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:47252/ initialize credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 47252,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:47252/"
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.962Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "321",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-18T17:18:46.973Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/321",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 47252,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:47252/"
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.973Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "351",
+              "varek_rule": "mcp_arguments",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (mcp_arguments)",
+              "eventTimestamp": "2026-12-18T17:18:46.980Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/351",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by mcp_arguments",
+                "ruleName": "mcp_arguments",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 47252,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:47252/"
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:46.980Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "11",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "501",
+              "varek_rule": "policy_match",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 11: deny mcp https://omcp.example.com:47252/ tools/call delete-osdk-todo-task arg /task_id prefix \"t1\")",
+              "eventTimestamp": "2026-12-18T17:18:47.011Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/501",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "11",
+                "ruleName": "policy line 11",
+                "severity": "MEDIUM",
+                "summary": "deny mcp https://omcp.example.com:47252/ tools/call delete-osdk-todo-task arg /task_id prefix \"t1\""
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 47252,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:47252/"
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:47.011Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_arguments_sha256": "c59dc4e44ff99288156d4dff2168f6ac7ddee6b1fc7ccc0754656ffaa6d351ea",
+              "varek_policy_line": "14",
+              "varek_policy_name": "cross-proxy.txt",
+              "varek_policy_sha256": "3e5331f2d4dbc3354f2b47ccd12ab95dd30128a191710460a42dc9d9b79fbe08",
+              "varek_position": "561",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "aec83cbe31709d736810f41f0018019c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 14: allow mcp https://omcp.example.com:47252/ tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok)",
+              "eventTimestamp": "2026-12-18T17:18:47.033Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "aec83cbe31709d736810f41f0018019c/561",
+              "productName": "VAREK",
+              "productVersion": "1.56.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "node-1",
+              "user": {
+                "userid": "65534"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "14",
+                "ruleName": "policy line 14",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:47252/ tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 47252,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:47252/"
+            }
+          }
+        },
+        "timestamp": "2026-12-18T17:18:47.033Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "hook_frame",
+              "varek_policy_name": "day.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "3",
+              "varek_run": "a8163ed2f84c5e23f93d7faa5901f9db",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other hook_frame",
+              "eventTimestamp": "2026-12-17T23:59:45.598Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "a8163ed2f84c5e23f93d7faa5901f9db/3",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK hook_frame",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "hook_frame"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-17T23:59:45.598Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "checkpoint",
+              "varek_position": "4",
+              "varek_run": "a8163ed2f84c5e23f93d7faa5901f9db"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other checkpoint",
+              "eventTimestamp": "2026-12-17T23:59:46.011Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "a8163ed2f84c5e23f93d7faa5901f9db/4",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK checkpoint",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "checkpoint"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-17T23:59:46.011Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_event": "step_up",
+              "varek_policy_line": "12",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "97",
+              "varek_rule": "step_up",
+              "varek_run": "51bf2485653b8460955725b8b2734411"
+            },
+            "metadata": {
+              "description": "Challenge: Application Lifecycle: Other https://omcp.example.com:43371/mcp/app1#tools/call#modify-osdk-todo-task-status (policy line 12: step_up mcp https://omcp.example.com:43371/mcp/app1 tools/call modify-osdk-todo-task-status mode=hold timeout=30)",
+              "eventTimestamp": "2026-12-24T14:10:05.054Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "51bf2485653b8460955725b8b2734411/97",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "https://omcp.example.com:43371/mcp/app1#tools/call#modify-osdk-todo-task-status"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.054Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_ending": "abandoned",
+              "varek_event": "step_up_end",
+              "varek_policy_line": "11",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "142",
+              "varek_rule": "step_up",
+              "varek_run": "51bf2485653b8460955725b8b2734411"
+            },
+            "metadata": {
+              "description": "No Action: Application Lifecycle: Other https://omcp.example.com:43371/mcp/app1#tools/call#create-osdk-todo-task (policy line 11: step_up mcp https://omcp.example.com:43371/mcp/app1 tools/call create-osdk-todo-task approvers=ops mode=grant)",
+              "eventTimestamp": "2026-12-24T14:10:05.632Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "51bf2485653b8460955725b8b2734411/142",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "https://omcp.example.com:43371/mcp/app1#tools/call#create-osdk-todo-task"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.632Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "hook_frame",
+              "varek_policy_name": "cross-hooks.txt",
+              "varek_policy_sha256": "4c95bfb65bc6e7dca7c06d0beb0648cce37750d4e4a256093d34951f3ff3ff74",
+              "varek_position": "7",
+              "varek_run": "84725b0f3f6fd4429877627c206c6b52",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other hook_frame",
+              "eventTimestamp": "2026-12-21T17:41:25.266Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "84725b0f3f6fd4429877627c206c6b52/7",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK hook_frame",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "hook_frame"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.266Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "hook_prompts",
+              "varek_position": "24",
+              "varek_run": "73f3fd467aa6f40bd2dab59a6b54c2ad"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other hook_prompts",
+              "eventTimestamp": "2026-12-17T05:14:12.545Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "73f3fd467aa6f40bd2dab59a6b54c2ad/24",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK hook_prompts",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "hook_prompts"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-17T05:14:12.545Z"
+      }
+    }
+  ]
+}

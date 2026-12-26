@@ -1,0 +1,1170 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "gemini_request",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "3",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other gemini_request",
+              "eventTimestamp": "2026-12-24T14:10:06.059Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/3",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK gemini_request",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "gemini_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.059Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "4",
+              "varek_rule": "proxy_dialed",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: Network Activity: Open omcp.example.com:43371 (proxy_dialed)",
+              "eventTimestamp": "2026-12-24T14:10:06.059Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/4",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by proxy_dialed",
+                "ruleName": "proxy_dialed",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.059Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "5",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 5: allow mcp https://omcp.example.com:43371/mcp/app1 initialize credential=tok)",
+              "eventTimestamp": "2026-12-24T14:10:06.065Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:43371/mcp/app1 initialize credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.065Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_narrowed": "true",
+              "varek_mcp_sent_sha256": "4edf8c1922bb1bba14ede0cd0d46a03337531c0af3e2dab4d00744947f57eba1",
+              "varek_policy_line": "8",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "10",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8: allow mcp https://omcp.example.com:43371/mcp/app1 tools/call search-osdk-todo-task arg /project_id in [\"ENG\",\"OPS\"] arg /debug drop arg /lang set \"en\" credential=tok)",
+              "eventTimestamp": "2026-12-24T14:10:06.072Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/10",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:43371/mcp/app1 tools/call search-osdk-todo-task arg /project_id in [\"ENG\",\"OPS\"] arg /debug drop arg /lang set \"en\" credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.072Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "10",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "16",
+              "varek_rule": "policy_match",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 10: deny mcp https://omcp.example.com:43371/mcp/app1 tools/call delete-osdk-todo-task)",
+              "eventTimestamp": "2026-12-24T14:10:06.079Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/16",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "10",
+                "ruleName": "policy line 10",
+                "severity": "MEDIUM",
+                "summary": "deny mcp https://omcp.example.com:43371/mcp/app1 tools/call delete-osdk-todo-task"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.079Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "21",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Read resources/list (default_deny_unknown)",
+              "eventTimestamp": "2026-12-24T14:10:06.084Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Read",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/21",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "resources/list"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.084Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "gemini_request",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "24",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other gemini_request",
+              "eventTimestamp": "2026-12-24T14:10:06.086Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/24",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK gemini_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "gemini_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.086Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_end",
+              "varek_position": "25",
+              "varek_run": "914db3b48e1b57cb9694b8a9c6c07f2b"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Stop run_end",
+              "eventTimestamp": "2026-12-24T14:10:06.086Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Stop",
+              "productLogId": "914db3b48e1b57cb9694b8a9c6c07f2b/25",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_end"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:06.086Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "door.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "5",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "dcb9e7cc85bdec7bb5ba5cfc5cb30758",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 5)",
+              "eventTimestamp": "2026-12-24T14:10:12.318Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "dcb9e7cc85bdec7bb5ba5cfc5cb30758/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:12.318Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "84",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "51bf2485653b8460955725b8b2734411",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-24T14:10:05.036Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "51bf2485653b8460955725b8b2734411/84",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.036Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "118",
+              "varek_rule": "mcp_header_mismatch",
+              "varek_run": "51bf2485653b8460955725b8b2734411",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other unreadable (mcp_header_mismatch)",
+              "eventTimestamp": "2026-12-24T14:10:05.096Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "51bf2485653b8460955725b8b2734411/118",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by mcp_header_mismatch",
+                "ruleName": "mcp_header_mismatch",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "unreadable"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.096Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "130",
+              "varek_rule": "gemini_route",
+              "varek_run": "51bf2485653b8460955725b8b2734411",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: HTTP Activity: Post https://omcp.example.com:43371/mcp/app2 (gemini_route)",
+              "eventTimestamp": "2026-12-24T14:10:05.116Z",
+              "eventType": "NETWORK_HTTP",
+              "productEventType": "HTTP Activity: Post",
+              "productLogId": "51bf2485653b8460955725b8b2734411/130",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "network": {
+              "http": {
+                "method": "POST"
+              }
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by gemini_route",
+                "ruleName": "gemini_route",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "url": "https://omcp.example.com:43371/mcp/app2"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.116Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "133",
+              "varek_rule": "gemini_route",
+              "varek_run": "51bf2485653b8460955725b8b2734411",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse other.example.com:80 (gemini_route)",
+              "eventTimestamp": "2026-12-24T14:10:05.118Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "51bf2485653b8460955725b8b2734411/133",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by gemini_route",
+                "ruleName": "gemini_route",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "other.example.com",
+              "port": 80
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.118Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "136",
+              "varek_rule": "gemini_route",
+              "varek_run": "51bf2485653b8460955725b8b2734411",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: HTTP Activity: Get https://omcp.example.com:43371/mcp/app1 (gemini_route)",
+              "eventTimestamp": "2026-12-24T14:10:05.121Z",
+              "eventType": "NETWORK_HTTP",
+              "productEventType": "HTTP Activity: Get",
+              "productLogId": "51bf2485653b8460955725b8b2734411/136",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "network": {
+              "http": {
+                "method": "GET"
+              }
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by gemini_route",
+                "ruleName": "gemini_route",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.121Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "n.txt",
+              "varek_policy_sha256": "ea42672fe43f506a0ad60fa074e0600ca413c3160bd9bf0525e262904af00b77",
+              "varek_position": "5",
+              "varek_rule": "resolution_failed",
+              "varek_run": "bf4b97595141b6f9cf4f9117211b5db8",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse omcp.example.com:43371 (resolution_failed)",
+              "eventTimestamp": "2026-12-24T14:10:05.941Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "bf4b97595141b6f9cf4f9117211b5db8/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict SATISFIED: DENY by resolution_failed",
+                "ruleName": "resolution_failed",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.941Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_event": "proxy_unreadable",
+              "varek_position": "13",
+              "varek_run": "602b3cc0c0f0262511b8acc23104382f"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse omcp2.example.com:43371",
+              "eventTimestamp": "2026-12-24T14:10:05.822Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "602b3cc0c0f0262511b8acc23104382f/13",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK proxy_unreadable",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp2.example.com",
+              "port": 43371
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.822Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_line": "5",
+              "varek_policy_name": "d.txt",
+              "varek_policy_sha256": "a51a4e019d6f5a7ed2233a3c46e39e97ef0a6517450cbdc3126c6c440305b244",
+              "varek_position": "5",
+              "varek_rule": "policy_match",
+              "varek_run": "7121096af4609eb535e1c2fb3f952c9c",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (policy line 5: deny mcp https://omcp.example.com:43371/mcp/app1 tools/call delete-osdk-todo-task)",
+              "eventTimestamp": "2026-12-24T14:10:05.698Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "7121096af4609eb535e1c2fb3f952c9c/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match (dry run: let through, not enforced)",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL",
+                "summary": "deny mcp https://omcp.example.com:43371/mcp/app1 tools/call delete-osdk-todo-task"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:05.698Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_narrowed": "true",
+              "varek_mcp_sent_sha256": "cffec5ac08e7e4aca840f7f4ad86c840dc542166bae3ea98e8a55f7d987edfae",
+              "varek_policy_line": "8",
+              "varek_policy_name": "f.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "11",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "81869bd157ef44f6639e48ddec787d4f",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8)",
+              "eventTimestamp": "2026-12-24T14:10:07.901Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "81869bd157ef44f6639e48ddec787d4f/11",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:07.901Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "10",
+              "varek_policy_name": "f.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "16",
+              "varek_rule": "policy_match",
+              "varek_run": "81869bd157ef44f6639e48ddec787d4f",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 10)",
+              "eventTimestamp": "2026-12-24T14:10:07.906Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "81869bd157ef44f6639e48ddec787d4f/16",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "10",
+                "ruleName": "policy line 10",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 43371,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:43371/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T14:10:07.906Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_arguments_sha256": "c59dc4e44ff99288156d4dff2168f6ac7ddee6b1fc7ccc0754656ffaa6d351ea",
+              "varek_policy_line": "12",
+              "varek_policy_name": "cross-gemini.txt",
+              "varek_policy_sha256": "a726edef27e75e9c7b58e80850cd5947f4d14b6e1692cc23cc380af5b577c599",
+              "varek_position": "117",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "f2527a4ebe4087fd94afd2fbca088b76",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 12: allow mcp https://omcp.example.com:44947/ tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok)",
+              "eventTimestamp": "2026-12-24T17:43:53.797Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "f2527a4ebe4087fd94afd2fbca088b76/117",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "12",
+                "ruleName": "policy line 12",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:44947/ tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44947,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44947/"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T17:43:53.797Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "16",
+              "varek_rule": "proxy_dialed",
+              "varek_run": "dff508a597e1b2e52a6b2f4b7c835e1a",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: Network Activity: Open omcp.example.com:35901 (proxy_dialed)",
+              "eventTimestamp": "2026-12-24T17:40:25.417Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "dff508a597e1b2e52a6b2f4b7c835e1a/16",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by proxy_dialed",
+                "ruleName": "proxy_dialed",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 35901
+            }
+          }
+        },
+        "timestamp": "2026-12-24T17:40:25.417Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "gemini",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "17",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "dff508a597e1b2e52a6b2f4b7c835e1a",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 5)",
+              "eventTimestamp": "2026-12-24T17:40:25.419Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "dff508a597e1b2e52a6b2f4b7c835e1a/17",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "gemini",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 35901,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:35901/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T17:40:25.419Z"
+      }
+    }
+  ]
+}

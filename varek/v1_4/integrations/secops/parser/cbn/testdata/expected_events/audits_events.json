@@ -1,0 +1,166 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_audit_mode": "signed",
+              "varek_audit_passed": "true",
+              "varek_event": "audit",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other audit",
+              "eventTimestamp": "2026-11-26T05:13:15.108Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/audit",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK audit: PASS",
+                "severity": "INFORMATIONAL",
+                "summary": "the run's audit passed"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "audit"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.108Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_audit_mode": "signed",
+              "varek_audit_passed": "false",
+              "varek_audit_problems": "[\"PROBLEM: record 7: the hash chain breaks\"]",
+              "varek_event": "audit",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other audit",
+              "eventTimestamp": "2026-11-26T05:13:15.108Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/audit",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK audit: FAIL",
+                "severity": "HIGH",
+                "summary": "the run's audit failed"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "audit"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.108Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_audit_mode": "unsigned",
+              "varek_audit_passed": "false",
+              "varek_audit_problems": "[\"PROBLEM: a \\\"quoted\\\" \\\\ text [x] \\u00e9\",\"PROBLEM: the second\"]",
+              "varek_event": "audit",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other audit",
+              "eventTimestamp": "2026-11-26T05:13:15.108Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/audit",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK audit: FAIL",
+                "severity": "HIGH",
+                "summary": "the run's audit failed"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "audit"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.108Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_audit_mode": "signed",
+              "varek_audit_passed": "true",
+              "varek_event": "audit",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other audit",
+              "eventTimestamp": "2026-11-26T05:13:15.108Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/audit",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK audit: PASS",
+                "severity": "INFORMATIONAL",
+                "summary": "the run's audit passed"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "audit"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.108Z"
+      }
+    }
+  ]
+}

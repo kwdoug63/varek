@@ -1,0 +1,23 @@
+{
+  "create_time": "2026-12-26T12:00:00.000Z",
+  "raw_logs": {
+    "entries": [
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Other\",\"app\":{\"name\":\"VAREK audit\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"category_name\":\"Application Activity\",\"category_uid\":6,\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"name\":\"node-1\",\"type\":\"Unknown\",\"type_id\":0},\"metadata\":{\"correlation_uid\":\"run-v142\",\"log_name\":\"VAREK verdict stream\",\"product\":{\"name\":\"VAREK Warden\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"profiles\":[\"security_control\",\"ai_operation\",\"host\"],\"uid\":\"run-v142/audit\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":1,\"time\":1795669995108,\"type_name\":\"Application Lifecycle: Other\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"audit\":{\"mode\":\"signed\",\"passed\":true,\"problems\":[]},\"event\":\"audit\"}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Other\",\"app\":{\"name\":\"VAREK audit\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"category_name\":\"Application Activity\",\"category_uid\":6,\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"name\":\"node-1\",\"type\":\"Unknown\",\"type_id\":0},\"metadata\":{\"correlation_uid\":\"run-v142\",\"log_name\":\"VAREK verdict stream\",\"product\":{\"name\":\"VAREK Warden\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"profiles\":[\"security_control\",\"ai_operation\",\"host\"],\"uid\":\"run-v142/audit\",\"version\":\"1.9.0\"},\"severity\":\"High\",\"severity_id\":4,\"time\":1795669995108,\"type_name\":\"Application Lifecycle: Other\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"audit\":{\"mode\":\"signed\",\"passed\":false,\"problems\":[\"PROBLEM: record 7: the hash chain breaks\"]},\"event\":\"audit\"}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Other\",\"app\":{\"name\":\"VAREK audit\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"category_name\":\"Application Activity\",\"category_uid\":6,\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"name\":\"node-1\",\"type\":\"Unknown\",\"type_id\":0},\"metadata\":{\"correlation_uid\":\"run-v142\",\"log_name\":\"VAREK verdict stream\",\"product\":{\"name\":\"VAREK Warden\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"profiles\":[\"security_control\",\"ai_operation\",\"host\"],\"uid\":\"run-v142/audit\",\"version\":\"1.9.0\"},\"severity\":\"High\",\"severity_id\":4,\"time\":1795669995108,\"type_name\":\"Application Lifecycle: Other\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"audit\":{\"mode\":\"unsigned\",\"not_enforced\":true,\"passed\":false,\"problems\":[\"PROBLEM: a \\\"quoted\\\" \\\\ text [x] \\u00e9\",\"PROBLEM: the second\"]},\"event\":\"audit\"}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Other\",\"app\":{\"name\":\"VAREK audit\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"category_name\":\"Application Activity\",\"category_uid\":6,\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"name\":\"node-1\",\"type\":\"Unknown\",\"type_id\":0},\"metadata\":{\"correlation_uid\":\"run-v142\",\"log_name\":\"VAREK verdict stream\",\"product\":{\"name\":\"VAREK Warden\",\"vendor_name\":\"Sober Agentic Infrastructure, Inc.\",\"version\":\"1.42.0\"},\"profiles\":[\"security_control\",\"ai_operation\",\"host\"],\"uid\":\"run-v142/audit\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":1,\"time\":1795669995108,\"type_name\":\"Application Lifecycle: Other\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"audit\":{\"mode\":\"signed\",\"not_enforced\":true,\"passed\":true,\"problems\":[]},\"event\":\"audit\"}}}"
+      }
+    ]
+  }
+}

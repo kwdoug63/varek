@@ -177,20 +177,24 @@ was exported from there, as Google's partner guide asks. This exported
 file imports (December 5, 2026, as a second dashboard beside the first):
 its eight panels drew, linked to the time range, with the first's figures.
 
-## 5. Not through Google's OCSF parser
+## 5. Raw OCSF logs: VAREK's own parser, not Google's OCSF one
 
-Google SecOps has a default parser for raw logs of the type `OCSF`, so
-VAREK's OCSF events could go in as they are. But Google says a default
-parser "might map a subset of core values from the raw log". A value it
-doesn't map stays in the raw log, where no rule or dashboard can read it
-(G1). The values most likely to be left out are:
-- the policy line and its text;
-- the three-state verdict;
-- the policy's SHA-256.
+VAREK's OCSF events (`varek export --format ocsf`) can also go in as raw
+logs, one event a line. Google SecOps then needs a parser that turns each
+line into a UDM event.
 
-So the export writes the UDM itself, and these rules need it. The exact
-list of what the default parser fills gets measured in the development
-instance, by sending the same run both ways.
+[`parser/cbn`](./parser/cbn/README.md) has one (v1.59). It writes the event
+that section 2's export sends, so the rules and the dashboard read both. Its
+layout is the one Google's repository of parsers uses. It has not been run
+at Google yet: `parser/run_parser.py` does that, in Google Cloud Shell, and
+compares each answer with the export's event.
+
+Google SecOps' default parser for the log type `OCSF` isn't enough for the
+rules. It fills the file, the decision and other common values. It has no
+entry for the policy line, its text or the policy's SHA-256, and it puts
+the rest of VAREK's values into one text that no rule here reads.
+
+Send a run one way only: the same run sent both ways is counted twice.
 
 ## 6. Checked only at the ship gate
 
