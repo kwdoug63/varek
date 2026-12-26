@@ -28,6 +28,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -45,6 +48,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -85,6 +91,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -103,6 +112,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44136,
               "resource": {
@@ -142,6 +154,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -158,6 +173,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44136,
               "resource": {
@@ -197,6 +215,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -213,6 +234,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44136,
               "resource": {
@@ -253,6 +277,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -271,6 +298,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44136,
               "resource": {
@@ -312,6 +342,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -330,6 +363,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44136,
               "resource": {
@@ -370,6 +406,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_stand_in"
@@ -386,6 +425,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -426,6 +468,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -443,6 +488,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -483,6 +531,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -500,6 +551,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -542,6 +596,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -559,6 +616,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -598,6 +658,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -652,6 +715,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -670,6 +736,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -712,6 +781,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -730,6 +802,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -769,6 +844,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -824,6 +902,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -842,6 +923,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -882,6 +966,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user_01"
@@ -928,6 +1015,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -975,6 +1065,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "u1"
@@ -992,6 +1085,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1032,6 +1128,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1047,6 +1146,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1087,6 +1189,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1102,6 +1207,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1141,6 +1249,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1154,6 +1265,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "client.hooks.invalid"
+              },
               "hostname": "client.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1196,6 +1310,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1211,6 +1328,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1251,6 +1371,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1265,6 +1388,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1305,6 +1431,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1319,6 +1448,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "platform.hooks.invalid"
+              },
               "hostname": "platform.hooks.invalid",
               "port": 443,
               "resource": {
@@ -1358,6 +1490,9 @@
             },
             "principal": {
               "application": "claude-enterprise",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [

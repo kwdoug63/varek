@@ -23,6 +23,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -75,6 +78,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -130,6 +136,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -178,6 +187,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -227,6 +239,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -273,6 +288,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -319,6 +337,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -365,6 +386,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -411,6 +435,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -467,6 +494,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"

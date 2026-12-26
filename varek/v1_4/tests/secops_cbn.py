@@ -17,7 +17,8 @@ answers are (D5 (a), integrations/secops/parser/run_parser.py).
                                           tools/varek_secops.py's
     secops_cbn.py --expected              write the parser's expected_events
                                           again, as tools/varek_secops.py
-                                          writes them (after a new sample)
+                                          writes them, with what Google
+                                          adds (after a new sample)
 """
 import datetime
 import json
@@ -416,11 +417,23 @@ def compare(prog, line):
     return rp.differences(wanted(line), got[0])
 
 
+def at_google(u):
+    """the event as runParser answers it: Google copies a noun's hostname and
+    ip into its asset, which neither the parser nor the export writes"""
+    out = dict(u)
+    for noun in ("principal", "target"):
+        same = {k: u[noun][k] for k in ("hostname", "ip") if k in u.get(noun, {})}
+        if same:
+            out[noun] = {**u[noun], "asset": same}
+    return out
+
+
 def expected_text(case):
-    """a sample file's expected events, in the layout Google's repository has"""
+    """a sample file's expected events, in the layout Google's repository has;
+    Google's validation script compares them with what runParser answers"""
     out = []
     for line in rp.lines(case):
-        u = wanted(line)
+        u = at_google(wanted(line))
         out.append({"event": {"timestamp": u["metadata"]["eventTimestamp"], "idm": {"readOnlyUdm": u}}})
     return json.dumps({"events": out}, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 

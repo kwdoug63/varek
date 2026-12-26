@@ -28,6 +28,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "7"
@@ -82,6 +85,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "7"
@@ -100,6 +106,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "api.example.test"
+              },
               "hostname": "api.example.test",
               "port": 443
             }
@@ -137,6 +146,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "7"
@@ -155,6 +167,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "api.example.test"
+              },
               "hostname": "api.example.test",
               "port": 443
             }
@@ -191,6 +206,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "7"
@@ -209,6 +227,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "api.example.test"
+              },
               "hostname": "api.example.test",
               "port": 443
             }
@@ -245,6 +266,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "process": {
                 "pid": "7"
@@ -299,6 +323,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -356,6 +383,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -413,6 +443,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -470,6 +503,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -527,6 +563,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -584,6 +623,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -641,6 +683,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -698,6 +743,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -755,6 +803,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -815,6 +866,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -872,6 +926,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -929,6 +986,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -950,6 +1010,11 @@
               }
             ],
             "target": {
+              "asset": {
+                "ip": [
+                  "10.0.0.9"
+                ]
+              },
               "ip": [
                 "10.0.0.9"
               ],
@@ -987,6 +1052,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -1008,6 +1076,11 @@
               }
             ],
             "target": {
+              "asset": {
+                "ip": [
+                  "2001:db8::7"
+                ]
+              },
               "ip": [
                 "2001:db8::7"
               ],
@@ -1045,6 +1118,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -1102,6 +1178,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -1123,6 +1202,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "api.example.test"
+              },
               "hostname": "api.example.test",
               "port": 443,
               "url": "https://api.example.test:443/v1/x?q=1&r=%7Bvk_run%7D"
@@ -1159,6 +1241,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"
@@ -1216,6 +1301,9 @@
             },
             "principal": {
               "application": "python3",
+              "asset": {
+                "hostname": "build-7"
+              },
               "hostname": "build-7",
               "process": {
                 "pid": "333"

@@ -28,6 +28,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -46,6 +49,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {
@@ -81,6 +87,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -129,6 +138,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -145,6 +157,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {
@@ -180,6 +195,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -228,6 +246,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -244,6 +265,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {
@@ -279,6 +303,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -325,6 +352,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -343,6 +373,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {
@@ -384,6 +417,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -402,6 +438,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {
@@ -442,6 +481,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -459,6 +501,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "flow.copilot.invalid"
+              },
               "hostname": "flow.copilot.invalid",
               "port": 443,
               "resource": {
@@ -497,6 +542,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -542,6 +590,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "0"
@@ -591,6 +642,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "0"
@@ -642,6 +696,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -659,6 +716,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "flow.copilot.invalid"
+              },
               "hostname": "flow.copilot.invalid",
               "port": 443,
               "resource": {
@@ -698,6 +758,9 @@
             },
             "principal": {
               "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -743,6 +806,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -792,6 +858,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -838,6 +907,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -855,6 +927,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "prebuilt.copilot.invalid"
+              },
               "hostname": "prebuilt.copilot.invalid",
               "port": 443,
               "resource": {
@@ -894,6 +969,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -949,6 +1027,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -967,6 +1048,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "prebuilt.copilot.invalid"
+              },
               "hostname": "prebuilt.copilot.invalid",
               "port": 443,
               "resource": {
@@ -1007,6 +1091,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1061,6 +1148,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1115,6 +1205,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1131,6 +1224,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {
@@ -1172,6 +1268,9 @@
             },
             "principal": {
               "application": "agent-a",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1189,6 +1288,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "connector.copilot.invalid"
+              },
               "hostname": "connector.copilot.invalid",
               "port": 443,
               "resource": {

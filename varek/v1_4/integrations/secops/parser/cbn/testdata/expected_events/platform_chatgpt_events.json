@@ -23,6 +23,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -71,6 +74,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -87,6 +93,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433
             }
@@ -123,6 +132,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -141,6 +153,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -183,6 +198,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -201,6 +219,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -241,6 +262,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -259,6 +283,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -298,6 +325,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -314,6 +344,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -349,6 +382,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -387,6 +423,9 @@
               "vendorName": "Sober Agentic Infrastructure"
             },
             "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -432,6 +471,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -448,6 +490,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -487,6 +532,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -503,6 +551,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -547,6 +598,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -563,6 +617,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "url": "https://omcp.example.com:56433/mcp/app2"
@@ -599,6 +656,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -615,6 +675,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "other.example.com"
+              },
               "hostname": "other.example.com",
               "port": 80
             }
@@ -655,6 +718,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -671,6 +737,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "url": "https://omcp.example.com:56433/mcp/app1"
@@ -708,6 +777,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -725,6 +797,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -764,6 +839,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -780,6 +858,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433
             }
@@ -817,6 +898,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -835,6 +919,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -877,6 +964,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -894,6 +984,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -934,6 +1027,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -951,6 +1047,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 56433,
               "resource": {
@@ -991,6 +1090,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1007,6 +1109,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 49873,
               "resource": {
@@ -1046,6 +1151,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1059,6 +1167,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 49873
             }
@@ -1095,6 +1206,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1"
             },
             "securityResult": [
@@ -1109,6 +1223,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 49873,
               "resource": {
@@ -1150,6 +1267,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1168,6 +1288,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 44136,
               "resource": {
@@ -1202,6 +1325,9 @@
             },
             "principal": {
               "application": "chatgpt",
+              "asset": {
+                "hostname": "node-1"
+              },
               "hostname": "node-1",
               "user": {
                 "userid": "user-ana"
@@ -1214,6 +1340,9 @@
               }
             ],
             "target": {
+              "asset": {
+                "hostname": "omcp.example.com"
+              },
               "hostname": "omcp.example.com",
               "port": 59909
             }
