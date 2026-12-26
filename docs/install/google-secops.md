@@ -4,7 +4,7 @@ VAREK v1.59. The design, with its decisions (D1 to D12), is [docs/security/v1.59
 
 VAREK supervises an AI agent from outside it. It decides each action the agent takes that its policy covers, and records each decision in a stream that can be checked afterwards. This guide sends those records to Google Security Operations (Google SecOps). You can then search them, raise detections on them and see them on a dashboard, next to the rest of your security data.
 
-> **Not yet checked in a live instance.** The feed, the parser and `logs:import` have been tested against a stand-in for Google, built from Google's documentation. The live run comes before v1.59.0 is released, and this note goes with it.
+> **Not yet checked in a live instance.** Google's own engine has run the parser on sample events. The feed and `logs:import` have been tested only against a stand-in for Google, built from Google's documentation. The live run comes before v1.59.0 is released, and this note goes with it.
 
 **What it costs you to set up:** a log type, a parser to paste in, and either a feed with two keys or a Google Cloud identity. Allow an hour, most of it waiting for Google to make the parser active.
 

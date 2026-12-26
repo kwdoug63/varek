@@ -189,10 +189,11 @@ layout is the one Google's repository of parsers uses.
 [The guide](../../../../docs/install/google-secops.md) has the whole setup,
 step by step.
 
-Neither the parser nor the two ways to send has been run at Google yet. Two
-scripts do that: `parser/run_parser.py` tries the parser on its samples, and
-`live_run.py` sends whole runs, searches the instance for them, and compares
-each event found with the export's.
+Google's engine has run the parser on its 184 samples (`parser/run_parser.py`,
+December 26, 2026), each with the event expected. Neither of the two ways to
+send has been run at Google yet. `live_run.py` does that: it sends whole runs,
+searches the instance for them, and compares each event found with the
+export's.
 
 Google SecOps' default parser for the log type `OCSF` isn't enough for the
 rules. It fills the file, the decision and other common values. It has no

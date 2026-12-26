@@ -7,6 +7,56 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.59.0] - 2026-12-26 — A data feed and a parser for Google Security Operations
+
+`varek export` sends a run's OCSF events to Google SecOps as raw logs, through
+a webhook feed or `logs:import`, and a parser in this repository turns each
+line into the UDM event `varek export --format secops` writes, so the same
+rules and dashboard read both. The Warden's decisions, its certificates, the
+checkers and the grammar (1.58) are 1.58.0's, so there is no 24-hour soak
+(D10); the release waits for its live run in Google's development instance
+(D9). See `RELEASE-v1.59.0.md`, `docs/security/v1.59-secops-feed.md` and
+`docs/install/google-secops.md`.
+
+### Added
+
+- `varek export --format secops-feed` (D1, D2): the OCSF lines to a webhook
+  feed, with `--follow` and `--from-position`; `--feed-content udm` sends
+  finished events to a feed of the log type `UDM`.
+- `varek export --format secops --secops-content raw` (D2): the same lines
+  through the Chronicle API's `logs:import`, with v1.44's sign-in;
+  `--secops-log-type` (default `VAREK_CUSTOM`).
+- `varek secops setup` (D6): asks for the feed's endpoint and keys without
+  showing the keys, writes `/etc/varek/secops-feed.conf` (mode 600), and offers
+  one test event. The endpoint must be https, on a Chronicle API host.
+- `integrations/secops/parser` (D4, D5, D8): the parser, in the layout of
+  Google's repository, with 184 sample events, the events expected, the answers
+  Google's engine gave for them, and `run_parser.py`, which asks for them.
+- `integrations/secops/live_run.py` (D9): runs under the Warden, sent each way
+  and followed for an hour, then searched for in the instance and compared.
+- `docs/install/google-secops.md` (D12).
+- `tests/same_warden.py` (D10), which holds the Warden's, its helpers' and the
+  checkers' sources to v1.58.0's; `tests/secops_cbn.py`, a stand-in for Google's
+  parser engine. Both run in `make test-cli`.
+
+### Changed
+
+- The Gemini door (`tools/gemini-door`) is on nginx 1.31, and CI runs its
+  checks in the image its Dockerfile builds.
+- The Warden reports 1.59.0; the grammar stays 1.58. The charts, the images,
+  the plan adapter, funding.json, the RHEL 9 guide and SECURITY.md's table
+  name 1.59. Security fixes for 1.57.x end.
+
+### Fixed
+
+- Every export with `--follow` held up to 64 records back behind the agent's
+  own launch, whose result the Warden never writes. Each event goes as its
+  record comes; the events are the same.
+- `varek export --format secops` followed a redirect, and with it would have
+  sent its token to another host. No redirect is followed.
+
+---
+
 ## [1.58.0] - 2026-12-24 — Gemini Enterprise's tool calls, decided by VAREK (preview)
 
 Gemini Enterprise, the classic app and the new Gemini on business plans,
