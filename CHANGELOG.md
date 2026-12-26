@@ -16,7 +16,7 @@ organization's identity provider. By v1.57's path, VAREK is that server:
 SOCKET` check each token, decide each request as a gateway call, and forward
 what is allowed with a credential only the Warden holds. A door on Google
 Cloud Run admits only the organization's own Gemini. A preview until a live
-run passes; the 24-hour soak hasn't run yet. The grammar is 1.58. See
+run passes; its 24-hour soak passed. The grammar is 1.58. See
 `RELEASE-v1.58.0.md`, `docs/security/v1.58-gemini-enterprise.md` and
 `docs/install/gemini-enterprise.md`.
 
