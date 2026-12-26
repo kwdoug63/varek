@@ -1,0 +1,9 @@
+{
+  "log_type": "VAREK",
+  "product": "VAREK",
+  "vendor": "Sober Agentic Infrastructure",
+  "supported_format": "JSON",
+  "category": "Security",
+  "description": "Parses VAREK's OCSF events: each decision about an AI agent's file, process, network and tool calls, with the policy line that made it, and the run's approvals, checkpoints and audits.",
+  "references": "https://github.com/kwdoug63/varek/tree/main/varek/v1_4/integrations/secops"
+}

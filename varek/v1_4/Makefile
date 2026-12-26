@@ -938,6 +938,14 @@ install: warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/secops/rules
 	install -m 0644 integrations/secops/README.md integrations/secops/varek-dashboard.json $(DESTDIR)$(PREFIX)/integrations/secops/
 	install -m 0644 integrations/secops/rules/*.yaral $(DESTDIR)$(PREFIX)/integrations/secops/rules/
+	# v1.59: Google Security Operations' parser for VAREK's OCSF events, with its samples
+	install -d -m 0755 $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/testdata/raw_logs \
+	    $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/testdata/expected_events
+	install -m 0755 integrations/secops/parser/run_parser.py $(DESTDIR)$(PREFIX)/integrations/secops/parser/
+	install -m 0644 integrations/secops/parser/cbn/default_varek.conf integrations/secops/parser/cbn/metadata.json \
+	    integrations/secops/parser/cbn/README.md $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/
+	install -m 0644 integrations/secops/parser/cbn/testdata/raw_logs/*.json $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/testdata/raw_logs/
+	install -m 0644 integrations/secops/parser/cbn/testdata/expected_events/*.json $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/testdata/expected_events/
 	if [ -d tools/systemd ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/systemd && \
 	    install -m 0644 tools/systemd/* $(DESTDIR)$(PREFIX)/tools/systemd/; fi
 	if [ -d tools/gemini-door ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/gemini-door && \
@@ -952,7 +960,7 @@ uninstall:
 	@echo "removed $(PREFIX); settings in /etc/varek and logs in /var/log/varek were kept"
 
 test-cli: warden warden-proxy tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
-	python3 -m pytest -q tests/test_varek_cli.py tests/test_varek_container.py tests/test_varek_license.py tests/test_add_free_trial.py tests/test_varek_vm.py tests/test_varek_bench.py tests/test_varek_bench_proxy.py tests/test_varek_bench_launch.py tests/test_varek_bench_mcp.py tests/test_varek_audit_stream.py tests/test_varek_node_keys.py tests/test_varek_v140_logs.py tests/test_varek_otel.py tests/test_varek_splunk.py tests/test_varek_sentinel.py tests/test_varek_falcon.py tests/test_varek_secops.py tests/test_varek_secops_content.py tests/test_varek_export_resume.py tests/test_varek_ocsf_v142.py tests/test_varek_mcp_tools.py tests/test_palantir_integration.py tests/test_varek_demo.py tests/test_varek_cvm_check.py tests/test_varek_langchain_gate.py
+	python3 -m pytest -q tests/test_varek_cli.py tests/test_varek_container.py tests/test_varek_license.py tests/test_add_free_trial.py tests/test_varek_vm.py tests/test_varek_bench.py tests/test_varek_bench_proxy.py tests/test_varek_bench_launch.py tests/test_varek_bench_mcp.py tests/test_varek_audit_stream.py tests/test_varek_node_keys.py tests/test_varek_v140_logs.py tests/test_varek_otel.py tests/test_varek_splunk.py tests/test_varek_sentinel.py tests/test_varek_falcon.py tests/test_varek_secops.py tests/test_varek_secops_content.py tests/test_varek_secops_parser.py tests/test_varek_export_resume.py tests/test_varek_ocsf_v142.py tests/test_varek_mcp_tools.py tests/test_palantir_integration.py tests/test_varek_demo.py tests/test_varek_cvm_check.py tests/test_varek_langchain_gate.py
 
 # v1.34 step 2: the node agent's JSON reader (node_json.c)
 test-node-json: tests/test_node_json.c node_json.c node_json.h

@@ -1,0 +1,502 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_event": "run_start",
+              "varek_position": "118",
+              "varek_run": "run1",
+              "varek_sign_key_store": "pkcs11"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act run_start",
+              "eventTimestamp": "2026-11-15T03:01:17.985Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/118",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_start",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_start"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.985Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_approver": "ana@example.com",
+              "varek_event": "grant",
+              "varek_grant_count": "3",
+              "varek_idp_issuer": "https://login.example.com",
+              "varek_max_count": "5",
+              "varek_policy_line": "9",
+              "varek_position": "119",
+              "varek_run": "run1",
+              "varek_single_use": "false"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act grant (policy line 9)",
+              "eventTimestamp": "2026-11-15T03:01:17.986Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/119",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "emailAddresses": [
+                  "ana@example.com"
+                ],
+                "userDisplayName": "Ana Example",
+                "userid": "00u1"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK grant",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "grant"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.986Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_approver": "ana@example.com",
+              "varek_event": "grant",
+              "varek_grant_count": "1",
+              "varek_idp_issuer": "https://login.example.com",
+              "varek_policy_line": "9",
+              "varek_position": "120",
+              "varek_run": "run1",
+              "varek_single_use": "true"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act grant (policy line 9)",
+              "eventTimestamp": "2026-11-15T03:01:17.987Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/120",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userDisplayName": "Ana Example",
+                "userid": "00u1"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK grant",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "grant"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.987Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_approver": "bo@example.com",
+              "varek_event": "grant_revoked",
+              "varek_position": "121",
+              "varek_run": "run1"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act grant_revoked",
+              "eventTimestamp": "2026-11-15T03:01:17.988Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/121",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK grant_revoked",
+                "severity": "LOW"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "grant_revoked"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.988Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_event": "label",
+              "varek_held": "phi,pii",
+              "varek_labels": "phi",
+              "varek_policy_line": "12",
+              "varek_position": "122",
+              "varek_run": "run1"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act label (policy line 12)",
+              "eventTimestamp": "2026-11-15T03:01:17.989Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/122",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK label",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "label"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.989Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_event": "checkpoint",
+              "varek_position": "123",
+              "varek_run": "run1"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act checkpoint",
+              "eventTimestamp": "2026-11-15T03:01:17.990Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/123",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK checkpoint",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "checkpoint"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.990Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_event": "sign_error",
+              "varek_position": "124",
+              "varek_run": "run1"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act sign_error",
+              "eventTimestamp": "2026-11-15T03:01:17.991Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/124",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK sign_error",
+                "severity": "HIGH"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "sign_error"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.991Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_event": "checkpoint",
+              "varek_position": "125",
+              "varek_run": "run1"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act checkpoint",
+              "eventTimestamp": "2026-11-15T03:01:17.992Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/125",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK checkpoint",
+                "severity": "CRITICAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "checkpoint"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.992Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_event": "checkpoint",
+              "varek_position": "126",
+              "varek_run": "run1"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Act checkpoint",
+              "eventTimestamp": "2026-11-15T03:01:17.993Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Act",
+              "productLogId": "run1/126",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK checkpoint",
+                "severity": "CRITICAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "checkpoint"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.993Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "ALLOW",
+              "varek_grant_count": "3",
+              "varek_grant_use": "2",
+              "varek_mcp_arguments_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_mcp_narrowed": "true",
+              "varek_mcp_sent_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "127",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Act tools/call (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.994Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Act",
+              "productLogId": "run1/127",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "INFORMATIONAL",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://mcp.example.com/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.994Z"
+      }
+    }
+  ]
+}

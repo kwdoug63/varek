@@ -1,0 +1,935 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_start",
+              "varek_position": "1",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Start run_start",
+              "eventTimestamp": "2026-11-26T05:13:15.000Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Start",
+              "productLogId": "run-v142/1",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_start",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_start"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.000Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "grant",
+              "varek_position": "2",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Approved: Application Lifecycle: Other grant",
+              "eventTimestamp": "2026-11-26T05:13:15.001Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/2",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1",
+              "user": {
+                "userid": "04abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK grant",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "grant"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.001Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "DENY",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "run-v142",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Open /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.003Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "run-v142/3",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by policy_match",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "MEDIUM",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.003Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_event": "step_up",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "4",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Challenge: Application Lifecycle: Other /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.004Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/4",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.004Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_event": "notify",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "5",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.006Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/5",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK notify",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.006Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_approver": "alice",
+              "varek_event": "grant",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "6",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Approved: Application Lifecycle: Other /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.008Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/6",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "user": {
+                "userid": "1001"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK grant",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.008Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_approver": "alice",
+              "varek_ending": "approved",
+              "varek_event": "step_up_end",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "7",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Approved: Application Lifecycle: Other /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.010Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/7",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "user": {
+                "userid": "1001"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.010Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "ALLOW",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "8",
+              "varek_rule": "resolved_fd_injection",
+              "varek_run": "run-v142",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Open /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.012Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "run-v142/8",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by resolved_fd_injection",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "INFORMATIONAL",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.012Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "fetch",
+              "varek_decision": "ALLOW",
+              "varek_policy_line": "6",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "9",
+              "varek_rule": "resolved_fd_injection",
+              "varek_run": "run-v142",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: File System Activity: Get Attributes /w/bin/one.sh (policy line 6: allow path /w/bin/ readonly)",
+              "eventTimestamp": "2026-11-26T05:13:15.013Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "File System Activity: Get Attributes",
+              "productLogId": "run-v142/9",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "fetch",
+              "hostname": "node-1",
+              "process": {
+                "pid": "9"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by resolved_fd_injection",
+                "ruleId": "6",
+                "ruleName": "policy line 6",
+                "severity": "INFORMATIONAL",
+                "summary": "allow path /w/bin/ readonly"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/w/bin/one.sh"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.013Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "fetch",
+              "varek_ending": "timeout",
+              "varek_event": "step_up_end",
+              "varek_policy_line": "10",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "11",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other /w/out/o.txt (policy line 10: step_up path /w/out/ mode=hold timeout=2)",
+              "eventTimestamp": "2026-11-26T05:13:15.016Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/11",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "fetch",
+              "hostname": "node-1",
+              "process": {
+                "pid": "9"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up_end",
+                "severity": "LOW"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/out/o.txt"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.016Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_event": "defer",
+              "varek_policy_line": "8",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "13",
+              "varek_rule": "defer",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Delayed: Application Lifecycle: Other /w/m/x (policy line 8: defer path /w/m/ until=/w/m/ok timeout=20 scope=run)",
+              "eventTimestamp": "2026-11-26T05:13:15.019Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/13",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK defer",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/m/x"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.019Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_event": "run_frozen",
+              "varek_position": "14",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other /w/m/x",
+              "eventTimestamp": "2026-11-26T05:13:15.021Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/14",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_frozen",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/m/x"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.021Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_ending": "resolved",
+              "varek_event": "defer_end",
+              "varek_policy_line": "8",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "15",
+              "varek_rule": "defer",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other /w/m/x (policy line 8: defer path /w/m/ until=/w/m/ok timeout=20 scope=run)",
+              "eventTimestamp": "2026-11-26T05:13:15.023Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/15",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK defer_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/m/x"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.023Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_thawed",
+              "varek_position": "16",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other run_thawed",
+              "eventTimestamp": "2026-11-26T05:13:15.025Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/16",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_thawed",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_thawed"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.025Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_ending": "escalated",
+              "varek_event": "defer_end",
+              "varek_policy_line": "7",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "19",
+              "varek_rule": "on_unknown",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Challenge: Application Lifecycle: Other /dev/tty (policy line 7: on unknown defer escalate timeout=20)",
+              "eventTimestamp": "2026-11-26T05:13:15.030Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/19",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK defer_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/dev/tty"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.030Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_approver": "root",
+              "varek_ending": "denied",
+              "varek_event": "step_up_end",
+              "varek_policy_line": "7",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "21",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Rejected: Application Lifecycle: Other /dev/tty (policy line 7: on unknown defer escalate timeout=20)",
+              "eventTimestamp": "2026-11-26T05:13:15.034Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/21",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "user": {
+                "userid": "0"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/dev/tty"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.034Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "plan_extended",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "24",
+              "varek_run": "run-v142",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Approved: Application Lifecycle: Other plan_extended",
+              "eventTimestamp": "2026-11-26T05:13:15.039Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/24",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1",
+              "user": {
+                "userid": "0"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK plan_extended",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "plan_extended"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.039Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_ending": "timeout",
+              "varek_event": "defer_end",
+              "varek_policy_line": "8",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "27",
+              "varek_rule": "defer",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other /w/m/y (policy line 8: defer path /w/m/ until=/w/m/ok timeout=20 scope=run)",
+              "eventTimestamp": "2026-11-26T05:13:15.045Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/27",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK defer_end",
+                "severity": "LOW"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/m/y"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.045Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_ending": "abandoned",
+              "varek_event": "step_up_end",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "31",
+              "varek_rule": "step_up",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "No Action: Application Lifecycle: Other /w/data/q.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.052Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "run-v142/31",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "/w/data/q.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.052Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_end",
+              "varek_position": "32",
+              "varek_run": "run-v142"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Stop run_end",
+              "eventTimestamp": "2026-11-26T05:13:15.054Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Stop",
+              "productLogId": "run-v142/32",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_end"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.054Z"
+      }
+    }
+  ]
+}

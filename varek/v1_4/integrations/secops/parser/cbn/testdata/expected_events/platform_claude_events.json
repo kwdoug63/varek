@@ -1,0 +1,1381 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "3",
+              "varek_policy_name": "day.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "2",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "a8163ed2f84c5e23f93d7faa5901f9db",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 3)",
+              "eventTimestamp": "2026-12-17T23:59:45.598Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "a8163ed2f84c5e23f93d7faa5901f9db/2",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "3",
+                "ruleName": "policy line 3",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T23:59:45.598Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "3",
+              "varek_policy_name": "cross-hooks.txt",
+              "varek_policy_sha256": "4c95bfb65bc6e7dca7c06d0beb0648cce37750d4e4a256093d34951f3ff3ff74",
+              "varek_position": "2",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "84725b0f3f6fd4429877627c206c6b52",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 3: allow mcp https://omcp.example.com:44136/ tools/call search-osdk-todo-task arg /project_id =\"p1\")",
+              "eventTimestamp": "2026-12-21T17:41:25.266Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "84725b0f3f6fd4429877627c206c6b52/2",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "3",
+                "ruleName": "policy line 3",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:44136/ tools/call search-osdk-todo-task arg /project_id =\"p1\""
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44136,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44136/"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.266Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "cross-hooks.txt",
+              "varek_policy_sha256": "4c95bfb65bc6e7dca7c06d0beb0648cce37750d4e4a256093d34951f3ff3ff74",
+              "varek_position": "6",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "84725b0f3f6fd4429877627c206c6b52",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-21T17:41:25.266Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "84725b0f3f6fd4429877627c206c6b52/6",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44136,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44136/"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.266Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "cross-hooks.txt",
+              "varek_policy_sha256": "4c95bfb65bc6e7dca7c06d0beb0648cce37750d4e4a256093d34951f3ff3ff74",
+              "varek_position": "12",
+              "varek_rule": "mcp_arguments",
+              "varek_run": "84725b0f3f6fd4429877627c206c6b52",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (mcp_arguments)",
+              "eventTimestamp": "2026-12-21T17:41:25.267Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "84725b0f3f6fd4429877627c206c6b52/12",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by mcp_arguments",
+                "ruleName": "mcp_arguments",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44136,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44136/"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.267Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "cross-hooks.txt",
+              "varek_policy_sha256": "4c95bfb65bc6e7dca7c06d0beb0648cce37750d4e4a256093d34951f3ff3ff74",
+              "varek_position": "41",
+              "varek_rule": "policy_match",
+              "varek_run": "84725b0f3f6fd4429877627c206c6b52",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 5: deny mcp https://omcp.example.com:44136/ tools/call delete-osdk-todo-task arg /task_id prefix \"t1\")",
+              "eventTimestamp": "2026-12-21T17:41:25.269Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "84725b0f3f6fd4429877627c206c6b52/41",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "MEDIUM",
+                "summary": "deny mcp https://omcp.example.com:44136/ tools/call delete-osdk-todo-task arg /task_id prefix \"t1\""
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44136,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44136/"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.269Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_arguments_sha256": "c59dc4e44ff99288156d4dff2168f6ac7ddee6b1fc7ccc0754656ffaa6d351ea",
+              "varek_policy_line": "8",
+              "varek_policy_name": "cross-hooks.txt",
+              "varek_policy_sha256": "4c95bfb65bc6e7dca7c06d0beb0648cce37750d4e4a256093d34951f3ff3ff74",
+              "varek_position": "53",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "84725b0f3f6fd4429877627c206c6b52",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8: allow mcp https://omcp.example.com:44136/ tools/call get-overdue-osdk-todo-tasks record-args=hash)",
+              "eventTimestamp": "2026-12-21T17:41:25.270Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "84725b0f3f6fd4429877627c206c6b52/53",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:44136/ tools/call get-overdue-osdk-todo-tasks record-args=hash"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44136,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44136/"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.270Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_name": "front.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "4",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "df2a78b65636d743a6a7aa5e039d24f6",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-17T05:14:17.708Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "df2a78b65636d743a6a7aa5e039d24f6/4",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_stand_in"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown (dry run: let through, not enforced)",
+                "ruleName": "default_deny_unknown",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T05:14:17.708Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "4",
+              "varek_policy_name": "grants.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "2",
+              "varek_rule": "policy_match",
+              "varek_run": "014ffc88830e0c363363bb111238fe59",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 4)",
+              "eventTimestamp": "2026-12-17T08:43:51.946Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "014ffc88830e0c363363bb111238fe59/2",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T08:43:51.946Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "4",
+              "varek_policy_name": "grants.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "10",
+              "varek_rule": "hook_frame",
+              "varek_run": "014ffc88830e0c363363bb111238fe59",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 4)",
+              "eventTimestamp": "2026-12-17T08:43:51.951Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "014ffc88830e0c363363bb111238fe59/10",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict SATISFIED: DENY by hook_frame",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T08:43:51.951Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_grant_count": "1",
+              "varek_grant_use": "1",
+              "varek_policy_line": "4",
+              "varek_policy_name": "grants.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "12",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "014ffc88830e0c363363bb111238fe59",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 4)",
+              "eventTimestamp": "2026-12-17T08:43:51.952Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "014ffc88830e0c363363bb111238fe59/12",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T08:43:51.952Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "map.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "16",
+              "varek_rule": "hook_unmapped",
+              "varek_run": "de9e509db4cd4240ab7a3e521aade101",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (hook_unmapped)",
+              "eventTimestamp": "2026-12-17T08:43:51.520Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "de9e509db4cd4240ab7a3e521aade101/16",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by hook_unmapped",
+                "ruleName": "hook_unmapped",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "third_party"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T08:43:51.520Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "4",
+              "varek_policy_name": "grants.txt",
+              "varek_policy_sha256": "35b1ee96db53a58339e6b7f4cf2f3e09190bfd6b7779c2ec3806db8c4a249fd4",
+              "varek_position": "10",
+              "varek_rule": "hook_frame",
+              "varek_run": "692b05614e1fcdfc8eeff4a6e0de1bd1",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 4: step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use)",
+              "eventTimestamp": "2026-12-17T04:17:19.028Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "692b05614e1fcdfc8eeff4a6e0de1bd1/10",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict SATISFIED: DENY by hook_frame",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "MEDIUM",
+                "summary": "step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:17:19.028Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_grant_count": "1",
+              "varek_grant_use": "1",
+              "varek_policy_line": "4",
+              "varek_policy_name": "grants.txt",
+              "varek_policy_sha256": "35b1ee96db53a58339e6b7f4cf2f3e09190bfd6b7779c2ec3806db8c4a249fd4",
+              "varek_position": "13",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "692b05614e1fcdfc8eeff4a6e0de1bd1",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 4: step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use)",
+              "eventTimestamp": "2026-12-17T04:17:19.029Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "692b05614e1fcdfc8eeff4a6e0de1bd1/13",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "INFORMATIONAL",
+                "summary": "step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:17:19.029Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "frames.txt",
+              "varek_policy_sha256": "6381dbb5a241db1671f4057f29a67280bf7f8b0c6a98e8559c4d4c16a70caa78",
+              "varek_position": "78",
+              "varek_rule": "hook_tenant",
+              "varek_run": "74701a293881c7d5ed8b99dd7d940fba",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (hook_tenant)",
+              "eventTimestamp": "2026-12-17T04:17:18.691Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "74701a293881c7d5ed8b99dd7d940fba/78",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by hook_tenant",
+                "ruleName": "hook_tenant",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "platform"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:17:18.691Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_line": "4",
+              "varek_policy_name": "dry.txt",
+              "varek_policy_sha256": "45443e072ccaa4b301c3e56f6e4f52dbc22f9c4b99aae4875567bbe4c30a55e8",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "11516ed000b905bf831f0c7ec505c159",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (policy line 4: deny mcp https://platform.hooks.invalid/ tools/call web_fetch)",
+              "eventTimestamp": "2026-12-17T04:17:19.085Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "11516ed000b905bf831f0c7ec505c159/3",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match (dry run: let through, not enforced)",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "INFORMATIONAL",
+                "summary": "deny mcp https://platform.hooks.invalid/ tools/call web_fetch"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:17:19.085Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_name": "dry.txt",
+              "varek_policy_sha256": "45443e072ccaa4b301c3e56f6e4f52dbc22f9c4b99aae4875567bbe4c30a55e8",
+              "varek_position": "6",
+              "varek_rule": "hook_tenant",
+              "varek_run": "11516ed000b905bf831f0c7ec505c159",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (hook_tenant)",
+              "eventTimestamp": "2026-12-17T04:17:19.086Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "11516ed000b905bf831f0c7ec505c159/6",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user_01"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by hook_tenant (dry run: let through, not enforced)",
+                "ruleName": "hook_tenant",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "platform"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:17:19.086Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_start",
+              "varek_position": "1",
+              "varek_run": "8cf6cede0b80281eb4ecae366c4db566"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Start run_start",
+              "eventTimestamp": "2026-12-17T04:14:54.595Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Start",
+              "productLogId": "8cf6cede0b80281eb4ecae366c4db566/1",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_start",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_start"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:14:54.595Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_line": "4",
+              "varek_policy_name": "ar.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "8",
+              "varek_rule": "policy_match",
+              "varek_run": "8cf6cede0b80281eb4ecae366c4db566",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (policy line 4)",
+              "eventTimestamp": "2026-12-17T04:14:55.707Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8cf6cede0b80281eb4ecae366c4db566/8",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1",
+              "user": {
+                "userid": "u1"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match (dry run: let through, not enforced)",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:14:55.707Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "4",
+              "varek_policy_name": "su.txt",
+              "varek_policy_sha256": "c67956fb6c334205732d4cddd6e32fb0c4bf78f75aade37f1db39cc21a41deb8",
+              "varek_position": "2",
+              "varek_rule": "policy_match",
+              "varek_run": "137040222301b8e33bd7fb8c8c1b4a2f",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 4: step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use)",
+              "eventTimestamp": "2026-12-17T04:14:21.511Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "137040222301b8e33bd7fb8c8c1b4a2f/2",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "MEDIUM",
+                "summary": "step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:14:21.511Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "4",
+              "varek_policy_name": "su.txt",
+              "varek_policy_sha256": "c67956fb6c334205732d4cddd6e32fb0c4bf78f75aade37f1db39cc21a41deb8",
+              "varek_position": "7",
+              "varek_rule": "hook_frame",
+              "varek_run": "137040222301b8e33bd7fb8c8c1b4a2f",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 4: step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use)",
+              "eventTimestamp": "2026-12-17T04:14:21.646Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "137040222301b8e33bd7fb8c8c1b4a2f/7",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict SATISFIED: DENY by hook_frame",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "MEDIUM",
+                "summary": "step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:14:21.646Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "su.txt",
+              "varek_policy_sha256": "c67956fb6c334205732d4cddd6e32fb0c4bf78f75aade37f1db39cc21a41deb8",
+              "varek_position": "8",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "137040222301b8e33bd7fb8c8c1b4a2f",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-17T04:14:21.646Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "137040222301b8e33bd7fb8c8c1b4a2f/8",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "client.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://client.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:14:21.646Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_grant_count": "1",
+              "varek_grant_use": "1",
+              "varek_policy_line": "4",
+              "varek_policy_name": "su.txt",
+              "varek_policy_sha256": "c67956fb6c334205732d4cddd6e32fb0c4bf78f75aade37f1db39cc21a41deb8",
+              "varek_position": "10",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "137040222301b8e33bd7fb8c8c1b4a2f",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 4: step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use)",
+              "eventTimestamp": "2026-12-17T04:14:21.675Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "137040222301b8e33bd7fb8c8c1b4a2f/10",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "4",
+                "ruleName": "policy line 4",
+                "severity": "INFORMATIONAL",
+                "summary": "step_up mcp https://platform.hooks.invalid/ tools/call web_fetch timeout=60 single_use"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:14:21.675Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "3",
+              "varek_policy_name": "pol.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "2",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "278083b970906a0c774cf12f88eeceab",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 3)",
+              "eventTimestamp": "2026-12-17T04:12:34.902Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "278083b970906a0c774cf12f88eeceab/2",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "3",
+                "ruleName": "policy line 3",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:12:34.902Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "3",
+              "varek_policy_name": "pol.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "4",
+              "varek_rule": "hook_frame",
+              "varek_run": "278083b970906a0c774cf12f88eeceab",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 3)",
+              "eventTimestamp": "2026-12-17T04:12:34.942Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "278083b970906a0c774cf12f88eeceab/4",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict SATISFIED: DENY by hook_frame",
+                "ruleId": "3",
+                "ruleName": "policy line 3",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "platform.hooks.invalid",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://platform.hooks.invalid:443/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:12:34.942Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "claude-enterprise",
+              "varek_decision": "UNKNOWN",
+              "varek_egress": "true",
+              "varek_policy_name": "pol.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "7",
+              "varek_rule": "hook_unmapped",
+              "varek_run": "278083b970906a0c774cf12f88eeceab",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (hook_unmapped)",
+              "eventTimestamp": "2026-12-17T04:12:34.980Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "278083b970906a0c774cf12f88eeceab/7",
+              "productName": "VAREK",
+              "productVersion": "1.55.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "claude-enterprise",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK API Activity",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://MCP.example.com/"
+            }
+          }
+        },
+        "timestamp": "2026-12-17T04:12:34.980Z"
+      }
+    }
+  ]
+}

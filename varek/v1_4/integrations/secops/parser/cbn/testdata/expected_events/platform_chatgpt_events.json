@@ -1,0 +1,1226 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "chatgpt_request",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "3",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other chatgpt_request",
+              "eventTimestamp": "2026-12-24T13:47:45.609Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/3",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK chatgpt_request",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "chatgpt_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.609Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "4",
+              "varek_rule": "proxy_dialed",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: Network Activity: Open omcp.example.com:56433 (proxy_dialed)",
+              "eventTimestamp": "2026-12-24T13:47:45.610Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/4",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by proxy_dialed",
+                "ruleName": "proxy_dialed",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.610Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "5",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 5: allow mcp https://omcp.example.com:56433/mcp/app1 initialize credential=tok)",
+              "eventTimestamp": "2026-12-24T13:47:45.613Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:56433/mcp/app1 initialize credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.613Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_narrowed": "true",
+              "varek_mcp_sent_sha256": "4edf8c1922bb1bba14ede0cd0d46a03337531c0af3e2dab4d00744947f57eba1",
+              "varek_policy_line": "8",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "10",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8: allow mcp https://omcp.example.com:56433/mcp/app1 tools/call search-osdk-todo-task arg /project_id in [\"ENG\",\"OPS\"] arg /debug drop arg /lang set \"en\" credential=tok)",
+              "eventTimestamp": "2026-12-24T13:47:45.618Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/10",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:56433/mcp/app1 tools/call search-osdk-todo-task arg /project_id in [\"ENG\",\"OPS\"] arg /debug drop arg /lang set \"en\" credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.618Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "10",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "16",
+              "varek_rule": "policy_match",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 10: deny mcp https://omcp.example.com:56433/mcp/app1 tools/call delete-osdk-todo-task)",
+              "eventTimestamp": "2026-12-24T13:47:45.624Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/16",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "10",
+                "ruleName": "policy line 10",
+                "severity": "MEDIUM",
+                "summary": "deny mcp https://omcp.example.com:56433/mcp/app1 tools/call delete-osdk-todo-task"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.624Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "21",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Read resources/list (default_deny_unknown)",
+              "eventTimestamp": "2026-12-24T13:47:45.629Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Read",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/21",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "resources/list"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.629Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "chatgpt_request",
+              "varek_policy_name": "s.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "24",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other chatgpt_request",
+              "eventTimestamp": "2026-12-24T13:47:45.631Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/24",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK chatgpt_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "chatgpt_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.631Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_end",
+              "varek_position": "25",
+              "varek_run": "7c4cd775811a0bb6ad8017c51e480df6"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Stop run_end",
+              "eventTimestamp": "2026-12-24T13:47:45.631Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Stop",
+              "productLogId": "7c4cd775811a0bb6ad8017c51e480df6/25",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_end"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.631Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "55",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "2a7f461d2ada7e1fd0f4650d2bc63cf6",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-24T13:47:44.732Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "2a7f461d2ada7e1fd0f4650d2bc63cf6/55",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:44.732Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "89",
+              "varek_rule": "mcp_header_mismatch",
+              "varek_run": "2a7f461d2ada7e1fd0f4650d2bc63cf6",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other unreadable (mcp_header_mismatch)",
+              "eventTimestamp": "2026-12-24T13:47:44.782Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "2a7f461d2ada7e1fd0f4650d2bc63cf6/89",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by mcp_header_mismatch",
+                "ruleName": "mcp_header_mismatch",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "unreadable"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:44.782Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "101",
+              "varek_rule": "chatgpt_route",
+              "varek_run": "2a7f461d2ada7e1fd0f4650d2bc63cf6",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: HTTP Activity: Post https://omcp.example.com:56433/mcp/app2 (chatgpt_route)",
+              "eventTimestamp": "2026-12-24T13:47:44.798Z",
+              "eventType": "NETWORK_HTTP",
+              "productEventType": "HTTP Activity: Post",
+              "productLogId": "2a7f461d2ada7e1fd0f4650d2bc63cf6/101",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "network": {
+              "http": {
+                "method": "POST"
+              }
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by chatgpt_route",
+                "ruleName": "chatgpt_route",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "url": "https://omcp.example.com:56433/mcp/app2"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:44.798Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "104",
+              "varek_rule": "chatgpt_route",
+              "varek_run": "2a7f461d2ada7e1fd0f4650d2bc63cf6",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse other.example.com:80 (chatgpt_route)",
+              "eventTimestamp": "2026-12-24T13:47:44.801Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "2a7f461d2ada7e1fd0f4650d2bc63cf6/104",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by chatgpt_route",
+                "ruleName": "chatgpt_route",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "other.example.com",
+              "port": 80
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:44.801Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "107",
+              "varek_rule": "chatgpt_route",
+              "varek_run": "2a7f461d2ada7e1fd0f4650d2bc63cf6",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: HTTP Activity: Get https://omcp.example.com:56433/mcp/app1 (chatgpt_route)",
+              "eventTimestamp": "2026-12-24T13:47:44.805Z",
+              "eventType": "NETWORK_HTTP",
+              "productEventType": "HTTP Activity: Get",
+              "productLogId": "2a7f461d2ada7e1fd0f4650d2bc63cf6/107",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "network": {
+              "http": {
+                "method": "GET"
+              }
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by chatgpt_route",
+                "ruleName": "chatgpt_route",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:44.805Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "f.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "8",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "46925a880d3974f2fc8302bc88954716",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 5)",
+              "eventTimestamp": "2026-12-24T13:47:51.208Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "46925a880d3974f2fc8302bc88954716/8",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:51.208Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "n.txt",
+              "varek_policy_sha256": "231abae48a771c2134032fb1f8d34b7dbc96c5abbc96550bf92fe7b5bee5272f",
+              "varek_position": "5",
+              "varek_rule": "resolution_failed",
+              "varek_run": "81cbbc31db16794e53eb67509b57172c",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse omcp.example.com:56433 (resolution_failed)",
+              "eventTimestamp": "2026-12-24T13:47:45.489Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "81cbbc31db16794e53eb67509b57172c/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict SATISFIED: DENY by resolution_failed",
+                "ruleName": "resolution_failed",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.489Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_line": "5",
+              "varek_policy_name": "d.txt",
+              "varek_policy_sha256": "8743be964c57fd4372ed500d669acdc1059a5a7ead78a06b4a21b2f615eb1be8",
+              "varek_position": "5",
+              "varek_rule": "policy_match",
+              "varek_run": "c57cd2adc45a16af9be848dbbd6bb5fc",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (policy line 5: deny mcp https://omcp.example.com:56433/mcp/app1 tools/call delete-osdk-todo-task)",
+              "eventTimestamp": "2026-12-24T13:47:45.375Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "c57cd2adc45a16af9be848dbbd6bb5fc/5",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match (dry run: let through, not enforced)",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL",
+                "summary": "deny mcp https://omcp.example.com:56433/mcp/app1 tools/call delete-osdk-todo-task"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:45.375Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_narrowed": "true",
+              "varek_mcp_sent_sha256": "cffec5ac08e7e4aca840f7f4ad86c840dc542166bae3ea98e8a55f7d987edfae",
+              "varek_policy_line": "8",
+              "varek_policy_name": "f.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "11",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "275efed0242ba0e784d52b39dd024e3e",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8)",
+              "eventTimestamp": "2026-12-24T13:47:47.134Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "275efed0242ba0e784d52b39dd024e3e/11",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:47.134Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "10",
+              "varek_policy_name": "f.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "16",
+              "varek_rule": "policy_match",
+              "varek_run": "275efed0242ba0e784d52b39dd024e3e",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 10)",
+              "eventTimestamp": "2026-12-24T13:47:47.141Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "275efed0242ba0e784d52b39dd024e3e/16",
+              "productName": "VAREK",
+              "productVersion": "1.58.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "10",
+                "ruleName": "policy line 10",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 56433,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:56433/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-24T13:47:47.141Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "54",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "bf5fba0256163b497bf9eb69dd781172",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-21T17:34:13.846Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "bf5fba0256163b497bf9eb69dd781172/54",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown (dry run: let through, not enforced)",
+                "ruleName": "default_deny_unknown",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 49873,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:49873/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:34:13.846Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "19",
+              "varek_rule": "proxy_dialed",
+              "varek_run": "bf5fba0256163b497bf9eb69dd781172",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: Network Activity: Open omcp.example.com:49873 (proxy_dialed)",
+              "eventTimestamp": "2026-12-21T17:34:13.812Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "bf5fba0256163b497bf9eb69dd781172/19",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by proxy_dialed",
+                "ruleName": "proxy_dialed",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 49873
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:34:13.812Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "5",
+              "varek_policy_name": "a.txt",
+              "varek_policy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "varek_position": "20",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "bf5fba0256163b497bf9eb69dd781172",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 5)",
+              "eventTimestamp": "2026-12-21T17:34:13.814Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "bf5fba0256163b497bf9eb69dd781172/20",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "5",
+                "ruleName": "policy line 5",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 49873,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://omcp.example.com:49873/mcp/app1"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:34:13.814Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_mcp_arguments_sha256": "c59dc4e44ff99288156d4dff2168f6ac7ddee6b1fc7ccc0754656ffaa6d351ea",
+              "varek_policy_line": "12",
+              "varek_policy_name": "cross-chatgpt.txt",
+              "varek_policy_sha256": "9bce6dae864afd4a2bb6efcb4e3edd87767a668d19c56813de5f8f2f82a1c4c6",
+              "varek_position": "117",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "ab8a42ef8c80b802f6f02df63c102914",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 12: allow mcp https://omcp.example.com:44136/ tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok)",
+              "eventTimestamp": "2026-12-21T17:41:25.894Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "ab8a42ef8c80b802f6f02df63c102914/117",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "12",
+                "ruleName": "policy line 12",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://omcp.example.com:44136/ tools/call get-overdue-osdk-todo-tasks record-args=hash credential=tok"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 44136,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://omcp.example.com:44136/"
+            }
+          }
+        },
+        "timestamp": "2026-12-21T17:41:25.894Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "chatgpt",
+              "varek_event": "proxy_unreadable",
+              "varek_position": "11",
+              "varek_run": "d6366b1140f8984eb5e70e5b689f4fbe"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Refuse omcp.example.com:59909",
+              "eventTimestamp": "2026-12-24T17:41:55.006Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Refuse",
+              "productLogId": "d6366b1140f8984eb5e70e5b689f4fbe/11",
+              "productName": "VAREK",
+              "productVersion": "1.57.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "chatgpt",
+              "hostname": "node-1",
+              "user": {
+                "userid": "user-ana"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK proxy_unreadable",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "hostname": "omcp.example.com",
+              "port": 59909
+            }
+          }
+        },
+        "timestamp": "2026-12-24T17:41:55.006Z"
+      }
+    }
+  ]
+}

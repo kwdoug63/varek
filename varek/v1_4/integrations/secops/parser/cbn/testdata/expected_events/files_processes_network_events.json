@@ -1,0 +1,1251 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "DENY",
+              "varek_mode": "dry_run",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "run-v142",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Open /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.003Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "run-v142/3",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by policy_match (dry run: let through, not enforced)",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "INFORMATIONAL",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.003Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "DENY",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "run-v142",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Open api.example.test:443 (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.003Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "run-v142/3",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by policy_match",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "MEDIUM",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "hostname": "api.example.test",
+              "port": 443
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.003Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_labels": "phi",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "run-v142",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Open api.example.test:443 (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.003Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "run-v142/3",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by policy_match",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "MEDIUM",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "hostname": "api.example.test",
+              "port": 443
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.003Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "run-v142",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Open api.example.test:443 (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.003Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Open",
+              "productLogId": "run-v142/3",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by policy_match",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "MEDIUM",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "hostname": "api.example.test",
+              "port": 443
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.003Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_decision": "DENY",
+              "varek_labels": "phi",
+              "varek_policy_line": "9",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "b0b829f607520ff7ed7669f8161e182511d4dbe88332b36853c78be744f64c51",
+              "varek_position": "3",
+              "varek_rule": "policy_match",
+              "varek_run": "run-v142",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Open /w/data/r.csv (policy line 9: step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/...)",
+              "eventTimestamp": "2026-11-26T05:13:15.003Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "run-v142/3",
+              "productName": "VAREK",
+              "productVersion": "1.42.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "hostname": "node-1",
+              "process": {
+                "pid": "7"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by policy_match",
+                "ruleId": "9",
+                "ruleName": "policy line 9",
+                "severity": "MEDIUM",
+                "summary": "step_up path /w/data/ timeout=30 approvers=ops notify=https://hooks.example.test/..."
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/w/data/r.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-26T05:13:15.003Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "101",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Open /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.968Z",
+              "eventType": "FILE_OPEN",
+              "productEventType": "File System Activity: Open",
+              "productLogId": "run1/101",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.968Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "102",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Create /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.969Z",
+              "eventType": "FILE_CREATION",
+              "productEventType": "File System Activity: Create",
+              "productLogId": "run1/102",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.969Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "103",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Update /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.970Z",
+              "eventType": "FILE_MODIFICATION",
+              "productEventType": "File System Activity: Update",
+              "productLogId": "run1/103",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.970Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "104",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Rename /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.971Z",
+              "eventType": "FILE_MODIFICATION",
+              "productEventType": "File System Activity: Rename",
+              "productLogId": "run1/104",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.971Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "105",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Set Attributes /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.972Z",
+              "eventType": "FILE_MODIFICATION",
+              "productEventType": "File System Activity: Set Attributes",
+              "productLogId": "run1/105",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.972Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "106",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Delete /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.973Z",
+              "eventType": "FILE_DELETION",
+              "productEventType": "File System Activity: Delete",
+              "productLogId": "run1/106",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.973Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "107",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Read /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.974Z",
+              "eventType": "FILE_READ",
+              "productEventType": "File System Activity: Read",
+              "productLogId": "run1/107",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.974Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "108",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: File System Activity: Get Attributes /srv/data/report.csv (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.975Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "File System Activity: Get Attributes",
+              "productLogId": "run1/108",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "file": {
+                "fullPath": "/srv/data/report.csv"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.975Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "109",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Process Activity: Act /usr/bin/curl (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.976Z",
+              "eventType": "PROCESS_LAUNCH",
+              "productEventType": "Process Activity: Act",
+              "productLogId": "run1/109",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "process": {
+                "file": {
+                  "fullPath": "/usr/bin/curl"
+                },
+                "pid": "444"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.976Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "110",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Process Activity: Act sh -c 'echo \"a b\"' (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.977Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Process Activity: Act",
+              "productLogId": "run1/110",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "process": {
+                "pid": "445"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.977Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "111",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Process Activity: Act (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.978Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Process Activity: Act",
+              "productLogId": "run1/111",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "process": {
+                "pid": "333"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.978Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "112",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Act 10.0.0.9:22 (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.979Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Act",
+              "productLogId": "run1/112",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "ip": [
+                "10.0.0.9"
+              ],
+              "port": 22
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.979Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "113",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Act 2001:db8::7:443 (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.980Z",
+              "eventType": "NETWORK_CONNECTION",
+              "productEventType": "Network Activity: Act",
+              "productLogId": "run1/113",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "ip": [
+                "2001:db8::7"
+              ],
+              "port": 443
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.980Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "114",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: Network Activity: Act (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.981Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Network Activity: Act",
+              "productLogId": "run1/114",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ]
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.981Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "115",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: HTTP Activity: Act https://api.example.test:443/v1/x?q=1&r=%7Bvk_run%7D (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.982Z",
+              "eventType": "NETWORK_HTTP",
+              "productEventType": "HTTP Activity: Act",
+              "productLogId": "run1/115",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "network": {
+              "http": {
+                "method": "POST"
+              }
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "hostname": "api.example.test",
+              "port": 443,
+              "url": "https://api.example.test:443/v1/x?q=1&r=%7Bvk_run%7D"
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.982Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "116",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: DNS Activity: Act evil.example.test (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.983Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "DNS Activity: Act",
+              "productLogId": "run1/116",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "evil.example.test"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.983Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "python3",
+              "varek_decision": "DENY",
+              "varek_policy_line": "91",
+              "varek_policy_name": "p.txt",
+              "varek_policy_sha256": "abababababababababababababababababababababababababababababababab",
+              "varek_position": "117",
+              "varek_rule": "policy_match",
+              "varek_run": "run1",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Act tools/call (policy line 91: deny  path /etc/shadow)",
+              "eventTimestamp": "2026-11-15T03:01:17.984Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Act",
+              "productLogId": "run1/117",
+              "productName": "VAREK",
+              "productVersion": "1.43.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "python3",
+              "hostname": "build-7",
+              "process": {
+                "pid": "333"
+              },
+              "user": {
+                "userid": "alice@example.test"
+              }
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "91",
+                "ruleName": "policy line 91",
+                "severity": "MEDIUM",
+                "summary": "deny  path /etc/shadow"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "http://127.0.0.1:9/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-11-15T03:01:17.984Z"
+      }
+    }
+  ]
+}

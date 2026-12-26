@@ -1,0 +1,47 @@
+{
+  "create_time": "2026-12-26T12:00:00.000Z",
+  "raw_logs": {
+    "entries": [
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":3,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":1,\"time\":1794711677985,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"run_start\",\"position\":118,\"sign_key\":{\"label\":\"varek\",\"store\":\"pkcs11\"}}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"domain\":\"https://login.example.com\",\"email_addr\":\"ana@example.com\",\"name\":\"Ana Example\",\"uid\":\"00u1\",\"uid_alt\":\"idp:https://login.example.com#00u1\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":1,\"time\":1794711677986,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"approver\":\"ana@example.com\",\"count\":3,\"event\":\"grant\",\"max_count\":5,\"policy_line\":9,\"position\":119,\"single_use\":false}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"domain\":\"https://login.example.com\",\"name\":\"Ana Example\",\"uid\":\"00u1\",\"uid_alt\":\"idp:https://login.example.com#00u1\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":1,\"time\":1794711677987,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"approver\":\"ana@example.com\",\"count\":1,\"event\":\"grant\",\"policy_line\":9,\"position\":120,\"single_use\":true}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Low\",\"severity_id\":2,\"time\":1794711677988,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"grant_revoked\",\"position\":121,\"revoker\":\"bo@example.com\"}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":1,\"time\":1794711677989,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"label\",\"held\":\"phi,pii\",\"labels\":\"phi\",\"policy_line\":12,\"position\":122}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":3,\"time\":1794711677990,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"checkpoint\",\"position\":123}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":4,\"time\":1794711677991,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"sign_error\",\"position\":124}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":5,\"time\":1794711677992,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"checkpoint\",\"position\":125}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"class_name\":\"Application Lifecycle\",\"class_uid\":6002,\"device\":{\"hostname\":\"build-7\"},\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"severity\":\"Informational\",\"severity_id\":6,\"time\":1794711677993,\"type_name\":\"Application Lifecycle: Act\",\"type_uid\":600299,\"unmapped\":{\"varek\":{\"event\":\"checkpoint\",\"position\":126}}}"
+      },
+      {
+        "collection_time": "2026-12-26T12:00:00.000Z",
+        "data": "{\"action\":\"Allowed\",\"action_id\":2,\"activity_id\":99,\"activity_name\":\"Act\",\"actor\":{\"process\":{\"pid\":333},\"user\":{\"uid\":\"alice@example.test\"}},\"ai_agent\":{\"name\":\"python3\",\"type\":\"Other\"},\"api\":{\"operation\":\"tools/call\",\"request\":{\"data\":{\"arguments\":{\"n\":[1,2.5,null],\"q\":\"\\u00e9 \\\"x\\\"\"},\"arguments_sha256\":\"abababababababababababababababababababababababababababababababab\",\"narrowed\":[\"q\"],\"sent\":{\"length\":9,\"sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}}},\"service\":{\"name\":\"https://mcp.example.com/mcp\"}},\"class_name\":\"API Activity\",\"class_uid\":6003,\"device\":{\"hostname\":\"build-7\"},\"disposition\":\"Allowed\",\"disposition_id\":2,\"metadata\":{\"correlation_uid\":\"run1\",\"product\":{\"name\":\"VAREK Warden\",\"version\":\"1.43.0\"},\"uid\":\"pr-1-122\",\"version\":\"1.9.0\"},\"policy\":{\"desc\":\"deny  path /etc/shadow\",\"name\":\"p.txt\",\"uid\":\"abababababababababababababababababababababababababababababababab\"},\"severity\":\"Medium\",\"severity_id\":3,\"status\":\"Failure\",\"time\":1794711677994,\"type_name\":\"API Activity: Act\",\"type_uid\":600399,\"unmapped\":{\"varek\":{\"decision\":\"SATISFIED\",\"decision_final\":\"ALLOW\",\"grant_count\":3,\"grant_use\":2,\"policy_line\":91,\"position\":127,\"report_id\":\"pr-1-122\",\"rule\":\"policy_match\",\"seq\":122}}}"
+      }
+    ]
+  }
+}
