@@ -4,11 +4,12 @@
 
     free_port.py [COUNT]     prints a port; it and the next COUNT - 1 are free
 
-Free for TCP and UDP on every address, and below the range Linux takes the
-ports of outgoing connections from (net.ipv4.ip_local_port_range), so that no
+Free for TCP and UDP on 127.0.0.1 and on this machine's own address, the two
+the tests' servers listen on, and below the range Linux takes the ports of
+outgoing connections from (net.ipv4.ip_local_port_range), so that no
 connection made between now and the server's start can take it. A port picked
-at random from inside that range was sometimes in use: the server didn't start,
-and the test failed for what it never answered.
+at random from inside that range was sometimes in use: the server didn't
+start, and the test failed for what it never answered.
 """
 import random
 import socket
@@ -23,13 +24,24 @@ def low():
         return 32768
 
 
-def is_free(port):
-    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
-        with socket.socket(socket.AF_INET, kind) as s:
-            try:
-                s.bind(("0.0.0.0", port))
-            except OSError:
-                return False
+def addresses():
+    """127.0.0.1, and the address the tests find with the same connect (nothing is sent)"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            return {"127.0.0.1", s.getsockname()[0]}
+        except OSError:                 # no network but loopback
+            return {"127.0.0.1"}
+
+
+def is_free(port, on=None):
+    for addr in on or addresses():
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            with socket.socket(socket.AF_INET, kind) as s:
+                try:
+                    s.bind((addr, port))
+                except OSError:
+                    return False
     return True
 
 
@@ -37,9 +49,10 @@ def free_port(count=1):
     top = low()
     if top < 12000:                     # a machine that gives out nearly every port: any that is free
         top = 61000
+    on = addresses()
     for _ in range(1000):
         p = random.randrange(10000, top - count)
-        if all(is_free(p + i) for i in range(count)):
+        if all(is_free(p + i, on) for i in range(count)):
             return p
     raise SystemExit("free_port: no free port found")
 
