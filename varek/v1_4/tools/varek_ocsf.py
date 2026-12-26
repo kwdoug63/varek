@@ -1247,7 +1247,10 @@ class Exporter:
             self._note_call(rec)                                          # v1.42 step 8
             out_ev = self._decision_event(rec)
             if a == "process.exec" and rec.get("decision_final") == "ALLOW":
-                wait = ("exec", rec.get("seq"))
+                # v1.59 step 3: the agent's own launch has no exec_result (warden.c). To wait for one held back up
+                # to 64 records of a run followed live, refusals too
+                if rec.get("rule") != "bootstrap_exec_allow":
+                    wait = ("exec", rec.get("seq"))
                 if rec.get("subagent"):
                     self.subagents[str(rec.get("subagent"))] = rec.get("mcp_server") is True
             elif a == "net.request" and rec.get("decision_final") == "ALLOW" and rec.get("body") in ("length", "chunked"):

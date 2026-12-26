@@ -54,6 +54,16 @@ def test_events_come_out_in_their_records_order(tmp_path):
     assert "exec_result" in evs[1]["unmapped"]["varek"]
 
 
+def test_a_followed_run_is_written_as_it_goes():
+    # v1.59: the agent's own launch has no exec_result (warden.c), so nothing waits for one: each record's event
+    # comes out with the record, a refusal's too
+    ex = ocsf.Exporter(os.devnull, "node-1")
+    recs = [{"event": "run_start", "run": RUN, "warden": "1.58.0", "timestamp_ns": 10**18, "chain": "c0"},
+            dec(0, "process.exec", "/bin/true", rule="bootstrap_exec_allow")]
+    recs += [dec(n, "file.open", "/etc/shadow", decision_final="DENY", decision_raw="UNKNOWN") for n in range(1, 5)]
+    assert [[pos(e) for e in ex.feed(r)] for r in recs] == [[n] for n in range(1, 7)]
+
+
 def test_from_position_writes_every_event_from_the_first_at_or_past_it():
     def ev(p):
         return {"unmapped": {"varek": {"position": p}}}
