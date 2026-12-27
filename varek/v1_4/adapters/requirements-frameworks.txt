@@ -44,4 +44,4 @@ mcp==1.30.0
 # read as data by the adapters, not imported; installed to check the specs
 # and settings the samples hold against what the framework's own tools write
 ibm-watsonx-orchestrate==3.0.0
-claude-agent-sdk==0.2.204
+claude-agent-sdk==0.2.205
