@@ -46,3 +46,16 @@ def test_the_live_runs_results_go_in_together():
         with open(os.path.join(sw.REPO, n), encoding="utf-8") as fh:
             said.append((n, words in fh.read()))
     assert len({x for _, x in said}) == 1, said
+
+
+def test_v1600s_live_run_goes_in_together():
+    """v1.60 D14: until its live run's results are in, the release notes, the changelog, the guide and the design doc say so"""
+    said = []
+    for n, words in (("RELEASE-v1.60.0.md", "*Not finished. This release waits for it"),
+                     ("RELEASE-v1.60.0.md", "**The live run (D14):** *to come.*"),
+                     ("CHANGELOG.md", "## [1.60.0] - Unreleased"),
+                     ("docs/install/agent-gateway.md", "wait for the live run"),
+                     ("docs/security/v1.60-agent-gateway.md", "The live run and the 24-hour soak are still to come.")):
+        with open(os.path.join(sw.REPO, n), encoding="utf-8") as fh:
+            said.append((n, words in fh.read()))
+    assert len({x for _, x in said}) == 1, said
