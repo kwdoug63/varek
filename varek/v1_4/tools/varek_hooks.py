@@ -1535,6 +1535,7 @@ AGW_HEADERS = (":authority", ":path", ":method", ":scheme", "x-forwarded-proto",
 # Google: "Limited to 10 hosts per Authorization Policy", and four policies a gateway, IAP's
 # among them. A policy of VAREK's has at most 16 servers, so two are enough.
 AGW_HOSTS = 10
+AGW_CERT = "/run/varek-agentgw-front/cert.pem"      # where the unit has varek-extproc write its certificate
 
 
 def agw_secret(path):
@@ -1645,10 +1646,16 @@ def check_agw(a):
     else:
         print("  SKIP  the files Google Cloud imports (give --out DIR)")
     to = a.connect or a.url + ":443"
+    cert = a.ca_file or AGW_CERT
+    if not os.path.isfile(cert):
+        raise HooksError(f"{cert}: no such file. The service writes its certificate there when it starts, and this check "
+                         "sends the secret to nothing else",
+                         fix="start varek-extproc with -write-cert FILE, and name the FILE with --ca-file")
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     binary = a.extproc or os.path.join(here, "varek-extproc")
     try:
-        r = subprocess.run([binary, "-check", to, "-gateway", gateway, "-secret", a.secret],
+        r = subprocess.run([binary, "-check", to, "-gateway", gateway, "-secret", a.secret,
+                            "-cert", cert],
                            capture_output=True, text=True, timeout=60)
     except OSError as e:
         raise HooksError(f"cannot run {binary}: {e.strerror}", fix="make varek-extproc, or name it with --extproc")
@@ -1677,7 +1684,7 @@ def check(a):
     if agw:
         no = [o for o, v in (("--client-cert", a.client_cert), ("--client-key", a.client_key), ("--no-mtls", a.no_mtls),
                              ("--id-token", a.id_token), ("--audience", a.audience), ("--front", a.front),
-                             ("--ca-file", a.ca_file), ("--issuer", a.issuer), ("--tenant", a.tenant),
+                             ("--issuer", a.issuer), ("--tenant", a.tenant),
                              ("--token", a.token), ("--allow-http", a.allow_http)) if v]
         if no:
             raise HooksError(f"{', '.join(no)}: not with --platform agent-gateway")
@@ -1854,7 +1861,8 @@ def add_parser(sub, wrap=lambda f: f):
     x.add_argument("--connect", metavar="HOST:PORT", help="ChatGPT, Gemini and Agent Gateway: connect here instead (one "
                    "node behind a load balancer), still naming the URL's host")
     x.add_argument("--ca-file", metavar="FILE", help="ChatGPT and Gemini: trust this CA for the URL's "
-                   "certificate (an internal CA); Gemini: for the issuer's too")
+                   "certificate (an internal CA); Gemini: for the issuer's too; Agent Gateway: "
+                   f"varek-extproc's own certificate, which it writes with -write-cert (default {AGW_CERT})")
     x.add_argument("--issuer", metavar="URL", help="ChatGPT and Gemini: the metadata must name this "
                    "issuer, the policy's")
     x.add_argument("--policy", help="Agent Gateway: the Warden's policy (required). Gemini: the Warden's policy, for the route, the issuer, the audience and the "

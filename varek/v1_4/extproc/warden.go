@@ -62,7 +62,7 @@ func (r *request) message(until time.Time) []byte {
 
 // answer is the Warden's: status 0 lets the request go on, any other is what the agent gets.
 type answer struct {
-	status int
+	status int32
 	body   []byte
 }
 
@@ -98,8 +98,9 @@ func ask(sock string, r *request, within time.Duration) (*answer, error) {
 
 func parseAnswer(d []byte) (*answer, error) {
 	st, js, ok := bytes.Cut(d, []byte(" "))
-	n, err := strconv.Atoi(string(st))
-	if !ok || err != nil || strconv.Itoa(n) != string(st) || !json.Valid(js) {
+	v, err := strconv.ParseInt(string(st), 10, 32)
+	n := int32(v)
+	if !ok || err != nil || strconv.FormatInt(v, 10) != string(st) || !json.Valid(js) {
 		return nil, fmt.Errorf("an answer that isn't one")
 	}
 	switch n {

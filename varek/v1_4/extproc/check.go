@@ -5,9 +5,12 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -43,9 +46,40 @@ func question(secret, gateway, host string) (*extproc.ProcessingRequest, error) 
 	}, nil
 }
 
+// serviceCert is the TLS configuration that takes one certificate, the first
+// in the file: the service's own. Google's gateway takes any, but a check
+// that did would hand the secret to whatever answers at the address.
+func serviceCert(path string) (*tls.Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	p, _ := pem.Decode(b)
+	if p == nil || p.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("%s: no certificate in it", path)
+	}
+	c, err := x509.ParseCertificate(p.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(c.DNSNames) == 0 {
+		return nil, fmt.Errorf("%s: a certificate with no DNS name", path)
+	}
+	only := x509.NewCertPool()
+	only.AddCert(c)
+	return &tls.Config{RootCAs: only, ServerName: strings.Replace(c.DNSNames[0], "*", "varek", 1), MinVersion: tls.VersionTLS12,
+		// a certificate it signed, were it a CA's, is not the service's
+		VerifyConnection: func(s tls.ConnectionState) error {
+			if !s.PeerCertificates[0].Equal(c) {
+				return errors.New("another certificate than the service's")
+			}
+			return nil
+		}}, nil
+}
+
 // checkService asks a running service three questions, prints what is right
 // and what is wrong, and returns the exit status.
-func checkService(addr, secret, gateway string) int {
+func checkService(addr, secret, gateway string, known *tls.Config) int {
 	failed := 0
 	say := func(ok bool, what, detail string) {
 		w := "PASS"
@@ -57,9 +91,8 @@ func checkService(addr, secret, gateway string) int {
 		}
 		fmt.Printf("  %s  %s%s\n", w, what, detail)
 	}
-	// like Google's gateway, this doesn't check the certificate
 	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithNoProxy(),
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}))) // #nosec G402
+		grpc.WithTransportCredentials(credentials.NewTLS(known)))
 	if err != nil {
 		say(false, "the service answers at "+addr, err.Error())
 		return 1
@@ -99,7 +132,11 @@ func checkService(addr, secret, gateway string) int {
 	case strings.Contains(err.Error(), "VAREK gave no permission"):
 		say(true, wrong, "")
 	default:
-		say(false, "the service answers at "+addr, err.Error())
+		why := err.Error()
+		if strings.Contains(why, "x509: ") || strings.Contains(why, "another certificate") {
+			why = "what answers there shows another certificate than the service's, so it wasn't sent the secret: " + why
+		}
+		say(false, "the service answers at "+addr, why)
 		return 1
 	}
 	a, err := put(secret, gateway+"-other")

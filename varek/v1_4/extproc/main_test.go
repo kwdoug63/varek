@@ -91,14 +91,27 @@ func newRig(t *testing.T, reply string) *rig {
 	}
 	go g.Serve(l)
 	t.Cleanup(g.Stop)
+	known, err := certOf(d, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c, err := grpc.NewClient("passthrough:///"+l.Addr().String(), grpc.WithNoProxy(),
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{InsecureSkipVerify: true})))
+		grpc.WithTransportCredentials(credentials.NewTLS(known)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
 	r.client = extproc.NewExternalProcessorClient(c)
 	return r
+}
+
+// certOf has the certificate written and read back, as the service and -check do
+func certOf(dir string, c *tls.Certificate) (*tls.Config, error) {
+	p := filepath.Join(dir, "cert.pem")
+	if err := writeCert(p, c); err != nil {
+		return nil, err
+	}
+	return serviceCert(p)
 }
 
 func (r *rig) warden(c net.Conn, reply string) {
@@ -503,6 +516,38 @@ func TestARotatedSecret(t *testing.T) {
 	noPermission(t, r.open(first(nil, true)), codes.PermissionDenied)
 }
 
+func TestOnlyTheServicesCertificate(t *testing.T) {
+	mine, err := selfSigned("t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := selfSigned("t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, err := certOf(t.TempDir(), mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*tls.Certificate{mine, other} {
+		a, b := net.Pipe()
+		go tls.Server(a, &tls.Config{Certificates: []tls.Certificate{*c}}).Handshake()
+		b.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := tls.Client(b, known).Handshake(); (err == nil) != (c == mine) {
+			t.Errorf("the service's own: %v, the handshake: %v", c == mine, err)
+		}
+		a.Close()
+		b.Close()
+	}
+	for _, text := range []string{"", "x", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"} {
+		p := filepath.Join(t.TempDir(), "c")
+		os.WriteFile(p, []byte(text), 0o600)
+		if _, err := serviceCert(p); err == nil {
+			t.Errorf("%q: taken for a certificate", text)
+		}
+	}
+}
+
 func TestReadSecret(t *testing.T) {
 	d := t.TempDir()
 	put := func(n, text string, mode os.FileMode) string {
@@ -513,13 +558,13 @@ func TestReadSecret(t *testing.T) {
 		os.Chmod(p, mode)
 		return p
 	}
-	if s, err := readSecret(put("good", secret+"\n", 0o600)); err != nil || s != secret {
+	if s, err := readSecret(put("good", secret+"\n", 0o600), false); err != nil || s != secret {
 		t.Error(s, err)
 	}
 	os.Symlink(filepath.Join(d, "good"), filepath.Join(d, "link"))
 	for _, p := range []string{put("short", secret[1:], 0o600), put("brace", "{"+secret+"}", 0o600), put("open", secret, 0o640),
 		put("two", secret+"\n"+secret, 0o600), filepath.Join(d, "link"), d, filepath.Join(d, "none")} {
-		if s, err := readSecret(p); err == nil {
+		if s, err := readSecret(p, true); err == nil {
 			t.Errorf("%s: read as %q", filepath.Base(p), s)
 		} else if strings.Contains(err.Error(), secret[1:]) {
 			t.Errorf("the error repeats the secret: %v", err)

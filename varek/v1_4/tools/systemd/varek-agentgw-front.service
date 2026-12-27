@@ -29,9 +29,11 @@ User=varek-agentgw
 Group=varek-agentgw
 LogsDirectory=varek-agentgw
 LogsDirectoryMode=0750
+RuntimeDirectory=varek-agentgw-front
+RuntimeDirectoryMode=0755
 ExecStart=/opt/varek/varek-extproc -listen :443 -warden-socket /run/varek-agentgw/warden.sock \
     -secret /etc/varek/agentgw.secret -previous-secret /etc/varek/agentgw.secret.old \
-    -deadline-ms 1000 -log /var/log/varek-agentgw/front.jsonl
+    -write-cert /run/varek-agentgw-front/cert.pem -deadline-ms 1000 -log /var/log/varek-agentgw/front.jsonl
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=1
