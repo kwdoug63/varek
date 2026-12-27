@@ -5,7 +5,8 @@ name: CodeQL
 #           v1.7 layer (v1_7), built with the same packages and make targets
 #           as warden-build.yml, so CodeQL sees exactly what CI compiles;
 #   go      the NRI plugin, the admission webhook and varek-svid
-#           (varek/v1_4/k8s) and the NRI test stand-in (varek/v1_4/tests/v1340_nri);
+#           (varek/v1_4/k8s) the NRI test stand-in (varek/v1_4/tests/v1340_nri)
+#           and the v1.60 probe (varek/v1_4/tests/probe_v1600);
 #   python  the tools, adapters, tests and examples (no build).
 # Results go to the repository's code-scanning alerts.
 
@@ -89,6 +90,7 @@ jobs:
           go version
           (cd varek/v1_4/k8s && go build ./...)
           (cd varek/v1_4/tests/v1340_nri && go build ./...)
+          (cd varek/v1_4/tests/probe_v1600 && go build ./...)
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

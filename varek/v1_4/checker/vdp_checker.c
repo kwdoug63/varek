@@ -1983,6 +1983,24 @@ static int hk_audience(const char *a) {
            strspn(a, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-~:/") == n;
 }
 
+/* v1.60 step 1: projects/P/locations/L/agentGateways/N: six words between
+ * slashes, the odd ones as here; P 1 to 128 of a-z 0-9 - . :, L and N 1 to 63
+ * of a-z 0-9 -, each starting with a letter or a digit */
+static int hk_gateway(const char *g) {
+    static const char *const word[6] = { "projects", NULL, "locations", NULL, "agentGateways", NULL };
+    for (int k = 0; k < 6; k++) {
+        size_t m = strcspn(g, "/");
+        if (word[k] ? m != strlen(word[k]) || memcmp(g, word[k], m)
+                    : m == 0 || m > (k == 1 ? 128u : 63u) || !strchr("abcdefghijklmnopqrstuvwxyz0123456789", g[0]) ||
+                      strspn(g, k == 1 ? "abcdefghijklmnopqrstuvwxyz0123456789-.:"
+                                       : "abcdefghijklmnopqrstuvwxyz0123456789-") != m)
+            return 0;
+        g += m;
+        if (k < 5 && *g++ != '/') return 0;
+    }
+    return !*g;
+}
+
 static int hk_header(const char *h) {
     size_t n = strlen(h);
     if (n < 3 || n > 64 || (h[0] != 'x' && h[0] != 'X') || h[1] != '-') return 0;
@@ -2285,6 +2303,17 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
                     p->hook_gemini = 1;
                     p->hook_line = ln;
                 }
+            } else if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "agent-gateway")) {
+                /* v1.60 step 1: hook agent-gateway gateway=NAME */
+                if (!ver_ge(req_maj, req_min, 1, 60)) rc = fail(err, en, name, ln, "hook agent-gateway before 1.60");
+                else if (p->hook_line) rc = fail(err, en, name, ln, "hook twice");
+                else if (nt != 3 || strncmp(tok[2], "gateway=", 8) || !hk_gateway(tok[2] + 8))
+                    rc = fail(err, en, name, ln, "bad hook agent-gateway");
+                else {
+                    snprintf(p->hook_gateway, sizeof p->hook_gateway, "%s", tok[2] + 8);
+                    p->hook_agw = 1;
+                    p->hook_line = ln;
+                }
             } else if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "copilot")) {
                 /* v1.56 step 1: hook copilot tenant=UUID app=UUID audience=AUD
                  * [environments=LIST] [agents=LIST], in that order */
@@ -2396,8 +2425,27 @@ int vdpc_load(const char *name, const char *buf, size_t len, vdpc_policy_t *p,
         vdpc_free(p);
         return fail(err, en, name, l, no);
     }
+    /* v1.60 step 1: an agent-gateway policy's gateways are the servers its
+     * calls are for: one at least, on port 443; no credential, drop or set */
+    if (p->hook_agw) {
+        int l = p->ngw ? 0 : p->hook_line;
+        const char *no = "hook agent-gateway without an mcp gateway";
+        if (!l && p->ncreds) { l = p->creds[0].line; no = "a credential under hook agent-gateway"; }
+        for (size_t g = 0; !l && g < p->ngw; g++)
+            if (p->gw_port[g] != 443) { l = p->gw_line[g]; no = "hook agent-gateway with a gateway not on port 443"; }
+        for (size_t i = 0; !l && i < p->n; i++)
+            for (int k = 0; !l && p->rules[i].args && k < p->rules[i].args->n; k++)
+                if (p->rules[i].args->a[k].op == VDPC_ARG_DROP || p->rules[i].args->a[k].op == VDPC_ARG_SET) {
+                    l = p->rules[i].line;
+                    no = "drop or set under hook agent-gateway";
+                }
+        if (l) {
+            vdpc_free(p);
+            return fail(err, en, name, l, no);
+        }
+    }
     /* v1.43: a gateway needs the proxy, port 80 proxied, and a host that is not passthrough */
-    for (size_t g = 0; !fwd && g < p->ngw; g++) {
+    for (size_t g = 0; !fwd && !p->hook_agw && g < p->ngw; g++) {
         bool p80 = p->proxy_nports == 0, pgw = p->proxy_nports == 0 && p->gw_port[g] == 443;
         for (size_t q = 0; q < p->proxy_nports; q++) {
             p80 = p80 || p->proxy_ports[q] == 80;
@@ -3559,6 +3607,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     /* The grant's allow lines, read as a policy's (with the policy's proxy
      * settings, which request and mcp rules need), the other lines blank. */
     size_t cap = len + 64 + 16 * 8 + 64 * 280 + 16 * 4112 + 64 + 64 + /* v1.43: and the gateways; v1.55: the hook line */
+                 321 + 32 +                                          /* v1.60: an agent-gateway one */
                  2 * 4128 + 513 + 256 +                              /* v1.56: a copilot one */
                  2 * 256 + 4128 + 65 + 64;                           /* v1.57: a chatgpt one; v1.58: a gemini one fits the two */
     char *buf = malloc(cap);
@@ -3570,7 +3619,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
     BADD("require warden %d.%d\n", VDPC_GRAMMAR_MAJOR, VDPC_GRAMMAR_MINOR); hdr++;
     if (p->proxy) { BADD("%s\n", p->proxy_inspect ? "proxy inspect" : "proxy on"); hdr++; }
     for (size_t i = 0; i < p->ngw; i++) { BADD("mcp gateway %s\n", p->gw_url[i]); hdr++; }   /* v1.43 */
-    if (p->hook_line && !p->hook_copilot && !p->hook_chatgpt && !p->hook_gemini) {                  /* v1.55 step 1 */
+    if (p->hook_line && !p->hook_copilot && !p->hook_chatgpt && !p->hook_gemini && !p->hook_agw) {                  /* v1.55 step 1 */
         BADD("hook claude tenant=%s\n", p->hook_tenant); hdr++;
     }
     if (p->hook_chatgpt) {                                                        /* v1.57 step 1 */
@@ -3588,6 +3637,7 @@ int vdpc_grant_load(const vdpc_policy_t *p, const char *text, size_t len, vdpc_g
         BADD("\n");
         hdr++;
     }
+    if (p->hook_agw) { BADD("hook agent-gateway gateway=%s\n", p->hook_gateway); hdr++; }   /* v1.60 step 1 */
     if (p->hook_copilot) {                                                        /* v1.56 step 1 */
         BADD("hook copilot tenant=%s app=%s audience=%s", p->hook_tenant, p->hook_app, p->hook_aud);
         if (p->hook_envs[0]) BADD(" environments=%s", p->hook_envs);

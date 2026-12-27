@@ -39,6 +39,12 @@ static const char *g_hk_entra_sts;              /* --entra-sts (default https://
 static char        g_hk_entra_iss[2][256];      /* the issuers warden-secrets was given: v2.0's, v1.0's */
 static char        g_hk_entra_jwks[1100];
 static uint64_t    g_hk_validates, g_hk_unauthorized;
+/* v1.60 step 1 (docs/security/v1.60-agent-gateway.md): a `hook agent-gateway`
+ * policy's requests (warden_agentgw.inc.c) */
+static bool        g_hk_agw;
+static const char *g_hk_iap_keys;               /* --iap-keys (default AGW_IAP_KEYS) */
+static void agw_run_start(FILE *f, const struct policy *p);
+static uint64_t agw_requests(void);
 
 /* D7: an answer is kept for 10 minutes under its request_id (the
  * webhook-id), so a retry gets it again and nothing is decided twice */
@@ -70,7 +76,7 @@ static int hk_policy_check(const struct policy *p, const char *path) {
     const bool gpt = vdp_hook_forwards(&p->v);                              /* v1.58 step 2: or gemini */
     const bool gem = p->v.hook_gemini;
     if (!p->v.hook_line)
-        no = "has no `hook claude tenant=` line (nor a `hook copilot`, `hook chatgpt` or `hook gemini` one): --decide-hooks decides a "
+        no = "has no `hook claude tenant=` line (nor a `hook copilot`, `hook chatgpt`, `hook gemini` or `hook agent-gateway` one): --decide-hooks decides a "
              "policy written for the hook";
     else if (p->v.nlabels) { no = "declares labels, which are a run's and the hook has no run"; line = p->v.labels[0].line; }
     else if (gpt && p->v.proxy)
@@ -79,7 +85,11 @@ static int hk_policy_check(const struct policy *p, const char *path) {
     else if (gpt && !p->v.ngw)
         no = gem ? "has `hook gemini` and no `mcp gateway` line, so nothing to forward to"
                  : "has `hook chatgpt` and no `mcp gateway` line, so nothing to forward to";
-    else if (!gpt && (p->v.proxy || p->v.ngw)) no = "names the egress proxy or a gateway, which the hook does not use";
+    /* v1.60 step 1 (D4): an agent-gateway policy names the servers its calls
+     * are for (one at least: both parsers say so), and forwards nothing */
+    else if (p->v.hook_agw && p->v.proxy) no = "turns the egress proxy on: a `hook agent-gateway` policy's calls go through Google's";
+    else if (p->v.hook_agw && !p->v.ngw) no = "has `hook agent-gateway` and no `mcp gateway` line, so no server to decide for";
+    else if (!gpt && !p->v.hook_agw && (p->v.proxy || p->v.ngw)) no = "names the egress proxy or a gateway, which the hook does not use";
     else if (!gpt && p->v.ncreds) { no = "names a credential, which the hook can't attach to a call"; line = p->v.creds[0].line; }
     else if (p->v.nsubjects) no = "names confined subjects or MCP servers, which are a run's";
     else if (p->v.require_plan || p->v.op_line) no = "holds the run to a plan, and the hook has no run";
@@ -125,6 +135,7 @@ static int hk_setup(const struct policy *p) {
     }
     g_argp_nsent = (size_t)nap;
     g_hk_copilot = p->v.hook_copilot;                          /* v1.56 step 2 */
+    g_hk_agw = p->v.hook_agw;                                  /* v1.60 step 1 */
     return 0;
 }
 
@@ -170,6 +181,8 @@ static void hk_run_start(FILE *f, const struct policy *p) {
             fputs("\"}", f);
         }
         fputs("],", f);
+    } else if (p->v.hook_agw) {                         /* v1.60 step 1 (D12) */
+        agw_run_start(f, p);
     } else if (p->v.hook_copilot) {                     /* v1.56 step 2 (D9): its line, and the issuers trusted */
         fprintf(f, "\"mode\":\"hooks\",\"platform\":\"copilot-studio\",\"tenant\":\"%s\",\"app\":\"%s\","
                    "\"audience\":\"%s\",", p->v.hook_tenant, p->v.hook_app, p->v.hook_aud);
@@ -189,6 +202,8 @@ static void hk_run_end(char *b, size_t n) {
                      g_hk_frames, g_hk_restarts);
     if (g_hk_gpt && l > 0 && (size_t)l < n)                     /* v1.57 step 2 */
         l += snprintf(b + l, n - (size_t)l, "\"%s_requests\":%" PRIu64 ",", HK_PLAT, g_gpt_reqs);
+    if (g_hk_agw && l > 0 && (size_t)l < n)                     /* v1.60 step 1 */
+        l += snprintf(b + l, n - (size_t)l, "\"agent_gateway_requests\":%" PRIu64 ",", agw_requests());
     if (g_hk_copilot && l > 0 && (size_t)l < n)                 /* v1.56 step 2 */
         l += snprintf(b + l, n - (size_t)l, "\"validates\":%" PRIu64 ",\"unauthorized\":%" PRIu64 ",", g_hk_validates,
                       g_hk_unauthorized);
@@ -247,7 +262,7 @@ static int hk_helper_start(void) {
     while (waitpid(mid, &st, 0) < 0 && errno == EINTR) { }
     static struct wh_init in;
     memset(&in, 0, sizeof in);
-    in.magic = g_hk_copilot ? WH_MAGIC_COPILOT : WH_MAGIC;     /* v1.56 step 2 */
+    in.magic = g_hk_copilot ? WH_MAGIC_COPILOT : g_hk_agw ? WH_MAGIC_AGW : WH_MAGIC;     /* v1.56 step 2; v1.60 step 1 */
     in.nptr = (uint32_t)g_argp_nsent;
     for (size_t k = 0; k < g_argp_nsent; k++) snprintf(in.ptr[k], sizeof in.ptr[k], "%s", g_argp_sent[k]);
     struct wh_ready rd;
@@ -1368,6 +1383,9 @@ static void hk_gpt_request(const struct policy *p, int c, const struct wh_front_
     close(s);
 }
 
+#include "warden_agentgw.inc.c"      /* v1.60 step 1: what Google's Agent Gateway asks about */
+static uint64_t agw_requests(void) { return g_agw_reqs; }
+
 static void hk_serve_one(const struct policy *p) {
     int c = accept4(g_hk_listen, NULL, NULL, SOCK_CLOEXEC);
     if (c < 0) return;
@@ -1393,6 +1411,12 @@ static void hk_serve_one(const struct policy *p) {
         hk_gpt_request(p, c, &q, &t0);
         close(c);
         return;
+    }
+    /* v1.60 step 1: Agent Gateway's, to a Warden whose policy is its, only */
+    if (g_hk_agw != (q.flags == WH_F_AGW)) { close(c); return; }
+    if (g_hk_agw) {
+        ans = agw_serve(p, c, &q, &t0);
+        goto answer;
     }
     /* v1.56 step 2: Copilot Studio's requests (flags), to a Warden whose
      * policy is Copilot Studio's; anything else is not answered */
@@ -1497,6 +1521,10 @@ static int hk_main(const struct policy *p) {
         fprintf(g_log, "[warden] deciding and forwarding %s's calls to %zu MCP server(s), users from %s, on %s%s\n",
                 HK_WHO, p->v.ngw, p->v.hook_issuer, g_hk_sock_path,
                 g_dry ? " (DRY RUN: every authenticated call forwarded, would-be verdicts recorded)" : "");
+    else if (p->v.hook_agw)                      /* v1.60 step 1 */
+        fprintf(g_log, "[warden] deciding the calls of Agent Gateway %s to %zu MCP server(s), on %s%s\n",
+                p->v.hook_gateway, p->v.ngw, g_hk_sock_path,
+                g_dry ? " (DRY RUN: every request let on, would-be verdicts recorded)" : "");
     else if (p->v.hook_copilot)                  /* v1.56 step 2 */
         fprintf(g_log, "[warden] deciding Copilot Studio's tool calls for tenant %s, application %s, on %s%s\n",
                 p->v.hook_tenant, p->v.hook_app, g_hk_sock_path,
@@ -1522,7 +1550,7 @@ static int hk_main(const struct policy *p) {
             { .fd = sg_fd(), .events = POLLIN },
             { .fd = g_hk_gpt ? g_proxy.ctl : -1, .events = POLLIN },
             { .fd = g_hk_gpt && g_names_on ? wr_async_fd(&g_names) : -1, .events = POLLIN },
-            { .fd = g_hk_gpt ? g_secrets.ctl : -1, .events = POLLIN },
+            { .fd = g_hk_gpt || g_hk_agw ? g_secrets.ctl : -1, .events = POLLIN },
             { .fd = -1 },
         };
         int npx = g_hk_gpt ? px_poll_fill(&pf[8]) : 0;
@@ -1545,6 +1573,14 @@ static int hk_main(const struct policy *p) {
         hk_day_check();
         if (g_hk_gpt && pr >= 0) credfile_check(p);              /* v1.43 (D4): a file store's token rotated */
         if (pr <= 0) continue;
+        /* v1.60 step 1: an answer that came late, or the helper gone: calls are
+         * decided all the same, their agent not verified (D9) */
+        if (g_hk_agw && g_secrets.ctl >= 0 && (pf[7].revents & (POLLIN | POLLHUP | POLLERR)) && secrets_service(p) < 0) {
+            log_line_start();
+            fprintf(g_log, "[warden] warden-secrets has gone: Agent Gateway's signed header can no longer be checked, and "
+                    "no record names an agent\n");
+            ws_stop(&g_secrets);
+        }
         if (g_hk_gpt) {
             px_service(p, &pf[8], npx);
             if (g_secrets.ctl >= 0 && (pf[7].revents & (POLLIN | POLLHUP | POLLERR)) && secrets_service(p) < 0) {

@@ -65,8 +65,9 @@ case "$ARCH" in
     arm64) CNI_SHA=56171987d3947707c3563db2f4001bccaf50fd63468611b9f3cbecb1375ee7ec ;;
     *) CNI_SHA="" ;;
 esac
-# containerd.service, the same file in 2.2.10 and 2.3.7
-UNIT_V=v2.3.7
+# containerd.service, v2.3.7's (the same file in 2.2.10), kept in the
+# repository: a download of it failed whole cells when GitHub's server did
+UNIT="$(cd "$(dirname "$0")" && pwd)/vendored/containerd/containerd.service"
 UNIT_SHA=1941362cbaa89dd591b99c32b050d82c583d3cd2e5fa63085d7017457ec5fca8
 # A test image the Kubernetes project keeps, with a shell and sleep
 export POD_IMAGE="${POD_IMAGE:-registry.k8s.io/e2e-test-images/busybox:1.36.1-1}"
@@ -255,9 +256,8 @@ else
     [ "$(sha256sum "$OUT/containerd.tgz" | awk '{print $1}')" = "$(cat "$OUT/containerd.sha")" ] || fail "containerd's checksum does not match"
     run tar -C /usr/local -xzf "$OUT/containerd.tgz" || fail "unpacking containerd"
     command -v runc > /dev/null || run apt-get install -y runc
-    get -o "$OUT/containerd.service" "https://raw.githubusercontent.com/containerd/containerd/$UNIT_V/containerd.service" || fail "containerd's unit"
-    sha_is "$OUT/containerd.service" "$UNIT_SHA" || fail "containerd's unit ($UNIT_V) does not match its SHA-256"
-    install -m 0644 "$OUT/containerd.service" /etc/systemd/system/containerd.service
+    sha_is "$UNIT" "$UNIT_SHA" || fail "containerd's unit ($UNIT) does not match its SHA-256"
+    install -m 0644 "$UNIT" /etc/systemd/system/containerd.service
     install -d /etc/containerd
     /usr/local/bin/containerd config default > /etc/containerd/config.toml
     sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml

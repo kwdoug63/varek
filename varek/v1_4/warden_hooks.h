@@ -30,6 +30,7 @@
 #define VAREK_WARDEN_HOOKS_H
 
 #include <stdint.h>
+#include "warden_proxy.h"               /* v1.60 step 1: struct wp_mcpreq */
 
 #define WH_MAGIC        0x314b4857u      /* "WHK1" */
 #define WH_BODY_MAX     (64u << 20)      /* D1: a body up to 64 MiB is read */
@@ -58,7 +59,7 @@ struct wh_ready {
 };
 struct wh_req {
     uint32_t magic;
-    uint32_t pad;
+    uint32_t head_len;                   /* v1.60 step 1: WH_MAGIC_AGW's; else 0 */
     uint64_t seq;
     uint64_t len;
 };
@@ -211,5 +212,58 @@ struct wh_gpt_meta {
 };
 /* the front packs it as "<II136s" */
 _Static_assert(sizeof(struct wh_gpt_meta) == 144, "struct wh_gpt_meta is the front's 144 bytes");
+
+/* ---- v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D4, D7 to D9):
+ * the requests Google's Agent Gateway asks VAREK about, to a Warden whose
+ * policy has a `hook agent-gateway` line.
+ *   front -> Warden: struct wh_front_req with flags WH_F_AGW, then body_len
+ *     bytes: struct wh_agw_meta; then token_len bytes (Google's signed
+ *     header, x-goog-iap-egress-jwt-assertion, as sent; 0: none came),
+ *     auth_len bytes (:authority), path_len bytes (:path), head_len bytes
+ *     (the other headers the gateway sent, as lines "Name: value" CR LF; the
+ *     front leaves out Authorization), and the rest is the request's body.
+ *     The front has compared the extension's secret already (D6).
+ *   Warden -> front: the 4-byte length, then "STATUS JSON": "0 {}" lets the
+ *     request go on as it was sent; any other is the answer the agent gets,
+ *     its HTTP status and body, and nothing goes to the server. No answer
+ *     is no permission: the front ends the stream with an error (D7).
+ *
+ *   the Warden and warden-hooks: struct wh_init with magic WH_MAGIC_AGW; per
+ *   request struct wh_req (head_len the header lines' length), those lines
+ *   and the body, answered by one struct wh_agw. The signed header goes to
+ *   warden-secrets, never here. */
+#define WH_F_AGW          16u
+#define WH_MAGIC_AGW      0x31474157u    /* "WAG1" */
+#define WH_AGW_OVER       1u             /* meta.flags: the body is over the front's limit and was not sent */
+#define WH_AGW_BODY_MAX   (1u << 20)     /* D7 */
+#define WH_AGW_AUTH_MAX   512
+#define WH_AGW_PATH_MAX   8192
+#define WH_AGW_HEAD_MAX   65536
+struct wh_agw_meta {
+    uint32_t flags;                      /* WH_AGW_OVER, or 0 */
+    uint32_t token_len;                  /* at most WH_CP_TOKEN_MAX */
+    uint32_t auth_len;                   /* at most WH_AGW_AUTH_MAX */
+    uint32_t path_len;                   /* at most WH_AGW_PATH_MAX */
+    uint32_t head_len;                   /* at most WH_AGW_HEAD_MAX */
+    uint32_t pad;
+    char     method[16];                 /* :method, cut to 15 bytes */
+    char     gateway[328];               /* the extension's metadata: the gateway's name */
+};
+/* the front packs it as "<6I16s328s" */
+_Static_assert(sizeof(struct wh_agw_meta) == 368, "struct wh_agw_meta is the front's 368 bytes");
+
+/* what warden-hooks read of one: the call as warden-proxy reports one
+ * (struct wp_mcpreq: ok, why, method, name, rpc_id, notification,
+ * traceparent, proto and the arguments at the policy's pointers; the rest 0,
+ * and the body's length and digest the Warden's own), and two headers */
+struct wh_agw {
+    uint32_t magic;                      /* WH_MAGIC */
+    uint32_t pad;
+    uint64_t seq;
+    char     trace[33];                  /* the traceparent header's trace ID, 32 lowercase hex ("" : none) */
+    char     session[136];               /* Mcp-Session-Id, printable ASCII, cut to 135 bytes ("" : none) */
+    char     pad2[7];
+    struct wp_mcpreq m;
+};
 
 #endif

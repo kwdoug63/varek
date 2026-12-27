@@ -6,7 +6,7 @@
 # (docs/security/v1.58-gemini-enterprise.md).
 #
 #   1. the grammar (D2, D3, D11), step 1: the Warden reports 1.58.0 or later,
-#      require warden 1.58 loads and 1.59 is refused; `hook gemini issuer=URL
+#      require warden 1.58 loads and 1.61 is refused; `hook gemini issuer=URL
 #      base=URL [audience=VALUE] clients=ID,... [user-header=X-NAME]` read
 #      alike by both parsers and printed back by each, with each optional
 #      value (an audience as Auth0, Okta and Entra ID name one), at the
@@ -139,8 +139,8 @@ v="$(NO_COLOR=1 VAREK_CONFIG=/nonexistent python3 "$HERE/tools/varek" version 2>
 python3 -c 'import re,sys; m=re.search(r"VAREK Warden  (\d+)\.(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and tuple(map(int, m.groups())) >= (1, 58, 0) else 1)' "$v" &&
   pass "the Warden reports 1.58.0 or later" || flunk "version: $v"
 both g158 1.58 'allow path /usr/ readonly\n' none && pass "require warden 1.58 loads" || flunk "require warden 1.58: $(lint g158)"
-both g159 1.59 'allow path /usr/ readonly\n' 2 "requires Warden 1.59; this is 1.58" &&
-  pass "require warden 1.59 is refused (the grammar is 1.58)" || flunk "require warden 1.59: $(lint g159)"
+both g161 1.61 'allow path /usr/ readonly\n' 2 "requires Warden 1.61; this is 1.60" &&
+  pass "require warden 1.61 is refused (the grammar is 1.60)" || flunk "require warden 1.61: $(lint g161)"
 
 reads g1 "$HC\n$G\n$A\n" "hook gemini $IS $BA - $CL - 2" "hook gemini read alike by both parsers, and printed back"
 CS='abc_1.x-y~z,0b6c2f1e-4a1d-4c5e-9f00-1234567890ab'

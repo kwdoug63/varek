@@ -6,6 +6,7 @@ checked in what it renders. Run with `make test-varek-chart` (HELM names helm;
 KUBECONFORM, if set, also checks each render against Kubernetes' schemas).
 The chart installed on a cluster is step 7's (kind in CI)."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,12 @@ CRDS = os.path.join(ROOT, "packaging", "helm", "varek-crds")
 HELM = os.environ.get("HELM") or shutil.which("helm")
 KUBECONFORM = os.environ.get("KUBECONFORM")
 KUBE = "1.31.0"
+VENDORED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendored")
+# the schemas of the kinds the chart renders, kept in the repository (no
+# download); the two kinds that are not Kubernetes' own have none
+SCHEMAS = os.path.join(VENDORED, "kubernetes-json-schema",
+                       "{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}", "{{.ResourceKind}}{{.KindSuffix}}.json")
+NO_SCHEMA = "security.openshift.io/v1/SecurityContextConstraints,cert-manager.io/v1/Certificate"
 NS = "varek-system"
 
 pytestmark = pytest.mark.skipif(not HELM, reason="helm is not installed (HELM names it)")
@@ -43,9 +50,35 @@ def render(*sets, ok=True):
         return p
     if KUBECONFORM:
         k = subprocess.run([KUBECONFORM, "-strict", "-summary", "-kubernetes-version", KUBE,
-                            "-ignore-missing-schemas"], input=p.stdout, capture_output=True, text=True, check=False)
+                            "-schema-location", SCHEMAS, "-skip", NO_SCHEMA], input=p.stdout, capture_output=True, text=True, check=False)
         assert k.returncode == 0, k.stdout + k.stderr
     return [d for d in yaml.safe_load_all(p.stdout) if d]
+
+
+def test_vendored_files_are_as_published():
+    """tests/vendored: every file has its digest in SHA256SUMS, and is that file"""
+    want = dict(reversed(x.split("  ./")) for x in open(os.path.join(VENDORED, "SHA256SUMS")).read().splitlines())
+    have = {}
+    for d, _, files in os.walk(VENDORED):
+        for f in files:
+            p = os.path.join(d, f)
+            with open(p, "rb") as fh:
+                have[os.path.relpath(p, VENDORED)] = hashlib.sha256(fh.read()).hexdigest()
+    assert have.pop("README.md") and have.pop("SHA256SUMS")
+    assert have == want
+
+
+@pytest.mark.skipif(not KUBECONFORM, reason="KUBECONFORM names kubeconform")
+def test_a_kind_with_no_schema_here_is_not_passed():
+    """a built-in kind whose schema was not added to tests/vendored fails, not skipped; so does a wrong field"""
+    def run(doc):
+        return subprocess.run([KUBECONFORM, "-strict", "-kubernetes-version", KUBE, "-schema-location", SCHEMAS,
+                               "-skip", NO_SCHEMA], input=doc, capture_output=True, text=True, check=False)
+    meta = "metadata: {name: x}\n"
+    assert run("apiVersion: v1\nkind: ConfigMap\n" + meta).returncode == 0
+    assert run("apiVersion: v1\nkind: ConfigMap\nnope: 1\n" + meta).returncode != 0
+    k = run("apiVersion: batch/v1\nkind: CronJob\n" + meta)
+    assert k.returncode != 0 and "could not find schema" in k.stdout + k.stderr
 
 
 def render_crds(*args, ok=True):

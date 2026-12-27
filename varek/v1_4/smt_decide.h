@@ -94,6 +94,7 @@
 #define VDP_HOOK_AUD_MAX  255    /* v1.56 step 1: a `hook copilot` line's audience= (step 2: as warden-secrets holds one) */
 #define VDP_HOOK_LIST_MAX 4127   /* v1.56 step 1: its environments= or agents=, 32 IDs of 128 and their commas */
 #define VDP_HOOK_HEADER_MAX 64  /* v1.57 step 1: a `hook chatgpt` line's user-header= */
+#define VDP_HOOK_GW_MAX   320   /* v1.60 step 1: a `hook agent-gateway` line's gateway= */
 #define VDP_HOOK_ROUTE_MAX (VDP_HOOK_AUD_MAX + 1 + 253 + 6 + VDP_STR_MAX)  /* v1.57 step 1: base, '/', host[:port], path */
 #define VDP_MAX_RULES      512      /* v1.31: 256 until 1.31 (room for confined subjects' own rules) */
 #define VDP_MAX_ENUM_BITS  16       /* bounded bitvector enumeration */
@@ -565,11 +566,22 @@ typedef struct {
      * hook_user_header as a chatgpt line's). hook_aud is what a token's aud
      * must be on every route ("" : the route's URL, as ChatGPT's). */
     bool          hook_gemini;
+    /* v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D4, D13): `hook
+     * agent-gateway gateway=projects/P/locations/L/agentGateways/N`, the
+     * calls that one Google-managed Agent Gateway asks VAREK about, to the
+     * policy's `mcp gateway` servers (hook_agw; hook_line as above). */
+    bool          hook_agw;
+    char          hook_gateway[VDP_HOOK_GW_MAX + 1];
 } vdp_policy_t;
 
 /* v1.58 step 1 (D2): is the policy's `hook` line one whose calls the Warden
  * forwards to its gateways (chatgpt or gemini)? */
 static inline bool vdp_hook_forwards(const vdp_policy_t *p) { return p->hook_chatgpt || p->hook_gemini; }
+
+/* v1.60 step 1: is it one whose calls are to the policy's `mcp gateway`
+ * servers, with no agent and no proxy of the policy's: those, or Agent
+ * Gateway's, which are decided and not forwarded? */
+static inline bool vdp_hook_gateways(const vdp_policy_t *p) { return vdp_hook_forwards(p) || p->hook_agw; }
 
 #define VDP_MAX_HELD_DEFAULT    8
 #define VDP_MAX_PENDING_DEFAULT 16
@@ -1251,7 +1263,7 @@ int vdp_hook_route(const vdp_policy_t *p, size_t g, char *url, size_t un);
  * `require warden 1.31`; a v1.29 Warden refuses each, so the policy fails
  * closed there. (v1.30 adds no lines.) */
 #define VDP_WARDEN_MAJOR 1
-#define VDP_WARDEN_MINOR 58     /* the grammar: the highest `require warden` a policy may name
+#define VDP_WARDEN_MINOR 60     /* the grammar: the highest `require warden` a policy may name
                                  * (v1.42: step_up rules, max_held, max_pending; v1.43: mcp
                                  * gateway; v1.46: label, label=, holding=, write; v1.47 step 1:
                                  * trust approver-issuer, approvers=idp:GROUP and a grant's
@@ -1272,7 +1284,8 @@ int vdp_hook_route(const vdp_policy_t *p, size_t g, char *url, size_t un);
                                  * Copilot Studio's tool calls; v1.57 step 1: hook chatgpt
                                  * issuer= base=, one for ChatGPT's calls to its gateways;
                                  * v1.58 step 1: hook gemini issuer= base= clients=, one for
-                                 * Gemini Enterprise's) */
+                                 * Gemini Enterprise's; v1.60 step 1: hook agent-gateway
+                                 * gateway=, one for Google's Agent Gateway) */
 /* v1.32 (D12): the Warden's own version, ahead of the grammar's when a
  * release adds no policy lines (v1.32.0: containers; v1.34.0: Kubernetes, the
  * node agent; the grammar stays 1.31; v1.36.0, docs/security/v1.36-
@@ -1312,8 +1325,10 @@ int vdp_hook_route(const vdp_policy_t *p, size_t g, char *url, size_t un);
  * the grammar 1.56 with it; v1.57.0: ChatGPT's calls to custom MCP servers
  * decided and forwarded (hook chatgpt), the grammar 1.57 with it; v1.58.0:
  * Gemini Enterprise's calls to custom MCP servers (hook gemini), the grammar
- * 1.58 with it) */
-#define VDP_WARDEN_REL_MINOR 59
+ * 1.58 with it; v1.59.0: Google Security Operations' parser, the grammar
+ * stays 1.58; v1.60.0: the calls Google's Agent Gateway asks about (hook
+ * agent-gateway), the grammar 1.60 with it) */
+#define VDP_WARDEN_REL_MINOR 60
 #define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test

@@ -870,6 +870,26 @@ static bool hook_audience_ok(const char *a) {
     return n >= 1 && n <= VDP_HOOK_AUD_MAX && !strchr(a, ',') && hook_clients_ok(a);
 }
 
+/* v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D13): an Agent
+ * Gateway's resource name, projects/P/locations/L/agentGateways/N: P 1 to
+ * 128 of a-z 0-9 '-' '.' ':' (a project ID, one of a domain's, or a number),
+ * L and N 1 to 63 of a-z 0-9 '-', none starting with a mark. */
+static bool hook_gateway_ok(const char *g) {
+    static const char *const kPre[] = { "projects/", "/locations/", "/agentGateways/" };
+    const char *q = g;
+    for (int k = 0; k < 3; k++) {
+        size_t pl = strlen(kPre[k]);
+        if (strncmp(q, kPre[k], pl)) return false;
+        q += pl;
+        const char *b = q;
+        while ((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') ||
+               (q > b && (*q == '-' || (k == 0 && (*q == '.' || *q == ':')))))
+            q++;
+        if (q == b || q - b > (k == 0 ? 128 : 63)) return false;
+    }
+    return !*q;
+}
+
 /* v1.57 step 1 (D12): see smt_decide.h */
 int vdp_hook_route(const vdp_policy_t *p, size_t g, char *url, size_t un) {
     if (!vdp_hook_forwards(p) || g >= p->ngw || strncmp(p->gw_url[g], "https://", 8)) return -1;
@@ -2748,6 +2768,33 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
             p->hook_line = lineno;
             continue;
         }
+        /* v1.60 step 1: hook agent-gateway gateway=NAME (docs/security/v1.60-
+         * agent-gateway.md, D13): the one Agent Gateway whose requests this
+         * policy decides */
+        if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "agent-gateway")) {
+            if (!(req_maj > 1 || (req_maj == 1 && req_min >= 60))) {
+                rc = perr(err, errlen, path, lineno, "`hook agent-gateway` needs `require warden 1.60` before it");
+                break;
+            }
+            if (nt != 3 || strncmp(tok[2], "gateway=", 8)) {
+                rc = perr(err, errlen, path, lineno, "need: hook agent-gateway "
+                          "gateway=projects/<project>/locations/<region>/agentGateways/<name>");
+                break;
+            }
+            if (p->hook_line) {
+                rc = perr(err, errlen, path, lineno, "`hook` given twice (line %d)", p->hook_line);
+                break;
+            }
+            if (!hook_gateway_ok(tok[2] + 8)) {
+                rc = perr(err, errlen, path, lineno, "a gateway is projects/<project>/locations/<region>/"
+                          "agentGateways/<name>, in lowercase, as Google Cloud names it");
+                break;
+            }
+            snprintf(p->hook_gateway, sizeof p->hook_gateway, "%s", tok[2] + 8);
+            p->hook_agw = true;
+            p->hook_line = lineno;
+            continue;
+        }
         if (!strcmp(tok[0], "hook") && nt >= 2 && !strcmp(tok[1], "copilot")) {
             if (!(req_maj > 1 || (req_maj == 1 && req_min >= 56))) {
                 rc = perr(err, errlen, path, lineno, "`hook copilot` needs `require warden 1.56` before it");
@@ -2797,7 +2844,8 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
                 rc = perr(err, errlen, path, lineno, "need: hook claude tenant=<organization UUID> (or, from "
                           "1.56, hook copilot tenant=<Entra tenant UUID> app=<application UUID> audience=<URL or UUID>; "
                           "from 1.57, hook chatgpt issuer=<https URL> base=<https URL>; from 1.58, hook gemini "
-                          "issuer=<https URL> base=<https URL> clients=ID,...)");
+                          "issuer=<https URL> base=<https URL> clients=ID,...; from 1.60, hook agent-gateway "
+                          "gateway=<its name>)");
                 break;
             }
             if (p->hook_line) {
@@ -3533,7 +3581,29 @@ static int vdp_policy_load_inner(const char *path, FILE *f, vdp_policy_t *p, cha
         rc = perr(err, errlen, path, p->hook_line, "`hook %s` needs an `mcp gateway` line: the servers "
                   "%s's calls are forwarded to", p->hook_gemini ? "gemini" : "chatgpt",
                   p->hook_gemini ? "Gemini" : "ChatGPT");
-    for (size_t g = 0; rc == 0 && !vdp_hook_forwards(p) && g < p->ngw; g++) {
+    /* v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D4, D8, D13): so
+     * does a `hook agent-gateway` one, for the servers it decides calls to,
+     * each on port 443 (a call to another port is refused). The agent's own
+     * request goes on as it was sent: no credential is put in it, and a rule
+     * may not narrow it. */
+    if (rc == 0 && p->hook_agw) {
+        if (!p->ngw)
+            rc = perr(err, errlen, path, p->hook_line, "`hook agent-gateway` needs an `mcp gateway` line: the "
+                      "servers whose calls it decides");
+        else if (p->ncreds)
+            rc = perr(err, errlen, path, p->creds[0].line, "a credential in a `hook agent-gateway` policy: the "
+                      "agent signs in to the server itself, and VAREK can't add one to its call");
+        for (size_t g = 0; rc == 0 && g < p->ngw; g++)
+            if (p->gw_port[g] != 443)
+                rc = perr(err, errlen, path, p->gw_line[g], "a `hook agent-gateway` policy's servers are on port 443, "
+                          "and this one is on %u", p->gw_port[g]);
+        for (size_t i = 0; rc == 0 && i < p->n; i++)
+            for (int k = 0; rc == 0 && p->rules[i].args && k < p->rules[i].args->n; k++)
+                if (p->rules[i].args->a[k].op == VDP_ARG_DROP || p->rules[i].args->a[k].op == VDP_ARG_SET)
+                    rc = perr(err, errlen, path, p->rules[i].line, "drop or set in a `hook agent-gateway` policy: "
+                              "VAREK allows a call as it was sent, or refuses it");
+    }
+    for (size_t g = 0; rc == 0 && !vdp_hook_gateways(p) && g < p->ngw; g++) {
         bool p80 = !p->proxy_nports, pgw = !p->proxy_nports && p->gw_port[g] == 443;
         for (size_t k = 0; k < p->proxy_nports; k++) {
             if (p->proxy_ports[k] == 80) p80 = true;
@@ -4611,6 +4681,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     size_t cap = len + 64 + 32 + (size_t)VDP_PROXY_MAX_PORTS * 8 + (size_t)VDP_PROXY_MAX_PASS * 280 +
                  (size_t)VDP_MAX_GATEWAYS * (VDP_STR_MAX + 16) + 2 +     /* v1.43: the gateways */
                  64 +                                                    /* v1.55 step 1: the hook line */
+                 VDP_HOOK_GW_MAX + 32 +                                  /* v1.60 step 1: an agent-gateway one */
                  2 * VDP_HOOK_LIST_MAX + VDP_HOOK_AUD_MAX + 256 +        /* v1.56 step 1: a copilot one */
                  2 * VDP_HOOK_AUD_MAX + VDP_HOOK_LIST_MAX + VDP_HOOK_HEADER_MAX + 64;  /* v1.57 step 1: a chatgpt one; v1.58
                                                                                            * step 1: a gemini one fits the two */
@@ -4624,7 +4695,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
     MADD("require warden %d.%d\n", VDP_WARDEN_MAJOR, VDP_WARDEN_MINOR); hdr++;
     if (p->proxy) { MADD(p->proxy_inspect ? "proxy inspect\n" : "proxy on\n"); hdr++; }
     for (size_t g = 0; g < p->ngw; g++) { MADD("mcp gateway %s\n", p->gw_url[g]); hdr++; }  /* v1.43 */
-    if (p->hook_line && !p->hook_copilot && !vdp_hook_forwards(p)) {                  /* v1.55 step 1 */
+    if (p->hook_line && !p->hook_copilot && !vdp_hook_gateways(p)) {                  /* v1.55 step 1 */
         MADD("hook claude tenant=%s\n", p->hook_tenant); hdr++;
     }
     if (p->hook_chatgpt) {                                                        /* v1.57 step 1 */
@@ -4642,6 +4713,7 @@ int vdp_grant_parse(const vdp_policy_t *p, const char *text, size_t len, vdp_gra
         MADD("\n");
         hdr++;
     }
+    if (p->hook_agw) { MADD("hook agent-gateway gateway=%s\n", p->hook_gateway); hdr++; }   /* v1.60 step 1 */
     if (p->hook_copilot) {                                                        /* v1.56 step 1 */
         MADD("hook copilot tenant=%s app=%s audience=%s", p->hook_tenant, p->hook_app, p->hook_aud);
         if (p->hook_envs[0]) MADD(" environments=%s", p->hook_envs);

@@ -454,6 +454,8 @@ int main(int argc, char **argv) {
             printf("hook gemini %s %s %s %s %s %d\n", g_pol.hook_issuer, g_pol.hook_base,
                    g_pol.hook_aud[0] ? g_pol.hook_aud : "-", g_pol.hook_clients,
                    g_pol.hook_user_header[0] ? g_pol.hook_user_header : "-", g_pol.hook_line);
+        else if (g_pol.hook_agw)                                    /* v1.60 step 1 */
+            printf("hook agent-gateway %s %d\n", g_pol.hook_gateway, g_pol.hook_line);
         else if (g_pol.hook_copilot)                                /* v1.56 step 1 */
             printf("hook copilot %s %s %s %s %s %d\n", g_pol.hook_tenant, g_pol.hook_app, g_pol.hook_aud,
                    g_pol.hook_envs[0] ? g_pol.hook_envs : "-", g_pol.hook_agents[0] ? g_pol.hook_agents : "-",
@@ -646,7 +648,7 @@ int main(int argc, char **argv) {
              * launch or connection. */
             const vdp_rule_t *hr = &g_pol.rules[i];
             size_t hhl = strlen(hr->req_host), hsl = sizeof ".hooks.invalid" - 1;
-            if ((!g_pol.hook_line || g_pol.hook_copilot || vdp_hook_forwards(&g_pol)) && hr->kind == VDP_KIND_MCP &&
+            if ((!g_pol.hook_line || g_pol.hook_copilot || vdp_hook_gateways(&g_pol)) && hr->kind == VDP_KIND_MCP &&
                 (!strcmp(hr->req_host, "hooks.invalid") ||
                  (hhl > hsl && !strcmp(hr->req_host + hhl - hsl, ".hooks.invalid")))) {
                 printf("%s:%d: mcp rule can never fire: %s is a Claude Enterprise hook address, and the "
@@ -688,8 +690,9 @@ int main(int argc, char **argv) {
             }
             /* v1.57 step 1 (D2): a `hook chatgpt` policy's calls are on its
              * gateways only: ChatGPT reaches a server through its route
-             * (v1.58 step 1: and Gemini) */
-            if (hr->kind == VDP_KIND_MCP && vdp_hook_forwards(&g_pol) && !on_cop) {
+             * (v1.58 step 1: and Gemini; v1.60 step 1: Agent Gateway's calls
+             * are decided at the servers its policy names) */
+            if (hr->kind == VDP_KIND_MCP && vdp_hook_gateways(&g_pol) && !on_cop) {
                 bool on_gw = false;
                 for (size_t g = 0; g < g_pol.ngw; g++) {
                     size_t ul = strlen(g_pol.gw_url[g]);
@@ -698,7 +701,7 @@ int main(int argc, char **argv) {
                 if (!on_gw) {
                     printf("%s:%d: mcp rule can never fire: a `hook %s` policy's calls are on its "
                            "`mcp gateway` servers only, and this rule names none of them\n", argv[1], hr->line,
-                           g_pol.hook_gemini ? "gemini" : "chatgpt");
+                           g_pol.hook_agw ? "agent-gateway" : g_pol.hook_gemini ? "gemini" : "chatgpt");
                     dead++;
                     continue;
                 }
