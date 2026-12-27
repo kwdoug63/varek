@@ -5,10 +5,12 @@ Run it in Google Cloud Shell, in a Google Cloud project made only for it:
 
     ./probe.py setup   --project varek-agw-probe-NNNN
     ./probe.py run     --project varek-agw-probe-NNNN
+    ./probe.py again   --project varek-agw-probe-NNNN
     ./probe.py cleanup --project varek-agw-probe-NNNN
 
 setup can be run again: it makes only what is missing. run writes
 results-160.json, with no token, account, project ID or project number in it.
+again asks what the first run left open, and writes results-160-2.json.
 cleanup deletes the project, and so everything in it.
 """
 import argparse
@@ -40,6 +42,9 @@ APIS = ("agentidentity agentregistry aiplatform cloudbuild cloudresourcemanager 
 ATTRIBUTES = ["request.host", "request.path", "request.method", "request.mcp_method", "connection.sni",
               "connection.client_cert_spiffe_id", "source.address"]
 SOME_HEADERS = ["content-type", "content-encoding", "traceparent", "mcp-session-id", "x-varek-probe", "x-varek-nonce"]
+SIGNED = "x-goog-iap-egress-jwt-assertion"
+NEEDED = [":authority", ":path", ":method", SIGNED]
+KEYS = "https://www.gstatic.com/iap/verify/public_key-jwk"
 
 
 class Failed(Exception):
@@ -148,12 +153,12 @@ class Probe:
 
     # ---- the pieces ----
 
-    def extension(self, some=False):
+    def extension(self, some=False, headers=None, tries=6):
         d = {"name": "probe-ext", "service": FRONT, "failOpen": False, "timeout": "2s",
              "metadata": {"varek_probe_token": DUMMY, "varek_probe_gateway": self.gw},
              "forwardAttributes": []}
         if some:
-            d["forwardHeaders"] = SOME_HEADERS
+            d["forwardHeaders"] = headers or SOME_HEADERS
         # Google refuses a list that holds one attribute it doesn't know, so each
         # is tried alone, once; what it said is kept for the results
         group, f = ["service-extensions", "authz-extensions"], os.path.join(self.dir, "attributes.json")
@@ -175,7 +180,7 @@ class Probe:
         d["forwardAttributes"] = [a for a, x in self.attributes.items() if x == "accepted"]
         if not d["forwardAttributes"]:
             del d["forwardAttributes"]
-        self.load(group, "probe-ext", d)
+        self.load(group, "probe-ext", d, tries=tries)
 
     def iap(self, dry):
         meta = {"iapPolicyVersion": "V2"}
@@ -191,9 +196,11 @@ class Probe:
             d["httpRules"] = rules
         self.load(["network-security", "authz-policies"], name, d)
 
-    def rules(self):
-        return [{"to": {"operations": [{"hosts": [{"exact": self.url("mcp-a").split("//")[1]}],
-                                        "paths": [{"prefix": "/mcp"}]}]}}]
+    def rules(self, paths=True):
+        o = {"hosts": [{"exact": self.url("mcp-a").split("//")[1]}]}
+        if paths:
+            o["paths"] = [{"prefix": "/mcp"}]
+        return [{"to": {"operations": [o]}}]
 
     def agent(self):
         code, r = self.rest("GET", f"https://{REGION}-aiplatform.googleapis.com/v1/{self.loc}/reasoningEngines")
@@ -290,14 +297,14 @@ class Probe:
             self.retry("agent", self.deploy, tries=3, wait=60)
         say("SETUP DONE")
 
-    def front(self):
+    def front(self, more=""):
         exe = os.path.join(self.dir, "varek-probe")
         sh(["go", "build", "-C", HERE, "-trimpath", "-o", exe, "."], check=True)
         self.retry("the VM's SSH", lambda: self.ssh("true"), tries=10)
         self.ssh("sudo systemctl stop varek-probe 2>/dev/null; rm -f varek-probe", check=False)
         self.g("compute", "scp", exe, f"{VM}:varek-probe", f"--zone={ZONE}", "--tunnel-through-iap")
         unit = (f"[Service]\\nExecStart=/usr/local/bin/varek-probe -listen :443 -name {FRONT} -log {LOG} "
-                f"-mask {self.p},{self.num}\\nRestart=on-failure\\n")
+                f"-mask {self.p},{self.num}{more}\\nRestart=on-failure\\n")
         self.ssh(f"sudo install -m 755 varek-probe /usr/local/bin/varek-probe && printf '{unit}' | "
                  "sudo tee /etc/systemd/system/varek-probe.service >/dev/null && sudo systemctl daemon-reload && "
                  "sudo systemctl start varek-probe && sleep 2 && systemctl is-active varek-probe")
@@ -318,7 +325,7 @@ class Probe:
 
     # ---- the run ----
 
-    def call(self, phase, name, server="mcp-a", path="/mcp", mode=None, tool="echo", http="POST", fill=0, headers=None, **more):
+    def call(self, phase, name, server="mcp-a", path="/mcp", mode=None, tool="echo", http="POST", fill=0, headers=None, scheme=None, **more):
         nonce = secrets.token_hex(8)
         h = {"content-type": "application/json", "accept": "application/json, text/event-stream",
              "authorization": "Bearer " + DUMMY, "mcp-protocol-version": "2025-11-25", "x-varek-nonce": nonce,
@@ -326,7 +333,10 @@ class Probe:
         if mode:
             h["x-varek-probe"] = mode
         h.update(headers or {})
-        spec = dict(more, url=self.url(server) + path, method=http, headers=h, fill=fill)
+        url = self.url(server) + path
+        if scheme:
+            url = scheme + url[url.index("://"):]
+        spec = dict(more, url=url, method=http, headers=h, fill=fill)
         if http == "POST":
             spec["body"] = json.dumps({"jsonrpc": "2.0", "id": nonce, "method": "tools/call", "params": {
                 "name": tool, "arguments": {"note": "probe-original", "fill": "FILL" if fill else ""}}})
@@ -364,7 +374,7 @@ class Probe:
     def header_sent(self, nonce, name):
         """Did the probe get this header, on the call with this nonce?"""
         for e in self.probe_log():
-            hs = {h["name"].lower(): h["value"] for h in e.get("headers", [])}
+            hs = {h["name"].lower(): h["value"] for h in e.get("headers") or []}
             if e["event"] == "request_headers" and hs.get("x-varek-nonce") == nonce:
                 return name in hs
         return None
@@ -451,8 +461,95 @@ class Probe:
         self.save(log, json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else r.stderr[-800:])
         say(f"RUN DONE: {self.results()}")
 
+    def keys(self):
+        """Google's published keys for IAP's signed headers. They are public."""
+        with urllib.request.urlopen(KEYS, timeout=60) as r:
+            return r.read().decode()
+
+    def again(self):
+        """What the first run left open: a header list that still names the
+        server, who the signed header names, other spellings of the host, the
+        time a call gains and the largest body."""
+        a = self.agent()
+        if not a:
+            raise Failed("no agent: run setup first")
+        self.agent_name, self.calls, self.waits, self.described, self.name = a["name"], [], {}, {}, "results-160-2.json"
+        say("the logging service, with Google's published keys")
+        f = os.path.join(self.dir, "keys.json")
+        with open(f, "w") as h:
+            h.write(self.keys())
+        with open(f) as h:
+            self.described["published_key_ids"] = [k.get("kid") for k in json.load(h)["keys"]]
+        self.g("compute", "scp", f, f"{VM}:keys.json", f"--zone={ZONE}", "--tunnel-through-iap")
+        self.ssh("sudo install -m 644 keys.json /etc/varek-probe-keys.json")
+        self.front(f" -keys /etc/varek-probe-keys.json -agent {a['spec']['effectiveIdentity']}")
+        before, began = len(self.probe_log()), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+        say("the policy names the host alone, and the header list names the server")
+        self.iap(dry=True)
+        self.policy("probe-iap-policy", "probe-iap", "REQUEST_AUTHZ")
+        self.policy("probe-policy", "probe-ext", "CONTENT_AUTHZ", self.rules(paths=False))
+        took, said = list(NEEDED), {}
+        try:
+            self.extension(some=True, headers=SOME_HEADERS + NEEDED, tries=2)
+        except Failed as e:
+            said["all"], took = str(e)[-500:], []
+            for n in NEEDED:
+                try:
+                    self.extension(some=True, headers=SOME_HEADERS + [n], tries=1)
+                    took.append(n)
+                except Failed as e:
+                    said[n] = str(e)[-500:]
+            self.extension(some=True, headers=SOME_HEADERS + took)
+        self.described["headers_accepted"], self.described["headers_refused"] = took, said
+
+        P = "6 a header list that names the server"
+        self.until("every path is asked about", lambda: self.call(P, "refuse, another path", path="/other", mode="refuse")["probe_answered"])
+        if took:
+            self.until("the list arrives", lambda: self.header_sent(self.call(P, "plain")["nonce"], took[0]) is True)
+        self.call(P, "refuse", mode="refuse")
+        self.call(P, "the agent sends its own signed header", headers={SIGNED: "probe.forged.header"})
+
+        P = "7 other spellings of the server"
+        host = self.url("mcp-a").split("//")[1]
+        for what, v in (("capitals", host.upper()), ("port 443", host + ":443"), ("a dot at the end", host + "."),
+                        ("a dot and port 443", host + ".:443")):
+            self.call(P, "Host in " + what if what == "capitals" else "Host with " + what, headers={"host": v})
+            self.call(P, "to b, Host a, " + what, server="mcp-b", headers={"host": v})
+        for path in ("/mcp/", "//mcp", "/MCP", "/%6dcp", "/other", "/mcp?a=1"):
+            self.call(P, "path " + path, path=path)
+        self.call(P, "without TLS", scheme="http")
+
+        P = "8 time"
+        for i in range(15):
+            self.call(P, f"asked {i + 1}")
+            self.call(P, f"not asked {i + 1}", server="mcp-b")
+
+        P = "9 size"
+        for n in (900_000, 1_040_000, 1_100_000, 2_000_000):
+            self.call(P, f"{n} bytes", fill=n)
+
+        log = self.probe_log()[before:]
+        asked = {h["value"] for e in log for h in e.get("headers") or [] if h["name"].lower() == "x-varek-nonce"}
+        for c in self.calls:
+            c["asked"] = c["nonce"] in asked
+            if "mcp-a" in str(c["got"]) and c["reached_server"] and not c["asked"]:
+                say(f"NOTE: {c['phase']}: {c['call']}: reached the server and the service wasn't asked")
+        for n, args in {
+            "extension": ("service-extensions", "authz-extensions", "describe", "probe-ext", f"--location={REGION}"),
+            "policy": ("network-security", "authz-policies", "describe", "probe-policy", f"--location={REGION}"),
+        }.items():
+            r = self.g(*args, "--format=json", check=False)
+            self.described[n] = json.loads(r.stdout) if r.returncode == 0 else r.stderr[-800:]
+        r = self.g("logging", "read", f'resource.type="networkservices.googleapis.com/Gateway" AND timestamp>="{began}" '
+                   'AND httpRequest.requestUrl:"run.app"', "--limit=300", "--format=json", check=False)
+        self.save(log, json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else r.stderr[-800:])
+        say(f"RUN DONE: {self.results()}")
+
+    name = "results-160.json"
+
     def results(self):
-        return os.path.join(os.path.expanduser("~"), "results-160.json")
+        return os.path.join(os.path.expanduser("~"), self.name)
 
     def save(self, log=None, gateway_log=None):
         if not hasattr(self, "hide"):
@@ -504,14 +601,14 @@ def clean(v, hide, key=""):
     v = re.sub(r"ya29\.[\w.-]+", "<token>", v)
     v = re.sub(r"x{200,}", "<fill>", v)
     v = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", lambda m: m[0] if m[0].startswith("10.61.") else "<address>", v)
-    if key in ("text", "traceparent", "nonce", "sha256", "timestamp", "receiveTimestamp", "insertId", "time"):
+    if key in ("text", "latency", "traceparent", "nonce", "sha256", "timestamp", "receiveTimestamp", "insertId", "time"):
         return v
     return re.sub(r"\d{6,}", lambda m: f"<{len(m[0])} digits>", v)
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("what", choices=["setup", "run", "cleanup"])
+    a.add_argument("what", choices=["setup", "run", "again", "cleanup"])
     a.add_argument("--project", required=True)
     o = a.parse_args()
     if not re.fullmatch(PREFIX + r"[a-z0-9-]{1,14}", o.project):

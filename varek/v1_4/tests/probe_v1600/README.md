@@ -7,7 +7,7 @@ Step 0 of [`docs/security/v1.60-agent-gateway.md`](../../../../docs/security/v1.
 | `main.go` | The service: Envoy's `ext_proc` over TLS. It writes the shape of each message to a log and passes everything on, or fails in the way a request asks for |
 | `server.py` | An MCP test server that answers with what reached it. Two copies run on Google Cloud Run |
 | `agent/` | An agent for Google's Agent Runtime. It has no model: it sends the request it is told to send |
-| `probe.py` | Sets it all up in a Google Cloud project made only for it, runs the calls, writes `results-160.json`, and deletes the project |
+| `probe.py` | Sets it all up in a Google Cloud project made only for it, runs the calls, writes `results-160.json` (and, for `again`, `results-160-2.json`), and deletes the project |
 | `rehearse.py` | The whole run on one machine, with a real Envoy in the gateway's place |
 
 In Google Cloud Shell:
@@ -18,6 +18,10 @@ In Google Cloud Shell:
 
 ```bash
 ./probe.py run --project varek-agw-probe-NNNN
+```
+
+```bash
+./probe.py again --project varek-agw-probe-NNNN
 ```
 
 ```bash

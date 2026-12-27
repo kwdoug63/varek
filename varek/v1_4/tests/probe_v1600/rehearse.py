@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Runs probe.py's whole run here, without Google Cloud: a real Envoy stands in
+"""Runs both of probe.py's runs here, without Google Cloud: a real Envoy stands in
 for Agent Gateway, with its ext_proc filter in the mode Google's pages name.
 
-    ./rehearse.py /path/to/envoy
+    ./rehearse.py /path/to/envoy [run] [again]
 
 It shows that the probe, the test server, the agent and the script work, and
 what plain Envoy does in each case. What Google's gateway does is for the live
@@ -76,7 +76,7 @@ def config(st):
     def routes(c):
         if st["iap"] == "enforce":
             return [{"match": {"prefix": "/"}, "direct_response": {"status": 403}}]
-        r = [{"match": {"prefix": "/mcp"}, "route": {"cluster": c, "timeout": "60s"}}] if c == "mcp-a" else []
+        r = [{"match": {"prefix": st["path"]}, "route": {"cluster": c, "timeout": "60s"}}] if c == "mcp-a" else []
         return r + [{"match": {"prefix": "/"}, "route": {"cluster": c, "timeout": "60s"}, "typed_per_filter_config": off}]
 
     proc = {"@type": ext + "ext_proc.v3.ExternalProcessor", "message_timeout": "2s", "failure_mode_allow": False,
@@ -87,7 +87,7 @@ def config(st):
                                 "request_body_mode": "FULL_DUPLEX_STREAMED", "response_body_mode": "FULL_DUPLEX_STREAMED",
                                 "request_trailer_mode": "SEND", "response_trailer_mode": "SEND"}}
     if st["some"]:
-        proc["forward_rules"] = {"allowed_headers": {"patterns": [{"exact": h} for h in probe.SOME_HEADERS]}}
+        proc["forward_rules"] = {"allowed_headers": {"patterns": [{"exact": h} for h in st["some"]]}}
     hcm = {"@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
            "stat_prefix": "in", "route_config": {"virtual_hosts": [
                {"name": n, "domains": [f"127.0.0.1:{PORTS[n]}"], "routes": routes("mcp-" + n)} for n in "ab"]},
@@ -118,14 +118,21 @@ class Here(probe.Probe):
     def __init__(self):
         super().__init__("varek-agw-probe-here")
         self.dir, self._num, self.hide = TMP, "123456789012", ["varek-agw-probe-here", "123456789012"]
-        self.st = {"iap": "dry", "some": False}
+        self.st = {"iap": "dry", "some": None, "path": "/mcp"}
         self.live = None
 
     def url(self, name):
         return f"http://127.0.0.1:{PORTS[name[-1]]}"
 
     def results(self):
-        return f"{TMP}/results.json"
+        return f"{TMP}/{self.name}"
+
+    def keys(self):
+        return '{"keys": []}'
+
+    def front(self, more=""):
+        stop("front")
+        self.ssh("is-active")
 
     def gateway(self):
         if self.live != self.st:
@@ -140,7 +147,9 @@ class Here(probe.Probe):
         if name == "probe-iap":
             self.st["iap"] = "dry" if "iamEnforcementMode" in doc["metadata"] else "enforce"
         if name == "probe-ext":
-            self.st["some"] = "forwardHeaders" in doc
+            self.st["some"] = doc.get("forwardHeaders")
+        if name == "probe-policy":
+            self.st["path"] = "/mcp" if "paths" in doc["httpRules"][0]["to"]["operations"][0] else "/"
         self.gateway()
 
     def g(self, *args, **kw):
@@ -158,7 +167,7 @@ class Here(probe.Probe):
 
     def rest(self, method, url, body=None):
         if method == "GET":
-            return 200, {"reasoningEngines": [{"displayName": "varek-probe-agent", "name": "here", "spec": {}}]}
+            return 200, {"reasoningEngines": [{"displayName": "varek-probe-agent", "name": "here", "spec": {"effectiveIdentity": "here"}}]}
         return 200, {"output": getattr(agent.root_agent, body["classMethod"])(**json.loads(json.dumps(body["input"])))}
 
 
@@ -170,7 +179,10 @@ def main():
         up(PORTS[n])
     h = Here()
     try:
-        h.run()
+        for what in sys.argv[2:] or ("run", "again"):
+            if what == "again":
+                h.ssh("is-active")
+            getattr(h, what)()
     finally:
         for n in list(KIDS):
             stop(n)

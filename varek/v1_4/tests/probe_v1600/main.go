@@ -68,7 +68,44 @@ var (
 	secrets = regexp.MustCompile(`(?i)authorization|cookie|token|jwt|assertion|secret|dpop|api-?key`)
 	traces  = map[string]bool{"traceparent": true, "x-cloud-trace-context": true, "x-request-id": true, "x-varek-nonce": true}
 	masks   []string
+	keys    = map[string]*ecdsa.PublicKey{} // -keys, by key ID
+	agentID string                          // -agent
 )
+
+func loadKeys(b []byte) error {
+	var d struct {
+		Keys []struct{ Kid, Kty, Crv, X, Y string }
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return err
+	}
+	for _, k := range d.Keys {
+		x, err1 := base64.RawURLEncoding.DecodeString(k.X)
+		y, err2 := base64.RawURLEncoding.DecodeString(k.Y)
+		if k.Kty != "EC" || k.Crv != "P-256" || err1 != nil || err2 != nil {
+			continue
+		}
+		p := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}
+		if _, err := p.ECDH(); err == nil { // a point on the curve
+			keys[k.Kid] = p
+		}
+	}
+	return nil
+}
+
+// signature says whether one of the published keys signed this ES256 token.
+func signature(kid string, p []string) string {
+	k := keys[kid]
+	if k == nil {
+		return "its key isn't in the published file"
+	}
+	b, err := base64.RawURLEncoding.DecodeString(p[2])
+	sum := sha256.Sum256([]byte(p[0] + "." + p[1]))
+	if err != nil || len(b) != 64 || !ecdsa.Verify(k, sum[:], new(big.Int).SetBytes(b[:32]), new(big.Int).SetBytes(b[32:])) {
+		return "wrong"
+	}
+	return "right"
+}
 
 func mask(s string) string {
 	for _, m := range masks {
@@ -103,7 +140,22 @@ func tokenShape(v string) any {
 	}
 	sort.Strings(names)
 	d["jwt_claims"] = names
-	for _, k := range []string{"iss", "aud", "sub"} {
+	if len(keys) > 0 && h["alg"] == "ES256" {
+		kid, _ := h["kid"].(string)
+		d["jwt_kid"], d["jwt_signature"] = mask(kid), signature(kid, p)
+	}
+	if x, ok := c["iam_principal"].(string); ok && agentID != "" {
+		d["jwt_names_the_agent"] = strings.HasSuffix(x, agentID)
+	}
+	if x, ok := c["additional_claims"].(map[string]any); ok {
+		more := []string{}
+		for k := range x {
+			more = append(more, mask(k))
+		}
+		sort.Strings(more)
+		d["jwt_additional_claims"] = more
+	}
+	for _, k := range []string{"iss", "aud", "sub", "azp", "iam_principal"} {
 		if x, ok := c[k]; ok {
 			b, _ := json.Marshal(x)
 			d["jwt_"+k] = mask(string(b))
@@ -463,10 +515,21 @@ func main() {
 	name := flag.String("name", "probe.varek-probe.internal", "name in the self-signed certificate")
 	path := flag.String("log", "probe.jsonl", "file to add the JSON lines to")
 	m := flag.String("mask", "", "names to mask, separated by commas")
+	kf := flag.String("keys", "", "file with Google's published keys (JWKS), to check signed headers with")
+	flag.StringVar(&agentID, "agent", "", "the agent's identity, to compare with the one a signed header names")
 	flag.Parse()
 	for _, v := range strings.Split(*m, ",") {
 		if v != "" {
 			masks = append(masks, v)
+		}
+	}
+	if *kf != "" {
+		b, err := os.ReadFile(*kf)
+		if err == nil {
+			err = loadKeys(b)
+		}
+		if err != nil {
+			log.Fatal(err)
 		}
 	}
 	var err error
