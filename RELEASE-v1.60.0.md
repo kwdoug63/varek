@@ -88,7 +88,8 @@ Policies that ran under 1.59.0 run the same, and decide the same. To have Agent 
 - **`make test-varek-extproc`:** the service's own tests.
 - **The other four platforms' suites:** `make test-v1580` (Gemini Enterprise) 359 checks, `make test-v1570` (ChatGPT) 271, `make test-v1560` (Copilot Studio) 204, `make test-v1550` (Claude Enterprise) 191. All passing.
 - **Older suites** (the 32 named in v1.58.0's notes): all pass, except one check that this machine can't run: `test-v1350`'s langgraph check (Python is under `/usr/local` here, which the plan refuses to allow). `test-v1420` failed one check beside other suites, because its run ended 2 seconds after the second try it waits for. The run is now 8 seconds longer, and it passed under the same load.
-- **`make test-cli`:** 499 passed, 25 skipped, and one that waits: Google's own engine hasn't run the parser on the new Agent Gateway sample yet. *To come before the release.*
+- **`make test-cli`:** 500 passed, 25 skipped.
+- **Google's own engine** ran the Google SecOps parser on all 222 sample events on December 27, 2026, 38 of them from Agent Gateway, each with the event expected.
 - **The shared soak's harness, for six minutes:** `soak_check: PASS`, all twelve runs. Run L is new, below.
 - **Run L alone, for 24 minutes** (D14; Envoy, `varek-extproc`, the Warden, and an agent's turn a second): `soak_check_l: PASS`. Over 1,440 turns:
   - 5,706 requests were each matched to their records by the signed header's SHA-256: 3,327 allowed, 2,379 refused. The server got the 3,327 and no other call to those servers.
