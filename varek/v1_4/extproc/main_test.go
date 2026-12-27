@@ -493,10 +493,16 @@ func TestNoCallIsLeftBehind(t *testing.T) {
 		}
 		cancel()
 	}
+	r.quiet()
+}
+
+// quiet waits for the calls to end, so that the log is whole.
+func (r *rig) quiet() {
+	r.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for r.svc.open.Load() > 0 {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d calls are still there", r.svc.open.Load())
+			r.t.Fatalf("%d calls are still there", r.svc.open.Load())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -510,10 +516,15 @@ func TestARotatedSecret(t *testing.T) {
 	if m, err := r.open(first(nil, true)).Recv(); err != nil || m.GetImmediateResponse() == nil {
 		t.Fatal("the previous secret:", m, err)
 	}
+	r.open(first(nil, true)).Recv()
 	c2 := c
 	c2.secrets = c.secrets[:1]
 	r.conf.Store(&c2)
 	noPermission(t, r.open(first(nil, true)), codes.PermissionDenied)
+	r.quiet()
+	if n := strings.Count(r.log.String(), `"event":"old_secret"`); n != 1 {
+		t.Fatalf("the old secret's use was logged %d times in a minute", n)
+	}
 }
 
 func TestOnlyTheServicesCertificate(t *testing.T) {

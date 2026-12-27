@@ -33,6 +33,7 @@ type request struct {
 	flags                                uint32
 	method, authority, path, tok, gwName string
 	head, body                           []byte
+	scheme                               string // what the gateway wrote, when it isn't https; not sent to the Warden
 }
 
 func (r *request) message(until time.Time) []byte {

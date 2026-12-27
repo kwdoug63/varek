@@ -463,7 +463,10 @@ tail -40 /var/tmp/sweep.out
 
 ### Test VM: the soak's trial (6 minutes)
 
-Only once the sweep's table has printed:
+Only once the sweep's table has printed. From v1.60.0 the soak also needs Go,
+`python3-yaml`, and docker or Envoy itself, and the build is
+`make -C varek/v1_4 all varek-extproc tests/v1281_sub`
+([what it needs](../../tests/soak_shared/README.md)). For the version above:
 
 ```bash
 cd /opt/varek-test

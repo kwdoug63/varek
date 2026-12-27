@@ -42,8 +42,6 @@
 #
 #   test_v1600.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
-# Envoy 1.40.0: envoyproxy/envoy:distroless-v1.40.0
-ENVOY_IMAGE=envoyproxy/envoy@sha256:23b72ac1fa94908b2ca7ebf194cc6083cd0d4913210c7d7453e4b2008ca26c84
 VDP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 CERT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 WARDEN="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
@@ -191,14 +189,9 @@ fi
 
 echo
 ENVOY="${VAREK_ENVOY:-}"
-if [ "$ENVOY" = image ]; then
-    ENVOY="$OUT/envoy"
-    if c="$(docker create "$ENVOY_IMAGE" 2> "$OUT/docker.log")" && docker cp "$c:/usr/local/bin/envoy" "$ENVOY" > /dev/null; then
-        docker rm "$c" > /dev/null
-    else
-        flunk "Envoy could not be taken from its image: $(tail -3 "$OUT/docker.log")"
-        ENVOY=
-    fi
+if [ -n "$ENVOY" ] && ! ENVOY="$("$HERE/tests/v1600_envoy.sh" "$OUT" "$ENVOY" 2> "$OUT/envoy.err")"; then
+    flunk "no Envoy: $(tail -3 "$OUT/envoy.err")"
+    ENVOY=
 fi
 if [ -n "${AGP:-}" ] && [ -n "$ENVOY" ] && [ -x "$HERE/varek-extproc" ] && python3 -I -c 'import yaml' 2>/dev/null; then
     mkdir -p "$OUT/ext"; chmod 755 "$OUT/ext"

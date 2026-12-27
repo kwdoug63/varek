@@ -19,7 +19,6 @@ import concurrent.futures
 import gzip
 import hashlib
 import http.client
-import http.server
 import json
 import os
 import secrets
@@ -29,13 +28,13 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from v1560_standins import tls_pair  # noqa: E402
+from v1600_envoy import BIG, Mcp, mcp_server, write_config  # noqa: E402
 from v1600_standins import GWN, HOST, S1, S2, WHO, Keys  # noqa: E402
 
 WARDEN, EXTPROC, ENVOY, OUT = (os.path.abspath(x) for x in sys.argv[1:5])
@@ -110,63 +109,7 @@ def up(p):
         return False
 
 
-# ---------------------------------------------------------------- the MCP server
-
-class Mcp(http.server.BaseHTTPRequestHandler):
-    """Notes each request, and answers by the tool's name"""
-    protocol_version = "HTTP/1.1"
-    got = []
-
-    def log_message(self, *a):
-        pass
-
-    def body(self):
-        if "chunked" not in (self.headers.get("transfer-encoding") or "").lower():
-            return self.rfile.read(int(self.headers.get("content-length") or 0))
-        b = b""
-        while True:
-            k = int(self.rfile.readline().split(b";")[0], 16)
-            if not k:
-                while self.rfile.readline().strip():
-                    pass
-                return b
-            b += self.rfile.read(k)
-            self.rfile.readline()
-
-    def do_POST(self):
-        b = self.body()
-        self.got.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()},
-                         "len": len(b), "sha": hashlib.sha256(b).hexdigest()})
-        try:
-            tool = json.loads(b)["params"]["name"]
-        except (ValueError, KeyError, TypeError):
-            tool = ""
-        if tool == "get_stream":
-            self.send_response(200)
-            self.send_header("content-type", "text/event-stream")
-            self.send_header("transfer-encoding", "chunked")
-            self.end_headers()
-            for i in range(4):
-                e = b"data: %d\n\n" % i
-                self.wfile.write(b"%x\r\n%s\r\n" % (len(e), e))
-                self.wfile.flush()
-                time.sleep(0.3)
-            self.wfile.write(b"0\r\n\r\n")
-            return
-        out = BIG if tool == "get_big" else json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"ok": True}}).encode()
-        self.send_response(500 if tool == "get_error" else 200)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(out)))
-        self.end_headers()
-        self.wfile.write(out)
-
-    do_GET = do_DELETE = do_PUT = do_POST
-
-
-BIG = b'{"jsonrpc":"2.0","id":7,"result":"' + os.urandom(1500000).hex().encode() + b'"}'
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mcp)
-srv.daemon_threads = True
-threading.Thread(target=srv.serve_forever, daemon=True).start()
+srv = mcp_server()
 
 # ---------------------------------------------------------------- the pieces
 
@@ -246,66 +189,10 @@ def front(*more):
     return until(lambda: up(P["front"]))
 
 
-def envoy_config():
-    """Envoy as Agent Gateway, from the files made for Google Cloud"""
-    with open(os.path.join(FILES, "varek-extension.yaml")) as fh:
-        ext = yaml.safe_load(fh)
-    with open(os.path.join(FILES, "varek-policy.yaml")) as fh:
-        pol = yaml.safe_load(fh)
-    t = "type.googleapis.com/envoy.extensions."
-    fl = t + "filters.http."
-    ns = f"com.google.authz_extension.projects/acme-prod/locations/us-central1/authzExtensions/{ext['name']}"
-    off = {"envoy.filters.http.ext_proc": {"@type": fl + "ext_proc.v3.ExtProcPerRoute", "disabled": True}}
-
-    def cluster(name, p, tls=False):
-        c = {"name": name, "type": "STATIC", "connect_timeout": "2s", "load_assignment": {"cluster_name": name, "endpoints": [
-            {"lb_endpoints": [{"endpoint": {"address": {"socket_address": {"address": "127.0.0.1", "port_value": p}}}}]}]}}
-        if tls:         # like Google's gateway, it doesn't check the certificate
-            c["transport_socket"] = {"name": "tls", "typed_config": {
-                "@type": t + "transport_sockets.tls.v3.UpstreamTlsContext", "sni": ext["service"]}}
-            c["typed_extension_protocol_options"] = {"envoy.extensions.upstreams.http.v3.HttpProtocolOptions": {
-                "@type": t + "upstreams.http.v3.HttpProtocolOptions",
-                "explicit_http_config": {"http2_protocol_options": {}}}}
-        return c
-
-    to = {"cluster": "mcp", "timeout": "60s"}
-    routes = [{"match": {"prefix": "/", "headers": [{"name": ":authority", "string_match": {
-        "prefix": h["prefix"], "ignore_case": h["ignoreCase"]}}]}, "route": to}
-        for h in pol["httpRules"][0]["to"]["operations"][0]["hosts"]]
-    routes.append({"match": {"prefix": "/"}, "route": to, "typed_per_filter_config": off})
-    proc = {"@type": fl + "ext_proc.v3.ExternalProcessor", "message_timeout": ext["timeout"],
-            "failure_mode_allow": ext["failOpen"], "grpc_service": {"envoy_grpc": {"cluster_name": "front"}, "timeout": "60s"},
-            "metadata_options": {"forwarding_namespaces": {"untyped": [ns]}},
-            "forward_rules": {"allowed_headers": {"patterns": [{"exact": h} for h in ext["forwardHeaders"]]}},
-            "processing_mode": {"request_header_mode": "SEND", "response_header_mode": "SEND",
-                                "request_body_mode": "FULL_DUPLEX_STREAMED", "response_body_mode": "FULL_DUPLEX_STREAMED",
-                                "request_trailer_mode": "SEND", "response_trailer_mode": "SEND"}}
-    hcm = {"@type": t + "filters.network.http_connection_manager.v3.HttpConnectionManager", "stat_prefix": "in",
-           "use_remote_address": True, "http_protocol_options": {"enable_trailers": True},
-           "route_config": {"virtual_hosts": [{"name": "all", "domains": ["*"], "routes": routes}]},
-           "http_filters": [
-               {"name": "envoy.filters.http.set_metadata", "typed_config": {"@type": fl + "set_metadata.v3.Config", "metadata": [
-                   {"metadata_namespace": ns, "value": ext["metadata"]}]}},
-               {"name": "envoy.filters.http.ext_proc", "typed_config": proc},
-               {"name": "envoy.filters.http.router", "typed_config": {"@type": fl + "router.v3.Router"}}]}
-
-    def listener(name):
-        ch = {"filters": [{"name": "hcm", "typed_config": hcm}]}
-        if name == "tls":
-            ch["transport_socket"] = {"name": "tls", "typed_config": {
-                "@type": t + "transport_sockets.tls.v3.DownstreamTlsContext", "common_tls_context": {"tls_certificates": [
-                    {"certificate_chain": {"filename": CERT}, "private_key": {"filename": CERT}}]}}}
-        return {"name": name, "address": {"socket_address": {"address": "127.0.0.1", "port_value": P[name]}},
-                "filter_chains": [ch]}
-    return {"static_resources": {"listeners": [listener("tls"), listener("plain")],
-                                 "clusters": [cluster("mcp", srv.server_port), cluster("front", P["front"], True)]}}
-
-
 def envoy():
     stop("envoy")
     c = os.path.join(OUT, "envoy.json")
-    with open(os.open(c, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-        json.dump(envoy_config(), fh)
+    write_config(c, FILES, CERT, P, srv.server_port, P["front"])
     start("envoy", [ENVOY, "-c", c, "--use-dynamic-base-id", "--concurrency", "2", "-l", "warning"])
     return until(lambda: up(P["tls"]) and up(P["plain"]), 30)
 

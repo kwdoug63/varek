@@ -6,8 +6,9 @@
 # identity provider through the relay, from v1.48.0, an MCP call's
 # arguments, from v1.51.0, caps on grants (run D), from v1.55.0, Claude
 # Enterprise's hooks (run H), from v1.56.0, Copilot Studio's threat
-# detection (run I), from v1.57.0, ChatGPT's custom MCP servers (run J) and,
-# from v1.58.0, Gemini Enterprise's (run K): eleven runs of the Warden side by
+# detection (run I), from v1.57.0, ChatGPT's custom MCP servers (run J),
+# from v1.58.0, Gemini Enterprise's (run K) and, from v1.60.0, the calls
+# Google's Agent Gateway asks about (run L): twelve runs of the Warden side by
 # side for 24 hours, then soak_check.py judges them.
 #
 #   A  (v1.28.1, v1.31.0) an agent on behalf of a user whose token the
@@ -101,13 +102,26 @@
 #      Google Cloud Run service that asks for the organization's Google ID
 #      token; its bad tokens seven in turn, and every hundredth turn another
 #      Google customer's ID token and none.
+#   L  (v1.60.0) the calls Google's Agent Gateway asks about (soak_l.sh): a
+#      real Envoy, set up from the files `varek hooks check` writes for Google
+#      Cloud, asks varek-extproc, and it asks the Warden; agent_l.py, a stand-in
+#      for an Agent Runtime agent, sends each turn a call of a rotation of five
+#      and one whose signed header isn't good; every tenth turn a step_up call
+#      soak_approver.py approves, 16 calls at once, one without TLS and one
+#      that hangs up; every hundredth the requests VAREK refuses unread; the
+#      extension's secret and Google's keys changed half-way through. The OCSF
+#      export follows its stream.
 #
 # Run as root on the droplet, from a checkout with the Warden and the test
-# program built (make -C varek/v1_4 all tests/v1281_sub), with
-# python3-cryptography, openssl and git installed:
+# program built (make -C varek/v1_4 all varek-extproc tests/v1281_sub: varek-extproc
+# needs Go), with python3-cryptography, python3-yaml, openssl and git installed,
+# and docker or --envoy for run L:
 #
 #   sudo varek/v1_4/tests/soak_shared/soak.sh [--hours 24] [--interval 60] [--out DIR] [--sign-key KEY]
-#       [--sign-key-pub FILE] [--require-hardware-key] [--check-only]
+#       [--sign-key-pub FILE] [--require-hardware-key] [--envoy image|PATH] [--check-only]
+#
+# --envoy says where run L gets Envoy: a program, or image (the default), taken
+# with docker from Envoy's published image (tests/v1600_envoy.sh).
 #
 # --sign-key KEY signs runs A, D, E, F and G (B and C sign with their own
 # `varek init` key): a key file, or (v1.49) a key held in a device, a pkcs11:
@@ -119,13 +133,13 @@
 # --check-only redoes the steps after the runs (C's draft, then soak_check.py)
 # on a finished soak's DIR.
 #
-# It writes DIR/{a,b,c,d,e,f,g,h}/ and, at the end, DIR/report.txt. It holds the
+# It writes DIR/{a,b,c,d,e,f,g,h,i,j,k,l}/ and, at the end, DIR/report.txt. It holds the
 # terminal for the whole run: start it with setsid nohup (see README.md).
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 V14="$(cd "$HERE/../.." && pwd)"
-HOURS=24 INTERVAL=60 OUT="" KEY="" KEYPUB="" RHK=0 CHECK_ONLY=0
+HOURS=24 INTERVAL=60 OUT="" KEY="" KEYPUB="" RHK=0 CHECK_ONLY=0 ENVOY=image
 while [ $# -gt 0 ]; do
     case "$1" in
         --hours) HOURS="$2"; shift 2 ;;
@@ -134,6 +148,7 @@ while [ $# -gt 0 ]; do
         --sign-key) KEY="$2"; shift 2 ;;
         --sign-key-pub) KEYPUB="$2"; shift 2 ;;
         --require-hardware-key) RHK=1; shift ;;
+        --envoy) ENVOY="$2"; shift 2 ;;
         --check-only) CHECK_ONLY=1; shift ;;
         *) echo "unknown option $1"; exit 2 ;;
     esac
@@ -160,10 +175,13 @@ rm -f "$LOCK"                                # left by a soak that is gone (kill
 ( set -o noclobber; echo $$ > "$LOCK" ) 2> /dev/null ||
     { echo "soak.sh: another soak took $LOCK as this one started: wait for its report, then start again"; exit 2; }
 trap unlock EXIT
-for b in warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
-    [ -x "$V14/$b" ] || { echo "soak.sh: build first: make -C $V14 all tests/v1281_sub"; exit 2; }
+for b in warden warden-proxy warden-secrets warden-notify warden-hooks varek-extproc tools/vdp_cert_check tools/vdp_check tools/varek_keygen tests/v1281_sub; do
+    [ -x "$V14/$b" ] || { echo "soak.sh: build first: make -C $V14 all varek-extproc tests/v1281_sub"; exit 2; }
 done
 python3 -c 'import cryptography' 2>/dev/null || { echo "soak.sh: needs python3-cryptography (apt-get install -y python3-cryptography)"; exit 2; }
+python3 -c 'import yaml' 2>/dev/null || { echo "soak.sh: run L needs python3-yaml (apt-get install -y python3-yaml)"; exit 2; }
+[ "$CHECK_ONLY" = 1 ] || [ "$ENVOY" != image ] || command -v "${DOCKER:-docker}" > /dev/null ||
+    { echo "soak.sh: run L needs Envoy: docker (or DOCKER=podman), to take it from its image, or --envoy PATH"; exit 2; }
 for c in openssl git; do command -v "$c" > /dev/null || { echo "soak.sh: needs $c (apt-get install -y $c)"; exit 2; }; done
 CGM="$(awk '$3 == "cgroup2" { print $2; exit }' /proc/self/mounts)"
 [ -n "$CGM" ] || { echo "soak.sh: needs cgroup v2 (the sub-agents and the MCP servers run in control groups)"; exit 2; }
@@ -568,8 +586,8 @@ GOPTS=(--dns-server "127.0.0.1:$DP" --trust-bundle "$OUT/a/bundle.pem")
 "$V14/warden" "$POLG" "${GOPTS[@]}" --check-startup > "$OUT/g/check.out" 2>&1 ||
     { cat "$OUT/g/check.out"; echo "soak.sh: run G's Warden would not start"; exit 1; }
 
-# --- the eleven runs -------------------------------------------------------------
-echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G to K), A revoked by its user's token $LEAD s before the end, into $OUT"
+# --- the twelve runs -------------------------------------------------------------
+echo "soak.sh: $HOURS h, a turn every $INTERVAL s (every tenth a probe in A and B, a deferral timing out in D, a granted send in E, a denial in F, an approved call in G to L), A revoked by its user's token $LEAD s before the end, into $OUT"
 T0=$(date +%s)
 # run H (v1.55.0): its own script, which can also run alone (soak_h.sh)
 "$HERE/soak_h.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/h" ${KEY:+--sign-key "$KEY"} \
@@ -587,6 +605,10 @@ WJ=$!
 "$HERE/soak_k.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/k" ${KEY:+--sign-key "$KEY"} \
     > "$OUT/k.out" 2>&1 &
 WK=$!
+# run L (v1.60.0): its own script too (soak_l.sh)
+"$HERE/soak_l.sh" --hours "$HOURS" --interval "$INTERVAL" --out "$OUT/l" --envoy "$ENVOY" ${KEY:+--sign-key "$KEY"} \
+    > "$OUT/l.out" 2>&1 &
+WL=$!
 env -i PATH=/usr/bin:/bin "$V14/warden" "$POLA" "${WOPTS[@]}" -- \
     /usr/bin/python3 "$AG/agent_a.py" --interval "$INTERVAL" --seconds "$SECS" --port "$PS" --dir "$AG" --store "$S/mt" \
     > "$OUT/a/agent.jsonl" 2> "$OUT/a/verdicts.log" &
@@ -663,13 +685,15 @@ wait "$WH"; RH=$?
 wait "$WI"; RI=$?
 wait "$WJ"; RJ=$?
 wait "$WK"; RK=$?
+wait "$WL"; RL=$?
 wait "$WAP" "$WEP" "$WFP" "$WGP" 2>/dev/null
-echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI, J exit $RJ, K exit $RK)"
+echo "soak.sh: the runs finished (A exit $RA, B exit $RB, C exit $RC, D exit $RD, E exit $RE, F exit $RF, G exit $RG, H exit $RH, I exit $RI, J exit $RJ, K exit $RK, L exit $RL)"
 # a run of its own script that failed says why in its own output
 [ "$RH" = 0 ] || tail -20 "$OUT/h.out"
 [ "$RI" = 0 ] || tail -20 "$OUT/i.out"
 [ "$RJ" = 0 ] || tail -20 "$OUT/j.out"
 [ "$RK" = 0 ] || tail -20 "$OUT/k.out"
+[ "$RL" = 0 ] || tail -20 "$OUT/l.out"
 for _ in $(seq 60); do kill -0 "$WO" 2>/dev/null || break; sleep 1; done
 kill "$WO" 2>/dev/null
 
