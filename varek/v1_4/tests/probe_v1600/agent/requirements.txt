@@ -1,0 +1,2 @@
+google-cloud-aiplatform[agent_engines]==2.13.0
+httpx==0.28.1
