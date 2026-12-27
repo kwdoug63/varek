@@ -105,7 +105,7 @@ systemctl daemon-reload && systemctl enable --now varek-agentgw-warden varek-age
 ```
 
 - `varek-agentgw-warden` runs the Warden **in the dry run** (`--dry-run`), as shipped. Its stream goes to `/var/lib/varek/agentgw/hooks.PID.jsonl`, with a new segment each UTC day. To sign it, add `--sign-key FILE`.
-- `varek-agentgw-front` runs the service on port 443 as `varek-agentgw`. It makes its own TLS certificate each time it starts. Google's gateway doesn't check the certificate, so another one would add nothing there.
+- `varek-agentgw-front` runs the service on port 443 as `varek-agentgw`. It makes its own TLS certificate each time it starts, and writes it, without the key, to `/run/varek-agentgw-front/cert.pem` for `varek hooks check`. Google's gateway doesn't check the certificate, so another one would add nothing there.
 
 ## 4. The network
 
@@ -172,7 +172,7 @@ varek hooks check --platform agent-gateway authz.varek.internal --policy /etc/va
 
 It does two things.
 
-**It asks the running service three questions**, as the gateway would: a call without the secret must end in an error, one from another gateway must be refused, and one with the right gateway must be answered in time. If the host itself can't look the name up, add `--connect 127.0.0.1:443`.
+**It asks the running service three questions**, as the gateway would: a call without the secret must end in an error, one from another gateway must be refused, and one with the right gateway must be answered in time. If the host itself can't look the name up, add `--connect 127.0.0.1:443`. The check sends the secret only to a service that shows the certificate in `/run/varek-agentgw-front/cert.pem`. To run it on another host, copy that file there and name it with `--ca-file`.
 
 **It writes the files Google Cloud imports**, and prints the command for each:
 
