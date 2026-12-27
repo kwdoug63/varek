@@ -59,7 +59,7 @@ FLOW_SRC  := $(V1_7_DIR)/plan_dataflow.c $(V1_7_DIR)/plan_dataflow_adapter.c \
 
 BINS := warden warden-proxy warden-secrets warden-notify warden-hooks target_demo bench_target tools/vdp_check tools/vdp_cert_check tools/varek_keygen tools/bench_workload
 
-.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 test-v1511 test-v1520 test-v1530 test-v1540 test-v1550 test-v1560 test-v1570 test-v1580 test-v1600 test-tables test-proxy-ca fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer fuzz-time fuzz-time-libfuzzer fuzz-hooks-front nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
+.PHONY: all deps deps-check deps-check-ssl preflight install uninstall test-cli clean run-demo run-bench run-bench-v14 run-plan-demo run-conformance check-kernel test-lifecycle test-v112 test-v1121 test-v1122 test-v1123 test-v1124 test-v1130 test-v1140 test-v1150 test-v1160 test-v1161 test-v1162 test-v1410 test-v1420 test-v1430 test-v1460 test-v1470 test-v1480 test-v1490 test-v1500 test-v1510 test-v1511 test-v1520 test-v1530 test-v1540 test-v1550 test-v1560 test-v1570 test-v1580 test-v1600 test-tables test-proxy-ca fips-acceptance test-v1170 test-v1180 test-v1190 test-v1200 test-v1210 test-v1211 test-v1240 test-v1250 test-v1260 test-v1261 test-v1270 test-v1271 test-v1280 test-v1281 test-v1290 test-v1310 test-v1311 test-v1320 test-v1321 test-v1340 test-v1350 test-v1300 test-v1300-oflags test-varek-k8s test-varek-chart sweep-v1340 test-v1340-kind test-v1340-apiserver varek-nri varek-admission varek-svid varek-extproc test-varek-extproc test-node-json test-mcp-json fuzz-mcp-args fuzz-mcp-args-libfuzzer fuzz-grant fuzz-grant-libfuzzer fuzz-time fuzz-time-libfuzzer fuzz-hooks-front nfc-tables latency-v1260 latency-v1261 latency-v1270 latency-v1281 latency-v1290 latency-v1310 latency-v1420 latency-v1460 latency-v1480 latency-v1490 fuzz-proxy-parse fuzz-proxy-parse-libfuzzer crosscheck crosscheck-profiles harness video-v112
 
 all: $(BINS)
 
@@ -458,7 +458,7 @@ test-v1580: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tool
 # v1.60.0: the calls Google's Agent Gateway asks VAREK about
 # (docs/security/v1.60-agent-gateway.md); step 1, the grammar and the Warden
 test-v1600: warden warden-hooks warden-secrets tools/vdp_check tools/vdp_cert_check
-	@sudo ./tests/test_v1600.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
+	@sudo VAREK_ENVOY="$(VAREK_ENVOY)" ./tests/test_v1600.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
 # root): it refuses to run off FIPS mode, and writes its evidence to OUT.
@@ -705,6 +705,14 @@ varek-admission:
 # v1.36 step 6 (D5): the pod's SVID from the node's SPIRE agent, for the node agent
 varek-svid:
 	cd k8s && go build -o ../varek-svid ./cmd/varek-svid
+
+# v1.60 step 2: the service Google's Agent Gateway asks (extproc/, Go), one
+# static program; the warden decides (--decide-hooks)
+varek-extproc:
+	cd extproc && CGO_ENABLED=0 go build -trimpath -o ../varek-extproc .
+
+test-varek-extproc:
+	@cd extproc && test -z "$$(gofmt -l .)" && go vet ./... && go test -count=1 ./...
 
 test-varek-k8s: warden warden-secrets varek-svid
 	@cd k8s && test -z "$$(gofmt -l .)" && go vet ./... && VAREK_WARDEN="$(CURDIR)/warden" VAREK_SVID_BIN="$(CURDIR)/varek-svid" go test -count=1 ./...

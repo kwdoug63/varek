@@ -21,7 +21,6 @@ cryptography package, apart from the C verifier in warden-secrets.
 """
 import atexit
 import hashlib
-import http.server
 import json
 import os
 import re
@@ -31,27 +30,14 @@ import struct
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from v1560_standins import b64, tls_pair  # noqa: E402
+from v1600_standins import GWN, HOST, ISS, S1, S2, U1, WHO, Keys  # noqa: E402
 
 WARDEN = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
 MAGIC, AGW = 0x314B4857, 16
-GWN = "projects/acme-prod/locations/us-central1/agentGateways/egress-1"
-HOST = "crm-mcp.example.com"
-S1 = f"https://{HOST}/mcp"
-S2 = "https://docs-mcp.example.com/v1/mcp"
-U1 = f"https://{HOST}:443/mcp"
-ISS = "https://cloud.google.com/iap-egress"
-WHO = ("principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/"
-       "locations/us-central1/reasoningEngines/1234567890123456789")
 SD = tempfile.mkdtemp(prefix="v1600s.")
 os.chmod(SD, 0o711)
 
@@ -67,55 +53,6 @@ def check(label, ok, why=""):
     else:
         failed = True
         print(f"  FAIL   {label}" + (f": {str(why)[:1500]}" if why else ""))
-
-
-class Keys:
-    """Google's published keys: k1 and k2 at first; .published may change"""
-
-    def __init__(self, d):
-        os.makedirs(d, exist_ok=True)
-        self.keys = {k: ec.generate_private_key(ec.SECP256R1()) for k in ("k1", "k2", "k3", "rogue")}
-        self.published = ["k1", "k2"]
-        self.hits = 0
-        self.code = 200
-        me = self
-
-        class H(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def do_GET(self):
-                me.hits += 1
-                body = json.dumps({"keys": [me.jwk(k) for k in me.published]}).encode()
-                self.send_response(me.code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.srv.daemon_threads = True
-        self.srv.socket = tls_pair(d, "keys").wrap_socket(self.srv.socket, server_side=True)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-        self.url = f"https://localhost:{self.srv.server_port}/iap/verify/public_key-jwk"
-        self.conf = os.path.join(d, "conf")
-        with open(self.conf, "w") as f:
-            f.write(f"oidc_ca = {os.path.join(d, 'ca.pem')}\n")
-        os.chmod(self.conf, 0o600)
-
-    def jwk(self, k):
-        p = self.keys[k].public_key().public_numbers()
-        return {"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": k,
-                "x": b64(p.x.to_bytes(32, "big")), "y": b64(p.y.to_bytes(32, "big"))}
-
-    def sign(self, aud=S1, key="k1", kid=None, alg="ES256", drop=(), **kw):
-        t = int(time.time())
-        c = {"additional_claims": {}, "aud": aud, "azp": "agent", "exp": t + 600, "iam_principal": WHO, "iat": t,
-             "iss": ISS, **kw}
-        c = {k: v for k, v in c.items() if k not in drop}
-        si = b64(json.dumps({"alg": alg, "kid": kid or key, "typ": "JWT"}).encode()) + "." + b64(json.dumps(c).encode())
-        r, s = decode_dss_signature(self.keys[key].sign(si.encode(), ec.ECDSA(hashes.SHA256())))
-        return si + "." + b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
 
 K = Keys(os.path.join(OUT, "keys"))
@@ -597,7 +534,7 @@ for lab, msg in (
         ("a header length over its limit", frame(struct.pack("<6I16s328s", 0, 0, 19, 4, 70000, 0, b"POST", GWN.encode()),
                                                  b"x" * 80000)),
         ("a header's length that overflows", frame(struct.pack("<6I16s328s", 0, 0xffffffff, 19, 4, 32, 0, b"POST", GWN.encode()), rest)),
-        ("an unknown flag", frame(struct.pack("<6I16s328s", 2, 0, len(HOST), 4, len(CT), 0, b"POST", GWN.encode()), rest)),
+        ("an unknown flag", frame(struct.pack("<6I16s328s", 8, 0, len(HOST), 4, len(CT), 0, b"POST", GWN.encode()), rest)),
         ("a name with no end", frame(struct.pack("<6I16s328s", 0, 0, len(HOST), 4, len(CT), 0, b"POST", b"p" * 328), rest)),
         ("a body with the over-limit flag", frame(struct.pack("<6I16s328s", 1, 0, len(HOST), 4, len(CT), 0, b"POST", GWN.encode()), rest)),
         ("a message cut short", frame(good, rest, ln=len(good) + len(rest) + 50)), ("nothing", b"")):
@@ -606,6 +543,15 @@ for lab, msg in (
 nr = len([1 for x_ in h.recs() if x_.get("event") == "agent_gateway_request"])
 check("... and the Warden goes on deciding, with no record of any of them", h.ask() == LET and
       h.last()[0].get("agent_gateway_request") == nr + 1 == 5, f"{nr}")
+h.stop()
+
+h = Hooks("flags", M)
+for lab, fl, rule, words in (("sent without TLS", 2, "agent_gateway_scheme", "it was not sent over TLS (https)"),
+                             ("with trailers", 4, "agent_gateway_trailers", "it has trailers, which VAREK does not read")):
+    a = h.ask(mflags=fl)
+    q, d = h.last()
+    check(f"step 2: a request {lab} is refused, undecided, with status 403", rpc_err(a, 403, words) and q["rule"] == rule and
+          "decision" not in q, f"{a} {q}")
 h.stop()
 
 GEM = pol("claude", "allow mcp https://platform.hooks.invalid/ tools/call web_search\n",
@@ -626,12 +572,12 @@ hc.wait(15)
 
 h = Hooks("dry", M, "--dry-run")
 a = [h.ask(rpc("delete_all")), h.ask(b"nope"), h.ask(auth="other.example.com"), h.ask(method="GET"),
-     h.ask(auth=HOST + ":8443"), h.ask(over=True), h.ask(rpc("pay"))]
+     h.ask(auth=HOST + ":8443"), h.ask(over=True), h.ask(rpc("pay")), h.ask(mflags=2), h.ask(mflags=4)]
 qs = [r_ for r_ in h.recs() if r_.get("event") == "agent_gateway_request"]
 ds = [r_ for r_ in h.recs() if r_.get("action") == "net.mcp"]
 check("D10: a dry run lets every request on", all(x_ == LET for x_ in a) and h.ev("run_start").get("dry_run") is True, a)
 check("... its records saying what would have been refused, and why",
-      len(qs) == 7 and all(x_["answer"] == "allowed" and x_["dry_run"] is True and x_["status"] == 0 and x_.get("why") for x_ in qs) and
+      len(qs) == 9 and all(x_["answer"] == "allowed" and x_["dry_run"] is True and x_["status"] == 0 and x_.get("why") for x_ in qs) and
       [x_["rule"] for x_ in qs][1:6] == ["mcp_unreadable", "agent_gateway_server", "agent_gateway_method",
                                          "agent_gateway_address", "max_body"] and
       len(ds) == 4 and all(x_["decision_final"] == "DENY" and x_.get("enforced") is False for x_ in ds), f"{qs} {ds}")

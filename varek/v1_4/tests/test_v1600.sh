@@ -24,8 +24,19 @@
 #      fetch, a stopped or dead warden-secrets not stopping the Warden; a
 #      grant approved and used; a dry run; messages no front would send.
 #
+#   6. to 9. step 2 (tests/v1600_extproc.py, as root): varek-extproc between a
+#      real Envoy, in the mode Google's gateway uses, and a real Warden.
+#      varek hooks check --platform agent-gateway and the files it writes for
+#      Google Cloud, which Envoy is then set up from; the calls, whole and
+#      refused; every way VAREK can fail, each an error with nothing at the
+#      server; a dry run. They need varek-extproc (make varek-extproc) and
+#      Envoy: VAREK_ENVOY=PATH, or VAREK_ENVOY=image, which takes it from the
+#      image below with docker.
+#
 #   test_v1600.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
+# Envoy 1.40.0: envoyproxy/envoy:distroless-v1.40.0
+ENVOY_IMAGE=envoyproxy/envoy@sha256:23b72ac1fa94908b2ca7ebf194cc6083cd0d4913210c7d7453e4b2008ca26c84
 VDP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 CERT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 WARDEN="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
@@ -160,6 +171,28 @@ if [ -n "${AGP:-}" ]; then
     [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1600_agentgw.py did not finish"; }
 else
     skip "sections 2 to 5 (they need root, ./warden, warden-hooks and warden-secrets built, and the cryptography package)"
+fi
+
+echo
+ENVOY="${VAREK_ENVOY:-}"
+if [ "$ENVOY" = image ]; then
+    ENVOY="$OUT/envoy"
+    if c="$(docker create "$ENVOY_IMAGE" 2> "$OUT/docker.log")" && docker cp "$c:/usr/local/bin/envoy" "$ENVOY" > /dev/null; then
+        docker rm "$c" > /dev/null
+    else
+        flunk "Envoy could not be taken from its image: $(tail -3 "$OUT/docker.log")"
+        ENVOY=
+    fi
+fi
+if [ -n "${AGP:-}" ] && [ -n "$ENVOY" ] && [ -x "$HERE/varek-extproc" ] && python3 -I -c 'import yaml' 2>/dev/null; then
+    mkdir -p "$OUT/ext"; chmod 755 "$OUT/ext"
+    python3 -I "$HERE/tests/v1600_extproc.py" "$WARDEN" "$HERE/varek-extproc" "$ENVOY" "$OUT/ext" > "$OUT/ext.log" 2>&1; r=$?
+    grep -v '^v1600_extproc:' "$OUT/ext.log"
+    k="$(sed -n 's/^v1600_extproc: \([0-9]*\) checks.*/\1/p' "$OUT/ext.log")"
+    n=$((n + ${k:-0}))
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1600_extproc.py did not finish"; }
+else
+    skip "sections 6 to 9 (they need what 2 to 5 do, varek-extproc built, PyYAML, and VAREK_ENVOY)"
 fi
 
 [ "$fail" = 0 ] && echo "test_v1600: all $n passed" || echo "test_v1600: FAILED ($n checks)"

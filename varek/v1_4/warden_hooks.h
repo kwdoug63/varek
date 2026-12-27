@@ -234,13 +234,17 @@ _Static_assert(sizeof(struct wh_gpt_meta) == 144, "struct wh_gpt_meta is the fro
  *   warden-secrets, never here. */
 #define WH_F_AGW          16u
 #define WH_MAGIC_AGW      0x31474157u    /* "WAG1" */
-#define WH_AGW_OVER       1u             /* meta.flags: the body is over the front's limit and was not sent */
+/* meta.flags */
+#define WH_AGW_OVER       1u             /* the body is over the front's limit and was not sent */
+#define WH_AGW_PLAIN      2u             /* v1.60 step 2: the agent called without TLS, or the gateway doesn't say */
+#define WH_AGW_TRAILERS   4u             /* v1.60 step 2: the request has trailers, which the Warden isn't shown */
+#define WH_AGW_FLAGS      7u
 #define WH_AGW_BODY_MAX   (1u << 20)     /* D7 */
 #define WH_AGW_AUTH_MAX   512
 #define WH_AGW_PATH_MAX   8192
 #define WH_AGW_HEAD_MAX   65536
 struct wh_agw_meta {
-    uint32_t flags;                      /* WH_AGW_OVER, or 0 */
+    uint32_t flags;                      /* WH_AGW_* */
     uint32_t token_len;                  /* at most WH_CP_TOKEN_MAX */
     uint32_t auth_len;                   /* at most WH_AGW_AUTH_MAX */
     uint32_t path_len;                   /* at most WH_AGW_PATH_MAX */

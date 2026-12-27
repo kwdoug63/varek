@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MIT
+# VAREK v1.60: the service Google's Agent Gateway asks about each tool call
+# (varek-extproc, docs/security/v1.60-agent-gateway.md). It compares the
+# secret in the extension's metadata, holds each request until it is whole,
+# and hands it to the Warden (varek-agentgw-warden) over
+# /run/varek-agentgw/warden.sock. If the Warden allows it, it returns the same
+# bytes to the gateway; if not, it answers the agent with the refusal. It
+# makes no decision, and holds no token or credential.
+#
+# It listens on port 443 of every address: a firewall rule has to let only
+# the gateway's network attachment reach it (D6).
+#
+# Install:  cp varek-extproc /opt/varek/        (make varek-extproc builds it)
+#           (umask 077; openssl rand -hex 32 > /etc/varek/agentgw.secret)
+#           chown varek-agentgw /etc/varek/agentgw.secret
+#           cp tools/systemd/varek-agentgw-front.service /etc/systemd/system/
+#           systemctl daemon-reload && systemctl enable --now varek-agentgw-front
+# Another secret: keep the old file as agentgw.secret.old, write the new one,
+# systemctl reload varek-agentgw-front, import the extension again with the
+# new secret, then delete the old file and reload once more.
+[Unit]
+Description=VAREK front for Google's Agent Gateway
+After=network.target varek-agentgw-warden.service
+Wants=varek-agentgw-warden.service
+
+[Service]
+Type=simple
+User=varek-agentgw
+Group=varek-agentgw
+LogsDirectory=varek-agentgw
+LogsDirectoryMode=0750
+ExecStart=/opt/varek/varek-extproc -listen :443 -warden-socket /run/varek-agentgw/warden.sock \
+    -secret /etc/varek/agentgw.secret -previous-secret /etc/varek/agentgw.secret.old \
+    -deadline-ms 1000 -log /var/log/varek-agentgw/front.jsonl
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=1
+UMask=0077
+NoNewPrivileges=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+MemoryMax=1G
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=-/run/varek-agentgw
+
+[Install]
+WantedBy=multi-user.target
