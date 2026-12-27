@@ -37,3 +37,9 @@ varek/v1_4/schemas/ocsf-1.9.0/schema.json is part of the OCSF 1.9.0 schema
 compiler and cut down to the classes VAREK exports; it is licensed under the
 Apache License 2.0, whose text and the project's NOTICE are kept beside it.
 The tests check VAREK's OCSF events against it.
+
+varek/v1_4/tests/vendored holds files the tests use: containerd.service of
+containerd 2.3.7 (https://github.com/containerd/containerd) and Kubernetes
+1.31.0's JSON schemas (https://github.com/yannh/kubernetes-json-schema), both
+licensed under the Apache License 2.0, whose texts and containerd's NOTICE are
+kept beside them.
