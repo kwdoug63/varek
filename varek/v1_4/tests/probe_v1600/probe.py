@@ -229,6 +229,21 @@ class Probe:
                                "minInstances": 1, "maxInstances": 1}}}
 
     def setup(self):
+        self.network()
+        say("the logging service's VM")
+        self.vm("debian-13", "debian-cloud", "e2-small")
+        self.front()
+        self.servers()
+        self.agent_gateway()
+        say("the policies: IAP in dry run, and the probe on mcp-a")
+        self.iap(dry=True)
+        self.policy("probe-iap-policy", "probe-iap", "REQUEST_AUTHZ")
+        self.extension()
+        self.policy("probe-policy", "probe-ext", "CONTENT_AUTHZ", self.rules())
+        self.agents()
+        say("SETUP DONE")
+
+    def network(self):
         say("Google APIs")
         self.g("services", "enable", *[a + ".googleapis.com" for a in APIS])
         say("network")
@@ -250,12 +265,14 @@ class Probe:
                    "--visibility=private", f"--networks={NET}")
         if not self.g("dns", "record-sets", "list", "--zone=probe-zone", f"--name={FRONT}.", "--format=value(name)").stdout.strip():
             self.g("dns", "record-sets", "create", FRONT + ".", "--zone=probe-zone", "--type=A", "--ttl=60", f"--rrdatas={VM_IP}")
-        say("the logging service's VM")
+
+    def vm(self, family, project, machine):
         if not self.exists("compute", "instances", "describe", VM, f"--zone={ZONE}"):
-            self.g("compute", "instances", "create", VM, f"--zone={ZONE}", "--machine-type=e2-small",
-                   "--image-family=debian-13", "--image-project=debian-cloud", "--subnet=probe-sub-vm", "--no-address",
+            self.g("compute", "instances", "create", VM, f"--zone={ZONE}", f"--machine-type={machine}",
+                   f"--image-family={family}", f"--image-project={project}", "--subnet=probe-sub-vm", "--no-address",
                    f"--private-network-ip={VM_IP}", "--no-service-account", "--no-scopes", "--tags=probe")
-        self.front()
+
+    def servers(self):
         say("two test servers on Google Cloud Run")
         with open(os.path.join(HERE, "server.py"), "rb") as h:
             code = base64.b64encode(h.read()).decode()
@@ -269,6 +286,8 @@ class Probe:
         if not self.exists("agent-registry", "services", "describe", "mcp-a", f"--location={REGION}"):
             self.g("agent-registry", "services", "create", "mcp-a", f"--location={REGION}", "--display-name=varek-probe-mcp-a",
                    "--mcp-server-spec-type=no-spec", f"--interfaces=url={self.url('mcp-a')}/mcp,protocolBinding=JSONRPC")
+
+    def agent_gateway(self):
         say("the gateway")
         sa = f"serviceAccount:service-{self.num}@gcp-sa-agentgateway.iam.gserviceaccount.com"
         sh(["gcloud", "workload-identity", "service-agents", "generate", "--service=networkservices.googleapis.com",
@@ -289,15 +308,11 @@ class Probe:
                 "name": GATEWAY, "protocols": ["MCP"], "googleManaged": {"governedAccessPath": "AGENT_TO_ANYWHERE"},
                 "agentConnectivityTemplate": f"projects/{self.num}/locations/{REGION}/agentConnectivityTemplates/{TEMPLATE}",
                 "registries": [f"//agentregistry.googleapis.com/{self.loc}"]})
-        say("the policies: IAP in dry run, and the probe on mcp-a")
-        self.iap(dry=True)
-        self.policy("probe-iap-policy", "probe-iap", "REQUEST_AUTHZ")
-        self.extension()
-        self.policy("probe-policy", "probe-ext", "CONTENT_AUTHZ", self.rules())
+
+    def agents(self):
         say("the agent (this takes several minutes)")
         if not self.agent():
             self.retry("agent", self.deploy, tries=3, wait=60)
-        say("SETUP DONE")
 
     def front(self, more=""):
         exe = os.path.join(self.dir, "varek-probe")
@@ -327,7 +342,8 @@ class Probe:
 
     # ---- the run ----
 
-    def call(self, phase, name, server="mcp-a", path="/mcp", mode=None, tool="echo", http="POST", fill=0, headers=None, scheme=None, **more):
+    def call(self, phase, name, server="mcp-a", path="/mcp", mode=None, tool="echo", http="POST", fill=0, headers=None, scheme=None,
+             rpc=None, **more):
         nonce = secrets.token_hex(8)
         h = {"content-type": "application/json", "accept": "application/json, text/event-stream",
              "authorization": "Bearer " + DUMMY, "mcp-protocol-version": "2025-11-25", "x-varek-nonce": nonce,
@@ -340,7 +356,7 @@ class Probe:
             url = scheme + url[url.index("://"):]
         spec = dict(more, url=url, method=http, headers=h, fill=fill)
         if http == "POST":
-            spec["body"] = json.dumps({"jsonrpc": "2.0", "id": nonce, "method": "tools/call", "params": {
+            spec["body"] = rpc if isinstance(rpc, str) else json.dumps(dict(rpc, jsonrpc="2.0", id=nonce)) if rpc else json.dumps({"jsonrpc": "2.0", "id": nonce, "method": "tools/call", "params": {
                 "name": tool, "arguments": {"note": "probe-original", "fill": "FILL" if fill else ""}}})
         t0 = time.time()
         for i in range(10):
@@ -358,10 +374,14 @@ class Probe:
         out["reached_server"] = '\\"server\\"' in text or '"server"' in text
         out["probe_answered"] = "VAREK probe: refused." in text
         self.calls.append(out)
+        self.judge(out)
         say(f"{phase}: {name}: agent query {code}, status {g.get('status', g.get('error', '-'))}, "
             f"server {'reached' if out['reached_server'] else 'not reached'}")
         self.save()
         return out
+
+    def judge(self, out):
+        """for the live run (live.py)"""
 
     def until(self, what, test, minutes=12):
         end = time.time() + minutes * 60 - paused
