@@ -67,16 +67,24 @@ one). A flow policy is not carried here: it checks a plan, and the stand-in
 gives no pod a plan (test_v1340.sh sections 9 and 13, and the kind run,
 carry them).
 
+A start that hangs: a suite gives most a limit (timeout 60) and then kills
+the stand-in. While one runs, its watchdog writes what its processes are
+doing to $VAREK_SWEEP_STALLS/SUITE.CALL every 10 s, keeping the last two
+snapshots (snapshot(), below). They stay only if the call is killed.
+
 Environment (set by tests/v1340_sweep.sh): VAREK_SWEEP_DIR (its own
 directory: hostroot, a bind of / with no submounts; ovl, a tmpfs),
 VAREK_SWEEP_WARDEN, VAREK_SWEEP_LAUNCHER, VAREK_SWEEP_RUNC, VAREK_SWEEP_LOG,
-VAREK_SWEEP_SUITE."""
+VAREK_SWEEP_SUITE, VAREK_SWEEP_STALLS (a directory any user may write in; or
+none)."""
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import pwd
 import re
+import select
 import shutil
 import signal
 import stat
@@ -96,6 +104,7 @@ LAUNCHER = ENV.get("VAREK_SWEEP_LAUNCHER", "")
 RUNC = ENV.get("VAREK_SWEEP_RUNC", "runc")
 LOG = ENV.get("VAREK_SWEEP_LOG", "")
 SUITE = ENV.get("VAREK_SWEEP_SUITE", "-")
+EVERY = 10          # s between two snapshots of a call that still runs
 
 CARRIED = {"--sign-key", "--anchor", "--checkpoint-every",      # the node agent's own (D8)
            "--secrets-conf", "--secrets-as", "--secrets-bin"}   # v1.36 step 4: warden-secrets', as on a host
@@ -191,6 +200,94 @@ def groups_of(spec, gid):
         return [g for g in os.getgrouplist(spec, gid) if g != gid]
     except (KeyError, OSError):
         return []
+
+
+def snapshot(into, top, inv, cg, argv, secs):
+    """what a call's processes are doing, into a new directory INTO: its own
+    (TOP's descendants, its supervisors', its container's), each thread with
+    the system call it is in and the kernel function it sleeps in; its
+    cgroup's state; the node agent's log and the streams so far. It only
+    reads. No process's environment is written: a suite's holds its stand-in
+    credentials."""
+    def rd(p, d=""):
+        try:
+            with open(p, "rb") as f:
+                return f.read(1 << 20).decode(errors="replace").strip()
+        except OSError as e:
+            return d or "(%s)" % e.strerror
+    kids, streams = {}, os.path.join(inv, "streams")
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        st = rd("/proc/%s/stat" % p, "-").rpartition(")")[2].split()
+        if len(st) > 1:
+            kids.setdefault(st[1], []).append(p)
+    names = sorted(os.listdir(streams)) if os.path.isdir(streams) else []
+    want = [str(top)] + [x.rsplit(".", 2)[1] for x in names if x.endswith(".jsonl")]
+    groups = [d for d, _, _ in os.walk(cg)]
+    for d in groups:
+        want += rd(os.path.join(d, "cgroup.procs"), "-").split()
+    seen = []
+    while want:
+        p = want.pop(0)
+        if p.isdigit() and p not in seen and p != str(os.getpid()) and os.path.exists("/proc/" + p):
+            seen.append(p)
+            want = kids.get(p, []) + want
+    os.makedirs(into)
+    with open(os.path.join(into, "state.txt"), "w") as f:
+        f.write("%s, %d s after its start: %s\n" % (SUITE, secs, " ".join(argv)))
+        for d in groups:
+            f.write("cgroup %s: %s; freeze %s\n" % (d, rd(d + "/cgroup.events").replace("\n", ", "), rd(d + "/cgroup.freeze")))
+        for p in seen:
+            f.write("\npid %s: %s\n" % (p, rd("/proc/%s/cmdline" % p).replace("\0", " ")[:400]))
+            try:
+                tids = sorted(os.listdir("/proc/%s/task" % p), key=int)
+            except OSError:
+                tids = []
+            for t in tids:
+                d = "/proc/%s/task/%s/" % (p, t)
+                st = rd(d + "stat", "-").rpartition(")")[2].split()
+                f.write("  thread %s (%s) state %s, parent %s, wchan %s, syscall %s\n" % (
+                    t, rd(d + "comm"), *(st[:2] if len(st) > 1 else "??"), rd(d + "wchan"), rd(d + "syscall")))
+                f.write("".join("    %s\n" % x for x in rd(d + "stack").splitlines()))
+            fds = []
+            try:
+                for n in sorted(os.listdir("/proc/%s/fd" % p), key=int):
+                    fds.append("%s=%s" % (n, os.readlink("/proc/%s/fd/%s" % (p, n))))
+            except OSError:
+                pass
+            f.write("  files: %s\n" % " ".join(fds)[:4000])
+    for src, name in [(os.path.join(inv, "agent.log"), "agent.log")] + [(os.path.join(streams, x), x) for x in names]:
+        try:
+            shutil.copyfile(src, os.path.join(into, name))
+        except OSError:
+            pass
+
+
+def watch(fd, end, stall, *what):
+    """the watchdog's wait for finish() (a byte on FD: True) or for the
+    stand-in to be killed (the pipe's end: False), a snapshot each EVERY s
+    until then. Kept if the call was signalled, or killed."""
+    t0, kept, signalled = time.time(), [], False
+    while True:
+        if stall and not signalled and not select.select([fd], [], [], EVERY)[0]:
+            into = os.path.join(stall, "%gs" % round(time.time() - t0, 1))
+            try:
+                snapshot(into, *what, time.time() - t0)
+                kept.append(into)
+                if len(kept) > 2:
+                    shutil.rmtree(kept.pop(0), ignore_errors=True)
+            except Exception as e:           # evidence only: the call goes on
+                shutil.rmtree(into, ignore_errors=True)
+                with contextlib.suppress(OSError):
+                    with open(os.path.join(stall, "no-snapshot.txt"), "a") as f:
+                        f.write("%s\n" % e)
+            continue
+        b = os.read(fd, 1)
+        if b == b"s":                        # a signal: what follows is the call's end, not the hang
+            signalled = True
+            continue
+        if stall and b == end and not signalled:
+            shutil.rmtree(stall, ignore_errors=True)
+        return b == end
 
 
 def main():
@@ -447,6 +544,7 @@ def main():
         # thread, waiting on runc, then finishes (waiting here too would
         # deadlock on the wait's lock)
         got.append(signum)
+        os.write(watch_w, b"s")
         subprocess.run([RUNC, "--root", state, "kill", cid, "KILL"], capture_output=True)
         if proc is None:
             finish(128 + signum)
@@ -548,10 +646,12 @@ def main():
     # Step 8 review (S5): only then: after an end of the stand-in's own
     # (finish), the supervisors have ended and their pids may be another's
     watch_r, watch_w = os.pipe()
+    top, stall = os.getpid(), ENV.get("VAREK_SWEEP_STALLS") and os.path.join(ENV["VAREK_SWEEP_STALLS"], "%s.%s" % (SUITE, n))
     if os.fork() == 0:
         os.setsid()
         os.close(watch_w)
-        if os.read(watch_r, 1) == b"k":      # finish() said so; EOF: the stand-in was killed
+        # finish() said so, or not: the stand-in was killed
+        if watch(watch_r, b"k", stall, top, inv, os.path.join(CGROUP, "pod" + n), sys.argv[1:]):
             os._exit(0)
         for p in os.listdir(streams) if os.path.isdir(streams) else []:
             if p.endswith(".jsonl"):
