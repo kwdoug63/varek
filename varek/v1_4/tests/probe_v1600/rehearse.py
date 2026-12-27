@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Runs both of probe.py's runs here, without Google Cloud: a real Envoy stands in
+"""Runs probe.py's three runs here, without Google Cloud: a real Envoy stands in
 for Agent Gateway, with its ext_proc filter in the mode Google's pages name.
 
-    ./rehearse.py /path/to/envoy [run] [again]
+    ./rehearse.py /path/to/envoy [run] [again] [third]
 
 It shows that the probe, the test server, the agent and the script work, and
 what plain Envoy does in each case. What Google's gateway does is for the live
@@ -179,8 +179,8 @@ def main():
         up(PORTS[n])
     h = Here()
     try:
-        for what in sys.argv[2:] or ("run", "again"):
-            if what == "again":
+        for what in sys.argv[2:] or ("run", "again", "third"):
+            if what != "run":
                 h.ssh("is-active")
             getattr(h, what)()
     finally:

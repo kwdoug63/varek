@@ -6,11 +6,13 @@ Run it in Google Cloud Shell, in a Google Cloud project made only for it:
     ./probe.py setup   --project varek-agw-probe-NNNN
     ./probe.py run     --project varek-agw-probe-NNNN
     ./probe.py again   --project varek-agw-probe-NNNN
+    ./probe.py third   --project varek-agw-probe-NNNN
     ./probe.py cleanup --project varek-agw-probe-NNNN
 
 setup can be run again: it makes only what is missing. run writes
 results-160.json, with no token, account, project ID or project number in it.
 again asks what the first run left open, and writes results-160-2.json.
+third tries the host rule that again showed is needed (results-160-3.json).
 cleanup deletes the project, and so everything in it.
 """
 import argparse
@@ -341,8 +343,13 @@ class Probe:
             spec["body"] = json.dumps({"jsonrpc": "2.0", "id": nonce, "method": "tools/call", "params": {
                 "name": tool, "arguments": {"note": "probe-original", "fill": "FILL" if fill else ""}}})
         t0 = time.time()
-        code, r = self.rest("POST", f"https://{REGION}-aiplatform.googleapis.com/v1/{self.agent_name}:query",
-                            {"classMethod": "query", "input": {"spec": spec}})
+        for i in range(10):
+            code, r = self.rest("POST", f"https://{REGION}-aiplatform.googleapis.com/v1/{self.agent_name}:query",
+                                {"classMethod": "query", "input": {"spec": spec}})
+            if code != 429:                 # Google's limit on calls to the agent: nothing was sent
+                break
+            say("Google's limit on calls to the agent: trying again in 20 s")
+            time.sleep(20)
         out = {"phase": phase, "call": name, "nonce": nonce, "query_status": code, "query_ms": round((time.time() - t0) * 1000),
                "traceparent": h["traceparent"], "sent": {k: v for k, v in spec.items() if k not in ("headers", "body")}}
         out["got"] = r.get("output", r)
@@ -529,6 +536,9 @@ class Probe:
         for n in (900_000, 1_040_000, 1_100_000, 2_000_000):
             self.call(P, f"{n} bytes", fill=n)
 
+        self.finish(before, began)
+
+    def finish(self, before, began):
         log = self.probe_log()[before:]
         asked = {h["value"] for e in log for h in e.get("headers") or [] if h["name"].lower() == "x-varek-nonce"}
         for c in self.calls:
@@ -545,6 +555,36 @@ class Probe:
                    'AND httpRequest.requestUrl:"run.app"', "--limit=300", "--format=json", check=False)
         self.save(log, json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else r.stderr[-800:])
         say(f"RUN DONE: {self.results()}")
+
+    def third(self):
+        """The host rule that has to catch every spelling of the server's name,
+        and the largest body. `again` found that a port after the name in Host
+        got past a rule with the exact name."""
+        a = self.agent()
+        if not a:
+            raise Failed("no agent: run setup first")
+        self.agent_name, self.calls, self.waits, self.described, self.name = a["name"], [], {}, {}, "results-160-3.json"
+        self.ssh("systemctl is-active varek-probe || sudo systemctl start varek-probe", check=False)
+        before, began = len(self.probe_log()), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        host = self.url("mcp-a").split("//")[1]
+        say("the policy takes every name that starts with the server's")
+        self.policy("probe-policy", "probe-ext", "CONTENT_AUTHZ",
+                    [{"to": {"operations": [{"hosts": [{"prefix": host, "ignoreCase": True}]}]}}])
+
+        P = "10 a rule for names that start with the server's"
+        self.until("the new rule is in place", lambda: self.call(
+            P, "refuse, port 443", mode="refuse", headers={"host": host + ":443"})["probe_answered"])
+        for v in (host, host.upper(), host + ":443", host.upper() + ":443", host + ":80", host + ":8443", host + ":0443",
+                  host + ":", host + ".", host + ".:443"):
+            what = v.replace(host, "NAME").replace(host.upper(), "CAPITALS")
+            self.call(P, "Host " + what, headers={"host": v})
+            self.call(P, "to b, Host " + what, server="mcp-b", headers={"host": v})
+        self.call(P, "a server with no policy", server="mcp-b")
+
+        P = "11 size"
+        for n in (900_000, 1_040_000, 1_100_000, 2_000_000):
+            self.call(P, f"{n} bytes", fill=n)
+        self.finish(before, began)
 
     name = "results-160.json"
 
@@ -608,7 +648,7 @@ def clean(v, hide, key=""):
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("what", choices=["setup", "run", "again", "cleanup"])
+    a.add_argument("what", choices=["setup", "run", "again", "third", "cleanup"])
     a.add_argument("--project", required=True)
     o = a.parse_args()
     if not re.fullmatch(PREFIX + r"[a-z0-9-]{1,14}", o.project):
