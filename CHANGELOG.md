@@ -12,8 +12,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Agent Gateway asks VAREK about each call an agent on Google's Agent Runtime
 makes to the policy's MCP servers. VAREK decides the whole call, arguments
 included, and the gateway sends on exactly the bytes decided. The grammar is
-1.60. Its live run on Google Cloud and the 24-hour soak (D14) are still to
-come. See `RELEASE-v1.60.0.md`, `docs/security/v1.60-agent-gateway.md` and
+1.60. Its live run at a real gateway passed on December 27, 2026 (D14): 78
+calls, 61 of 61 checks. The 24-hour soak is still to come. See `RELEASE-v1.60.0.md`, `docs/security/v1.60-agent-gateway.md` and
 `docs/install/agent-gateway.md`.
 
 ### Added

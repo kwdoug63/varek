@@ -2,7 +2,9 @@
 
 Agent Gateway is the point in Google Cloud that an agent's outbound calls pass through. It can ask a service of yours about each call before the call leaves. VAREK is now that service. For each call an agent on Google's Agent Runtime makes to your MCP servers, the gateway asks, VAREK decides the whole call by the policy's `mcp` rules, arguments included, and the gateway sends on exactly the bytes VAREK decided. A refused call never reaches the server. Each call gets a certificate the independent checker must accept, and a record naming the agent, in a signed stream that `varek audit` reads. Nothing changes in the agent or the MCP server, and VAREK holds no credential of theirs. The grammar is 1.60, so such a policy needs `require warden 1.60`. The design, its decisions and what was built are in [`docs/security/v1.60-agent-gateway.md`](./docs/security/v1.60-agent-gateway.md); setting it up is in [`docs/install/agent-gateway.md`](./docs/install/agent-gateway.md).
 
-**The live run at a real Agent Gateway (D14):** *Not finished. This release waits for it, and for the 24-hour soak.*
+**The live run at a real Agent Gateway (D14): passed,** December 27, 2026, on Google Cloud. An agent on Agent Runtime made 78 calls, and all 61 checks went as designed: no call VAREK refused reached the server, and with VAREK stopped, hung or killed, nothing did either.
+
+**The 24-hour soak:** *Not finished. This release waits for it.*
 
 **Before anything else:** the gateway needs Google's Identity-Aware Proxy too, enforcing. VAREK is asked only about the servers in its policy. In VAREK's tests at a real gateway, a call to any other address went through when IAP wasn't there or was in its dry run.
 
@@ -71,7 +73,13 @@ Policies that ran under 1.59.0 run the same, and decide the same. To have Agent 
 ## Tested
 
 - **At a real Agent Gateway, before any of VAREK's code (D1):** three runs with a small logging service, an Agent Runtime agent and two MCP servers, December 27, 2026. What they found shaped the release, and is in the design doc.
-- **The live run (D14):** *to come.* VAREK on a host in Google Cloud, set up by the guide: the dry run, enforcing, another secret, the Warden and the service stopped and killed on purpose, and IAP enforcing. Its script passed all of its checks on one machine, with a real Envoy in the gateway's place.
+- **The live run (D14)** (December 27, 2026, from this release's code, 56ef043e, on a host in Google Cloud set up by the guide, with Google's own gateway, Agent Runtime and IAP): 61 of 61 checks as expected.
+  - Allowed calls reached the server, refused ones didn't, and each call that reached the policy's server has VAREK's record of allowing it. That includes a call to be approved, a batch, a tool's name given twice, a compressed body, another path, the server's name in capitals or with `:443`, and a call without TLS.
+  - 54 of the agent's 56 requests were recorded under its name, checked with Google's keys. The two sent without TLS weren't, and one of them was refused (the other was in the dry run).
+  - With the Warden stopped, the Warden hung and the service stopped, the agent got a 500 and nothing reached the server. Calls to a server VAREK doesn't decide went on.
+  - The secret was changed with no call lost. With IAP enforcing and one server granted, IAP refused the other before VAREK was asked.
+  - The Warden's decision: p50 1.1 ms, at most 7.8 ms, for a 300 KB call. A call took 112 ms with VAREK asked and 125 ms without (medians of 12 pairs), so its cost is below what the network varies by.
+  - Every stream passed the audit, a killed Warden's too with `--allow-incomplete`.
 - **`make test-v1600`** (`tests/test_v1600.sh`, 336 checks, in CI):
   1. to 5. The grammar in both parsers and the oracle, cross-checked on random policies (`--fuzz-v160`); the Warden deciding requests as the service hands them over; the signed header, with a stand-in for the host of Google's keys.
   6. to 9. `varek-extproc` between a real Envoy, set up from the files `varek hooks check` writes, and a real Warden: calls, refusals, streams, and every way to fail closed.
@@ -94,6 +102,7 @@ Policies that ran under 1.59.0 run the same, and decide the same. To have Agent 
 ## Known limits
 
 - **Only the policy's servers are decided** (the table above). IAP has to cover everything else.
+- **Google's own gateway log says `ALLOWED` for a tool call VAREK refused,** because the agent gets the refusal in an HTTP 200. The call didn't reach the server. VAREK's stream holds the refusals, with the same trace ID.
 - **VAREK can't see `failOpen`, IAP's dry run or another extension on the same gateway.** `varek hooks check` lists them. VAREK has to be the only extension that changes requests, because Google doesn't say in which order several run.
 - **VAREK's host is in the path of every call to those servers.** If it stops, their tools stop.
 - **1 MiB a request.** Google's gateway refuses large ones itself, somewhere between 300 KB and 900 KB.

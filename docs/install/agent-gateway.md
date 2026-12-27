@@ -15,7 +15,7 @@ The setup has four parts:
 - **Two settings in Google Cloud**: an authorization extension that names the service, and an authorization policy that sends it your servers' calls. `varek hooks check` writes both from VAREK's policy.
 - **Google's Identity-Aware Proxy (IAP)**, enforcing on the same gateway. VAREK is asked only about its policy's servers. IAP is what keeps an agent from going anywhere else.
 
-**Where this comes from.** The network and gateway steps are the ones VAREK's own test ran at a real Agent Gateway on December 27, 2026. Google's settings are named as its pages did that week: [setting up a gateway](https://docs.cloud.google.com/gemini/platform/govern/gateways/set-up-agent-gateway), [delegating authorization](https://docs.cloud.google.com/gemini/platform/govern/gateways/delegate-authorization), [Agent Runtime](https://docs.cloud.google.com/gemini/platform/scale/runtime/agent-gateway-runtime-deploy) and [access policies](https://docs.cloud.google.com/gemini/platform/govern/policies/configure-iam-policies-uap). Points marked *(to confirm)* wait for the live run with VAREK itself (D14).
+**Where this comes from.** The network and gateway steps are the ones VAREK's own test ran at a real Agent Gateway on December 27, 2026. Google's settings are named as its pages did that week: [setting up a gateway](https://docs.cloud.google.com/gemini/platform/govern/gateways/set-up-agent-gateway), [delegating authorization](https://docs.cloud.google.com/gemini/platform/govern/gateways/delegate-authorization), [Agent Runtime](https://docs.cloud.google.com/gemini/platform/scale/runtime/agent-gateway-runtime-deploy) and [access policies](https://docs.cloud.google.com/gemini/platform/govern/policies/configure-iam-policies-uap). VAREK itself then ran there the same day, set up by these steps, and every call went as this guide says (D14). The one point marked *(to confirm)* concerns the classic Gemini Enterprise app.
 
 ## What is decided, and what isn't (D15)
 
@@ -202,7 +202,7 @@ After changing a server in the policy, restart the Warden, run the command again
 - **Never allow every unregistered destination.** An agent also needs its model and some Google addresses. Google's [Agent Runtime page](https://docs.cloud.google.com/gemini/platform/scale/runtime/agent-gateway-runtime-deploy) lists them. Name each one.
 - **Start with IAP's own dry run** (`iamEnforcementMode: "DRY_RUN"`), then remove that line. Until it is gone, IAP stops nothing.
 
-IAP is asked first. A call it refuses never comes to VAREK, and isn't in VAREK's stream *(IAP enforcing with access granted: to confirm)*.
+IAP is asked first. A call it refuses never comes to VAREK, and isn't in VAREK's stream. In VAREK's live run, with one server granted, the agent got a 403 from Google for the other server, and for another path of the granted one. Google's gateway took about four minutes to start enforcing.
 
 ## 7. The dry run, then enforcing
 
@@ -249,7 +249,7 @@ systemctl daemon-reload && systemctl restart varek-agentgw-warden
 
   It checks each allowed call's certificate, and asks the policy again about each refusal. It also checks that every request has one answer, that the answer fits its rule and address, that the call and the request name the same agent, and that none is missing. It ends `varek_audit: PASS`, or, for a dry run, `VERIFIED: DRY RUN, NOT ENFORCED` (exit 3).
 - **To a SIEM.** `varek_ocsf.py --follow` and `varek export` follow the stream across its segments. The verified agent is the event's AI agent, Agent Gateway the application, your MCP server the destination. Each request is an event too, so refused addresses show in the SIEM.
-- **Another secret.** Copy the file to `/etc/varek/agentgw.secret.old` with the same owner and mode, write the new one, and run `systemctl reload varek-agentgw-front`. Both are now accepted. Run `varek hooks check` with `--out` again and import the extension. Google's gateway takes a while to use it, and until then the service's log has an `old_secret` line for each minute with such a call. Once calls come and no such line does, delete the old file and reload once more. No call is lost. If you delete it too soon, every call fails until the gateway has the new one.
+- **Another secret.** Copy the file to `/etc/varek/agentgw.secret.old` with the same owner and mode, write the new one, and run `systemctl reload varek-agentgw-front`. Both are now accepted. Run `varek hooks check` with `--out` again and import the extension. Google's gateway takes a while to use it (under two minutes in VAREK's live run), and until then the service's log has an `old_secret` line for each minute with such a call. Once calls come and no such line does, delete the old file and reload once more. No call is lost. If you delete it too soon, every call fails until the gateway has the new one.
 
 ## Trying it without Google
 
@@ -265,4 +265,5 @@ systemctl daemon-reload && systemctl restart varek-agentgw-warden
 - **No rules by agent** in v1.60. Each record names the agent.
 - **No holds:** `step_up` is refused at once, and the agent asks again once it is approved.
 - **Agents on GKE and Google Cloud Run** use another kind of gateway, untested and not supported yet (D2).
-- **To confirm in the live run** (D14): that Google's gateway accepts and sends `:scheme`, without which VAREK refuses every call; IAP enforcing with access granted; and the classic Gemini Enterprise app.
+- **Google's own log doesn't show VAREK's refusals of tool calls.** A refused `tools/call` is answered with HTTP 200, so that the agent can read why. Google's gateway log then says `ALLOWED` for VAREK's policy, though the call never reached the server. Read VAREK's stream (`varek refusals`) for refusals, and tie the two together by the trace ID.
+- **The classic Gemini Enterprise app** hasn't been tried at a gateway with VAREK.
