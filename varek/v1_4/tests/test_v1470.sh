@@ -451,6 +451,8 @@ else
       printf 'oidc_issuer %s\noidc_client_id varek-relay\noidc_client_secret_file %s/client\n' "$ISS3" "$Q"; } > "$Q/relay.conf"
     chmod 644 "$Q/relay.conf"
     asrelay() { setpriv --reuid=$RU --regid=$RU --clear-groups "$@"; }
+    # A relay in the background is started without the function: $! would be the
+    # shell that runs it, and the relay would outlive the test, holding its port.
     o="$(python3 -I "$RELAY" --config "$Q/relay.conf" 2>&1)"
     grep -q "refusing to run as root" <<<"$o" && pass "the relay refuses to run as root" || flunk "relay as root: $o"
     cp "$Q/relay.conf" "$Q/bad.conf"; printf 'x\n' > "$Q/wr"; chmod 644 "$Q/wr"; sed -i "s|^oidc_client_secret_file .*|oidc_client_secret_file $Q/wr|" "$Q/bad.conf"
@@ -461,7 +463,7 @@ else
     grep -q "refusing to start" <<<"$o" && pass "... and an issuer whose discovery it cannot read" || flunk "no discovery: $o"
     o="$(asrelay python3 -I "$RELAY" --config "$Q/relay.conf" --check 2>&1)"
     grep -q "discovery read: issuer $ISS3" <<<"$o" && pass "--check reads the configuration and the IdP's discovery, as its own user" || flunk "--check: $o"
-    asrelay python3 -I "$RELAY" --config "$Q/relay.conf" > "$Q/relay.log" 2>&1 &
+    setpriv --reuid=$RU --regid=$RU --clear-groups python3 -I "$RELAY" --config "$Q/relay.conf" > "$Q/relay.log" 2>&1 &
     RPID=$!
     for _ in $(seq 100); do curl -s "$RB/health" > /dev/null 2>&1 && break; sleep 0.1; done
     # the run: three reads under approvers=idp:leads, each proposed and posted to the relay
@@ -661,7 +663,7 @@ else
     grep -q "no chat: configure Slack, Teams or both" <<<"$o" && pass "... and one with no chat" || flunk "no chat: $o"
     o="$(asrelay python3 -I "$RELAY" --config "$Q/teams.conf" --check 2>&1)"
     grep -q "discovery read" <<<"$o" && pass "--check reads a Teams-only configuration, the Bot Framework's keys with it" || flunk "Teams --check: $o"
-    asrelay python3 -I "$RELAY" --config "$Q/teams.conf" > "$Q/relay4.log" 2>&1 &
+    setpriv --reuid=$RU --regid=$RU --clear-groups python3 -I "$RELAY" --config "$Q/teams.conf" > "$Q/relay4.log" 2>&1 &
     RPID4=$!
     for _ in $(seq 100); do curl -s "$RB4/health" > /dev/null 2>&1 && break; sleep 0.1; done
     o="$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary '{}' "$RB4/slack/actions")"
@@ -785,7 +787,7 @@ else
     printf '{"client_id": "varek-relay", "secret": "%s", "redirect_uri": "%s/callback"}\n' "$CSEC" "$RB5" > "$S/client.json"
     sed -e "s|^listen .*|listen 127.0.0.1:$RP5|" -e "s|^public_url .*|public_url $RB5|" "$Q/relay.conf" > "$Q/relay5.conf"
     chmod 644 "$Q/relay5.conf"
-    asrelay python3 -I "$RELAY" --config "$Q/relay5.conf" > "$Q/relay5.log" 2>&1 &
+    setpriv --reuid=$RU --regid=$RU --clear-groups python3 -I "$RELAY" --config "$Q/relay5.conf" > "$Q/relay5.log" 2>&1 &
     RPID5=$!
     for _ in $(seq 100); do curl -s "$RB5/health" > /dev/null 2>&1 && break; sleep 0.1; done
     lee '"leads"'

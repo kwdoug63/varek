@@ -1787,13 +1787,15 @@ print(*[s.getsockname()[1] for s in ss])')
         "$BP" "$RB" "$Q" "$Q" > "$Q/bridge.conf"
     chmod 644 "$Q/relay.conf" "$Q/bridge.conf"
     asru() { setpriv --reuid=$RU --regid=$RU --clear-groups "$@"; }
+    # not for the two in the background: $! would be the shell that runs it,
+    # and killing that leaves the server running after the test
     o="$(python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip 127.0.0.1 --port "$AP" 2>&1)"
     grep -q "refusing to run as root" <<<"$o" && pass "the bridge refuses to run as root" || flunk "bridge as root: $o"
     o="$(asru python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip localhost --port "$AP" 2>&1)"
     grep -q "refusing to start: --ip and --port" <<<"$o" && pass "... and an answers' address that is not an IP address" || flunk "bridge address: $o"
-    asru python3 -I "$Q/varek_approval_relay.py" --config "$Q/relay.conf" > "$Q/relay.log" 2>&1 &
+    setpriv --reuid=$RU --regid=$RU --clear-groups python3 -I "$Q/varek_approval_relay.py" --config "$Q/relay.conf" > "$Q/relay.log" 2>&1 &
     SERVERS="$SERVERS $!"
-    asru python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip 127.0.0.1 --port "$AP" \
+    setpriv --reuid=$RU --regid=$RU --clear-groups python3 -I "$Q/varek_relay_bridge.py" --config "$Q/bridge.conf" --node v1340-node --ip 127.0.0.1 --port "$AP" \
         > "$Q/bridge.log" 2>&1 &
     SERVERS="$SERVERS $!"
     for _ in $(seq 100); do curl -s "$RB/health" > /dev/null 2>&1 && curl -s "http://127.0.0.1:$AP/health" > /dev/null 2>&1 && break; sleep 0.1; done

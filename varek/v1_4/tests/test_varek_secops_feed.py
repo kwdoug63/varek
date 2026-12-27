@@ -30,11 +30,13 @@ LOGS = "/v1/projects/varek-gke-test/locations/us/instances/cust-1/logTypes/VAREK
 
 class Google:
     """a webhook feed and logs:import. `answers`: a status, or a (status, message, headers) or "lost" (taken, no
-    answer), for the next requests; then as Google's pages say: 403 for a wrong key or a disabled feed, an identical
-    batch refused, 413 over `too_big` lines"""
+    answer), for the next requests; then as Google's pages say: 403 for a wrong key or a disabled feed, 413 over
+    `too_big` lines. An identical batch is answered 200, and logs:import keeps one of the two and a feed both, as
+    Google did on December 26, 2026 (its pages say that it is refused: `refuses`)"""
 
     def __init__(self, answers=(), too_big=None):
         self.answers, self.too_big = list(answers), too_big
+        self.refuses = False
         self.enabled, self.got, self.batches, self.tries = True, [], [], []
         outer = self
 
@@ -79,10 +81,12 @@ class Google:
                     return self.reply(*(a if isinstance(a, tuple) else (a, "as asked")))
                 if outer.too_big and len(lines) > outer.too_big:
                     return self.reply(413, "too large")
-                if lines in outer.batches:
+                again = lines in outer.batches
+                if again and outer.refuses:
                     return self.reply(400, "duplicate batch")
                 outer.batches.append(lines)
-                outer.got += lines
+                if not again or self.path == FEED:
+                    outer.got += lines
                 if a == "lost":
                     self.close_connection = True
                     return self.connection.close()
@@ -214,9 +218,31 @@ def test_events_import_waits_as_before(g):
     assert so.Importer.slow_429 is False and so.LogImporter.slow_429 and so.Feed.slow_429
 
 
-def test_a_batch_whose_answer_was_lost_is_not_lost_nor_doubled(g):
-    slept = []
+def test_a_batch_whose_answer_was_lost_is_sent_again_and_said(g):
+    evs = [at(p) for p in range(1, 4)]
     g.answers = ["lost"]
+    r = run(["--feed"], evs, feed_env(g))                                       # a feed keeps both
+    assert r.returncode == 0 and len(g.tries) == 2 and "".join(x + "\n" for x in g.got) == lines(evs) * 2
+    assert "3 event(s) were sent again after Google gave no clear answer" in r.stderr and "3 events sent to" in r.stderr
+    g.got, g.batches, g.tries, g.answers = [], [], [], ["lost"]
+    api = so.LogImporter(g.base + LOGS, so.Token("token", {"T": "tok-1"}, "T"), sleep=lambda s: None)
+    api.send([api.item(e, json.dumps(e)) for e in evs])                         # logs:import keeps one
+    assert len(g.tries) == 2 and len(g.got) == 3 and (api.again, api.unclear) == (0, 0)
+    g.tries, g.answers = [], ["lost"]                                           # no try left: it may have them
+    r = run(["--feed", "--retries", "0"], [at(p) for p in range(10, 12)], feed_env(g))
+    assert r.returncode == 1 and "Google may have taken 2 of the events not sent" in r.stderr and "position 10" in r.stderr
+    g.answers = [429]                                                           # a clear answer: not taken
+    api = sender(g, [])
+    api.send(["{7}"])
+    assert (api.again, api.unclear) == (0, 0)
+    api = so.Feed("http://127.0.0.1:9" + FEED, API, SECRET, sleep=lambda s: None, retries=1)
+    with pytest.raises(so.SecOpsError, match="no answer"):
+        api.send(["{}"])                                                        # never connected: nothing was sent
+    assert (api.again, api.unclear) == (0, 0)
+
+
+def test_a_duplicate_refused_as_googles_pages_say(g):
+    slept, g.refuses, g.answers = [], True, ["lost"]
     sender(g, slept).send(["{}", "{3}"])                 # sent again, refused as a duplicate: Google has it
     assert g.got == ["{}", "{3}"] and len(g.tries) == 2
     with pytest.raises(so.SecOpsError, match="duplicate batch"):

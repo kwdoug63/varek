@@ -30,5 +30,19 @@ def test_a_change_is_seen():
     h = "varek/v1_4/smt_decide.h"
     with open(os.path.join(sw.REPO, h), "rb") as fh:
         data = fh.read()
-    assert sw.digest(h, data.replace(b"REL_MINOR 58", b"REL_MINOR 59")) == want[h]         # the release's number only
+    other = data.replace(b"_REL_MINOR 59\n", b"_REL_MINOR 58\n")
+    assert other != data and sw.digest(h, other) == want[h]                                # the release's number only
     assert sw.digest(h, data + b"\n") != want[h]
+
+
+def test_the_live_runs_results_go_in_together():
+    """D9: until the live run's results are in, the release notes, the guide and the integration's README all say so"""
+    said = []
+    for n, words in (("RELEASE-v1.59.0.md", "*Not finished. This release waits for it"),
+                     ("RELEASE-v1.59.0.md", "**The live run:** *to come.*"),
+                     ("docs/install/google-secops.md", "**Not yet checked in a live instance.**"),
+                     ("varek/v1_4/integrations/secops/README.md", "has been run at Google yet"),
+                     ("docs/security/v1.59-secops-feed.md", "**The live run is still to come,**")):
+        with open(os.path.join(sw.REPO, n), encoding="utf-8") as fh:
+            said.append((n, words in fh.read()))
+    assert len({x for _, x in said}) == 1, said
