@@ -159,7 +159,7 @@ class Here(probe.Probe):
     def rest(self, method, url, body=None):
         if method == "GET":
             return 200, {"reasoningEngines": [{"displayName": "varek-probe-agent", "name": "here", "spec": {}}]}
-        return 200, {"output": agent.root_agent.call(**json.loads(json.dumps(body["input"])))}
+        return 200, {"output": getattr(agent.root_agent, body["classMethod"])(**json.loads(json.dumps(body["input"])))}
 
 
 def main():

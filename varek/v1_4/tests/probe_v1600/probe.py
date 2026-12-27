@@ -50,8 +50,24 @@ def say(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-def sh(args, data=None, check=True, timeout=1800):
-    r = subprocess.run(args, input=data, capture_output=True, text=True, timeout=timeout)
+# what gcloud says when Google Cloud Shell has lost its sign-in for a while
+SIGNED_OUT = re.compile(r"active account selected|already authenticated account|gcloud auth login"
+                        r"|refreshing your current auth tokens|reauthentication", re.I)
+paused = 0.0                           # seconds spent waiting for the sign-in
+
+
+def sh(args, data=None, check=True, timeout=1800, signin=45 * 60):
+    global paused
+    t0 = time.time()
+    while True:
+        r = subprocess.run(args, input=data, capture_output=True, text=True, timeout=timeout)
+        if args[0] != "gcloud" or not r.returncode or not SIGNED_OUT.search(r.stderr):
+            break
+        if time.time() - t0 > signin:
+            raise Failed("Google Cloud Shell stayed signed out for 45 minutes")
+        say("SIGNED OUT: reload the Google Cloud Shell tab and authorize it. Trying again in 20 s; nothing is lost")
+        time.sleep(20)
+        paused += 20
     if check and r.returncode:
         raise Failed(" ".join(args[:7]) + " ...\n" + (r.stderr or r.stdout).strip()[-1500:])
     return r
@@ -62,7 +78,7 @@ class Probe:
         self.p = project
         self.dir = os.path.join(os.path.expanduser("~"), "varek-probe")
         os.makedirs(self.dir, exist_ok=True)
-        self._num = self.no_attributes = None
+        self._num = None
         self._token = ("", 0.0)
         self.loc = f"projects/{project}/locations/{REGION}"
         self.gw = f"{self.loc}/agentGateways/{GATEWAY}"
@@ -90,6 +106,13 @@ class Probe:
         return f"https://{name}-{self.num}.{REGION}.run.app"
 
     def rest(self, method, url, body=None):
+        code, r = self.rest_once(method, url, body)
+        if code == 401 and "UNAUTHENTICATED" in str(r):
+            self._token = ("", 0.0)
+            code, r = self.rest_once(method, url, body)
+        return code, r
+
+    def rest_once(self, method, url, body):
         if time.time() > self._token[1]:
             self._token = (sh(["gcloud", "auth", "print-access-token"]).stdout.strip(), time.time() + 1200)
         q = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
@@ -128,19 +151,30 @@ class Probe:
     def extension(self, some=False):
         d = {"name": "probe-ext", "service": FRONT, "failOpen": False, "timeout": "2s",
              "metadata": {"varek_probe_token": DUMMY, "varek_probe_gateway": self.gw},
-             "forwardAttributes": ATTRIBUTES}
+             "forwardAttributes": []}
         if some:
             d["forwardHeaders"] = SOME_HEADERS
-        group = ["service-extensions", "authz-extensions"]
-        if not self.no_attributes:
-            try:
-                return self.load(group, "probe-ext", d, tries=2)
-            except Failed as e:
-                if "ttribute" not in str(e):
-                    raise
-                say("Google refuses these attributes; going on without them")
-                self.no_attributes = str(e)[-600:]
-        del d["forwardAttributes"]
+        # Google refuses a list that holds one attribute it doesn't know, so each
+        # is tried alone, once; what it said is kept for the results
+        group, f = ["service-extensions", "authz-extensions"], os.path.join(self.dir, "attributes.json")
+        if os.path.exists(f):
+            with open(f) as h:
+                self.attributes = json.load(h)
+        else:
+            self.attributes = {}
+            for a in ATTRIBUTES:
+                try:
+                    self.load(group, "probe-ext", dict(d, forwardAttributes=[a]), tries=1)
+                    self.attributes[a] = "accepted"
+                except Failed as e:
+                    self.attributes[a] = str(e)[-500:]
+                say(f"attribute {a}: {'accepted' if self.attributes[a] == 'accepted' else 'refused'}")
+            if "accepted" in self.attributes.values() or all(re.search("attribute", x, re.I) for x in self.attributes.values()):
+                with open(f, "w") as h:
+                    json.dump(self.attributes, h)
+        d["forwardAttributes"] = [a for a, x in self.attributes.items() if x == "accepted"]
+        if not d["forwardAttributes"]:
+            del d["forwardAttributes"]
         self.load(group, "probe-ext", d)
 
     def iap(self, dry):
@@ -180,7 +214,7 @@ class Probe:
             "sourceCodeSpec": {"inlineSource": {"sourceArchive": base64.b64encode(b.getvalue()).decode()},
                                "pythonSpec": {"version": "3.13", "entrypointModule": "agent",
                                               "entrypointObject": "root_agent", "requirementsFile": "requirements.txt"}},
-            "classMethods": [{"name": "call", "api_mode": "", "parameters": {
+            "classMethods": [{"name": "query", "api_mode": "", "parameters": {
                 "type": "object", "properties": {"spec": {"type": "object"}}, "required": ["spec"]}}],
             "deploymentSpec": {"agentGatewayConfig": {"agentToAnywhereConfig": {"agentGateway": self.gw}},
                                "minInstances": 1, "maxInstances": 1}}}
@@ -298,7 +332,7 @@ class Probe:
                 "name": tool, "arguments": {"note": "probe-original", "fill": "FILL" if fill else ""}}})
         t0 = time.time()
         code, r = self.rest("POST", f"https://{REGION}-aiplatform.googleapis.com/v1/{self.agent_name}:query",
-                            {"classMethod": "call", "input": {"spec": spec}})
+                            {"classMethod": "query", "input": {"spec": spec}})
         out = {"phase": phase, "call": name, "nonce": nonce, "query_status": code, "query_ms": round((time.time() - t0) * 1000),
                "traceparent": h["traceparent"], "sent": {k: v for k, v in spec.items() if k not in ("headers", "body")}}
         out["got"] = r.get("output", r)
@@ -313,8 +347,8 @@ class Probe:
         return out
 
     def until(self, what, test, minutes=12):
-        end = time.time() + minutes * 60
-        while time.time() < end:
+        end = time.time() + minutes * 60 - paused
+        while time.time() < end + paused:
             if test():
                 self.waits[what] = "seen"
                 return True
@@ -426,7 +460,7 @@ class Probe:
             above = sh(["gcloud", "projects", "get-ancestors", self.p, "--format=value(id)"], check=False).stdout.split()
             self.hide = [x for x in {self.p, self.num, who, who.split("@")[0], *above} if len(x) > 3]
         doc = {"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "finished": log is not None,
-               "described": self.described, "attributes_refused": self.no_attributes, "waits": self.waits, "calls": self.calls, "probe": log, "gateway_log": gateway_log}
+               "described": self.described, "attributes": getattr(self, "attributes", None), "waits": self.waits, "calls": self.calls, "probe": log, "gateway_log": gateway_log}
         text = json.dumps(clean(doc, self.hide), indent=1)
         for x in self.hide:
             if x.lower() in text.lower():

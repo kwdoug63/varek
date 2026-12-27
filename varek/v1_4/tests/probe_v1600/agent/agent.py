@@ -41,7 +41,9 @@ def _send(spec, verify):
 
 
 class Agent:
-    def call(self, spec: dict) -> dict:
+    # Agent Runtime starts only an object with a method of this name (or with
+    # stream_query and the like)
+    def query(self, spec: dict) -> dict:
         first = None
         for how in ("httpx", "system"):
             try:
