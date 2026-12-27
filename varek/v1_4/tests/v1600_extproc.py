@@ -490,7 +490,10 @@ check("a host the policy doesn't name is not sent to VAREK at all: why IAP has t
 
 def raw(data, plain=False):
     s = socket.create_connection(("127.0.0.1", P["plain" if plain else "tls"]), 20)
-    s = s if plain else CTX.wrap_socket(s, server_hostname="localhost")
+    if not plain:
+        c = ssl.create_default_context(cafile=os.path.join(OUT, "keys", "ca.pem"))
+        c.minimum_version = ssl.TLSVersion.TLSv1_2
+        s = c.wrap_socket(s, server_hostname="localhost")
     s.sendall(data)
     return s
 
