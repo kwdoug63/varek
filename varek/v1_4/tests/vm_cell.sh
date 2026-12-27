@@ -108,9 +108,10 @@ if [ "$CMD" = inside ]; then
     case "$CELL" in
     sweep)
         # every host suite: the Kubernetes ones need a cluster, Go or kind,
-        # and run in the chart cells and kubernetes.yml
+        # and run in the chart cells and kubernetes.yml; varek-extproc's Go
+        # tests (v1.60) run in warden-build.yml
         mapfile -t SUITES < <(sed -n 's/^\.PHONY:\(.*\)$/\1/p' "$HERE/Makefile" | tr ' ' '\n' | grep -E '^test-' |
-            grep -vxE 'test-cli|test-varek-k8s|test-varek-chart|test-v1340-kind|test-v1340-apiserver')
+            grep -vxE 'test-cli|test-varek-k8s|test-varek-extproc|test-varek-chart|test-v1340-kind|test-v1340-apiserver')
         SUITES+=(test-cli crosscheck)
         "$HERE/tests/arm64_sweep.sh" --deps --out "$OUT/sweep" "${SUITES[@]}"
         rc=$?
@@ -128,6 +129,7 @@ if [ "$CMD" = inside ]; then
             'VAREK_FW_PYTHON names no Python with langchain'   # v1.50: the framework pins install on Ubuntu, where warden-build.yml runs test-v1500 with them
             'set VAREK_TEST_DEMO=1'         # v1.50: the demo end to end needs VAREK installed and PyPI; warden-build.yml runs it (its last step)
             'a run past UTC midnight goes on in a second segment \(libfaketime'   # v1.55: libfaketime is in neither host's repositories (RHEL 9's is EPEL's); warden-build.yml installs it and runs test-v1550's D9 check
+            '^sections 6 to 9 \(.*varek-extproc built.*VAREK_ENVOY\)'   # v1.60: no Go to build varek-extproc, and no Envoy; warden-build.yml has both and runs them
         )
         # v1.49 (A11): test_v1490's token and TPM parts skip only where the
         # host's repositories lack a package they need (arm64_sweep.sh lists
