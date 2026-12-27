@@ -16,6 +16,7 @@
 #include "warden_hooks.h"
 #include "node_json.h"
 #include "mcp_args.h"
+#include "mcp_head.h"                 /* v1.60 step 1 */
 
 #include <errno.h>
 #include <grp.h>
@@ -301,13 +302,79 @@ static void cp_read(const char *b, size_t bn, struct wh_cp *c) {
     }
 }
 
+/* ---- v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D4, D7): a request
+ * Agent Gateway asks about: one MCP call and its headers, by the rules
+ * warden-proxy reads one by (mcp_json.c, mcp_head.h) ---- */
+
+static bool g_agw;
+static struct wh_agw g_ag;
+
+/* header name's value, printable ASCII, into out ("" : absent, twice, or not that) */
+static void agw_header(const uint8_t *head, size_t hn, const char *name, bool cut, char *out, size_t outn) {
+    const uint8_t *v;
+    size_t vn;
+    out[0] = '\0';
+    if (mh_find(head, hn, name, &v, &vn) != 1) return;
+    for (size_t i = 0; i < vn; i++) if (v[i] < 0x21 || v[i] > 0x7e) return;
+    if (vn >= outn) {
+        if (!cut) return;
+        vn = outn - 1;
+    }
+    memcpy(out, v, vn);
+    out[vn] = '\0';
+}
+
+static void agw_read(const uint8_t *head, size_t hn, const uint8_t *body, size_t bn, struct wh_agw *r) {
+    struct wp_mcpreq *m = &r->m;
+    m->argk = WP_ARGK_UNREAD;
+    agw_header(head, hn, "MCP-Protocol-Version", false, m->proto, sizeof m->proto);
+    agw_header(head, hn, "Mcp-Session-Id", true, r->session, sizeof r->session);
+    /* W3C trace context: VERSION-TRACE-PARENT-FLAGS */
+    char tp[64];
+    agw_header(head, hn, "traceparent", false, tp, sizeof tp);
+    if (strlen(tp) >= 55 && tp[2] == '-' && tp[35] == '-' && strspn(tp + 3, "0123456789abcdef") == 32)
+        memcpy(r->trace, tp + 3, 32);
+    static mj_call_t c;
+    char w[72] = "";
+    m->ok = WP_MCP_HEADERS;
+    if (mh_check_type(head, hn, m->why, sizeof m->why) < 0) return;
+    memset(&c, 0, sizeof c);
+    if (mj_call(body, bn, &c, w, sizeof w) < 0) {
+        m->ok = WP_MCP_UNREADABLE;
+        snprintf(m->why, sizeof m->why, "not one JSON-RPC call: %s", w);
+        return;
+    }
+    if (mh_check_names(head, hn, &c, m->why, sizeof m->why) < 0) return;
+    m->ok = WP_MCP_OK;
+    memcpy(m->method, c.method, sizeof m->method);
+    memcpy(m->name, c.name, sizeof m->name);
+    memcpy(m->rpc_id, c.id, sizeof m->rpc_id);
+    memcpy(m->traceparent, c.traceparent, sizeof m->traceparent);
+    m->has_name = c.has_name;
+    m->notification = c.notification;
+    if (strcmp(c.method, "tools/call")) return;
+    static struct wh_call k;                  /* the arguments, as a hook's are read */
+    memset(&k, 0, sizeof k);
+    args_report(&k, c.has_args ? (const char *)body + c.args_off : "", c.has_args ? c.args_len : 0, c.has_args);
+    m->argk = k.argk;
+    m->argtop = k.argtop;
+    m->argn = k.argn;
+    m->argv_len = k.argv_len;
+    _Static_assert(sizeof m->argp == sizeof k.argp && sizeof m->argv == sizeof k.argv && sizeof m->argwhy == sizeof k.argwhy,
+                   "a hook's arguments are reported as the proxy's");
+    memcpy(m->argp, k.argp, sizeof m->argp);
+    memcpy(m->argwhy, k.argwhy, sizeof m->argwhy);
+    memcpy(m->argv, k.argv, sizeof m->argv);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
     struct wh_init in;
-    if (read_all(&in, sizeof in) < 0 || (in.magic != WH_MAGIC && in.magic != WH_MAGIC_COPILOT) || in.nptr > WH_PTR_MAX)
+    if (read_all(&in, sizeof in) < 0 || (in.magic != WH_MAGIC && in.magic != WH_MAGIC_COPILOT && in.magic != WH_MAGIC_AGW) || in.nptr > WH_PTR_MAX)
         return 1;
     g_copilot = in.magic == WH_MAGIC_COPILOT;                 /* v1.56 step 2 */
+    g_agw = in.magic == WH_MAGIC_AGW;                         /* v1.60 step 1 */
     for (uint32_t i = 0; i < in.nptr; i++) {
         in.ptr[i][256] = '\0';
         if (!ma_ptr_ok(in.ptr[i])) return 1;
@@ -320,6 +387,18 @@ int main(int argc, char **argv) {
     for (;;) {
         struct wh_req q;
         if (read_all(&q, sizeof q) < 0 || q.magic != WH_MAGIC || q.len > WH_BODY_MAX) return 0;
+        if (g_agw) {                                           /* v1.60 step 1: one report */
+            if (q.head_len > WH_AGW_HEAD_MAX || q.len > WH_AGW_BODY_MAX) return 0;
+            uint8_t *hb = malloc(q.head_len + q.len + 1);
+            if (!hb || read_all(hb, q.head_len + q.len) < 0) return 1;
+            memset(&g_ag, 0, sizeof g_ag);
+            g_ag.magic = WH_MAGIC;
+            g_ag.seq = q.seq;
+            agw_read(hb, q.head_len, hb + q.head_len, q.len, &g_ag);
+            free(hb);
+            if (write_all(&g_ag, sizeof g_ag) < 0) return 1;
+            continue;
+        }
         char *b = malloc(q.len ? q.len : 1);
         if (!b || read_all(b, q.len) < 0) return 1;
         if (g_copilot) {                                       /* v1.56 step 2: one report */

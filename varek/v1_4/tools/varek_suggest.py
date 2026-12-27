@@ -448,11 +448,14 @@ def _header(rs, policy_path, policy_sha):
     plat = {"copilot-studio": ("Copilot Studio threat detection, ", "--platform copilot "),
             "chatgpt": ("ChatGPT's custom MCP servers, ", "--platform chatgpt "),
             # v1.58 step 3: a Gemini Warden's
-            "gemini": ("Gemini's custom MCP servers, ", "--platform gemini ")}.get(
+            "gemini": ("Gemini's custom MCP servers, ", "--platform gemini "),
+            # v1.60 step 1: an Agent Gateway Warden's (its front is not `varek hooks serve`)
+            "agent-gateway": ("Google's Agent Gateway, ", None)}.get(
         rs.get("platform"), ("Claude Enterprise hooks, ", ""))
     if hooks:
         mode = plat[0] + mode
-    check = (f"`varek hooks serve {plat[1]}--dry-run --policy FILE --streams DIR ...`" if hooks
+    check = ("`warden --decide-hooks SOCKET --dry-run --policy FILE ...`" if hooks and plat[1] is None
+             else f"`varek hooks serve {plat[1]}--dry-run --policy FILE --streams DIR ...`" if hooks
              else "`varek run --dry-run --policy FILE -- <agent>`")
     return [
         "# DRAFT POLICY written by `varek policy suggest` from ONE run. It is not a reviewed policy:",

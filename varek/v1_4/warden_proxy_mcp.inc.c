@@ -18,6 +18,7 @@
 
 #include "mcp_json.h"
 #include "mcp_args.h"                 /* v1.48 step 2 */
+#include "mcp_head.h"                 /* v1.60 step 1: its headers' checks */
 #include <ctype.h>
 
 /* v1.48 step 2: the policy's argument pointers (WP_MSG_ARGPTRS) */
@@ -106,56 +107,23 @@ static long mcp_dechunk(const uint8_t *b, size_t n, uint8_t **out) {
     return (long)ol;
 }
 
+/* The waiting head's header lines (after its request line), or NULL */
+static const uint8_t *mcp_lines(const struct wp_held *h, size_t *n) {
+    const uint8_t *hb = h->buf + h->fwd, *end = hb + h->pend_head;
+    const uint8_t *line = memmem(hb, h->pend_head, "\r\n", 2);
+    if (!line) return NULL;
+    line += 2;
+    *n = (size_t)(end - line);
+    return line;
+}
+
 /* The value of header name in the waiting head (buf[fwd, fwd + pend_head)),
  * spaces and tabs around it trimmed. 1 found (once), 0 absent, -1 given more
  * than once. */
 static int mcp_header(const struct wp_held *h, const char *name, const uint8_t **v, size_t *vn) {
-    const uint8_t *hb = h->buf + h->fwd, *end = hb + h->pend_head;
-    const uint8_t *line = memmem(hb, h->pend_head, "\r\n", 2);
-    size_t nl = strlen(name);
-    int found = 0;
-    if (!line) return 0;
-    line += 2;
-    while (line < end) {
-        const uint8_t *eol = memmem(line, (size_t)(end - line), "\r\n", 2);
-        if (!eol || eol == line) break;
-        const uint8_t *colon = memchr(line, ':', (size_t)(eol - line));
-        if (colon && (size_t)(colon - line) == nl && !strncasecmp((const char *)line, name, nl)) {
-            if (found++) return -1;
-            const uint8_t *a = colon + 1, *b = eol;
-            while (a < b && (*a == ' ' || *a == '\t')) a++;
-            while (b > a && (b[-1] == ' ' || b[-1] == '\t')) b--;
-            *v = a;
-            *vn = (size_t)(b - a);
-        }
-        line = eol + 2;
-    }
-    return found;
-}
-
-/* review: a Content-Type that says application/json in UTF-8: the media
- * type (any case), then at most a charset parameter of utf-8 (quoted or not,
- * any case), spaces and tabs around ';' and '=' allowed */
-static bool mcp_json_type(const uint8_t *v, size_t n) {
-    static const char kType[] = "application/json";
-    size_t tl = sizeof kType - 1, i = tl;
-    if (n < tl || strncasecmp((const char *)v, kType, tl)) return false;
-    while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
-    if (i == n) return true;
-    if (v[i++] != ';') return false;
-    while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
-    if (n - i < 7 || strncasecmp((const char *)v + i, "charset", 7)) return false;
-    i += 7;
-    while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
-    if (i == n || v[i++] != '=') return false;
-    while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
-    bool q = i < n && v[i] == '"';
-    if (q) i++;
-    if (n - i < 5 || strncasecmp((const char *)v + i, "utf-8", 5)) return false;
-    i += 5;
-    if (q && (i == n || v[i++] != '"')) return false;
-    while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
-    return i == n;
+    size_t n;
+    const uint8_t *line = mcp_lines(h, &n);
+    return line ? mh_find(line, n, name, v, vn) : 0;
 }
 
 /* Parse the body read, check the headers, and report the call (or why it
@@ -208,37 +176,12 @@ static void mcp_report(struct wp_held *h, const char *fail, uint32_t code) {
             if (json != h->mbody) free(json);
         }
     }
-    if (!why[0]) {
-        /* review: the body is read as UTF-8 JSON, so it must be sent as that:
-         * one Content-Type, application/json, no charset but UTF-8, and no
-         * content coding (a server that decodes by the charset or the coding
-         * would read other bytes than the ones decided) */
-        int r = mcp_header(h, "Content-Type", &pv, &pvn);
-        if (r != 1 || !mcp_json_type(pv, pvn)) {
-            snprintf(why, sizeof why, "the Content-Type is not application/json in UTF-8");
-            ok = WP_MCP_HEADERS;
-        }
-        r = why[0] ? 0 : mcp_header(h, "Content-Encoding", &pv, &pvn);
-        if (r < 0 || (r == 1 && !(pvn == 8 && !strncasecmp((const char *)pv, "identity", 8)))) {
-            snprintf(why, sizeof why, "the body has a Content-Encoding");
-            ok = WP_MCP_HEADERS;
-        }
-    }
-    if (!why[0]) {
-        /* the transport's own headers, when present, are the body's values */
-        char hv[MJ_NAME_MAX];
-        int r = mcp_header(h, "Mcp-Method", &pv, &pvn);
-        if (r < 0 || (r == 1 && (mj_header_value((const char *)pv, pvn, hv, sizeof hv) < 0 || strcmp(hv, c->method)))) {
-            snprintf(why, sizeof why, "the Mcp-Method header does not match the body");
-            ok = WP_MCP_HEADERS;
-        }
-        r = why[0] ? 0 : mcp_header(h, "Mcp-Name", &pv, &pvn);
-        if (r < 0 || (r == 1 && (!c->has_name || mj_header_value((const char *)pv, pvn, hv, sizeof hv) < 0 ||
-                                 strcmp(hv, c->name)))) {
-            snprintf(why, sizeof why, "the Mcp-Name header does not match the body");
-            ok = WP_MCP_HEADERS;
-        }
-    }
+    /* review: the body is sent as what it is read as, and the transport's own
+     * headers are its values (v1.60 step 1: mcp_head.h) */
+    size_t hn = 0;
+    const uint8_t *hl = mcp_lines(h, &hn);
+    if (!why[0] && (mh_check_type(hl, hn, why, sizeof why) < 0 || mh_check_names(hl, hn, c, why, sizeof why) < 0))
+        ok = WP_MCP_HEADERS;
     /* v1.57 step 2 (D3): a ChatGPT call carries no Authorization header (the
      * user's token is never passed on) and not the user's own header (the
      * proxy sends that, from the Warden's verified claims) */

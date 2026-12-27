@@ -1826,6 +1826,10 @@ static bool aud_holds(const char *pay, const char *pe, const char *want) {
 static const char *g_want_aud;
 static int64_t g_skew = -1;
 static bool g_aud_only;                        /* v1.58 step 2: in its aud alone (WS_BEARER_AUD_ONLY) */
+/* v1.60 step 1 (WS_BEARER_IAP): the token being checked is Agent Gateway's
+ * signed header; why its keys are not here; a key id came that is not among them */
+static bool g_iap, g_iap_newkey;
+static char g_iap_why[240] = "not fetched yet";
 
 /* v1.47 step 2: an issuer's keys: its jwks URL (jwks_cfg), or the one its
  * discovery document names. 0 (*ks malloc'd, *kl), or -1 with why. */
@@ -1924,6 +1928,7 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
         snprintf(why, wn, "algorithm %s is not one of RS256, PS256, ES256, EdDSA, RS384, PS384, ES384", shown(alg, sb, sizeof sb));
         return -1;
     }
+    if (g_iap && ai != ALG_ES256) { snprintf(why, wn, "algorithm %s is not Agent Gateway's (ES256)", shown(alg, sb, sizeof sb)); return -1; }   /* v1.60 step 1 */
     if (jcount(hdr, he, "crit") != 0) { snprintf(why, wn, "its header has crit (an extension this Warden does not know)"); return -1; }
     int kr = jgets(hdr, he, "kid", kid, sizeof kid);
     if (kr < 0 || (kr == 1 && (!kid[0] || !printable(kid)))) { snprintf(why, wn, "its key id (kid) is malformed"); return -1; }
@@ -1954,6 +1959,10 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
     const bool cached = !user;
     const int64_t tnow = (int64_t)time(NULL);
     if (cached) {
+        if (g_iap && !g_apv_keys[cbase + ix]) {          /* v1.60 step 1: never fetched here */
+            snprintf(why, wn, "Google's keys are not here (%s)", g_iap_why);
+            return -1;
+        }
         if (!g_apv_keys[cbase + ix]) {
             if (g_apv_at[cbase + ix] && tnow - g_apv_at[cbase + ix] < 60) {
                 snprintf(why, wn, "the issuer's keys could not be fetched (tried within the last minute)");
@@ -1999,6 +2008,7 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
     }
     /* v1.47 step 2: a key an approver issuer has rotated in: its keys
      * fetched again, at most once a minute */
+    if (g_iap) { g_iap_newkey |= !pick; break; }         /* v1.60 step 1: iap_refresh's to do */
     if (pick || !cached || attempt || !kid[0] || tnow - g_apv_at[cbase + ix] < 60) break;
     free(g_apv_keys[cbase + ix]);
     g_apv_keys[cbase + ix] = NULL;
@@ -2051,11 +2061,16 @@ static int verify_jwt(const char *tok, const struct ws_issuer *itab, uint32_t ni
     r = jgetn(pay, pe, "iat", &iat);
     if (r < 0) { snprintf(why, wn, "its iat is malformed"); return -1; }
     if (r == 1 && iat > now + skew) { snprintf(why, wn, "it was issued %lld s in the future (iat)", (long long)(iat - now)); return -1; }
-    if (jgets(pay, pe, "sub", id->sub, sizeof id->sub) != 1 || !id->sub[0]) {
+    if (g_iap) {                                         /* v1.60 step 1: who called, as Google names it */
+        if (jgets(pay, pe, "iam_principal", id->sub, sizeof id->sub) != 1 || !id->sub[0]) {
+            snprintf(why, wn, "it names no agent (iam_principal), or one longer than 255 bytes");
+            return -1;
+        }
+    } else if (jgets(pay, pe, "sub", id->sub, sizeof id->sub) != 1 || !id->sub[0]) {
         snprintf(why, wn, "it has no subject (sub), or one longer than 255 bytes");
         return -1;
     }
-    if (!printable(id->sub)) { snprintf(why, wn, "its subject (sub) is not printable ASCII"); return -1; }
+    if (!printable(id->sub)) { snprintf(why, wn, g_iap ? "its agent (iam_principal) is not printable ASCII" : "its subject (sub) is not printable ASCII"); return -1; }
     r = jgets(pay, pe, "jti", id->jti, sizeof id->jti);
     if (r < 0 || !printable(id->jti)) { snprintf(why, wn, "its jti is malformed, or not printable ASCII"); return -1; }
     /* act: the current actor, then the one it acted for, ...; v1.47 step 2:
@@ -2224,6 +2239,39 @@ static int bearer_client(const char *pay, const char *pe, char *out, size_t on, 
     return from != NULL;
 }
 
+/* v1.60 step 1 (WS_BEARER_IAP): Google's keys: due each hour; within a
+ * minute of the last try when there are none, or when a token named one that
+ * is not among them. A fetch that fails leaves the ones there are. */
+static long long iap_due_ms(void) {
+    if (!(g_bearer_oidc & WS_BEARER_IAP)) return -1;
+    int64_t age = (int64_t)time(NULL) - g_apv_at[WS_MAX_APV];
+    int64_t every = !g_apv_keys[WS_MAX_APV] || g_iap_newkey ? 60 : 3600;
+    return age < 0 || age >= every ? 0 : (every - age) * 1000;
+}
+
+static void iap_refresh(void) {
+    if (iap_due_ms() != 0) return;
+    char *ks = NULL, w[480] = "";
+    size_t kl = 0;
+    g_apv_at[WS_MAX_APV] = (int64_t)time(NULL);
+    g_deadline = mono_ms() + 3000;
+    int r = issuer_keys(g_entra[0].iss, g_entra[0].jwks, &ks, &kl, w, sizeof w);
+    g_deadline = 0;
+    if (r == 0 && !jget(ks, ks + kl, "keys")) {
+        free(ks);
+        snprintf(w, sizeof w, "the answer is not a key set");
+        r = -1;
+    }
+    if (r < 0) {
+        snprintf(g_iap_why, sizeof g_iap_why, "%.200s", w);
+        return;
+    }
+    free(g_apv_keys[WS_MAX_APV]);
+    g_apv_keys[WS_MAX_APV] = ks;
+    g_apv_kl[WS_MAX_APV] = kl;
+    g_iap_newkey = false;
+}
+
 static void bearer_one(struct ws_bearer *b) {
     static struct ws_bearer_ok r;
     static struct ws_identity id;
@@ -2245,13 +2293,20 @@ static void bearer_one(struct ws_bearer *b) {
         g_want_aud = g_bearer_oidc ? b->aud : NULL;
         g_skew = g_bearer_oidc ? 300 : -1;
         g_aud_only = (g_bearer_oidc & WS_BEARER_AUD_ONLY) != 0;         /* v1.58 step 2 */
+        if (g_bearer_oidc & WS_BEARER_IAP) {                             /* v1.60 step 1 */
+            g_iap = g_aud_only = true;
+            g_skew = LEEWAY_S;
+        }
         rc = verify_jwt(b->token, g_entra_tab, g_nentra, false, WS_MAX_APV, &id, why, sizeof why);
         g_want_aud = NULL;
         g_skew = -1;
         g_aud_only = false;
+        g_iap = false;
         g_deadline = 0;
     }
-    if (rc == 0 && g_bearer_oidc) {
+    if (rc == 0 && (g_bearer_oidc & WS_BEARER_IAP)) {                    /* v1.60 step 1 */
+        snprintf(r.iss, sizeof r.iss, "%s", g_entra_tab[0].iss);
+    } else if (rc == 0 && g_bearer_oidc) {
         /* v1.57 step 2: the client (azp, else client_id) and email, if any;
          * the Warden checks the client against clients= */
         const char *pay = g_pay, *pe = g_pay + strlen(g_pay);
@@ -2621,8 +2676,8 @@ int main(int argc, char **argv) {
         !memchr(su.conf, '\0', sizeof su.conf) || !memchr(su.token, '\0', sizeof su.token) ||
         !memchr(su.svid, '\0', sizeof su.svid) || su.nissuers > WS_MAX_ISSUERS || su.nspiffe > WS_MAX_SPIFFE ||
         su.nmcpres > WS_MAX_MCPRES || (su.nmcpres && !su.token[0] && !su.svid[0]) || su.napv_issuers > WS_MAX_APV ||
-        su.nentra > WS_MAX_ENTRA || su.bearer_oidc > (WS_BEARER_OIDC | WS_BEARER_CLIENTS | WS_BEARER_AUD_ONLY) ||
-        (su.bearer_oidc && (!(su.bearer_oidc & WS_BEARER_OIDC) || su.nentra != 1)))
+        su.nentra > WS_MAX_ENTRA || su.bearer_oidc > WS_BEARER_IAP ||
+        (su.bearer_oidc && ((!(su.bearer_oidc & WS_BEARER_OIDC) && su.bearer_oidc != WS_BEARER_IAP) || su.nentra != 1)))
         return 2;
     g_bearer_oidc = su.bearer_oidc;           /* v1.57 step 2 */
     /* v1.28.1: the trusted issuers and trust domains */
@@ -2855,7 +2910,8 @@ int main(int argc, char **argv) {
             g_apv_at[i] = 0;
         }
     }
-    for (uint32_t i = 0; !failed && i < g_nentra; i++) {                 /* v1.56 step 2: best effort too */
+    if (!failed) iap_refresh();                                          /* v1.60 step 1 */
+    for (uint32_t i = 0; !failed && !(g_bearer_oidc & WS_BEARER_IAP) && i < g_nentra; i++) {   /* v1.56 step 2: best effort too */
         char w[480];
         g_deadline = mono_ms() + 5000;
         g_apv_at[WS_MAX_APV + i] = (int64_t)time(NULL);
@@ -2871,10 +2927,13 @@ int main(int argc, char **argv) {
      * them when asked; until the control socket closes */
     for (;;) {
         struct pollfd pf = { .fd = g_ctl, .events = POLLIN };
-        int pr = poll(&pf, 1, leases_wait());
+        int lw = leases_wait();
+        long long iw = iap_due_ms();                                     /* v1.60 step 1 */
+        if (iw >= 0 && (lw < 0 || iw < lw)) lw = (int)iw;
+        int pr = poll(&pf, 1, lw);
         if (pr < 0 && errno == EINTR) continue;
         if (pr < 0) break;
-        if (pr == 0) { leases_renew(); continue; }
+        if (pr == 0) { leases_renew(); iap_refresh(); continue; }
         /* v1.47 step 2: or an approver's token to verify (struct ws_approve) */
         static union { struct ws_ready r; struct ws_approve a; struct ws_bearer b; uint32_t type; } mb;
         union { char b[CMSG_SPACE(2 * sizeof(int))]; struct cmsghdr al; } cb;

@@ -769,7 +769,9 @@ static int policy_load(const char *path, struct policy *p) {
         strcmp(p->v.hook_base, p->c.hook_base) || strcmp(p->v.hook_clients, p->c.hook_clients) ||
         strcmp(p->v.hook_user_header, p->c.hook_user_header) ||
         /* v1.58 step 1: and whether it is a `hook gemini` line */
-        p->v.hook_gemini != (p->c.hook_gemini != 0)) {
+        p->v.hook_gemini != (p->c.hook_gemini != 0) ||
+        /* v1.60 step 1: and a `hook agent-gateway` line's gateway */
+        p->v.hook_agw != (p->c.hook_agw != 0) || strcmp(p->v.hook_gateway, p->c.hook_gateway)) {
         fprintf(stderr, "[warden] policy %s: the decision procedure and the certificate checker read "
                 "the `hook` line differently; refusing to start\n", path);
         return -1;
@@ -777,6 +779,15 @@ static int policy_load(const char *path, struct policy *p) {
     /* v1.56 (docs/security/v1.56-copilot-studio.md, D1, D11): a `hook
      * copilot` policy is for Copilot Studio's tool calls, decided by
      * --decide-hooks (step 2); every other mode refuses it */
+    /* v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D13): a `hook
+     * agent-gateway` policy is for the calls Google's Agent Gateway asks
+     * about, decided by --decide-hooks; every other mode refuses it */
+    if (p->v.hook_agw && !g_decide_hooks) {
+        fprintf(stderr, "[warden] policy %s:%d: `hook agent-gateway` makes this a policy for the calls Google's Agent "
+                "Gateway asks about, decided with no agent; a Warden running an agent refuses it; refusing to start\n",
+                path, p->v.hook_line);
+        return -1;
+    }
     /* v1.58 step 1 (docs/security/v1.58-gemini-enterprise.md, D2): a `hook
      * gemini` policy is for Gemini Enterprise's calls to custom MCP servers,
      * decided and forwarded by --decide-hooks as ChatGPT's are (step 2);
@@ -6662,6 +6673,9 @@ static void usage(const char *argv0) {
         "              https://login.microsoftonline.com and https://sts.windows.net)\n"
         , argv0, argv0, argv0, argv0, argv0);
     fprintf(stderr,
+        "              (v1.60: or `hook agent-gateway ...`, the calls Google's Agent Gateway asks about; warden-secrets\n"
+        "              checks the header it signs, with Google's keys: [--iap-keys <https URL>], by default\n"
+        "              https://www.gstatic.com/iap/verify/public_key-jwk)\n"
         "\n"
         "  Privileged seccomp-unotify supervisor (VAREK Warden v1.4).\n"
         "  --check-startup runs the startup checks and exits (0: would start).\n"
@@ -6996,6 +7010,8 @@ int main(int argc, char **argv) {
             g_hk_entra_auth = argv[++i];
         } else if (strcmp(argv[i], "--entra-sts") == 0 && !g_hk_entra_sts) {
             g_hk_entra_sts = argv[++i];
+        } else if (strcmp(argv[i], "--iap-keys") == 0 && !g_hk_iap_keys) {            /* v1.60 step 1 */
+            g_hk_iap_keys = argv[++i];
         } else if (strcmp(argv[i], "--hooks-bin") == 0 && !g_hk_bin_arg) {
             g_hk_bin_arg = argv[++i];
         } else if (strcmp(argv[i], "--hooks-streams") == 0 && !g_hk_streams) {
@@ -7205,21 +7221,22 @@ int main(int argc, char **argv) {
         key_pin_path = node_key_pin_arg;    /* v1.49 step 4b: a device key's PIN or auth value */
     }
     /* v1.55 step 1b: --decide-hooks decides frames, with no agent, plan or run's helpers */
-    if ((g_hk_bin_arg || g_hk_streams || g_hk_front_uid >= 0 || g_hk_entra_auth || g_hk_entra_sts) && !g_decide_hooks) {
-        fprintf(stderr, "[warden] --hooks-bin, --hooks-streams, --hooks-front-uid, --entra-authority and --entra-sts "
+    if ((g_hk_bin_arg || g_hk_streams || g_hk_front_uid >= 0 || g_hk_entra_auth || g_hk_entra_sts || g_hk_iap_keys) &&
+        !g_decide_hooks) {
+        fprintf(stderr, "[warden] --hooks-bin, --hooks-streams, --hooks-front-uid, --entra-authority, --entra-sts and --iap-keys "
                 "go with --decide-hooks\n");
         return 2;
     }
     /* v1.56 step 2 (D2): Entra's authority and v1.0 issuer, https://HOST[:PORT][/PATH], no trailing '/' */
-    for (int k = 0; k < 2; k++) {
-        const char *u = k ? g_hk_entra_sts : g_hk_entra_auth;
+    for (int k = 0; k < 3; k++) {                /* v1.60 step 1: and Agent Gateway's keys */
+        const char *u = k == 2 ? g_hk_iap_keys : k ? g_hk_entra_sts : g_hk_entra_auth;
         if (!u) continue;
         size_t ul = strlen(u);
         bool ok = ul > 8 && ul < 160 && !strncmp(u, "https://", 8) && u[ul - 1] != '/' && u[8] != '/';
         for (const char *c = u; ok && *c; c++) ok = *c > 0x20 && *c < 0x7f && *c != '"' && *c != '\\' && *c != '?' && *c != '#';
         if (!ok) {
             fprintf(stderr, "[warden] %s takes an https URL with no query and no trailing '/'\n",
-                    k ? "--entra-sts" : "--entra-authority");
+                    k == 2 ? "--iap-keys" : k ? "--entra-sts" : "--entra-authority");
             return 2;
         }
     }
@@ -7231,7 +7248,7 @@ int main(int argc, char **argv) {
                 "takes the policy, --dry-run, --grants, --grants-strict, --sign-key (with its pin and handover), "
                 "--anchor, --checkpoint-every, --require-hardware-key, --notify-bin and --notify-as, warden-secrets' "
                 "--secrets-as, --secrets-conf and --secrets-bin, and its own --hooks-bin, --hooks-streams, "
-                "--hooks-front-uid, --entra-authority and --entra-sts; not \"--\", a check, a plan, a flow policy, "
+                "--hooks-front-uid, --entra-authority, --entra-sts and --iap-keys; not \"--\", a check, a plan, a flow policy, "
                 "the node agent, a user to run as, a user's token or SVID, or --intent; and the proxy's and names' "
                 "options (--proxy-as, --proxy-bin, --dns-server, --trust-bundle, --psl, --shared-domains) only with "
                 "a `hook chatgpt` or `hook gemini` policy\n");
@@ -7594,7 +7611,8 @@ int main(int argc, char **argv) {
     /* v1.47 step 2: or approver issuers, whose tokens it verifies during the run */
     /* v1.56 step 2 (D2): or a Copilot Studio policy, whose requests' Entra tokens it verifies */
     /* v1.57 step 2 (D3): or a ChatGPT policy, whose requests' tokens it verifies */
-    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers || (g_decide_hooks && p.v.hook_copilot) || g_hk_gpt) {
+    if (p.v.ncreds || obo_arg || svid_arg || p.v.napv_issuers || (g_decide_hooks && (p.v.hook_copilot || p.v.hook_agw)) ||
+        g_hk_gpt) {                              /* v1.60 step 1: or an Agent Gateway one, for the header it signs */
         static const char *const kStore[] = { "", "file", "vault", "aws-sm" };
         const char *conf = secrets_conf_arg ? secrets_conf_arg : "/etc/varek/secrets.conf";
         /* v1.28 review: the helper reads absolute paths only */
@@ -7620,7 +7638,7 @@ int main(int argc, char **argv) {
                         "its own user); refusing to start\n",
                         p.v.ncreds ? "credentials" : (obo_arg || svid_arg) ? "the user's token and the agent's SVID"
                                    : p.v.napv_issuers ? "approvers from an identity provider"
-                                   : "Copilot Studio's Entra tokens");
+                                   : p.v.hook_agw ? "Agent Gateway's signed headers" : "Copilot Studio's Entra tokens");
                 return 2;
             }
             struct run_as sca = { .drop = false };
@@ -7715,6 +7733,13 @@ int main(int argc, char **argv) {
                 snprintf(g_hk_entra_jwks, sizeof g_hk_entra_jwks, "%s", went[0].jwks);
                 nent = 2;
             }
+            /* v1.60 step 1 (D9): what signs Agent Gateway's header, and where its keys are */
+            if (g_decide_hooks && p.v.hook_agw) {
+                memset(&went[0], 0, sizeof went[0]);
+                snprintf(went[0].iss, sizeof went[0].iss, "%s", AGW_IAP_ISS);
+                snprintf(went[0].jwks, sizeof went[0].jwks, "%s", g_hk_iap_keys ? g_hk_iap_keys : AGW_IAP_KEYS);
+                nent = 1;
+            }
             /* v1.57 step 2 (D3): the `hook chatgpt` line's issuer, its keys
              * from its discovery document, each token's audience its route */
             if (g_hk_gpt) {
@@ -7730,6 +7755,7 @@ int main(int argc, char **argv) {
             /* v1.58 step 2 (D3): a gemini policy's tokens name their client
              * in any of four claims, and hold audience= in aud alone */
             if (g_hk_gpt) idr.bearer_oidc = WS_BEARER_OIDC;
+            if (g_decide_hooks && p.v.hook_agw) idr.bearer_oidc = WS_BEARER_IAP;             /* v1.60 step 1 */
             if (g_hk_gem) idr.bearer_oidc |= WS_BEARER_CLIENTS | (p.v.hook_aud[0] ? WS_BEARER_AUD_ONLY : 0);
             int fr = ws_fetch_id(&g_secrets, conf, p.v.ncreds, store, ref, g_cred_meta, files, &nfiles, &idr, 30000,
                                  why, sizeof why);
@@ -8096,8 +8122,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     /* v1.43: gateways without inspecting mode: the proxy loads the host's
-     * trust bundle to verify their servers (with it, the CA's setup did) */
-    if (p.v.ngw && !g_inspect_on && geteuid() == 0 && !g_check_only && gateway_setup() < 0) {
+     * trust bundle to verify their servers (with it, the CA's setup did);
+     * v1.60 step 1: a `hook agent-gateway` policy's calls go through Google's
+     * gateway, with no proxy here */
+    if (p.v.ngw && !p.v.hook_agw && !g_inspect_on && geteuid() == 0 && !g_check_only && gateway_setup() < 0) {
         if (g_key) vfips_key_free(g_key);
         return 1;
     }

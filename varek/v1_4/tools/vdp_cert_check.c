@@ -484,6 +484,8 @@ args_ok:;
             printf("hook gemini %s %s %s %s %s %d\n", pol.hook_issuer, pol.hook_base,
                    pol.hook_aud[0] ? pol.hook_aud : "-", pol.hook_clients,
                    pol.hook_user_header[0] ? pol.hook_user_header : "-", pol.hook_line);
+        else if (pol.hook_agw)                                      /* v1.60 step 1 */
+            printf("hook agent-gateway %s %d\n", pol.hook_gateway, pol.hook_line);
         else if (pol.hook_copilot)                                  /* v1.56 step 1 */
             printf("hook copilot %s %s %s %s %s %d\n", pol.hook_tenant, pol.hook_app, pol.hook_aud,
                    pol.hook_envs[0] ? pol.hook_envs : "-", pol.hook_agents[0] ? pol.hook_agents : "-", pol.hook_line);

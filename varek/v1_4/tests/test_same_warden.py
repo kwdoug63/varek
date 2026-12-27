@@ -30,7 +30,7 @@ def test_a_change_is_seen():
     h = "varek/v1_4/smt_decide.h"
     with open(os.path.join(sw.REPO, h), "rb") as fh:
         data = fh.read()
-    other = data.replace(b"_REL_MINOR 59\n", b"_REL_MINOR 58\n")
+    other = data.replace(b"_REL_MINOR 60\n", b"_REL_MINOR 58\n")
     assert other != data and sw.digest(h, other) == want[h]                                # the release's number only
     assert sw.digest(h, data + b"\n") != want[h]
 

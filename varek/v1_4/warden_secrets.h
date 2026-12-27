@@ -163,6 +163,14 @@ struct ws_setup {
 #define WS_BEARER_OIDC     1u
 #define WS_BEARER_CLIENTS  2u
 #define WS_BEARER_AUD_ONLY 4u
+/* v1.60 step 1 (docs/security/v1.60-agent-gateway.md, D9): alone, none of the
+ * above: the token is the header Google's Agent Gateway signs
+ * (x-goog-iap-egress-jwt-assertion): ES256 only, its keys at the setup's
+ * jwks, ws_bearer.aud in its aud, 60 s of skew, no sub; ws_bearer_ok.sub is
+ * its iam_principal claim. The keys are fetched apart from any check, at the
+ * start, each hour, and within a minute of a key that isn't among them: a
+ * check never waits for one. */
+#define WS_BEARER_IAP      8u
 
 /* v1.31: an MCP server whose authorization servers the policy trusts as the
  * user's issuers */
