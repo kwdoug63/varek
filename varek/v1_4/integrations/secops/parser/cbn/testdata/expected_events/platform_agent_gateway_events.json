@@ -1,0 +1,1892 @@
+{
+  "events": [
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_start",
+              "varek_position": "1",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_sign_key_store": "file"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Start run_start",
+              "eventTimestamp": "2026-12-27T15:34:05.520Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Start",
+              "productLogId": "8902987803134724769a9d3545a3a526/1",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_start",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_start"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:05.520Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "unverified",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "2",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:05.915Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/2",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "unverified",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:05.915Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "unverified",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "3",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:05.916Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/3",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "unverified",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:05.916Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "6",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "4",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other initialize (policy line 6: allow mcp https://crm-mcp.example.com/mcp initialize)",
+              "eventTimestamp": "2026-12-27T15:34:06.511Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/4",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "6",
+                "ruleName": "policy line 6",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://crm-mcp.example.com/mcp initialize"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "initialize"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.511Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "5",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:06.511Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/5",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.511Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "checkpoint",
+              "varek_position": "8",
+              "varek_run": "8902987803134724769a9d3545a3a526"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other checkpoint",
+              "eventTimestamp": "2026-12-27T15:34:06.521Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/8",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK checkpoint",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "checkpoint"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.521Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "unverified",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "8",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "9",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8: allow mcp https://crm-mcp.example.com/mcp tools/call get_* max_body=1048576)",
+              "eventTimestamp": "2026-12-27T15:34:06.568Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/9",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "unverified",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://crm-mcp.example.com/mcp tools/call get_* max_body=1048576"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.568Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "unverified",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "10",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:06.568Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/10",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "unverified",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.568Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_line": "11",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "11",
+              "varek_rule": "policy_match",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (policy line 11: step_up mcp https://crm-mcp.example.com/mcp tools/call pay arg /currency in [\"EUR\"] single_use timeout=600)",
+              "eventTimestamp": "2026-12-27T15:34:06.576Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/11",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match",
+                "ruleId": "11",
+                "ruleName": "policy line 11",
+                "severity": "MEDIUM",
+                "summary": "step_up mcp https://crm-mcp.example.com/mcp tools/call pay arg /currency in [\"EUR\"] single_use timeout=600"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.576Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_event": "step_up",
+              "varek_policy_line": "11",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "12",
+              "varek_rule": "step_up",
+              "varek_run": "8902987803134724769a9d3545a3a526"
+            },
+            "metadata": {
+              "description": "Challenge: Application Lifecycle: Other https://crm-mcp.example.com:443/mcp#tools/call#pay#/currency=\"EUR\"&+1 (policy line 11: step_up mcp https://crm-mcp.example.com/mcp tools/call pay arg /currency in [\"EUR\"] single_use timeout=600)",
+              "eventTimestamp": "2026-12-27T15:34:06.576Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/12",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "https://crm-mcp.example.com:443/mcp#tools/call#pay#/currency=\"EUR\"&+1"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.576Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "13",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:06.576Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/13",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.576Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_approver": "root",
+              "varek_event": "grant",
+              "varek_grant_count": "1",
+              "varek_max_count": "1",
+              "varek_policy_line": "11",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "14",
+              "varek_rule": "step_up",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_single_use": "true"
+            },
+            "metadata": {
+              "description": "Approved: Application Lifecycle: Other https://crm-mcp.example.com:443/mcp#tools/call#pay#/currency=\"EUR\"&+1 (policy line 11: step_up mcp https://crm-mcp.example.com/mcp tools/call pay arg /currency in [\"EUR\"] single_use timeout=600)",
+              "eventTimestamp": "2026-12-27T15:34:06.586Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/14",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1",
+              "user": {
+                "userid": "0"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK grant",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "https://crm-mcp.example.com:443/mcp#tools/call#pay#/currency=\"EUR\"&+1"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.586Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "agent",
+              "varek_approver": "root",
+              "varek_ending": "approved",
+              "varek_event": "step_up_end",
+              "varek_policy_line": "11",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "15",
+              "varek_rule": "step_up",
+              "varek_run": "8902987803134724769a9d3545a3a526"
+            },
+            "metadata": {
+              "description": "Approved: Application Lifecycle: Other https://crm-mcp.example.com:443/mcp#tools/call#pay#/currency=\"EUR\"&+1 (policy line 11: step_up mcp https://crm-mcp.example.com/mcp tools/call pay arg /currency in [\"EUR\"] single_use timeout=600)",
+              "eventTimestamp": "2026-12-27T15:34:06.586Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/15",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "agent",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1",
+              "user": {
+                "userid": "0"
+              }
+            },
+            "securityResult": [
+              {
+                "description": "VAREK step_up_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "https://crm-mcp.example.com:443/mcp#tools/call#pay#/currency=\"EUR\"&+1"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.586Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "50",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:06.762Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/50",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:06.762Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "51",
+              "varek_rule": "mcp_unreadable",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other unreadable (mcp_unreadable)",
+              "eventTimestamp": "2026-12-27T15:34:07.070Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/51",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by mcp_unreadable",
+                "ruleName": "mcp_unreadable",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "unreadable"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:07.070Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "52",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:07.070Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/52",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:07.070Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "53",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:07.075Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/53",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:07.075Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "54",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:07.080Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/54",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:07.080Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "55",
+              "varek_rule": "max_body",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other unreadable (max_body)",
+              "eventTimestamp": "2026-12-27T15:34:07.106Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/55",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by max_body",
+                "ruleName": "max_body",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "unreadable"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:07.106Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "56",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:07.106Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/56",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:07.106Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "63",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Blocked: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-27T15:34:08.503Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/63",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "BLOCK"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown",
+                "ruleName": "default_deny_unknown",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:08.503Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "64",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:08.503Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/64",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:08.503Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "unverified",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "8",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "80",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8: allow mcp https://crm-mcp.example.com/mcp tools/call get_* max_body=1048576)",
+              "eventTimestamp": "2026-12-27T15:34:11.511Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/80",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "unverified",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://crm-mcp.example.com/mcp tools/call get_* max_body=1048576"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:11.511Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "unverified",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "81",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T15:34:11.511Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/81",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "unverified",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:11.511Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "7",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "168",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "8902987803134724769a9d3545a3a526",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Read tools/list (policy line 7: allow mcp https://crm-mcp.example.com/mcp tools/list)",
+              "eventTimestamp": "2026-12-27T15:34:21.503Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Read",
+              "productLogId": "8902987803134724769a9d3545a3a526/168",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "7",
+                "ruleName": "policy line 7",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://crm-mcp.example.com/mcp tools/list"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/list"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:34:21.503Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_end",
+              "varek_position": "1174",
+              "varek_run": "8902987803134724769a9d3545a3a526"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Stop run_end",
+              "eventTimestamp": "2026-12-27T15:36:12.534Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Stop",
+              "productLogId": "8902987803134724769a9d3545a3a526/1174",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_end"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:36:12.534Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_audit_mode": "batch",
+              "varek_audit_passed": "true",
+              "varek_event": "audit",
+              "varek_run": "8902987803134724769a9d3545a3a526"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other audit",
+              "eventTimestamp": "2026-12-27T15:36:12.534Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "8902987803134724769a9d3545a3a526/audit",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK audit: PASS",
+                "severity": "INFORMATIONAL",
+                "summary": "the run's audit passed"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "audit"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T15:36:12.534Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_start",
+              "varek_position": "1",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Start run_start",
+              "eventTimestamp": "2026-12-27T16:02:28.769Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Start",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/1",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_start",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_start"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:28.769Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "ALLOW",
+              "varek_egress": "true",
+              "varek_policy_line": "8",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "2",
+              "varek_rule": "mcp_allowed",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "SATISFIED"
+            },
+            "metadata": {
+              "description": "Allowed: API Activity: Other tools/call (policy line 8: allow mcp https://crm-mcp.example.com/mcp tools/call get_* max_body=1048576)",
+              "eventTimestamp": "2026-12-27T16:02:29.859Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/2",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict SATISFIED: ALLOW by mcp_allowed",
+                "ruleId": "8",
+                "ruleName": "policy line 8",
+                "severity": "INFORMATIONAL",
+                "summary": "allow mcp https://crm-mcp.example.com/mcp tools/call get_* max_body=1048576"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.859Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "3",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "ALLOW"
+            },
+            "metadata": {
+              "description": "Allowed: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T16:02:29.859Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/3",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.859Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_line": "10",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "4",
+              "varek_rule": "policy_match",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "UNSATISFIED"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (policy line 10: deny mcp https://crm-mcp.example.com/mcp tools/call delete_*)",
+              "eventTimestamp": "2026-12-27T16:02:29.860Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/4",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNSATISFIED: DENY by policy_match (dry run: let through, not enforced)",
+                "ruleId": "10",
+                "ruleName": "policy line 10",
+                "severity": "INFORMATIONAL",
+                "summary": "deny mcp https://crm-mcp.example.com/mcp tools/call delete_*"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.860Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "5",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Detected: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T16:02:29.860Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/5",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.860Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_decision": "DENY",
+              "varek_egress": "true",
+              "varek_mode": "dry_run",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "6",
+              "varek_rule": "default_deny_unknown",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "UNKNOWN"
+            },
+            "metadata": {
+              "description": "Detected: API Activity: Other tools/call (default_deny_unknown)",
+              "eventTimestamp": "2026-12-27T16:02:29.861Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "API Activity: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/6",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "action": [
+                  "ALLOW"
+                ],
+                "description": "VAREK verdict UNKNOWN: DENY by default_deny_unknown (dry run: let through, not enforced)",
+                "ruleName": "default_deny_unknown",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "asset": {
+                "hostname": "crm-mcp.example.com"
+              },
+              "hostname": "crm-mcp.example.com",
+              "port": 443,
+              "resource": {
+                "name": "tools/call"
+              },
+              "url": "https://crm-mcp.example.com:443/mcp"
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.861Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "7",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Detected: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T16:02:29.861Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/7",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.861Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "8",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Detected: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T16:02:29.861Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/8",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.861Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_agent": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "varek_event": "agent_gateway_request",
+              "varek_policy_name": "agentgw.policy",
+              "varek_policy_sha256": "d0e868b11e5f18d719e673f2498a0e8dfe09de1415b45f76b28893d7324e38f8",
+              "varek_position": "9",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd",
+              "varek_verdict": "DENY"
+            },
+            "metadata": {
+              "description": "Blocked: Application Lifecycle: Other agent_gateway_request",
+              "eventTimestamp": "2026-12-27T16:02:29.862Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/9",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "application": "principal://agents.global.org-123456789012.system.id.goog/resources/aiplatform/projects/210987654321/locations/us-central1/reasoningEngines/1234567890123456789",
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK agent_gateway_request",
+                "severity": "MEDIUM"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "agent_gateway_request"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.862Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_event": "run_end",
+              "varek_position": "10",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Stop run_end",
+              "eventTimestamp": "2026-12-27T16:02:29.863Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Stop",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/10",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK run_end",
+                "severity": "INFORMATIONAL"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "run_end"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.863Z"
+      }
+    },
+    {
+      "event": {
+        "idm": {
+          "readOnlyUdm": {
+            "additional": {
+              "varek_audit_mode": "batch",
+              "varek_audit_passed": "true",
+              "varek_event": "audit",
+              "varek_run": "270394fce39e065ca886238d5a0e1fdd"
+            },
+            "metadata": {
+              "description": "Application Lifecycle: Other audit",
+              "eventTimestamp": "2026-12-27T16:02:29.863Z",
+              "eventType": "GENERIC_EVENT",
+              "productEventType": "Application Lifecycle: Other",
+              "productLogId": "270394fce39e065ca886238d5a0e1fdd/audit",
+              "productName": "VAREK",
+              "productVersion": "1.60.0",
+              "vendorName": "Sober Agentic Infrastructure"
+            },
+            "principal": {
+              "asset": {
+                "hostname": "node-1"
+              },
+              "hostname": "node-1"
+            },
+            "securityResult": [
+              {
+                "description": "VAREK audit: PASS",
+                "severity": "INFORMATIONAL",
+                "summary": "the run's audit passed"
+              }
+            ],
+            "target": {
+              "resource": {
+                "name": "audit"
+              }
+            }
+          }
+        },
+        "timestamp": "2026-12-27T16:02:29.863Z"
+      }
+    }
+  ]
+}
