@@ -1792,7 +1792,7 @@ def add_parser(sub, wrap=lambda f: f):
                                     "v1.58: Gemini Enterprise's custom MCP servers, with --platform gemini "
                                     "(docs/security/v1.58-gemini-enterprise.md, docs/install/gemini-enterprise.md). "
                                     "v1.60: Google's Agent Gateway, with check --platform agent-gateway "
-                                    "(docs/security/v1.60-agent-gateway.md); its front is varek-extproc.")
+                                    "(docs/install/agent-gateway.md); its front is varek-extproc.")
     hs = hp.add_subparsers(dest="hcmd", metavar="<action>")
     hp.set_defaults(fn=lambda a: (hp.print_help(), 0)[1])
     x = hs.add_parser("serve", help="the front: check each frame's signature and time, have the Warden decide it",

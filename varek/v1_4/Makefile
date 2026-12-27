@@ -457,7 +457,7 @@ test-v1580: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tool
 
 # v1.60.0: the calls Google's Agent Gateway asks VAREK about
 # (docs/security/v1.60-agent-gateway.md); step 1, the grammar and the Warden
-test-v1600: warden warden-hooks warden-secrets tools/vdp_check tools/vdp_cert_check
+test-v1600: warden warden-hooks warden-secrets warden-proxy tools/varek_keygen tools/vdp_check tools/vdp_cert_check
 	@sudo VAREK_ENVOY="$(VAREK_ENVOY)" ./tests/test_v1600.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
@@ -961,6 +961,8 @@ install: warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp
 	install -m 0644 integrations/secops/parser/cbn/testdata/expected_events/*.json $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/testdata/expected_events/
 	if [ -d tools/systemd ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/systemd && \
 	    install -m 0644 tools/systemd/* $(DESTDIR)$(PREFIX)/tools/systemd/; fi
+	# v1.60: Agent Gateway's front, if it was built (make varek-extproc; it needs Go)
+	if [ -x varek-extproc ]; then install -m 0755 varek-extproc $(DESTDIR)$(PREFIX)/; fi
 	if [ -d tools/gemini-door ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/gemini-door && \
 	    install -m 0644 tools/gemini-door/Dockerfile tools/gemini-door/door.conf.template \
 	        $(DESTDIR)$(PREFIX)/tools/gemini-door/; fi

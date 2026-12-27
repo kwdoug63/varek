@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""v1600_standins.py — what v1600_agentgw.py and v1600_extproc.py share: the
-names in their policies, and a stand-in for the host of Google's published
+"""v1600_standins.py — what the tests/v1600_*.py scripts share: the names in
+their policies, one request as varek-extproc hands it over, and a stand-in for the host of Google's published
 keys (HTTPS on localhost, a CA of its own), which signs the header Agent
 Gateway sends."""
 import http.server
 import json
 import os
+import socket
+import struct
 import sys
 import threading
 import time
@@ -75,3 +77,22 @@ class Keys:
         si = b64(json.dumps({"alg": alg, "kid": kid or key, "typ": "JWT"}).encode()) + "." + b64(json.dumps(c).encode())
         r, s = decode_dss_signature(self.keys[key].sign(si.encode(), ec.ECDSA(hashes.SHA256())))
         return si + "." + b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+
+
+def agw_ask(sock, body, host=HOST, path="/mcp", token="", head="content-type: application/json\r\n", gateway=GWN):
+    """one POST, as varek-extproc hands it to the Warden (warden_hooks.h,
+    WH_F_AGW): (status, JSON), or None: no answer"""
+    t, a, q, h = token.encode(), host.encode(), path.encode(), head.encode()
+    x = struct.pack("<6I16s328s", 0, len(t), len(a), len(q), len(h), 0, b"POST", gateway.encode()) + t + a + q + h + body
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(15)
+        s.connect(sock)
+        s.sendall(struct.pack("<IIQQ", 0x314B4857, 16, len(x), 0) + x)
+        s.shutdown(socket.SHUT_WR)
+        d = b""
+        while c := s.recv(65536):
+            d += c
+    if len(d) < 4 or len(d) != 4 + struct.unpack("<I", d[:4])[0]:
+        return None
+    st, _, js = d[4:].decode().partition(" ")
+    return int(st), json.loads(js)

@@ -3827,6 +3827,8 @@ class CredentialsCheck:
             verified = "user" in obo or (isinstance(obo.get("agent"), dict) and "spiffe_id" in obo["agent"])
             # v1.57 step 4 (D3): or ChatGPT's users' tokens, in a ChatGPT hook run (v1.58: or Gemini's)
             verified = verified or (rs.get("mode") == "hooks" and rs.get("platform") in (*GPT_PLATFORMS,))
+            # v1.60 step 3 (D9): or the agents' names, in Google's signed header, in an Agent Gateway hook run
+            verified = verified or (rs.get("mode") == "hooks" and rs.get("platform") == "agent-gateway")
             if listed is not None or ("secrets_binary_sha256" in rs and not verified and not self.apv_issuers):
                 problems.append("run_start lists credentials, but the policy names none")
         elif not isinstance(listed, list) or len(listed) != len(creds):
@@ -4219,6 +4221,32 @@ class RequestsCheck:
             problems.append(f"seq {seq}: a request decision {dfin!r} with rule {rule!r}, which the Warden does not write")
 
 
+def mcp_target(url, method, name):
+    """v1.60: an MCP call's target as the Warden writes it, URL#METHOD#NAME:
+    each byte outside 0x20-0x7e a '?', cut to 4,095 bytes"""
+    b = f"{url}#{method}#{name}".encode("utf-8", "surrogatepass")
+    return "".join(chr(c) if 0x20 <= c <= 0x7e else "?" for c in b[:4095])
+
+
+def mcp_unnameable(rec):
+    """v1.60: a call that was read, but whose method or name no rule can
+    name (a character outside printable ASCII, a '#', or too long), so that
+    no object was decided and it is refused: as smt_decide.c's
+    vdp_mcp_object. Its target has to be its method's and name's. Until
+    v1.60 the audit refused an honest log that held one."""
+    u, meth, name = rec.get("mcp_url"), rec.get("mcp_method"), rec.get("mcp_name", "")
+    if not isinstance(meth, str) or not isinstance(name, str) or rec.get("decision_final") != "DENY" or \
+            rec.get("policy_line") != -1:
+        return False
+    tg = rec.get("target")
+    if rec.get("mcp_fields_cut") is True:                 # its name's end is not in the record
+        return isinstance(tg, str) and (len(tg) >= 4095 or not re.fullmatch(r"[\x20-\x7e]*", name) or "#" in name or
+                                        "?" in tg[len(f"{u}#{meth}#"):])
+    return tg == mcp_target(u, meth, name) and (
+        not re.fullmatch(r"[A-Za-z0-9_./-]{1,128}", meth) or not re.fullmatch(r"[\x20-\x22\x24-\x7e]*", name) or
+        len(f"{u}#{meth}#{name}") > 4095)
+
+
 def check_mcp_call(rec, rules, st, conn, problems, narrowed=None, more_refusals=()):
     """v1.31 (section 3): a net.mcp record, in its connection's sequence. Its
     URL is an MCP endpoint of the connection (scheme://name:port/path, no
@@ -4248,7 +4276,7 @@ def check_mcp_call(rec, rules, st, conn, problems, narrowed=None, more_refusals=
     # v1.31 review: only a call that could not be read, or one over the
     # endpoint's own limit before any rule, is recorded with no object decided
     if not rs and not (rec["rule"] in ("mcp_unreadable", "mcp_header_mismatch") or
-                       (rec["rule"] == "max_body" and rec.get("policy_line") == -1)):
+                       (rec["rule"] == "max_body" and rec.get("policy_line") == -1) or mcp_unnameable(rec)):
         problems.append(f"seq {seq}: an MCP call refused as {rec['rule']!r} with no object decided")
         return
     bl, bh = rec.get("body_len"), rec.get("body_sha256")
@@ -6627,8 +6655,8 @@ class HooksCheck:
 def hook_line_of(checker, policy):
     """the policy's hook line as the checker reads it (`hook claude TENANT
     LINE`, `hook copilot TENANT APP AUDIENCE ENVS AGENTS LINE`, `hook chatgpt
-    ISSUER BASE CLIENTS HEADER LINE` or `hook gemini ISSUER BASE AUDIENCE
-    CLIENTS HEADER LINE`, "-" for one not given), as its words, or None when
+    ISSUER BASE CLIENTS HEADER LINE`, `hook gemini ISSUER BASE AUDIENCE
+    CLIENTS HEADER LINE` or `hook agent-gateway GATEWAY LINE`, "-" for one not given), as its words, or None when
     it has none"""
     r = subprocess.run([checker, policy, "hook"], capture_output=True, text=True)
     if r.returncode != 0:
@@ -7362,6 +7390,310 @@ class ChatgptCheck:
             self.tail.append("run_end of a run that enforces says it was a dry run")
 
 
+# ---------------------------------------------------------------- v1.60: Google's Agent Gateway's streams
+
+AGW_ISSUER = "https://cloud.google.com/iap-egress"
+AGW_KEYS = "https://www.gstatic.com/iap/verify/public_key-jwk"
+# a request refused before its call was read: the rule, and the HTTP status the agent gets
+AGW_UNREAD_RULES = {"agent_gateway_name": 403, "agent_gateway_address": 404, "agent_gateway_server": 404,
+                    "agent_gateway_scheme": 403, "agent_gateway_method": 405, "agent_gateway_trailers": 403,
+                    "agent_gateway_deadline": 503}
+AGW_CALL_DENY_RULES = ("policy_match", "default_deny_unknown", "certificate_refused", "max_body", "mcp_arguments",
+                       "fragment_escape_length", "revoked", "mcp_unreadable", "mcp_header_mismatch")
+# what no record of such a run holds: no connection is VAREK's, no token or credential is its to take
+AGW_FOREIGN = ("chatgpt_", "openai_", "openai/", "gemini_", "copilot_", "hook_", "proxy_", "token", "credential",
+               "narrowed", "upstream_")
+
+
+def agw_address(authority, path):
+    """v1.60 (docs/security/v1.60-agent-gateway.md, D4): the server a request
+    was for as a rule names it (https://host:443/path), from its host and
+    path, read here apart from the Warden's agw_url; None when no rule can
+    name it: another port than 443, a name that is not one, a query"""
+    if not isinstance(authority, str) or not isinstance(path, str):
+        return None
+    m = re.fullmatch(r"([A-Za-z0-9._-]*[A-Za-z0-9_-])(?::0*443)?", authority)
+    if not m or not re.fullmatch(r"/[\x21-\x3e\x40-\x7e]*", path):
+        return None
+    return f"https://{m.group(1).lower()}:443{path}"
+
+
+class AgwCheck:
+    """v1.60 step 3 (docs/security/v1.60-agent-gateway.md, D12): an Agent
+    Gateway stream, the Warden's `--decide-hooks` run under a `hook
+    agent-gateway` line. Each request the gateway asked about is one
+    agent_gateway_request record, numbered in order. One refused before its
+    call was read (AGW_UNREAD_RULES) has no decision, and its host and path,
+    read again here, agree with why. Any other is on one of the policy's
+    `mcp gateway` servers, the one its host and path name, and has exactly
+    one call record before it, of the same number, server, agent, trace and
+    rule, decided as a gateway call (check_mcp_call; the certificate
+    re-checked, the refusals asked again, the arguments read again). Its
+    answer is "allowed" exactly when its call was, or in a dry run, where the
+    refusals let through are marked and only another gateway's request is
+    refused; its status is the one its rule has. The agent is named only as
+    verified from Google's signed header (D9), which is kept as its SHA-256.
+    run_start and run_end are such a run's."""
+
+    def __init__(self, rs, run, line, gateways, prules, problems, head, tail, refused, args):
+        self.rs, self.run, self.prules = rs, run, prules or []
+        self.problems, self.head, self.tail = problems, head, tail
+        self.refused, self.args = refused, args
+        self.line = line if line and line[1] == "agent-gateway" and len(line) >= 4 else None
+        self.gateway = self.line[2] if self.line else None
+        self.servers = list(gateways or [])
+        self.dry = rs.get("dry_run") is True
+        self.pending = []                    # the call record(s) of a request not yet recorded
+        self.n = self.last = 0
+        self.allowed = self.refusals = self.calls = self.calls_ok = self.let_through = self.unread_through = 0
+        self.agents, self.unverified = set(), 0
+        self.check_start()
+
+    def check_start(self):
+        rs, head = self.rs, self.head
+        if rs.get("platform") != "agent-gateway":
+            head.append(f"run_start's platform {rs.get('platform')!r} is not agent-gateway")
+        if self.line is None:
+            head.append("the policy has no `hook agent-gateway` line, but the stream is an Agent Gateway hook run's")
+            return
+        if rs.get("gateway") != self.gateway:
+            head.append(f"run_start's gateway {rs.get('gateway')!r} is not the policy's ({self.gateway})")
+        if rs.get("mcp_gateways") != self.servers:
+            head.append(f"run_start's mcp_gateways {rs.get('mcp_gateways')!r} are not the policy's ({self.servers})")
+        if rs.get("agent_issuer") != AGW_ISSUER:
+            head.append(f"run_start's agent_issuer {rs.get('agent_issuer')!r} is not Google's ({AGW_ISSUER})")
+        if not (isinstance(rs.get("agent_keys"), str) and rs["agent_keys"].startswith("https://")):
+            head.append(f"run_start's agent_keys {rs.get('agent_keys')!r} is not an https address")
+        for k, what in (("hooks_helper_sha256", "the body parser"), ("secrets_binary_sha256", "warden-secrets")):
+            if not (isinstance(rs.get(k), str) and HEX64.fullmatch(rs[k])):
+                head.append(f"run_start has no hash of {what} ({k})")
+        if type(rs.get("hooks_argument_pointers")) is not int or rs["hooks_argument_pointers"] < 0:
+            head.append("run_start does not count the argument pointers the parser was given")
+        if "dry_run" in rs and rs["dry_run"] is not True:
+            head.append(f"run_start's dry_run {rs['dry_run']!r} is not true (a run that enforces leaves it out)")
+        extra = [f for f in HOOK_RUN_FIELDS if f in rs]
+        if extra:
+            head.append(f"run_start of a hook run carries an agent's fields: {', '.join(extra)}")
+
+    def common(self, where, r):
+        """what a call's record and its request's have alike"""
+        bad = [k for k in r if k.startswith(AGW_FOREIGN)]
+        if bad:
+            self.problems.append(f"{where}: holds {', '.join(bad)}, which an Agent Gateway run's records do not")
+        if "agent_header" in r:
+            self.problems.append(f"{where}: holds Google's signed header itself, of which only the SHA-256 is kept (D12)")
+        a, u = r.get("agent"), r.get("agent_unverified")
+        if ("agent" in r) == ("agent_unverified" in r) or \
+                not (isinstance(a, str) and 0 < len(a) <= 255 if "agent" in r else isinstance(u, str) and u):
+            self.problems.append(f"{where}: names its agent {a!r}, unverified {u!r}: a request has one or the other (D9)")
+        t = r.get("trace_id")
+        if "trace_id" in r and not (isinstance(t, str) and re.fullmatch(r"[0-9a-f]{32}", t)):
+            self.problems.append(f"{where}: a malformed trace_id")
+
+    def rec(self, rec, pos):
+        seq, problems = rec.get("seq"), self.problems
+        self.calls += 1
+        if rec.get("action") != "net.mcp" or rec.get("hook") != "agent-gateway":
+            problems.append(f"seq {seq}: a {rec.get('action')} record in an Agent Gateway hook run, which decides "
+                            f"only the calls Agent Gateway asks about")
+            return
+        n = rec.get("agent_gateway_request")
+        where = f"seq {seq} (request {n})"
+        if self.pending:
+            problems.append(f"{where}: a second call record before request {self.last + 1}'s own record (one request, "
+                            f"one call)")
+        self.pending.append(rec)
+        if rec.get("agent_pid") != 0 or rec.get("obo") != ["agent"]:
+            problems.append(f"{where}: recorded for agent pid {rec.get('agent_pid')!r} ({rec.get('obo')!r}): no agent "
+                            f"runs here")
+        self.common(where, rec)
+        dfin, raw, rule = rec.get("decision_final"), rec.get("decision_raw"), rec.get("rule")
+        ok = dfin == "ALLOW"
+        if not (ok and rule == "mcp_allowed" and raw == "ALLOW") and \
+                not (dfin == "DENY" and rule in AGW_CALL_DENY_RULES):
+            problems.append(f"{where}: decided {dfin!r} ({raw!r}) by {rule!r}, which the Warden does not write")
+            return
+        if ok:
+            self.calls_ok += 1
+            if "enforced" in rec:
+                problems.append(f"{where}: an allowed call marked enforced {rec['enforced']!r}")
+        else:
+            if any(k in rec for k in ("cert_grant", "cert_grant_use", "cert_witness")) and rule != "certificate_refused":
+                problems.append(f"{where}: a refused call carrying a certificate or a grant's use")
+            if self.dry and rec.get("enforced") is not False:
+                problems.append(f"{where}: refused in a dry run, not marked as let through")
+            elif self.dry:
+                self.let_through += 1
+            elif "enforced" in rec:
+                problems.append(f"{where}: a refusal in a run that enforces marked enforced {rec['enforced']!r}")
+        url, rs_ = rec.get("mcp_url"), rec.get("resolved")
+        if url not in self.servers:
+            problems.append(f"{where}: a call to {url!r}, which is no `mcp gateway` server of the policy")
+            return
+        if rule == "max_body" and rec.get("policy_line") == -1:       # over the service's own limit: never read
+            if rs_ != "" or rec.get("target") != f"{url}##" or "body_sha256" in rec or rec.get("body_len") != 0 or \
+                    not isinstance(rec.get("mcp_error"), str):
+                problems.append(f"{where}: refused as over the limit of a request, but recorded with a body or an "
+                                f"object read")
+            return
+        # as a gateway's call, whose checks know no dry run (its refusals are marked above)
+        check_mcp_call({k: v for k, v in rec.items() if k != "enforced"}, self.prules, {},
+                       (0, url.split("/")[2], "https"), problems)
+        if not isinstance(rs_, str) or not rs_:
+            return
+        meth, name = rec.get("mcp_method"), rec.get("mcp_name")
+        if rec.get("target") != mcp_target(url, meth, name if name is not None else "") and \
+                rec.get("mcp_fields_cut") is not True:
+            problems.append(f"{where}: its object {rec.get('target')!r} is not its method's and name's "
+                            f"({meth!r}, {name!r})")
+        if meth == "tools/call":
+            b = mcp_base(rs_)
+            self.args.add(rs_[:b].encode().hex() or "=",
+                          {"seq": seq, "obo": rec.get("obo"), "part": rs_[b + 1:] if b < len(rs_) else None,
+                           "hashed": rec.get("args_hashed"), "sha": rec.get("args_sha256"), "rule": rule,
+                           "obj": rs_, "ts": rec.get("timestamp_ns"), "line": rec.get("policy_line")})
+        if not ok and rule in ("policy_match", "default_deny_unknown", "max_body") and rec.get("args_hashed") is not True:
+            self.refused.add(rs_.encode().hex(), {"seq": seq, "rule": rule, "policy_line": rec.get("policy_line"),
+                                                 "obo": rec.get("obo"), "action": "net.mcp",
+                                                 "body_len": rec.get("body_len"), "_held": 0})
+
+    def ev(self, e):
+        if e.get("event") != "agent_gateway_request":
+            return
+        problems = self.problems
+        n = e.get("agent_gateway_request")
+        self.n += 1
+        if type(n) is not int or n != self.last + 1:
+            problems.append(f"agent_gateway_request {n!r} where request {self.last + 1} was expected (a request is "
+                            f"missing or repeated)")
+            if type(n) is not int:
+                return
+        self.last = n
+        calls, self.pending = self.pending, []
+        where = f"request {n}"
+        self.common(where, e)
+        rule, ans, st, url = e.get("rule"), e.get("answer"), e.get("status"), e.get("mcp_gateway")
+        if e.get("dry_run") is not self.dry:
+            problems.append(f"{where}: dry_run {e.get('dry_run')!r} in a run that {'is' if self.dry else 'is not'} "
+                            f"a dry run")
+        if type(e.get("latency_us")) is not int or e["latency_us"] < 0:
+            problems.append(f"{where}: without its latency")
+        sid = e.get("mcp_session_id")
+        if "mcp_session_id" in e and not (isinstance(sid, str) and re.fullmatch(r"[\x21-\x7e]{1,255}", sid)):
+            problems.append(f"{where}: a malformed Mcp-Session-Id")
+        sha = e.get("agent_header_sha256")
+        if "agent_header_sha256" in e and not (isinstance(sha, str) and HEX64.fullmatch(sha)):
+            problems.append(f"{where}: Google's signed header recorded otherwise than as a SHA-256 (D12)")
+        if "agent" in e:
+            self.agents.add(e["agent"])
+            if sha is None:
+                problems.append(f"{where}: names an agent, but no signed header came with it (D9)")
+        else:
+            self.unverified += 1
+        for k in ("method", "authority", "path"):
+            if not isinstance(e.get(k), str):
+                problems.append(f"{where}: without its {k}")
+                return
+        addr = agw_address(e["authority"], e["path"])
+        gw = addr if addr in self.servers else None
+        if url is not None and url != gw:
+            problems.append(f"{where}: for {e['authority']}{e['path']}, recorded for the server {url!r}, not its own "
+                            f"({gw or addr})")
+            return
+        why = e.get("why")
+        if (rule == "mcp_allowed") == ("why" in e) or ("why" in e and not (isinstance(why, str) and why)):
+            problems.append(f"{where}: answered by {rule} {'with' if 'why' in e else 'without'} why")
+        if "decision" in e:
+            want = self.call(where, e, calls)
+        elif calls:
+            problems.append(f"{where}: names no decision, but the stream holds the call record {calls[0].get('seq')} "
+                            f"before it")
+            return
+        else:
+            want = self.unread(where, e, gw)
+        if want is None:
+            return
+        hard = rule == "agent_gateway_name"                          # D6: refused in a dry run too
+        if self.dry and not hard:
+            if (ans, st) != ("allowed", 0):
+                problems.append(f"{where}: answered {ans!r} ({st!r}) in a dry run, which lets it go on")
+            self.unread_through += "decision" not in e
+        elif (ans, st) != (("allowed", 0) if want == 0 else ("refused", want)):
+            problems.append(f"{where}: answered {ans!r} with status {st!r} by {rule!r}, not "
+                            f"{'allowed' if want == 0 else f'refused with {want}'}")
+        if ans == "allowed":
+            self.allowed += 1
+        else:
+            self.refusals += 1
+
+    def unread(self, where, e, gw):
+        """a request refused before its call was read: its status, or None"""
+        rule, meth = e.get("rule"), e.get("method")
+        if rule == "agent_gateway_memory":                           # the Warden's own failure, its call read or not
+            return e.get("status") if e.get("status") in (200, 403, 413) or self.dry else 403
+        if rule not in AGW_UNREAD_RULES:
+            self.problems.append(f"{where}: answered by {rule!r} with no call decided, which the Warden does not write")
+            return None
+        if rule in ("agent_gateway_address", "agent_gateway_server"):
+            if gw is not None:
+                self.problems.append(f"{where}: refused as for no server of the policy, but {e['authority']}{e['path']} "
+                                     f"is {gw}")
+        elif rule == "agent_gateway_name":
+            if "mcp_gateway" in e:
+                self.problems.append(f"{where}: another gateway's request, recorded for a server of this policy's")
+        elif "mcp_gateway" not in e:
+            self.problems.append(f"{where}: refused by {rule}, without its server")
+        if (rule == "agent_gateway_method" and meth == "POST") or \
+                (rule in ("agent_gateway_trailers", "agent_gateway_deadline") and meth != "POST"):
+            self.problems.append(f"{where}: a {meth} refused by {rule}")
+        return AGW_UNREAD_RULES[rule]
+
+    def call(self, where, e, calls):
+        """a request whose call was decided: the status its call calls for, or None"""
+        problems = self.problems
+        if len(calls) != 1 or calls[0].get("seq") != e.get("decision"):
+            problems.append(f"{where}: names the decision {e.get('decision')!r}, but the stream holds "
+                            f"{[c.get('seq') for c in calls]!r} for it")
+            return None
+        c = calls[0]
+        if e["method"] != "POST":
+            problems.append(f"{where}: a {e['method']} whose call was decided (only a POST is one)")
+        for k, mine in (("agent_gateway_request", e.get("agent_gateway_request")), ("mcp_url", e.get("mcp_gateway")),
+                        ("rule", e.get("rule")), ("agent", e.get("agent")),
+                        ("agent_unverified", e.get("agent_unverified")), ("trace_id", e.get("trace_id"))):
+            if c.get(k) != mine:
+                problems.append(f"{where}: its {k} {mine!r} is not its call's (seq {c.get('seq')}: {c.get(k)!r})")
+        if "mcp_error" in c and e.get("why") != c["mcp_error"]:
+            problems.append(f"{where}: refused for {e.get('why')!r}, its call for {c['mcp_error']!r}")
+        if c.get("decision_final") == "ALLOW":
+            return 0
+        if c.get("mcp_method") == "tools/call" and c.get("notification") is not True:   # read, so not unread
+            return 200                                               # D11: the tool's own error
+        return 413 if c.get("rule") == "max_body" else 403
+
+    def finish(self, meta, complete):
+        if self.pending:
+            (self.tail if complete else self.problems).append(
+                f"{len(self.pending)} call record(s) with no agent_gateway_request record" +
+                ("" if complete else " (the stream is incomplete)"))
+        end = meta.get("run_end")
+        if not isinstance(end, dict):
+            return
+        if end.get("mode") != "hooks" or end.get("frames") != 0:
+            self.tail.append(f"run_end's mode {end.get('mode')!r} ({end.get('frames')!r} frames) is not an Agent "
+                             f"Gateway hook run's")
+        if end.get("agent_gateway_requests") != self.n:
+            self.tail.append(f"run_end counts {end.get('agent_gateway_requests')!r} requests, the stream holds {self.n}")
+        if type(end.get("helper_restarts")) is not int or end["helper_restarts"] < 0:
+            self.tail.append("run_end does not count the body parser's restarts")
+        if self.dry:
+            if end.get("dry_run") is not True or end.get("not_enforced") != self.let_through:
+                self.tail.append(f"run_end of a dry run counts {end.get('not_enforced')!r} calls let through, the "
+                                 f"stream holds {self.let_through}")
+        elif "dry_run" in end or "not_enforced" in end:
+            self.tail.append("run_end of a run that enforces says it was a dry run")
+
+
 def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, proxy_ports, launches_policy,
                        openas_policy, pcreds=(), pcred_rules=None, pcred_auds=None, cnotes=None):
     """v1.55: run_start says "mode":"hooks": the checks a hook run's records need"""
@@ -7390,6 +7722,14 @@ def hooks_start_checks(a, meta, rs, run, sec, res, prules, rules, names_policy, 
     if rs.get("platform") == "copilot-studio":                     # v1.56
         k["hooks"] = CopilotCheck(rs, run, line, sec["hooks"], sec["hooks_head"], sec["hooks_tail"],
                                   k["refused_req"], k["mcp_args"])
+    elif rs.get("platform") == "agent-gateway":                    # v1.60 step 3
+        try:
+            urls = policy_gateway_urls(a.checker, a.policy)
+        except (OSError, ValueError) as e:
+            sec["hooks_head"].append(f"checker failed on the policy's gateways: {e}")
+            urls = []
+        k["hooks"] = AgwCheck(rs, run, line, urls, prules, sec["hooks"], sec["hooks_head"], sec["hooks_tail"],
+                              k["refused_req"], k["mcp_args"])
     elif rs.get("platform") in (*GPT_PLATFORMS,):                  # v1.57 step 4, v1.58 step 4
         return chatgpt_start_checks(a, rs, run, sec, res, prules, k, line, pcreds, pcred_rules, pcred_auds, cnotes)
     else:
@@ -7489,6 +7829,18 @@ def report_hooks(a, meta, sec, k, integrity, run, warden, complete, nrec, prules
         if k["creds"].creds or revoked:
             print(f"varek_audit: credentials: {len(k['creds'].creds)} named, {ncarried} requests carried one, "
                   f"{nswap_refused} swaps refused{', the run was revoked' if revoked else ''}")
+    elif isinstance(hk, AgwCheck):                                  # v1.60 step 3
+        print(f"varek_audit: run {run} (Warden {warden}, Agent Gateway hooks{', DRY RUN' if hk.dry else ''}, "
+              f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records for {hk.n} requests ({hk.allowed} "
+              f"answered go on, {hk.refusals} refused), {hk.calls_ok} calls allowed, {checked} certificates re-checked, "
+              f"{len(k['refused_req'])} refusals asked of the policy again")
+        print(f"varek_audit: hooks: gateway {hk.gateway}; {len(hk.servers)} server(s), {len(hk.agents)} agent(s) "
+              f"verified, {hk.unverified} request(s) whose agent was not"
+              + (f"; {hk.let_through} refused call(s) and {hk.unread_through} request(s) refused unread let through"
+                 if hk.dry else ""))
+        if rs_keys := (hk.rs.get("agent_keys") if hk.rs.get("agent_keys") != AGW_KEYS else None):
+            print(f"varek_audit: NOTE the agents' names were checked with the keys at {rs_keys}, not Google's "
+                  f"({AGW_KEYS}): the Warden ran with --iap-keys")
     elif isinstance(hk, CopilotCheck):                              # v1.56
         print(f"varek_audit: run {run} (Warden {warden}, Copilot Studio hooks{', DRY RUN' if hk.dry else ''}, "
               f"{'complete' if complete else 'INCOMPLETE'}), {nrec} call records in {hk.frames} requests "
@@ -7525,8 +7877,9 @@ def report_hooks(a, meta, sec, k, integrity, run, warden, complete, nrec, prules
     for pr in sec.shown():
         print(f"  PROBLEM {pr}")
     if hk.dry and not len(sec):
+        more = getattr(hk, "unread_through", 0)                     # v1.60 step 3: refused before their call was read
         print(f"varek_audit: VERIFIED: DRY RUN, NOT ENFORCED ({hk.let_through} call(s) the policy refuses were "
-              f"let through)")
+              f"let through{f', and {more} request(s) refused unread' if more else ''})")
         return 3
     print(f"varek_audit: {'PASS' if not len(sec) else 'FAIL'}")
     return 0 if not len(sec) else 1

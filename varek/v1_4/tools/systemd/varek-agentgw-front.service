@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # VAREK v1.60: the service Google's Agent Gateway asks about each tool call
-# (varek-extproc, docs/security/v1.60-agent-gateway.md). It compares the
+# (varek-extproc, docs/install/agent-gateway.md). It compares the
 # secret in the extension's metadata, holds each request until it is whole,
 # and hands it to the Warden (varek-agentgw-warden) over
 # /run/varek-agentgw/warden.sock. If the Warden allows it, it returns the same
@@ -10,7 +10,7 @@
 # It listens on port 443 of every address: a firewall rule has to let only
 # the gateway's network attachment reach it (D6).
 #
-# Install:  cp varek-extproc /opt/varek/        (make varek-extproc builds it)
+# Install:  make varek-extproc, before make install (PREFIX=/opt/varek)
 #           (umask 077; openssl rand -hex 32 > /etc/varek/agentgw.secret)
 #           chown varek-agentgw /etc/varek/agentgw.secret
 #           cp tools/systemd/varek-agentgw-front.service /etc/systemd/system/
