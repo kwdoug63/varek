@@ -26,6 +26,9 @@
 # container's stream and the node agent's log. A node run's suite that times
 # out keeps them anyway, for its own calls only, with the processes then
 # running: DIR/node/SUITE.timeout/{ps.txt,CALL/agent.log,CALL/streams/}.
+# A single call its suite killed after 10 s or more keeps what its processes
+# were doing: DIR/node/stalls/SUITE.CALL/SECONDSs/{state.txt,agent.log,STREAM};
+# printed at the end for a suite with a difference no reason is listed for.
 # Exit status 1 for a difference no reason is listed for, or a suite that
 # fails on the host.
 set -u
@@ -122,6 +125,7 @@ if [ "$ONLY" != host ]; then
     mount --bind / "$W/hostroot" && mount --make-private "$W/hostroot" && mount -t tmpfs -o mode=755 tmpfs "$W/ovl" ||
         { echo "v1340_sweep.sh: the host root's bind or the overlay's tmpfs did not mount" >&2; exit 1; }
     : > "$OUT/calls.jsonl"; chmod 666 "$OUT/calls.jsonl"   # a suite runs the Warden as other users too
+    mkdir -p "$OUT/node/stalls"; chmod 1777 "$OUT/node/stalls"
     # the stand-in where any user (or a user namespace's root) can run it
     install -m 755 "$HERE/tests/v1340_pod.py" "$W/bin/v1340_pod.py"
     PY="$(command -v python3)"
@@ -139,7 +143,7 @@ if [ "$ONLY" != host ]; then
 import os, sys
 os.environ.update(VAREK_SWEEP_DIR='$W', VAREK_SWEEP_WARDEN='$S/warden-sweep-real', VAREK_SWEEP_LAUNCHER='$S/varek-init',
                   VAREK_SWEEP_RUNC='$RUNC', VAREK_SWEEP_LOG='$OUT/calls.jsonl', VAREK_SWEEP_SUITE='$t',
-                  VAREK_SWEEP_KEEP='${VAREK_SWEEP_KEEP:-}')
+                  VAREK_SWEEP_KEEP='${VAREK_SWEEP_KEEP:-}', VAREK_SWEEP_STALLS='$OUT/node/stalls')
 os.execv(sys.executable, [sys.executable, "-I", "$W/bin/v1340_pod.py"] + sys.argv[1:])
 EOF
         chmod 755 "$S/warden"; touch -r "$S/warden-sweep-real" "$S/warden"
@@ -150,4 +154,14 @@ fi
 
 echo
 python3 "$HERE/tests/v1340_sweep_compare.py" "$OUT" "$HERE/tests/v1340_sweep_known.txt" "${SUITES[@]}" | tee -a "$OUT/summary.txt"
-exit "${PIPESTATUS[0]}"
+rc="${PIPESTATUS[0]}"
+# the calls killed while they ran, for each suite with a difference not
+# listed: in the job's log, where the artifact cannot be read
+for s in $(sed -n 's/^  \([^ ]*\) *DIFFERS, no reason listed.*/\1/p' "$OUT/summary.txt" | sort -u); do
+    for d in $(ls -d "$OUT/node/stalls/$s".*/ 2>/dev/null | head -5); do
+        last="$(ls -d "$d"*s/ 2>/dev/null | sort -V | tail -1)"
+        echo "== $s: a call killed while it ran, in $d"
+        [ -z "$last" ] || { cut -c1-400 "$last/state.txt" | head -300; echo "-- the node agent's log"; tail -40 "$last/agent.log" | cut -c1-400; }
+    done
+done
+exit "$rc"
