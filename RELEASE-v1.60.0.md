@@ -72,15 +72,16 @@ Policies that ran under 1.59.0 run the same, and decide the same. To have Agent 
 
 - **At a real Agent Gateway, before any of VAREK's code (D1):** three runs with a small logging service, an Agent Runtime agent and two MCP servers, December 27, 2026. What they found shaped the release, and is in the design doc.
 - **The live run (D14):** *to come.* VAREK on a host in Google Cloud, set up by the guide: the dry run, enforcing, another secret, the Warden and the service stopped and killed on purpose, and IAP enforcing. Its script passed all of its checks on one machine, with a real Envoy in the gateway's place.
-- **`make test-v1600`** (`tests/test_v1600.sh`, @N1600@ checks, in CI):
+- **`make test-v1600`** (`tests/test_v1600.sh`, 336 checks, in CI):
   1. to 5. The grammar in both parsers and the oracle, cross-checked on random policies (`--fuzz-v160`); the Warden deciding requests as the service hands them over; the signed header, with a stand-in for the host of Google's keys.
   6. to 9. `varek-extproc` between a real Envoy, set up from the files `varek hooks check` writes, and a real Warden: calls, refusals, streams, and every way to fail closed.
   10. The audit: honest streams pass, and each of 34 kinds of altered logs is refused, its hash chain made to agree again.
   11. The cross-check: v1.55's 89 calls, decided by a local agent's gateway run and as Agent Gateway requests. Each has the same object, verdict, rule and arguments' SHA-256, and the bodies let go on were those the local run sent the server.
 - **`make test-varek-extproc`:** the service's own tests.
-- **Older hooks suites:** @OLD@
-- **`make test-cli`:** @CLI@
-- **The shared soak's harness, for six minutes:** @SOAK@
+- **The other four platforms' suites:** `make test-v1580` (Gemini Enterprise) 359 checks, `make test-v1570` (ChatGPT) 271, `make test-v1560` (Copilot Studio) 204, `make test-v1550` (Claude Enterprise) 191. All passing.
+- **Older suites** (the 32 named in v1.58.0's notes): all pass, except one check that this machine can't run: `test-v1350`'s langgraph check (Python is under `/usr/local` here, which the plan refuses to allow). `test-v1420` failed one check beside other suites, because its run ended 2 seconds after the second try it waits for. The run is now 8 seconds longer, and it passed under the same load.
+- **`make test-cli`:** 499 passed, 25 skipped, and one that waits: Google's own engine hasn't run the parser on the new Agent Gateway sample yet. *To come before the release.*
+- **The shared soak's harness, for six minutes:** `soak_check: PASS`, all twelve runs. Run L is new, below.
 - **Run L alone, for 24 minutes** (D14; Envoy, `varek-extproc`, the Warden, and an agent's turn a second): `soak_check_l: PASS`. Over 1,440 turns:
   - 5,706 requests were each matched to their records by the signed header's SHA-256: 3,327 allowed, 2,379 refused. The server got the 3,327 and no other call to those servers.
   - 4,236 requests named the agent of their signed header. 1,440 with a header that was expired, false, for another server or missing didn't, each for its own reason.
