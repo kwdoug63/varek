@@ -336,13 +336,13 @@ charset-normalizer==3.5.2 \
     # via
     #   ibm-watsonx-orchestrate
     #   requests
-claude-agent-sdk==0.2.204 \
-    --hash=sha256:2950c6c70a5594d6737476e063eebf77c10362cc64c0de57ac42ad4f29a806da \
-    --hash=sha256:5643c23e1bae00f16252d4689a975e58246292d9143a32051e7cb6d4f78b83ea \
-    --hash=sha256:7f8eaf21b4f642a9cda431c7a081f17fcd9dd46e4bded9c89ff64d8479671674 \
-    --hash=sha256:8390a39dc09b9f2fb40be0a8a678c7a77ec00ee9b33279d8bedc58bdd5c4b773 \
-    --hash=sha256:8af5b6c91eea7715c9115720b69840408a4c3b962fee4cf249d32fd100a85fef \
-    --hash=sha256:d00a70221784678dc3dc8a0a6a1f288f36abd6906d28813ef4982a9e21372560
+claude-agent-sdk==0.2.205 \
+    --hash=sha256:54c62ab2fca0ba1ecb5c6b90949e2bd67a0de24390534252a5170a984974ffa8 \
+    --hash=sha256:6dd393ba1486fdaf1570f74bff1e582f03502d6466f4503899c8249633f7dbb6 \
+    --hash=sha256:93705641da3be6169cd3320677a9fede05d81e3ca188e613d7d6de4c4b46ba8c \
+    --hash=sha256:c6e9fb6d6eac3a9b5486aac2e7f34ee13807b5022f869f77199752b62e2f1ade \
+    --hash=sha256:d444f2eb02c3af346aed5b34b4631778f4dca2527e5d670125b43efc876391da \
+    --hash=sha256:fb5b4c846c4eed689276bf4971dacd98370640384d4079b747a36ddb6c471bc1
     # via -r requirements-frameworks.txt
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
@@ -640,9 +640,9 @@ langchain-aws==1.10.4 \
     --hash=sha256:5ca9dd69367e5e1156521dfc530a4d2758f42e32b0318612f586adb668f690e7 \
     --hash=sha256:884a89adc9bf63cee101ea21b97e27255a1ee378c9ddc82278426f7a04e08a40
     # via -r requirements-frameworks.txt
-langchain-core==1.9.4 \
-    --hash=sha256:024eab72cff607554e5e4ac87d06459c92124c60a17c0f6626a43258f36c3a29 \
-    --hash=sha256:15d69607b6f25561d4c2ff3655d7a83e236af228fefc45814f4301f930ab720b
+langchain-core==1.9.6 \
+    --hash=sha256:d9ea6c5c1740cebb045b0f9d7bf05108d751ffcc97864ace27de62507048d275 \
+    --hash=sha256:da9ae579615a3b4fc03f98d8df7be08d5889efad06a08eb9fc96ab2020fb62ec
     # via
     #   -r requirements-frameworks.txt
     #   langchain
@@ -663,9 +663,9 @@ langchain-ollama==1.2.0 \
     --hash=sha256:779e1d9c8c74a9bd870f3a464028e14fc29a8b3e54e0cdd14965c6e200009362 \
     --hash=sha256:c0618c6557dd80aeb3a061433a7cb28bd0f45e2762cb4c9793d9542c127874ea
     # via -r requirements-frameworks.txt
-langchain-openai==1.8.8 \
-    --hash=sha256:543a892f7a78d70221acfca7f515482ac7ba1200366fb6f7da75814d272bbf68 \
-    --hash=sha256:718047382772547b45e240aa05300aabd4545f579559806f18fd2a8b1618c2e7
+langchain-openai==1.8.11 \
+    --hash=sha256:0c526ad2803b02a080cbb8fa26512bafa9fe663bfe7130a1154d1cecfd40c1f5 \
+    --hash=sha256:5d7c6f546685d3c6226d0fee2ed1ee979b9c3562ede93f24d691aa69392e2a9d
     # via -r requirements-frameworks.txt
 langchain-protocol==0.0.22 \
     --hash=sha256:61267bc9f478c9df35ccdafd9fdf556b2698435232d59def54b3809bb02585bb \
@@ -856,16 +856,16 @@ ollama==0.6.5 \
     --hash=sha256:0d1eb35e5ed7ab98c87a08b2f9012abb491ce96cedfcc06ee3985f384d5284cd \
     --hash=sha256:0f728db8cfe36eb84e7b0cecdc320033dd6a9ccd4444fd0fdb82fd06c07fca8c
     # via langchain-ollama
-openai==3.74.1 \
-    --hash=sha256:9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a \
-    --hash=sha256:d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba
+openai==3.76.1 \
+    --hash=sha256:04d08c01d7ed55cee7adb92476b4832f17f153e361acd8c7beb7f719cde89201 \
+    --hash=sha256:7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8
     # via
     #   -r requirements-frameworks.txt
     #   langchain-openai
     #   openai-agents
-openai-agents==0.27.0 \
-    --hash=sha256:0156cdb28f363b097b13fc975323326d39fa15c1030c7b5d0fbd0140df189ec3 \
-    --hash=sha256:8cc6728294a5d76ef2d1aa84f447c131928c5a1fd321e21866e287a3d0118c47
+openai-agents==0.30.0 \
+    --hash=sha256:2f4fdc86959b1ead3ab3e01c5d7213c6067f883d3fad9da39ba8294c407f6d23 \
+    --hash=sha256:9070b0b252d378b6eabb878919dce19c544f2b51df22b11e7986d9bbc9840dde
     # via -r requirements-frameworks.txt
 opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
