@@ -36,7 +36,7 @@ langchain-aws==1.10.4
 langchain-mcp-adapters==0.3.2
 openai-agents==0.27.0
 openai==3.74.1
-anthropic==2.24.0
+anthropic==2.25.0
 mcp==1.30.0
 # read as data by the adapters, not imported; installed to check the specs
 # and settings the samples hold against what the framework's own tools write
