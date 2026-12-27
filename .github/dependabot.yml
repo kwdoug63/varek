@@ -15,6 +15,7 @@ updates:
   - package-ecosystem: "gomod"
     directories:
       - "/varek/v1_4/k8s"
+      - "/varek/v1_4/extproc"
       - "/varek/v1_4/tests/v1340_nri"
       - "/varek/v1_4/tests/measure_v1360/m3delegate"
       - "/varek/v1_4/tests/probe_v1600"

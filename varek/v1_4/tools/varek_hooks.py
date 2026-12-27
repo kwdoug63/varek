@@ -62,6 +62,14 @@ sign, never reach VAREK; then what a ChatGPT route is checked for, with
 values to enter in Google's console (D9), from the policy and the issuer's
 discovery document.
 
+v1.60 step 2 (docs/security/v1.60-agent-gateway.md, D5 to D7): Google's Agent
+Gateway speaks Envoy's ext_proc over gRPC, so its front is a program of its
+own, varek-extproc. `varek hooks check --platform agent-gateway SERVICE`
+writes the two files Google Cloud imports (the extension and the policy that
+sends it the calls) from the Warden's policy, asks the running service three
+questions as the gateway would (varek-extproc -check), and prints what to
+confirm by hand.
+
 Standard library only.
 """
 import base64
@@ -970,6 +978,9 @@ def vdp_path(a):
 
 
 def serve(a):
+    if a.platform == "agent-gateway":
+        raise HooksError("Agent Gateway's front is a program of its own, varek-extproc (Google speaks gRPC to it)",
+                         fix="varek-extproc -secret FILE -warden-socket SOCKET (make varek-extproc builds it)")
     cp = a.platform == "copilot"
     gpt = a.platform in MCP_FLAG                    # v1.57: chatgpt; v1.58: gemini, the same front
     if a.deadline_ms is None:
@@ -1516,8 +1527,170 @@ def check_mcp(a):
     return 0 if ok else 1
 
 
+# v1.60 step 2: Agent Gateway. What the extension forwards (D8, D9): what VAREK
+# reads, and nothing that opens anything (Authorization is not one)
+AGW_HEADERS = (":authority", ":path", ":method", ":scheme", "x-forwarded-proto", "content-type", "content-encoding",
+               "mcp-method", "mcp-name", "mcp-protocol-version", "mcp-session-id", "traceparent",
+               "x-goog-iap-egress-jwt-assertion")
+# Google: "Limited to 10 hosts per Authorization Policy", and four policies a gateway, IAP's
+# among them. A policy of VAREK's has at most 16 servers, so two are enough.
+AGW_HOSTS = 10
+AGW_CERT = "/run/varek-agentgw-front/cert.pem"      # where the unit has varek-extproc write its certificate
+
+
+def agw_secret(path):
+    """D6: the secret the extension's metadata holds, as varek-extproc reads it"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise HooksError(f"--secret {path}: {e.strerror}", fix=f"(umask 077; openssl rand -hex 32 > {path})")
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise HooksError(f"--secret {path}: not a regular file")
+        if st.st_mode & 0o077:
+            raise HooksError(f"--secret {path}: mode {stat.S_IMODE(st.st_mode):04o}: others can read it",
+                             fix=f"chmod 600 {path}")
+        s = fh.read(4096).decode("ascii", "replace").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", s):
+        raise HooksError(f"--secret {path}: not 32 to 256 letters, digits, '-' and '_'",
+                         fix=f"(umask 077; openssl rand -hex 32 > {path})")
+    return s
+
+
+def agw_policy(vdp, policy):
+    """(the gateway's name, the servers' host names) from the policy, as vdp_check reads it"""
+    try:
+        h, g = (subprocess.run([vdp, policy, what], capture_output=True, text=True, timeout=60)
+                for what in ("hook", "gateways"))
+    except OSError as e:
+        raise HooksError(f"cannot run {vdp}: {e.strerror}")
+    except subprocess.TimeoutExpired:
+        raise HooksError(f"{vdp} took over 60 s to read {policy}")
+    w = h.stdout.split()
+    if h.returncode != 0 or g.returncode != 0 or len(w) != 4 or w[:2] != ["hook", "agent-gateway"]:
+        err = (h.stderr or g.stderr).strip()
+        raise HooksError(f"{policy}: not a policy with a `hook agent-gateway` line" +
+                         (f" ({err.splitlines()[-1]})" if err else ""),
+                         fix="`hook agent-gateway gateway=projects/PROJECT/locations/REGION/agentGateways/NAME`")
+    hosts = []
+    for line in g.stdout.splitlines():
+        n = urllib.parse.urlsplit(line).hostname
+        if n and n not in hosts:
+            hosts.append(n)
+    if not hosts:
+        raise HooksError(f"{policy}: no `mcp gateway` line, so no server to decide for")
+    return w[2], hosts
+
+
+def agw_files(name, service, secret, gateway, hosts):
+    """D5 to D9: [(file name, text)]: the AuthzExtension, and the AuthzPolicies that send it the servers' calls"""
+    q = json.dumps                              # a JSON string is a YAML one
+    loc = gateway.rpartition("/agentGateways/")[0]
+    out = [(name + "-extension.yaml",
+            "# Google Cloud, Service Extensions: an AuthzExtension. It holds VAREK's secret (D6):\n"
+            "# keep this file, and who can view the extension, to those who run VAREK.\n"
+            f"name: {q(name)}\nservice: {q(service)}\n"
+            "# Never true: with it, a call goes through whenever VAREK can't be asked (D7).\nfailOpen: false\n"
+            f'timeout: "2s"\nmetadata:\n  varek_gateway: {q(gateway)}\n  varek_secret: {q(secret)}\n'
+            "# What VAREK reads. Authorization isn't here, so no agent's or user's token is sent (D9).\n"
+            "forwardHeaders:\n" + "".join(f"- {q(h)}\n" for h in AGW_HEADERS))]
+    groups = [hosts[i:i + AGW_HOSTS] for i in range(0, len(hosts), AGW_HOSTS)]
+    for i, g in enumerate(groups):
+        n = name if i == 0 else f"{name}-{i + 1}"
+        out.append((n + "-policy.yaml",
+                    "# Google Cloud, Network Security: an AuthzPolicy. It sends VAREK every call to a host that\n"
+                    "# starts with one of these names. It names no path: a call to one it left out would go\n"
+                    "# through without VAREK being asked (D5).\n"
+                    f"name: {q(n)}\ntarget:\n  resources:\n  - {q(gateway)}\npolicyProfile: CONTENT_AUTHZ\n"
+                    f"action: CUSTOM\ncustomProvider:\n  authzExtension:\n    resources:\n"
+                    f"    - {q(loc + '/authzExtensions/' + name)}\nhttpRules:\n- to:\n    operations:\n    - hosts:\n" +
+                    "".join(f"      - prefix: {q(h)}\n        ignoreCase: true\n" for h in g)))
+    return out
+
+
+def check_agw(a):
+    """`varek hooks check --platform agent-gateway SERVICE` (D5 to D7)"""
+    m = re.fullmatch(r"((?=.{4,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)", a.url)
+    if not m:
+        raise HooksError(f"{a.url}: give the service's DNS name, as Cloud DNS resolves it in the gateway's network "
+                         "(varek.example.internal); Google connects to its port 443")
+    if not a.policy or not a.secret:
+        raise HooksError("give --policy POLICY (the Warden's) and --secret FILE (varek-extproc's)")
+    if not re.fullmatch(r"[a-z]([a-z0-9-]{0,58}[a-z0-9])?", a.name):
+        raise HooksError(f"--name {a.name}: lowercase letters, digits and '-', at most 60")
+    secret = agw_secret(a.secret)
+    gateway, hosts = agw_policy(vdp_path(a), a.policy)
+    files = agw_files(a.name, a.url, secret, gateway, hosts)
+    _, project, _, region, _, gw = gateway.split("/")
+    print(f"varek hooks check --platform agent-gateway {a.url}")
+    print(f"  the policy's gateway: {gateway}\n  its servers: {', '.join(hosts)}")
+    if a.out:
+        try:
+            os.makedirs(a.out, mode=0o700, exist_ok=True)
+            for n, text in files:
+                fd = os.open(os.path.join(a.out, n), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w") as fh:
+                    os.fchmod(fd, 0o600)
+                    fh.write(text)
+        except OSError as e:
+            raise HooksError(f"--out {a.out}: {e.strerror}")
+        w = f"--location={region} --project={project}"
+        at = os.path.join(a.out, "")
+        print("  WROTE   the files Google Cloud imports, in Google Cloud Shell or with your own gcloud:")
+        for i, (n, _) in enumerate(files):
+            kind = "service-extensions authz-extensions" if i == 0 else "network-security authz-policies"
+            res = a.name if i == 0 else n[:-len("-policy.yaml")]
+            print(f"            gcloud {kind} import {res} \\\n              --source={at}{n} {w}")
+        print(f"          {files[0][0]} holds the secret: delete the copy once it is imported.")
+    else:
+        print("  SKIP  the files Google Cloud imports (give --out DIR)")
+    to = a.connect or a.url + ":443"
+    cert = a.ca_file or AGW_CERT
+    if not os.path.isfile(cert):
+        raise HooksError(f"{cert}: no such file. The service writes its certificate there when it starts, and this check "
+                         "sends the secret to nothing else",
+                         fix="start varek-extproc with -write-cert FILE, and name the FILE with --ca-file")
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    binary = a.extproc or os.path.join(here, "varek-extproc")
+    try:
+        r = subprocess.run([binary, "-check", to, "-gateway", gateway, "-secret", a.secret,
+                            "-cert", cert],
+                           capture_output=True, text=True, timeout=60)
+    except OSError as e:
+        raise HooksError(f"cannot run {binary}: {e.strerror}", fix="make varek-extproc, or name it with --extproc")
+    except subprocess.TimeoutExpired:
+        raise HooksError(f"{binary} -check {to} took over 60 s")
+    print(r.stdout, end="")
+    if r.stderr.strip():
+        print("  FAIL  " + r.stderr.strip())
+    print("  NOTE  This can't see Google Cloud's settings or your network. Confirm by hand:\n"
+          f"        1. gcloud service-extensions authz-extensions describe {a.name} --location={region} "
+          f"--project={project}\n           shows no failOpen: true, and only the headers in {files[0][0]}.\n"
+          f"        2. Identity-Aware Proxy guards the same gateway ({gw}), without DRY_RUN, and allows each agent only\n"
+          "           the servers and models it needs. Calls VAREK's policy doesn't match are never sent to VAREK.\n"
+          "        3. No other extension on this gateway changes requests: Google doesn't say which runs first.\n"
+          "        4. A firewall rule lets only the gateway's network attachment reach the service's port 443.\n"
+          "        5. An agent's call that the policy refuses is refused, and the Warden's stream has its record.")
+    n, good = r.stdout.count("\n  PASS  ") + r.stdout.startswith("  PASS  "), r.returncode == 0
+    bad = r.stdout.count("\n  FAIL  ") + r.stdout.startswith("  FAIL  ") + bool(r.stderr.strip())
+    print(f"varek hooks check: {'PASS' if good else 'FAIL'} ({n} of {n + bad})")
+    return 0 if good else 1
+
+
 def check(a):
     """`varek hooks check`: what can be checked from outside, and what can't"""
+    agw = a.platform == "agent-gateway"
+    if agw:
+        no = [o for o, v in (("--client-cert", a.client_cert), ("--client-key", a.client_key), ("--no-mtls", a.no_mtls),
+                             ("--id-token", a.id_token), ("--audience", a.audience), ("--front", a.front),
+                             ("--issuer", a.issuer), ("--tenant", a.tenant),
+                             ("--token", a.token), ("--allow-http", a.allow_http)) if v]
+        if no:
+            raise HooksError(f"{', '.join(no)}: not with --platform agent-gateway")
+        return check_agw(a)
+    if a.out or a.extproc:
+        raise HooksError("--out and --extproc go with --platform agent-gateway")
     gpt_only = [o for o, v in (("--client-cert", a.client_cert), ("--client-key", a.client_key),
                                ("--no-mtls", a.no_mtls)) if v]
     gem_only = [o for o, v in (("--id-token", a.id_token), ("--policy", a.policy), ("--audience", a.audience)) if v]
@@ -1624,7 +1797,9 @@ def add_parser(sub, wrap=lambda f: f):
                                     "v1.57: ChatGPT's custom MCP servers, with --platform chatgpt "
                                     "(docs/security/v1.57-chatgpt-enterprise.md, docs/install/chatgpt-enterprise.md). "
                                     "v1.58: Gemini Enterprise's custom MCP servers, with --platform gemini "
-                                    "(docs/security/v1.58-gemini-enterprise.md, docs/install/gemini-enterprise.md).")
+                                    "(docs/security/v1.58-gemini-enterprise.md, docs/install/gemini-enterprise.md). "
+                                    "v1.60: Google's Agent Gateway, with check --platform agent-gateway "
+                                    "(docs/security/v1.60-agent-gateway.md); its front is varek-extproc.")
     hs = hp.add_subparsers(dest="hcmd", metavar="<action>")
     hp.set_defaults(fn=lambda a: (hp.print_help(), 0)[1])
     x = hs.add_parser("serve", help="the front: check each frame's signature and time, have the Warden decide it",
@@ -1635,7 +1810,7 @@ def add_parser(sub, wrap=lambda f: f):
                                   "chatgpt or gemini: the MCP server ChatGPT or Gemini connects to, one route a gateway; the Warden "
                                   "checks "
                                   "each user's token, decides each call and forwards it.")
-    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt", "gemini"), default="claude",
+    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt", "gemini", "agent-gateway"), default="claude",
                    help="claude (Claude Enterprise, the default), copilot (Copilot Studio), chatgpt or gemini "
                         "(ChatGPT's or Gemini Enterprise's custom MCP servers)")
     x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (mode 600, "
@@ -1669,11 +1844,12 @@ def add_parser(sub, wrap=lambda f: f):
                                     "time and the refusal of unsigned requests (Copilot Studio: of requests with "
                                     "no token or a bad one)")
     x.add_argument("url", help="the URL set in Claude Enterprise (https, port 443); Copilot Studio: the Endpoint "
-                               "link, its base URL")
-    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt", "gemini"), default="claude",
+                               "link, its base URL; Agent Gateway: the DNS name of varek-extproc's host")
+    x.add_argument("--platform", choices=("claude", "copilot", "chatgpt", "gemini", "agent-gateway"), default="claude",
                    help="claude (Claude Enterprise, the default), copilot (Copilot Studio), chatgpt or gemini (a "
-                        "route, as ChatGPT or Gemini is given it)")
-    x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret (required)")
+                        "route, as ChatGPT or Gemini is given it), agent-gateway (Google's Agent Gateway)")
+    x.add_argument("--secret", metavar="FILE", help="Claude Enterprise: the organization's whsec_ secret; Agent "
+                   "Gateway: varek-extproc's (required)")
     x.add_argument("--client-cert", metavar="FILE", help="ChatGPT: a client certificate the reverse proxy accepts, "
                    "to check the route behind it")
     x.add_argument("--client-key", metavar="FILE", help="ChatGPT: its key")
@@ -1682,18 +1858,24 @@ def add_parser(sub, wrap=lambda f: f):
                    "to check the metadata and the challenge there too")
     x.add_argument("--no-mtls", action="store_true", help="ChatGPT: the reverse proxy asks for no client certificate "
                    "(the Secure MCP Tunnel), so its refusal is not checked")
-    x.add_argument("--connect", metavar="HOST:PORT", help="ChatGPT and Gemini: connect here instead (one node behind a load "
-                   "balancer), still naming the URL's host")
+    x.add_argument("--connect", metavar="HOST:PORT", help="ChatGPT, Gemini and Agent Gateway: connect here instead (one "
+                   "node behind a load balancer), still naming the URL's host")
     x.add_argument("--ca-file", metavar="FILE", help="ChatGPT and Gemini: trust this CA for the URL's "
-                   "certificate (an internal CA); Gemini: for the issuer's too")
+                   "certificate (an internal CA); Gemini: for the issuer's too; Agent Gateway: "
+                   f"varek-extproc's own certificate, which it writes with -write-cert (default {AGW_CERT})")
     x.add_argument("--issuer", metavar="URL", help="ChatGPT and Gemini: the metadata must name this "
                    "issuer, the policy's")
-    x.add_argument("--policy", help="Gemini: the Warden's policy, for the route, the issuer, the audience and the "
+    x.add_argument("--policy", help="Agent Gateway: the Warden's policy (required). Gemini: the Warden's policy, for the route, the issuer, the audience and the "
                    "client, to print the values to enter in Google's console (read with vdp_check)")
     x.add_argument("--audience", metavar="VALUE", help="Gemini, without --policy: its audience=, if it has one")
     x.add_argument("--id-token", metavar="FILE", help="Gemini, a .run.app URL: a Google ID token (mode 600) of an "
                    "account that may invoke the service, to check the route behind it")
     x.add_argument("--vdp-check", metavar="BIN", help=argparse_suppress())
+    x.add_argument("--out", metavar="DIR", help="Agent Gateway: write the files Google Cloud imports here (the "
+                   "extension's holds the secret)")
+    x.add_argument("--name", default="varek", help="Agent Gateway: what the extension and the policy are called in "
+                   "Google Cloud (default varek)")
+    x.add_argument("--extproc", metavar="BIN", help=argparse_suppress())
     x.add_argument("--tenant", metavar="UUID", help="Claude Enterprise: the organization's id, the policy's tenant= "
                                                     "(required)")
     x.add_argument("--token", metavar="FILE", help="Copilot Studio: an Entra access token for the policy's app and "

@@ -181,8 +181,13 @@ jobs:
           sudo make -C varek/v1_4 test-v1580 VAREK_DOOR_IMAGE=1 | tee "$RUNNER_TEMP/v1580.log"
           ! grep -q '^  SKIP .*nginx' "$RUNNER_TEMP/v1580.log"
           grep '^  PASS .*in the image its Dockerfile builds' "$RUNNER_TEMP/v1580.log"
-      - name: v1.60 the calls Google's Agent Gateway asks about (hook agent-gateway gateway= in both parsers and the oracle, lint; the Warden's --decide-hooks deciding each request by the gateway's name, the server's address in every spelling, headers, body and size, its answers, grants, dry runs and records; Google's signed header checked by warden-secrets against a stand-in for its keys' host, no decision depending on it)
-        run: sudo make -C varek/v1_4 test-v1600
+      - name: v1.60 the calls Google's Agent Gateway asks about (hook agent-gateway gateway= in both parsers and the oracle, lint; the Warden's --decide-hooks deciding each request by the gateway's name, the server's address in every spelling, headers, body and size, its answers, grants, dry runs and records; Google's signed header checked by warden-secrets against a stand-in for its keys' host, no decision depending on it; varek-extproc between a real Envoy and the Warden, every failure an error with nothing at the server; varek hooks check)
+        run: |
+          # step 2: the service Agent Gateway asks, its own tests, then between a real Envoy and the Warden
+          make -C varek/v1_4 test-varek-extproc varek-extproc
+          set -o pipefail
+          sudo make -C varek/v1_4 test-v1600 VAREK_ENVOY=image | tee "$RUNNER_TEMP/v1600.log"
+          grep '^  PASS .*the service killed while it holds a call' "$RUNNER_TEMP/v1600.log"
       - name: v1.51 the two grant parsers on 200,000 mutated grant texts (ASan and UBSan; agreement, and every grant both accept within its line's cap)
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.54 the RFC 3339 readers on 1,000,000 near-times and mutated times (the procedure's and the checker's under ASan and UBSan; the audit's and the oracle's against them on 200,000)

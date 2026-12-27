@@ -501,6 +501,12 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    /* v1.60 step 2: the policy's `mcp gateway` lines, a server a line
+     * (`varek hooks check --platform agent-gateway` writes Google's rules from them) */
+    if (!strcmp(argv[2], "gateways")) {
+        for (size_t g = 0; g < g_pol.ngw; g++) printf("%s\n", g_pol.gw_url[g]);
+        return 0;
+    }
     /* v1.46 step 1: the labels and the rules that name them, as this parser
      * read them (vdp_cert_check and the oracle print the same lines) */
     if (!strcmp(argv[2], "labels")) {

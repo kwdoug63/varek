@@ -422,10 +422,18 @@ static char *agw_request(const struct policy *p, const struct wh_agw_meta *meta,
         status = 404;
         rule = "agent_gateway_server";
         snprintf(why, sizeof why, "the policy names no MCP server at this address");
+    } else if (meta->flags & WH_AGW_PLAIN) {                /* every server of the policy's is an https one */
+        status = 403;
+        rule = "agent_gateway_scheme";
+        snprintf(why, sizeof why, "it was not sent over TLS (https)");
     } else if (strcmp(meta->method, "POST")) {
         status = 405;
         rule = "agent_gateway_method";
         snprintf(why, sizeof why, "VAREK decides calls sent by POST only");
+    } else if (meta->flags & WH_AGW_TRAILERS) {
+        status = 403;
+        rule = "agent_gateway_trailers";
+        snprintf(why, sizeof why, "it has trailers, which VAREK does not read");
     } else if (deadline_ms > 0 && hk_real_ms() > deadline_ms) {   /* D7: the front has given up */
         status = 503;
         rule = "agent_gateway_deadline";
@@ -483,7 +491,7 @@ static bool agw_text(int c, char *b, size_t n, bool *bad) {
 static char *agw_serve(const struct policy *p, int c, const struct wh_front_req *q, const struct timespec *t0) {
     static struct wh_agw_meta m;
     static char tok[WH_CP_TOKEN_MAX + 1], auth[WH_AGW_AUTH_MAX + 1], path[WH_AGW_PATH_MAX + 1], head[WH_AGW_HEAD_MAX + 1];
-    if (q->body_len < sizeof m || hk_io(c, &m, sizeof m, false, 2000) < 0 || m.flags > WH_AGW_OVER || m.pad ||
+    if (q->body_len < sizeof m || hk_io(c, &m, sizeof m, false, 2000) < 0 || (m.flags & ~WH_AGW_FLAGS) || m.pad ||
         m.token_len > WH_CP_TOKEN_MAX || m.auth_len > WH_AGW_AUTH_MAX || m.path_len > WH_AGW_PATH_MAX ||
         m.head_len > WH_AGW_HEAD_MAX || !hk_str_ok(m.method, sizeof m.method) || !hk_str_ok(m.gateway, sizeof m.gateway))
         return NULL;
