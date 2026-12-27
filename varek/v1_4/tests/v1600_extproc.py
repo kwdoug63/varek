@@ -310,6 +310,7 @@ def envoy():
 
 
 CTX = ssl.create_default_context(cafile=os.path.join(OUT, "keys", "ca.pem"))
+CTX.minimum_version = ssl.TLSVersion.TLSv1_2
 
 
 def rpc(tool="get_contact", args=None, method="tools/call", rid=7):
