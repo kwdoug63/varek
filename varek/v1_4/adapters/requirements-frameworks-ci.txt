@@ -12,9 +12,9 @@ annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
     # via pydantic
-anthropic==2.24.0 \
-    --hash=sha256:41f9a0a83715a6eb117717a4050ea7f81e20a9699413bc57de7787f68101425e \
-    --hash=sha256:bb6f35e449a472d7ae2997c4228e4e6b61b88260e0a4f92ac7b1e0e5f63d2c4b
+anthropic==2.25.0 \
+    --hash=sha256:59470fb899e8312fccb0b63314d97787f8b5ac2b2298cf4c8c21afd29a010f2e \
+    --hash=sha256:9e0c638dd9a94676220197762e23d85757c2e176e58100b8a3d46d1e99dcd6b5
     # via
     #   -r requirements-frameworks.txt
     #   langchain-anthropic
@@ -336,13 +336,13 @@ charset-normalizer==3.5.2 \
     # via
     #   ibm-watsonx-orchestrate
     #   requests
-claude-agent-sdk==0.2.198 \
-    --hash=sha256:15692ada296e5be6108db27a4609550a127c541b825348326f2366ba8c88cc56 \
-    --hash=sha256:18bb4e653182228234e43a116cbe65253a333f407c90d9cfef60c53ce9ce4ea0 \
-    --hash=sha256:2bc5cb01e7f868f4ddd700e764fd4637e4d0b953b9955cfd86ffdab54bdd4827 \
-    --hash=sha256:2e072ef04a8e21e451ad87ff3f6bf6f5beaa24cfe2a1d501885df58f80881a2f \
-    --hash=sha256:7549c4b9b8520462108b9eed9cf30b906fac504042c395193ca14621b2202908 \
-    --hash=sha256:ee025618f363dda0c7cfbfe81eac02956f4a66a10ab068c377c7620ca273dab1
+claude-agent-sdk==0.2.204 \
+    --hash=sha256:2950c6c70a5594d6737476e063eebf77c10362cc64c0de57ac42ad4f29a806da \
+    --hash=sha256:5643c23e1bae00f16252d4689a975e58246292d9143a32051e7cb6d4f78b83ea \
+    --hash=sha256:7f8eaf21b4f642a9cda431c7a081f17fcd9dd46e4bded9c89ff64d8479671674 \
+    --hash=sha256:8390a39dc09b9f2fb40be0a8a678c7a77ec00ee9b33279d8bedc58bdd5c4b773 \
+    --hash=sha256:8af5b6c91eea7715c9115720b69840408a4c3b962fee4cf249d32fd100a85fef \
+    --hash=sha256:d00a70221784678dc3dc8a0a6a1f288f36abd6906d28813ef4982a9e21372560
     # via -r requirements-frameworks.txt
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
@@ -467,17 +467,17 @@ ibm-cloud-sdk-core==3.28.0 \
     # via
     #   ibm-watsonx-orchestrate
     #   ibm-watsonx-orchestrate-clients
-ibm-watsonx-orchestrate==2.20.0 \
-    --hash=sha256:ab1ac5474f30ad8a46bb38fde67da8a5f3dbfc1f548de7d3648e9a898b4af22c \
-    --hash=sha256:b29dcf56ac360884f883996a16c0719f1dabd89247c20940d9890d093fa19c5b
+ibm-watsonx-orchestrate==3.0.0 \
+    --hash=sha256:89164eaad5f472b7791b445ff9fd284dcfecb3043573b3d7b3733ec14d2e7475 \
+    --hash=sha256:a43eed07cb4ad0ef2fe200934e29d71e6269b06b8b5b722a37c2def5cbff1a4d
     # via -r requirements-frameworks.txt
-ibm-watsonx-orchestrate-clients==2.20.0 \
-    --hash=sha256:0843cb59d867dbd22b02519be930ff40d743f1c23360bed6f738f56c1157d3b8 \
-    --hash=sha256:41cfa99eca062c25251bad76c1967f0c1c832a1ce0f86db7c8708dda4f499a40
+ibm-watsonx-orchestrate-clients==3.0.0 \
+    --hash=sha256:315a6fe4e070acd6eea530acabf29783ae07e6916e7908f657773d9796084ca2 \
+    --hash=sha256:6365ce88013da449dbb317ec1a47db83dfdc968632f08d3f557b6a52a7f377ad
     # via ibm-watsonx-orchestrate
-ibm-watsonx-orchestrate-core==2.20.0 \
-    --hash=sha256:50b3022ae054cfad238a27be40b4d091fa75cffaaabe57eaaf85ad262a0f0087 \
-    --hash=sha256:7090809fb0d88ff7a461174b3577f28115d9d16e4057f501344eb9dff4f81c3c
+ibm-watsonx-orchestrate-core==3.0.0 \
+    --hash=sha256:038059a6d39c50669db852e2be545454f9c9702368347c691a68f2495ddbfc82 \
+    --hash=sha256:142264b645dec2b3913ca87c2eda6a54f4b1ba27c640edb82c81cc1b278d4246
     # via
     #   ibm-watsonx-orchestrate
     #   ibm-watsonx-orchestrate-clients
@@ -632,9 +632,9 @@ langchain==1.7.1 \
     --hash=sha256:23d3d32b8e8b1eb0409f14d27acf0edbfd606831ee3cfc43ed9e5cfc56cec9fa \
     --hash=sha256:764a3f4827b328217d213df3f3e984bc3af2ea74644a3a9bcffecf6329931cd1
     # via -r requirements-frameworks.txt
-langchain-anthropic==1.9.0 \
-    --hash=sha256:308a9ede7adc4b0c0a33c764cfe3fd05cbcd667fb79bf96587cdf14fe7ec14c6 \
-    --hash=sha256:61d092f5d2be2d6d82d2ce8274db70121bf07e6195a2ed37faab8a4a49b89e06
+langchain-anthropic==1.9.3 \
+    --hash=sha256:6e3d2b18407917ea4bababe06e6d5990274a8cb1c0db45a81058b38a4ca73ce2 \
+    --hash=sha256:b3d50cf02ab6cbe7a3c158a0aa8cf7d4058322f225f493f23f7e64da533bd3b9
     # via -r requirements-frameworks.txt
 langchain-aws==1.10.4 \
     --hash=sha256:5ca9dd69367e5e1156521dfc530a4d2758f42e32b0318612f586adb668f690e7 \
@@ -673,15 +673,15 @@ langchain-protocol==0.0.22 \
     # via
     #   langchain-core
     #   langgraph-sdk
-langgraph==1.3.5 \
-    --hash=sha256:13bd5c5a47b3a16b0b5b7eb8d760517f16033bd2d8af1a04377b0a0c03651636 \
-    --hash=sha256:4648dbd433761e0a38049e470225ad17c9163808beb1c8fabc7019f166a2dd14
+langgraph==1.3.6 \
+    --hash=sha256:08916aa216b6da82669f1e4d733633ab32248398696c43eb60a0148c175b03d7 \
+    --hash=sha256:4e9efa2168ce3e9412f3f407c6c684d8a0356225a479a04f2359a41e377bb181
     # via
     #   -r requirements-frameworks.txt
     #   langchain
-langgraph-checkpoint==4.4.1 \
-    --hash=sha256:87a9431529b9d4ff65f5bbbf95bed9174a44ff392175931a263d584eda1af482 \
-    --hash=sha256:d9c837ba72357cb366d83de03fd3418826b45541e4347dcad3b0f6b4e14b8a23
+langgraph-checkpoint==4.4.2 \
+    --hash=sha256:7d2ed8f29b3432cec5051bb6980ba0c317849abd00e720f1b3ef81ba5e8fd680 \
+    --hash=sha256:fa1db23d1c4754875950dc8a9b26b8848ce85737011f29a187a5011e047b63c6
     # via
     #   langgraph
     #   langgraph-prebuilt
