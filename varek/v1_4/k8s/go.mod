@@ -6,7 +6,7 @@ toolchain go1.27.3
 
 require (
 	github.com/containerd/nri v0.12.5
-	github.com/spiffe/spire-api-sdk v1.16.1
+	github.com/spiffe/spire-api-sdk v1.17.0
 	google.golang.org/grpc v1.86.0
 )
 
