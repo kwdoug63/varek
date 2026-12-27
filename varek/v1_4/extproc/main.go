@@ -28,6 +28,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -52,8 +54,9 @@ import (
 var secretForm = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
 
 // readSecret reads the secret the extension's metadata holds: a regular file,
-// this user's, that no one else can read.
-func readSecret(path string) (string, error) {
+// this user's, that no one else can read. For -check, root may read the
+// service's own: it is another user's file.
+func readSecret(path string, check bool) (string, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", err
@@ -66,7 +69,7 @@ func readSecret(path string) (string, error) {
 	if !st.Mode().IsRegular() {
 		return "", fmt.Errorf("%s: not a regular file", path)
 	}
-	if s, ok := st.Sys().(*syscall.Stat_t); ok && int(s.Uid) != os.Geteuid() {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok && int(s.Uid) != os.Geteuid() && !(check && os.Geteuid() == 0) {
 		return "", fmt.Errorf("%s: owned by uid %d, not by this user (%d)", path, s.Uid, os.Geteuid())
 	}
 	if st.Mode().Perm()&0o077 != 0 {
@@ -90,18 +93,18 @@ type config struct {
 }
 
 type options struct {
-	secret, previous, cert, key, name string
+	secret, previous, cert, key, name, publish string
 }
 
 func (o *options) load() (*config, error) {
 	c := &config{}
-	s, err := readSecret(o.secret)
+	s, err := readSecret(o.secret, false)
 	if err != nil {
 		return nil, fmt.Errorf("-secret %w", err)
 	}
 	c.secrets = []string{s}
 	if o.previous != "" {
-		switch s, err := readSecret(o.previous); {
+		switch s, err := readSecret(o.previous, false); {
 		case err == nil:
 			c.secrets = append(c.secrets, s)
 		case !os.IsNotExist(err):
@@ -117,7 +120,32 @@ func (o *options) load() (*config, error) {
 	} else if c.cert, err = selfSigned(o.name); err != nil {
 		return nil, err
 	}
+	if o.publish != "" {
+		if err := writeCert(o.publish, c.cert); err != nil {
+			return nil, fmt.Errorf("-write-cert: %w", err)
+		}
+	}
 	return c, nil
+}
+
+// writeCert writes the certificate the service shows, for -check to know the
+// service by. It holds no key, and the file is replaced whole.
+func writeCert(path string, c *tls.Certificate) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".cert-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	for _, der := range c.Certificate {
+		if err := pem.Encode(f, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+			return err
+		}
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // selfSigned makes a certificate that lives as long as this process. Google's
@@ -170,8 +198,9 @@ func main() {
 	var o options
 	flag.StringVar(&o.secret, "secret", "", "`file` with the secret the extension's metadata holds (mode 600)")
 	flag.StringVar(&o.previous, "previous-secret", "", "during a rotation, `file` with the old secret, also accepted while it is there")
-	flag.StringVar(&o.cert, "cert", "", "`file` with the TLS certificate (default: one made at each start)")
+	flag.StringVar(&o.cert, "cert", "", "`file` with the TLS certificate (default: one made at each start); with -check, the one the service must show")
 	flag.StringVar(&o.key, "key", "", "`file` with its key")
+	flag.StringVar(&o.publish, "write-cert", "", "`file` to write the certificate to at each start and reload, for -check")
 	flag.StringVar(&o.name, "name", "varek-extproc", "the name in the certificate made at each start")
 	listen := flag.String("listen", ":443", "`address` to listen on; Agent Gateway connects to port 443")
 	sock := flag.String("warden-socket", "", "the Warden's --decide-hooks `socket`")
@@ -187,14 +216,18 @@ func main() {
 		usage("give -secret FILE")
 	}
 	if *check != "" {
-		s, err := readSecret(o.secret)
+		s, err := readSecret(o.secret, true)
 		if err != nil {
 			usage("-secret %v", err)
 		}
 		if *gateway == "" {
 			usage("-check needs -gateway NAME")
 		}
-		os.Exit(checkService(*check, s, *gateway))
+		known, err := serviceCert(o.cert)
+		if err != nil {
+			usage("-check needs -cert FILE, the certificate the service wrote (-write-cert): %v", err)
+		}
+		os.Exit(checkService(*check, s, *gateway, known))
 	}
 	if *sock == "" {
 		usage("give -warden-socket PATH")

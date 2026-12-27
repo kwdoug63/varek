@@ -180,6 +180,7 @@ OLD = os.path.join(SD, "secret.old")
 POLICY = os.path.join(OUT, "policy.txt")
 FILES = os.path.join(OUT, "google")
 WLOG = os.path.join(OUT, "warden.log")
+CERTF = os.path.join(OUT, "front.pem")                  # the service's certificate, which it writes
 FLOG = os.path.join(OUT, "front.jsonl")
 
 with open(POLICY, "w") as f:
@@ -210,7 +211,7 @@ def varek(*args):
 
 def hooks_check(*more, connect=None):
     return varek("check", "--platform", "agent-gateway", NAME, "--policy", POLICY, "--secret", SECRET, "--extproc", EXTPROC,
-                 "--connect", connect or f"127.0.0.1:{P['front']}", *more)
+                 "--ca-file", CERTF, "--connect", connect or f"127.0.0.1:{P['front']}", *more)
 
 
 def warden(*more):
@@ -241,7 +242,7 @@ def records(event="agent_gateway_request"):
 def front(*more):
     stop("extproc")
     start("extproc", [EXTPROC, "-listen", f"127.0.0.1:{P['front']}", "-secret", SECRET, "-previous-secret", OLD,
-                      "-warden-socket", WS, "-log", FLOG, *more])
+                      "-warden-socket", WS, "-log", FLOG, "-write-cert", CERTF, *more])
     return until(lambda: up(P["front"]))
 
 
@@ -373,6 +374,11 @@ class R:
 # ---------------------------------------------------------------------------
 print("== 6. varek hooks check --platform agent-gateway ==")
 SEC = new_secret()
+r = hooks_check()
+check("before the service has written its certificate, the check asks for it", r.returncode == 2 and "-write-cert" in r.stderr, r.stdout + r.stderr)
+OTHER = os.path.join(OUT, "keys", "gw.pem")
+with open(OTHER) as f, open(CERTF, "w") as g:          # any certificate, for the checks that reach no service
+    g.write(f.read())
 r = hooks_check("--out", FILES, connect="127.0.0.1:1")
 check("it writes both files for Google Cloud, and fails while no service answers", r.returncode == 1 and
       sorted(os.listdir(FILES)) == ["varek-extension.yaml", "varek-policy.yaml"] and "FAIL  the service answers" in r.stdout,
@@ -400,7 +406,7 @@ def many(k, name):
                  "".join(f"mcp gateway https://s{i}.example.com/{x}\n" for i in range(k) for x in ("a", "b")[:1 + (i == 0)]) +
                  "allow mcp https://s0.example.com/a tools/list\n")
     return varek("check", "--platform", "agent-gateway", NAME, "--policy", p, "--secret", SECRET, "--extproc", EXTPROC,
-                 "--connect", "127.0.0.1:1", "--out", os.path.join(OUT, name))
+                 "--ca-file", CERTF, "--connect", "127.0.0.1:1", "--out", os.path.join(OUT, name))
 
 
 r = many(15, "many")
@@ -431,9 +437,20 @@ check("the Warden, the service and Envoy start", warden() and front() and envoy(
 r = hooks_check()
 check("with both running, the check passes: a stranger, another gateway and an unknown server are each refused",
       r.returncode == 0 and r.stdout.count("PASS  ") == 4 and "Identity-Aware Proxy" in r.stdout and SEC not in r.stdout, r.stdout + r.stderr)
+r = hooks_check("--ca-file", OTHER)
+check("... of what shows another certificate it fails, and the secret isn't sent", r.returncode == 1 and
+      "it wasn't sent the secret" in r.stdout and "PASS  " not in r.stdout, r.stdout + r.stderr)
+if os.geteuid() == 0:
+    os.chown(SECRET, 65534, 65534)
+    r = hooks_check()
+    p1 = subprocess.run([EXTPROC, "-secret", SECRET, "-warden-socket", WS, "-listen", "127.0.0.1:0"], capture_output=True, text=True,
+                        timeout=20, check=False)
+    os.chown(SECRET, 0, 0)
+    check("root checks with the secret of the service's user; the service takes only its own", r.returncode == 0 and
+          p1.returncode == 2 and "not by this user" in p1.stderr, r.stdout + r.stderr + p1.stderr)
 new_secret(os.path.join(SD, "wrong"))
 r = varek("check", "--platform", "agent-gateway", NAME, "--policy", POLICY, "--secret", os.path.join(SD, "wrong"), "--extproc", EXTPROC,
-          "--connect", f"127.0.0.1:{P['front']}")
+          "--ca-file", CERTF, "--connect", f"127.0.0.1:{P['front']}")
 check("... with another secret it fails, and says so", r.returncode == 1 and "another secret than the service's" in r.stdout, r.stdout)
 
 # ---------------------------------------------------------------------------
