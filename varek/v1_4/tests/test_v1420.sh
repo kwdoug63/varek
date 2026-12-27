@@ -1415,7 +1415,7 @@ if command -v openssl > /dev/null; then
     o="$(nrec "$W/n5.log")"
     python3 -c 'import json,sys; n=json.loads(sys.argv[1]); sys.exit(0 if len(n) == 1 and n[0]["outcome"] == "sent" and n[0]["attempts"] == 1 else 1)' "$o" \
       && pass "https:// to a server the trust store vouches for (its address in the certificate): sent" || flunk "notify n5: $o"
-    run_agent "$W/n5.txt" "$W/n6" 32
+    run_agent "$W/n5.txt" "$W/n6" 40                 # the second try comes 30 s after the first
     o="$(nrec "$W/n6.log")"
     python3 -c 'import json,sys; n=json.loads(sys.argv[1]); sys.exit(0 if len(n) == 1 and n[0]["outcome"] == "failed" and n[0]["attempts"] == 2 and "TLS to 127.0.0.1 failed" in n[0]["why"] else 1)' "$o" \
       && pass "... and failed, nothing posted, where the store does not (TLS refused, twice)" || flunk "notify n6: $o"
