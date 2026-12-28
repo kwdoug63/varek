@@ -7,13 +7,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [1.60.0] - Unreleased — The calls Google's Agent Gateway asks about
+## [1.60.0] - 2026-12-28 — The calls Google's Agent Gateway asks about
 
 Agent Gateway asks VAREK about each call an agent on Google's Agent Runtime
 makes to the policy's MCP servers. VAREK decides the whole call, arguments
 included, and the gateway sends on exactly the bytes decided. The grammar is
 1.60. Its live run at a real gateway passed on December 27, 2026 (D14): 78
-calls, 61 of 61 checks. The 24-hour soak is still to come. See `RELEASE-v1.60.0.md`, `docs/security/v1.60-agent-gateway.md` and
+calls, 61 of 61 checks. Its 24-hour soak passed on December 27 to 28, 2026.
+See `RELEASE-v1.60.0.md`, `docs/security/v1.60-agent-gateway.md` and
 `docs/install/agent-gateway.md`.
 
 ### Added

@@ -4,7 +4,7 @@ Agent Gateway is the point in Google Cloud that an agent's outbound calls pass t
 
 **The live run at a real Agent Gateway (D14): passed,** December 27, 2026, on Google Cloud. An agent on Agent Runtime made 78 calls, and all 61 checks went as designed: no call VAREK refused reached the server, and with VAREK stopped, hung or killed, nothing did either.
 
-**The 24-hour soak:** *Not finished. This release waits for it.*
+**The 24-hour soak: passed,** December 27 to 28, 2026 (UTC): twelve runs of 1,440 turns, each audit passed, and no Warden's memory rose past its limit.
 
 **Before anything else:** the gateway needs Google's Identity-Aware Proxy too, enforcing. VAREK is asked only about the servers in its policy. In VAREK's tests at a real gateway, a call to any other address went through when IAP wasn't there or was in its dry run.
 
@@ -98,7 +98,15 @@ Policies that ran under 1.59.0 run the same, and decide the same. To have Agent 
   - The secret and Google's keys changed half-way, and no good call failed. 68 of 68 calls through a gateway with the old secret failed after that.
   - The Warden's decision: p50 672 µs, p99 4.3 ms, at most 18.7 ms.
   - The Warden's memory rose by 56 kB after the first quarter (1,024 allowed), to 12.1 MB. The audit passed, signed, and the export's events were valid OCSF 1.9.0.
-- **The 24-hour soak:** *to come.*
+- **The 24-hour soak:** `soak_check: PASS`, which it says only when every run had about the turns its time called for, every run's audit passed (run C's saying DRY RUN, NOT ENFORCED, exit 3, as a dry run's must), and no Warden's memory rose past the limit. Run December 27 to 28, 2026 (UTC), on a Google Cloud VM from commit db935098, after its six-minute trial passed there: twelve runs, 1,440 turns each, every one under Warden 1.60.0. No code of the Warden or `varek-extproc` changed after that commit. Run L:
+  - Its stream crossed UTC midnight: 14,591 records in 2 segments, signed, and the audit passed across both.
+  - 5,706 requests were each matched to their records by the signed header's SHA-256: 3,327 allowed, 2,379 refused. The server got the 3,327, and 15 to a host the policy doesn't name, which the gateway passes on unasked. Each had the agent's own sign-in, and no token was in the stream, the log or the OCSF events.
+  - 4,265 requests named the agent of their signed header. 1,440 with a bad header or none didn't, 240 for each of six reasons. One more, signed by Google's new key, came before the Warden had fetched that key, and its record says so.
+  - 144 `step_up` calls were refused, proposed, approved and allowed once each.
+  - The secret and Google's keys changed half-way, and no good call failed. 71 of 71 calls through a gateway with the old secret failed after that. None of those, and none of the 144 calls whose agent hung up, reached the server or the stream.
+  - The Warden's decision: p50 756 µs, p99 5.4 ms, at most 36.7 ms. `varek-extproc` waited p50 1 ms, p99 11 ms, at most 37 ms for it.
+  - The OCSF export followed the stream across both segments: 14,591 events, exactly those its records give, all valid OCSF 1.9.0.
+- **Memory over the 24 hours,** 144 samples a run: after the first quarter no Warden rose by more than 436 kB (1,024 allowed). That was H's, whose store of answers for retries fills until it holds 4,096. F's rose by 72 kB and the other ten's by none. The Wardens ended at 12.5 to 14.9 MB. `varek-extproc` started at 17.1 MB, was at most 31.2 MB and ended at 21.0 MB. The test's own Envoy rose from 67.7 to 86.4 MB; it stands in for Google's gateway and isn't part of VAREK.
 
 ## Known limits
 
