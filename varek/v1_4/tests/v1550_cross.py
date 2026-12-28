@@ -177,7 +177,7 @@ try:
     s.connect(("10.255.255.255", 1))
     hostip = s.getsockname()[0]
     s.close()
-    ps = free_port()
+    ps = int(os.environ.get("V1550_CROSS_PORT") or free_port())      # v1.60 step 3: 443, as Agent Gateway's servers
     sh = lambda *a: subprocess.run(list(a), cwd=X, check=True, capture_output=True)  # noqa: E731
     sh("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout",
        "tca.key", "-out", "tca.pem", "-days", "2", "-subj", "/CN=VAREK v1.55 test root", "-addext",

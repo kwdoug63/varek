@@ -429,7 +429,7 @@ def summarize(recs):
          "cred_refused": [], "revoked": None, "credentials": [],
          "user": None, "spiffe_id": None, "subagents": {}, "expired": None,
          "dry": False, "not_enforced": 0, "mcp_servers": set(), "mcp_calls": 0,
-         "plan_gate": None, "plan_steps": []}
+         "plan_gate": None, "plan_steps": [], "agw": {}}
     for r in recs:
         ev = r.get("event")
         if r.get("enforced") is False and ev != "hook_frame" and (s["run"] is None or r.get("run") == s["run"]):
@@ -493,6 +493,14 @@ def summarize(recs):
             # v1.29: or, in a dry run, a name looked up that would be refused
             s["refused"] += 1
             s["refusals"].append(r)
+        elif ev == "agent_gateway_request":                              # v1.60 step 3
+            s["agw"][r.get("agent_gateway_request")] = r                 # how its call, if it has one, was answered
+            if str(r.get("rule")).startswith("agent_gateway_"):          # refused before its call was read
+                if r.get("answer") == "allowed":                         # a dry run let it go on
+                    r = dict(r, enforced=False)
+                    s["not_enforced"] += 1
+                s["refused"] += 1
+                s["refusals"].append(r)
         elif "decision_final" in r:
             d = r["decision_final"]
             ob = r.get("obo")                                          # v1.28.1: each sub-agent's decisions
@@ -2962,6 +2970,15 @@ EXEC_WORDS = {
 }
 
 
+def agw_answer(q):
+    """v1.60 step 3: what an agent behind Agent Gateway got, by its request's record"""
+    st = q.get("status")
+    who = f"agent {q['agent']}" if q.get("agent") else f"agent not verified: {q.get('agent_unverified') or '?'}"
+    ref = f"reference varek:{q.get('run', '?')}:{q['seq']}; " if "seq" in q else ""      # a request never decided has none
+    return (("the agent got the tool's error" if st == 200 else f"the agent got a JSON-RPC error in a {st or '?'}") +
+            f" ({ref}agent_gateway_request {q.get('agent_gateway_request', '?')}, {who})")
+
+
 def cmd_refusals(args):
     cfg = config_or_defaults()
     log = latest_log(cfg, args.log)
@@ -3061,6 +3078,12 @@ def cmd_refusals(args):
             hint(f"{where}; " + ("let through (dry run: not enforced)" if dry else
                                  "the agent got 403 Forbidden and the connection ended"))
             continue
+        if r.get("event") == "agent_gateway_request":                               # v1.60 step 3
+            info(f"  {'WOULD_REFUSE' if dry else 'REFUSED':11}  {'agent gateway':13}  "
+                 f"{r.get('method') or '?'} {r.get('authority') or '?'}{r.get('path') or ''}")
+            hint(f"{r.get('why') or r.get('rule')}; " + ("let through (dry run: not enforced)" if dry else
+                                                         agw_answer(r)))
+            continue
         if r.get("action") == "net.mcp" and r.get("hook") == "copilot":             # v1.56: a Copilot Studio call
             text = policy_line_text(policy, line) if policy and isinstance(line, int) and line > 0 else None
             what = r.get("hook_why") or (f"policy line {line}" + (f": {text}" if text else "")
@@ -3115,6 +3138,11 @@ def cmd_refusals(args):
                                     f"{pn} got a JSON-RPC error in a 403") +
                      ("" if dry else f" (reference varek:{r.get('run', '?')}:{r.get('seq', '?')}; ") +
                      who + ("" if dry else ")"))
+                continue
+            if r.get("hook") == "agent-gateway":                                    # v1.60 step 3
+                q = s["agw"].get(r.get("agent_gateway_request"), {})
+                hint(f"{q.get('why') if rl == 'max_body' and q.get('why') else what}; " +
+                     ("let through (dry run: not enforced)" if dry else agw_answer(dict(q, **r))))
                 continue
             hint(f"{what}; " + ("let through (dry run: not enforced)" if dry else
                                 f"{'sub-agent ' + ch if ch else 'the agent'} got a JSON-RPC error in a 403"))

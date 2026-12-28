@@ -33,6 +33,13 @@
 #      Envoy: VAREK_ENVOY=PATH, or VAREK_ENVOY=image, which takes it from the
 #      image below with docker.
 #
+#   10. step 3 (tests/v1600_audit.py): varek audit and the OCSF export on
+#      sections 2 to 5's streams, then forged copies, each refused.
+#   11. step 3 (tests/v1600_cross.py, as root): the cross-check. The same calls
+#      decided under the same rules by a local agent's proxy run and by an
+#      Agent Gateway Warden: the same objects, verdicts, rules and bodies.
+#      Uses port 443 of this host; SEED=N repeats one.
+#
 #   test_v1600.sh VDP_CHECK VDP_CERT_CHECK WARDEN
 set -u
 # Envoy 1.40.0: envoyproxy/envoy:distroless-v1.40.0
@@ -60,7 +67,7 @@ XC1=$!
 XC2=$!
 if [ -x "$WARDEN" ] && [ "$(id -u)" = 0 ] && python3 -I -c 'import cryptography' 2>/dev/null; then
     mkdir -p "$OUT/agw"; chmod 755 "$OUT/agw"
-    python3 -I "$HERE/tests/v1600_agentgw.py" "$WARDEN" "$OUT/agw" > "$OUT/agw.log" 2>&1 &
+    python3 -I "$HERE/tests/v1600_agentgw.py" "$WARDEN" "$OUT/agw" > "$OUT/v1600_agentgw.log" 2>&1 &
     AGP=$!
 fi
 
@@ -163,14 +170,23 @@ done
 
 echo
 # 2 to 5: tests/v1600_agentgw.py prints its own sections
-if [ -n "${AGP:-}" ]; then
-    wait "$AGP"; r=$?
-    grep -v '^v1600_agentgw:' "$OUT/agw.log"
-    k="$(sed -n 's/^v1600_agentgw: \([0-9]*\) checks.*/\1/p' "$OUT/agw.log")"
+part() {     # part NAME PID: a script run in the background, its output in NAME.log, its checks counted
+    wait "$2"; r=$?
+    grep -v "^$1:" "$OUT/$1.log"
+    k="$(sed -n "s/^$1: \([0-9]*\) checks.*/\1/p" "$OUT/$1.log")"
     n=$((n + ${k:-0}))
-    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1600_agentgw.py did not finish"; }
+    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || { echo "  FAIL   tests/$1.py did not finish"; tail -5 "$OUT/$1.log"; }; }
+}
+if [ -n "${AGP:-}" ]; then
+    part v1600_agentgw "$AGP"
+    python3 -I "$HERE/tests/v1600_audit.py" "$OUT/agw" "$OUT/audit" > "$OUT/v1600_audit.log" 2>&1 &
+    AUP=$!
+    if [ -x "$HERE/warden-proxy" ] && command -v openssl > /dev/null; then
+        python3 -I "$HERE/tests/v1600_cross.py" "$WARDEN" "$OUT/cross" > "$OUT/v1600_cross.log" 2>&1 &
+        CRP=$!
+    fi
 else
-    skip "sections 2 to 5 (they need root, ./warden, warden-hooks and warden-secrets built, and the cryptography package)"
+    skip "sections 2 to 5 and 10 (they need root, ./warden, warden-hooks and warden-secrets built, and the cryptography package)"
 fi
 
 echo
@@ -186,13 +202,19 @@ if [ "$ENVOY" = image ]; then
 fi
 if [ -n "${AGP:-}" ] && [ -n "$ENVOY" ] && [ -x "$HERE/varek-extproc" ] && python3 -I -c 'import yaml' 2>/dev/null; then
     mkdir -p "$OUT/ext"; chmod 755 "$OUT/ext"
-    python3 -I "$HERE/tests/v1600_extproc.py" "$WARDEN" "$HERE/varek-extproc" "$ENVOY" "$OUT/ext" > "$OUT/ext.log" 2>&1; r=$?
-    grep -v '^v1600_extproc:' "$OUT/ext.log"
-    k="$(sed -n 's/^v1600_extproc: \([0-9]*\) checks.*/\1/p' "$OUT/ext.log")"
-    n=$((n + ${k:-0}))
-    [ "$r" = 0 ] && [ -n "$k" ] || { fail=1; [ -n "$k" ] || echo "  FAIL   tests/v1600_extproc.py did not finish"; }
+    python3 -I "$HERE/tests/v1600_extproc.py" "$WARDEN" "$HERE/varek-extproc" "$ENVOY" "$OUT/ext" > "$OUT/v1600_extproc.log" 2>&1 &
+    part v1600_extproc $!
 else
     skip "sections 6 to 9 (they need what 2 to 5 do, varek-extproc built, PyYAML, and VAREK_ENVOY)"
+fi
+
+echo
+[ -z "${AUP:-}" ] || part v1600_audit "$AUP"
+echo
+if [ -n "${CRP:-}" ]; then
+    part v1600_cross "$CRP"
+else
+    skip "section 11 (it needs what sections 2 to 5 do, warden-proxy built, and openssl)"
 fi
 
 [ "$fail" = 0 ] && echo "test_v1600: all $n passed" || echo "test_v1600: FAILED ($n checks)"

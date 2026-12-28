@@ -457,7 +457,7 @@ test-v1580: warden warden-hooks warden-secrets warden-proxy tools/vdp_check tool
 
 # v1.60.0: the calls Google's Agent Gateway asks VAREK about
 # (docs/security/v1.60-agent-gateway.md); step 1, the grammar and the Warden
-test-v1600: warden warden-hooks warden-secrets tools/vdp_check tools/vdp_cert_check
+test-v1600: warden warden-hooks warden-secrets warden-proxy tools/varek_keygen tools/vdp_check tools/vdp_cert_check
 	@sudo VAREK_ENVOY="$(VAREK_ENVOY)" ./tests/test_v1600.sh ./tools/vdp_check ./tools/vdp_cert_check ./warden
 
 # v1.41: the Defense build's acceptance on RHEL 9 in FIPS mode (run there, as
@@ -860,13 +860,10 @@ fuzz-proxy-parse-libfuzzer: tests/proxy_parse_test.c proxy_parse.c proxy_parse.h
 # repository, then 300 fuzzed policies for each of seeds 1, 2 and 3 (v1.46
 # step 1: and 200 policies with labels for each, decided with held sets;
 # v1.48 step 1: and 200 whose mcp rules name a call's arguments; v1.51 step 1:
-# and 200 with caps on their lines' grants).
+# and 200 with caps on their lines' grants). Its four parts run side by side
+# (tests/crosscheck.sh).
 crosscheck: tools/vdp_check tools/vdp_cert_check
-	@python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --queries 60 \
-	    policy.txt conformance_policy.txt policies/*.txt tests/*policy*.txt
-	@for seed in 1 2 3; do \
-	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --fuzz-v155 100 --fuzz-v156 100 --fuzz-v157 100 --fuzz-v158 100 --fuzz-v160 100 --seed $$seed --queries 60 || exit 1; \
-	done
+	@./tests/crosscheck.sh
 
 # v1.29 (step 7): the baseline and every shipped profile, as varek run
 # writes them, cross-checked (minutes a policy; not part of crosscheck).
@@ -961,6 +958,8 @@ install: warden warden-proxy warden-secrets warden-notify warden-hooks tools/vdp
 	install -m 0644 integrations/secops/parser/cbn/testdata/expected_events/*.json $(DESTDIR)$(PREFIX)/integrations/secops/parser/cbn/testdata/expected_events/
 	if [ -d tools/systemd ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/systemd && \
 	    install -m 0644 tools/systemd/* $(DESTDIR)$(PREFIX)/tools/systemd/; fi
+	# v1.60: Agent Gateway's front, if it was built (make varek-extproc; it needs Go)
+	if [ -x varek-extproc ]; then install -m 0755 varek-extproc $(DESTDIR)$(PREFIX)/; fi
 	if [ -d tools/gemini-door ]; then install -d -m 0755 $(DESTDIR)$(PREFIX)/tools/gemini-door && \
 	    install -m 0644 tools/gemini-door/Dockerfile tools/gemini-door/door.conf.template \
 	        $(DESTDIR)$(PREFIX)/tools/gemini-door/; fi

@@ -491,9 +491,56 @@ class Exporter:
             self._copilot_who(ev, rec)
         elif (self.rs or {}).get("platform") in (*GPT_PLATFORMS,):      # v1.57 step 4 (D10), v1.58 step 4
             self._gpt_who(ev, rec)
+        elif rec.get("hook") == "agent-gateway":                       # v1.60 step 3 (D12)
+            self._agw_who(ev, rec)
         self._decision(ev, rec)
         if rec.get("hook") in ("claude", "copilot") and rec.get("hook_why") and rec.get("decision_final") != "ALLOW":
             ev["status_detail"] = str(rec["hook_why"])
+        return ev
+
+    # ---- v1.60 step 3 (D12): the calls Google's Agent Gateway asks about ----
+
+    AGW_FIELDS = ("agent_gateway_request", "agent", "agent_unverified", "agent_header_sha256", "trace_id",
+                  "mcp_session_id", "answer", "status", "rule", "method", "authority", "path", "mcp_gateway",
+                  "decision", "why", "dry_run")
+
+    def _agw_who(self, ev, rec):
+        """the agent the gateway's signed header names, once verified (D9):
+        an agent on Google Cloud, not a process here and not a user; without
+        one, the gateway alone, and why under unmapped.varek"""
+        gw = str((self.rs or {}).get("gateway") or "agent-gateway")
+        ev["actor"] = {"app_name": "Agent Gateway", "app_uid": gw}
+        if rec.get("mcp_session_id"):
+            ev["actor"]["session"] = {"uid": str(rec["mcp_session_id"])}
+        ag = {"name": str(rec.get("agent") or "unverified"), "type_id": 99, "type": "Other"}   # its model isn't named
+        if rec.get("agent"):
+            ag["uid"] = str(rec["agent"])
+        ev["ai_agent"] = ag
+        ev["src_endpoint"] = {"name": "Agent Gateway", "svc_name": "agent-gateway"}
+        ev["unmapped"]["varek"]["agent_gateway"] = {"gateway": gw,
+                                                    **{k: rec[k] for k in self.AGW_FIELDS if k in rec}}
+
+    def _agw_request_event(self, rec):
+        """a request as the Warden answered it (D11, D12): let go on, which is
+        not that the server got it (the gateway makes the call), or refused;
+        in a dry run, what it would have been"""
+        ev = self._life(99, rec, "agent_gateway_request")
+        dry = rec.get("dry_run") is True and rec.get("answer") == "allowed"
+        ok = rec.get("answer") == "allowed" and rec.get("rule") == "mcp_allowed"
+        ev["action_id"], ev["action"] = (1, "Allowed") if ok else (2, "Denied")
+        self._set(ev, 1 if ok else None if dry else 2, 1 if ok else 2,
+                  None if ok else (rec.get("why") or rec.get("rule")), 1 if ok else 3)
+        if dry and not ok:
+            ev["disposition_id"], ev["disposition"] = 15, "Detected"
+        ev["policy"] = self._policy_obj(None)
+        self._agw_who(ev, rec)
+        ev.pop("src_endpoint")                                          # not of this class
+        ev["unmapped"]["varek"]["decision"] = "ALLOW" if ok else "DENY"
+        ev["message"] = (f"Agent Gateway request {rec.get('agent_gateway_request')} ({rec.get('method')} "
+                         f"{rec.get('authority')}{rec.get('path')}): " +
+                         ("allowed" if ok else f"{'would have been ' if dry else ''}refused, {rec.get('rule')}"
+                          f"{f': ' + str(rec['why']) if rec.get('why') else ''}") +
+                         (" (dry run: let go on)" if dry and not ok else ""))
         return ev
 
     # ---- v1.57 step 4 (D10): ChatGPT's calls (v1.58 step 4: and Gemini's) ----
@@ -1189,6 +1236,8 @@ class Exporter:
             out_ev = self._hook_frame_event(rec)
         elif ev_name in ("chatgpt_request", "gemini_request"):           # v1.57 step 4 (D10), v1.58 step 4
             out_ev = self._gpt_request_event(rec)
+        elif ev_name == "agent_gateway_request":                         # v1.60 step 3 (D12)
+            out_ev = self._agw_request_event(rec)
         elif ev_name == "hook_prompts":
             out_ev = self._life(99, rec, "hook_prompts")
             out_ev["unmapped"]["varek"]["hook_prompts"] = {k: rec.get(k) for k in ("prompts", "config_tests",

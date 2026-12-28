@@ -488,12 +488,6 @@ check("... each decided call's record before it, each named by one request",
       all(decs[x_["decision"]]["agent_gateway_request"] == x_["agent_gateway_request"] for x_ in reqs if "decision" in x_) and
       all((x_["answer"] == "allowed") == (decs[x_["decision"]]["decision_final"] == "ALLOW") for x_ in reqs if "decision" in x_))
 
-au = subprocess.run([sys.executable, os.path.join(os.path.dirname(WARDEN), "tools", "varek_audit.py"), "--policy", M,
-                     "--checker", os.path.join(os.path.dirname(WARDEN), "tools", "vdp_cert_check"), h.log],
-                    capture_output=True, text=True, timeout=60)
-check("varek audit, which does not know these streams until step 3, fails this one rather than pass it",
-      au.returncode != 0 and "varek_audit: FAIL" in au.stdout + au.stderr, (au.stdout + au.stderr)[-600:])
-
 # ---------------------------------------------------------------------------
 print("== 5. grants, dry runs and hostile fronts (D7, D10, D11) ==")
 K.published = ["k1", "k2"]
@@ -593,6 +587,25 @@ q, d = h.last()
 check("Google's keys out of reach at the start: the Warden starts and decides, and says why no agent is named",
       a == LET and "Google's keys are not here" in q.get("agent_unverified", ""), f"{a} {q} {h.text()[-800:]}")
 h.stop()
+
+# step 3: a signed run, its stream (and its key's public half) for tests/v1600_audit.py
+K.code = 200
+kg = os.path.join(os.path.dirname(WARDEN), "tools", "varek_keygen")
+if os.access(kg, os.X_OK):
+    key = os.path.join(OUT, "signed.key")
+    for x_ in (key, key + ".pub"):
+        if os.path.exists(x_):
+            os.unlink(x_)
+    subprocess.run([kg, key], check=True, capture_output=True)
+    h = Hooks("signed", M, "--sign-key", key, "--checkpoint-every", "2")
+    got = [h.ask(), h.ask(rpc("delete_all")), h.ask(rpc(method="tools/list")), h.ask(path="/other")]
+    h.stop()
+    sigs = [x_.get("event") for x_ in h.recs() if "sig" in x_]
+    check("a signed run (--sign-key): run_start, its checkpoints and run_end are signed",
+          got[0] == got[2] == LET and sigs[:1] == ["run_start"] and sigs[-1:] == ["run_end"] and "checkpoint" in sigs,
+          f"{got} {sigs}")
+else:
+    print("  SKIP   a signed run (tools/varek_keygen not built)")
 
 subprocess.run(["rm", "-rf", SD])
 print(f"v1600_agentgw: {n} checks, {'FAILED' if failed else 'all passed'}")

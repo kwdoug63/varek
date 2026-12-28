@@ -560,7 +560,7 @@ def main():
         txt = (res.get("content") or [{}])[0].get("text", "")
         m = re.fullmatch(r"VAREK refused (\S+): (.+) \(varek:([0-9a-f]+):(\d+)\)", txt)
         ok = (rr[0] == 200 and rr[2] == 200 and bb.get("id") == 7 and res.get("isError") is True and m is not None and
-              m.group(1) == name and words in m.group(2) and m.group(3) == cc.get("run") and
+              m.group(1) == "".join(chr(x) if x < 0x7f else "?" for x in name.encode()) and words in m.group(2) and m.group(3) == cc.get("run") and
               int(m.group(4)) == cc.get("seq") and not gg and cc.get("decision_final") == "DENY" and
               (rule is None or cc.get("rule") == rule))
         check(label, ok, f"{rr[:3]} {rr[4][:300]} / {json.dumps(cc)[:400]} / {gg}")
@@ -595,6 +595,11 @@ def main():
           r[2] == 401 and len(g) == 1 and g[0].get("status") == 401 and c.get("decision_final") == "ALLOW" and
           "credential" not in c, f"{r[:3]} {g} {json.dumps(c)}")
 
+    # v1.60: until then `varek_audit` refused a stream that held one (tests/v1570_audit.py reads this one)
+    for nm in ("get-\u00e9t\u00e9", "get#all"):
+        cc = refused_call(f"a tool whose name no rule can name ({nm!a})", nm, {}, words="")
+        check("... recorded with its name, no object decided", (cc.get("mcp_name"), cc.get("resolved"), cc.get("rule")) ==
+              (nm, "", "default_deny_unknown"), json.dumps(cc)[:500])
     u = up()
     r = h.call(rpc("resources/list", {}, 9))
     b = body_json(r[4]) or {}
