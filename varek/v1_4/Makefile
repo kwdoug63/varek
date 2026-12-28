@@ -860,13 +860,10 @@ fuzz-proxy-parse-libfuzzer: tests/proxy_parse_test.c proxy_parse.c proxy_parse.h
 # repository, then 300 fuzzed policies for each of seeds 1, 2 and 3 (v1.46
 # step 1: and 200 policies with labels for each, decided with held sets;
 # v1.48 step 1: and 200 whose mcp rules name a call's arguments; v1.51 step 1:
-# and 200 with caps on their lines' grants).
+# and 200 with caps on their lines' grants). Its four parts run side by side
+# (tests/crosscheck.sh).
 crosscheck: tools/vdp_check tools/vdp_cert_check
-	@python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --queries 60 \
-	    policy.txt conformance_policy.txt policies/*.txt tests/*policy*.txt
-	@for seed in 1 2 3; do \
-	    python3 tools/smt_crosscheck.py --vdp tools/vdp_check --cert tools/vdp_cert_check --fuzz 300 --fuzz-v146 200 --fuzz-v148 200 --fuzz-v151 200 --fuzz-v152 200 --fuzz-v155 100 --fuzz-v156 100 --fuzz-v157 100 --fuzz-v158 100 --fuzz-v160 100 --seed $$seed --queries 60 || exit 1; \
-	done
+	@./tests/crosscheck.sh
 
 # v1.29 (step 7): the baseline and every shipped profile, as varek run
 # writes them, cross-checked (minutes a policy; not part of crosscheck).
