@@ -247,16 +247,49 @@ readable text on the buyer's own VM.
     lists them as a WARN; `harden.sh` and `certcheck.sh` make `/run/sshd`
     before `sshd -T`. The image itself does not change: the version captured
     above stands.
+- **On Azure: the license check on a VM from the live offer,** December 29,
+  2026. The offer went live that day
+  ([its listing](https://marketplace.microsoft.com/en-us/product/soberagents.varek-enterprise)).
+  A Standard_D2s_v6 VM (NVMe, Standard security) was deployed from plan
+  `varek-enterprise-hourly`, under its free trial, and got image version
+  1.56.1.
+  - Azure's instance metadata gave the VM its plan: publisher `soberagents`,
+    product `varek-enterprise`, name `varek-enterprise-hourly`. The disk came
+    up as `nvme0n1`, and the Warden reported 1.56.1.
+  - `varek license`: `licensed: hourly`, exit 0, with no Azure identity set
+    up.
+  - `varek doctor`: Ready, its Enterprise license line OK. Its one WARN, no
+    `/etc/varek/varek.conf` yet, is expected before `varek init`.
+  - `varek init --pack hipaa`: accepted, exit 0. The verify VM above, off the
+    plan, had its license refused.
+  - The VM ran for about 5 minutes and is deleted.
+- **On Azure: agent runs under the Enterprise packs,** December 29, 2026, on a
+  second Standard_D2s_v6 VM from the live offer (`varek license`:
+  `licensed: hourly`).
+  - Under `hipaa` and again under `soc2`, a small Python agent tried to read
+    `/etc/hostname`, connect to 192.0.2.10:443 (a reserved test address) and
+    launch `/usr/bin/id`. All three were refused under both packs. Each run
+    had 222 calls allowed and 22 refused, 18 of those UNKNOWN. For each pack,
+    `varek preflight --run` and the audit passed, the stream was signed, and
+    the CycloneDX export's signature verified.
+  - That agent got the same verdicts under both packs, so a second one made
+    27 calls chosen because the packs should answer them differently. All 27
+    live verdicts matched `vdp_check`'s, VAREK's offline checker, under each
+    pack, and all 27 differed between the packs. It made no call to an outside
+    host a pack names.
+- **On Azure: a VM from the preview offer,** December 29, 2026. Partner Center
+  still serves the preview after Go live, with the same image version, 1.56.1.
+  - Azure's instance metadata gave the VM the product
+    `varek-enterprise-preview`: a preview offer's ID ends in `-preview`, and
+    the check takes the live offer ID only.
+  - `varek license`: refused, naming the preview plan, exit nonzero.
+    `varek init --pack hipaa`: refused for the same reason. `varek init --pack
+    healthcare`, a VAREK Core pack: accepted.
+  - Buyers never see the preview. Both VMs are deleted.
 
 ## Not yet tested
 
-- **The plan on a real VM.** Azure records the plan only on a VM deployed
-  from the offer, so the license check is proven against a stand-in until
-  the offer is live. A VM from Partner Center's preview won't show it
-  licensed: while an offer is in preview its ID ends in `-preview`
-  (Microsoft's VM offer FAQ), so Azure tells the VM its plan is
-  `soberagents/varek-enterprise-preview/varek-enterprise-hourly`, and the
-  check, which takes the live offer ID only, refuses it and names that plan.
-  That refusal still shows the check reading a real Marketplace plan. The
-  licensed result is checked with `sudo varek license` on a VM from the live
-  offer, after Go live.
+- **A plan VM after its free trial.** The trial began December 29, 2026, so
+  every licensed result above is from inside it. The license check reads only
+  the VM's plan, which isn't expected to change when the trial ends, but
+  Microsoft's documentation doesn't say so and it hasn't been seen.

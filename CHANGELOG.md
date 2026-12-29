@@ -286,7 +286,7 @@ crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
 - `scripts/install.sh` run end to end on Ubuntu 24.04 x86_64 (a sandbox, not
   Azure): build, packs, plan settings, compiler removed, preflight, smoke run
   with the refusal shown as UNSATISFIED, audit, signed CycloneDX export
-  verified, `varek bench`, version check. Not yet run on an Azure VM.
+  verified, `varek bench`, version check.
 - After the version bump: the Warden reports 1.56.1; `make test-v1560`, 203
   passed and 1 skipped (the cross-check, its requirements not installed).
 - On Azure (a Standard_D4s_v6 test VM, Ubuntu 24.04.5, kernel
@@ -295,6 +295,18 @@ crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
   `test-v1560` (204 of 204), `test-v1550`, `test-proxy-ca` and
   `test-varek-k8s` ok at 7e2be12; the soak's six-minute trial and the
   24-hour soak, `soak_check: PASS`, nine runs on Warden 1.56.1.
+- The Azure Marketplace image (December 21, built from this release): the scan
+  and `certcheck.sh` pass, and a VM made from it ran `varek run`, the audit, a
+  signed export and `varek bench` (all 40 checks).
+- A VM deployed from the live Microsoft Marketplace offer (December 29):
+  `varek license` reports `licensed: hourly`, and `varek init --pack hipaa` is
+  accepted. On a second one, an agent ran under `hipaa` and `soc2`: its
+  refusals, audit and signed export are as expected, and on 27 calls the two
+  packs should answer differently, every live verdict matched the offline
+  checker's.
+- A VM deployed from the preview offer (December 29): `varek license` and
+  `varek init --pack hipaa` are refused, naming the preview plan, and a Core
+  pack is accepted.
 
 ---
 
