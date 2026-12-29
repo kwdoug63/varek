@@ -295,14 +295,14 @@ crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
   `test-v1560` (204 of 204), `test-v1550`, `test-proxy-ca` and
   `test-varek-k8s` ok at 7e2be12; the soak's six-minute trial and the
   24-hour soak, `soak_check: PASS`, nine runs on Warden 1.56.1.
-
----
 - The Azure Marketplace image (December 21, built from this release): the scan
   and `certcheck.sh` pass, and a VM made from it ran `varek run`, the audit, a
   signed export and `varek bench` (all 40 checks).
 - A VM deployed from the live Microsoft Marketplace offer (December 29):
   `varek license` reports `licensed: hourly`, and `varek init --pack hipaa` is
   accepted.
+
+---
 
 ## [1.56.0] - 2026-12-18 — Copilot Studio's tool calls, decided by VAREK (preview)
 
