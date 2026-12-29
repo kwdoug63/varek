@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
@@ -31,15 +31,25 @@ WHO = ("principal://agents.global.org-123456789012.system.id.goog/resources/aipl
 
 
 class Keys:
-    """Google's published keys: k1 and k2 at first; .published may change"""
+    """Google's published keys: k1 and k2 at first; .published may change.
+    keep: the private keys and the names published stay in files too, for a
+    Keys.load in another process (the soak's run L)"""
 
-    def __init__(self, d):
+    def __init__(self, d, keep=False):
         os.makedirs(d, exist_ok=True)
         self.keys = {k: ec.generate_private_key(ec.SECP256R1()) for k in ("k1", "k2", "k3", "rogue")}
         self.published = ["k1", "k2"]
         self.hits = 0
         self.code = 200
         me = self
+        names = os.path.join(d, "published")
+        if keep:
+            for k, v in self.keys.items():
+                with open(os.open(os.path.join(d, k + ".key"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                    f.write(v.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption()))
+            with open(names, "w") as f:
+                f.write(" ".join(self.published))
 
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -47,6 +57,9 @@ class Keys:
 
             def do_GET(self):
                 me.hits += 1
+                if keep:
+                    with open(names) as f:
+                        me.published = f.read().split()
                 body = json.dumps({"keys": [me.jwk(k) for k in me.published]}).encode()
                 self.send_response(me.code)
                 self.send_header("Content-Type", "application/json")
@@ -68,6 +81,16 @@ class Keys:
         p = self.keys[k].public_key().public_numbers()
         return {"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": k,
                 "x": b64(p.x.to_bytes(32, "big")), "y": b64(p.y.to_bytes(32, "big"))}
+
+    @classmethod
+    def load(cls, d):
+        """to sign with the keys a Keys(d, keep=True) serves"""
+        k = cls.__new__(cls)
+        k.keys = {}
+        for name in ("k1", "k2", "k3", "rogue"):
+            with open(os.path.join(d, name + ".key"), "rb") as f:
+                k.keys[name] = serialization.load_pem_private_key(f.read(), None)
+        return k
 
     def sign(self, aud=S1, key="k1", kid=None, alg="ES256", drop=(), **kw):
         t = int(time.time())

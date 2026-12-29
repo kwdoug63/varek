@@ -200,7 +200,7 @@ if [ "$SWEEP" = 1 ]; then
     # the host suites, as the matrix's VM cells run them (tests/vm_cell.sh):
     # the Kubernetes ones need a cluster, Go or kind, and run in kubernetes.yml
     suites="$(sed -n 's/^\.PHONY:\(.*\)$/\1/p' "$HERE/Makefile" | tr ' ' '\n' | grep -E '^test-' |
-        grep -vxE 'test-cli|test-varek-k8s|test-varek-chart|test-v1340-kind|test-v1340-apiserver' | tr '\n' ' ')test-cli crosscheck"
+        grep -vxE 'test-cli|test-varek-k8s|test-varek-chart|test-varek-extproc|test-v1340-kind|test-v1340-apiserver' | tr '\n' ' ')test-cli crosscheck"
     vssh "sudo /opt/varek-src/varek/v1_4/tests/arm64_sweep.sh --deps --out /var/tmp/varek-vm-sweep $suites" > "$OUT/sweep.log" 2>&1
     vssh "cat /var/tmp/varek-vm-sweep/summary.txt 2>/dev/null || ls /var/tmp/varek-vm-sweep" > "$OUT/sweep-summary.txt" 2>&1
     tail -45 "$OUT/sweep-summary.txt" | tee -a "$SUM"
@@ -212,7 +212,8 @@ if [ "$SWEEP" = 1 ]; then
 fi
 if [ "$SOAK" = 1 ]; then
     echo "== 6b. the shared soak's 6-minute trial inside the VM" | tee -a "$SUM"
-    vssh "sudo dnf -y -q install python3-cryptography openssl git > /dev/null && cd /opt/varek-src && sudo make -s -C varek/v1_4 tests/v1281_sub && sudo varek/v1_4/tests/soak_shared/soak.sh --hours 0.1 --interval 3 --out /var/tmp/varek-vm-soak-trial-\$(date +%s)" > "$OUT/soak-trial.log" 2>&1
+    # v1.60: run L needs Go, to build varek-extproc, and podman, to take Envoy from its image
+    vssh "sudo dnf -y -q install python3-cryptography python3-pyyaml openssl git golang podman > /dev/null && cd /opt/varek-src && sudo env GOTOOLCHAIN=auto make -s -C varek/v1_4 varek-extproc tests/v1281_sub && sudo env DOCKER=podman varek/v1_4/tests/soak_shared/soak.sh --hours 0.1 --interval 3 --out /var/tmp/varek-vm-soak-trial-\$(date +%s)" > "$OUT/soak-trial.log" 2>&1
     grep -q 'soak_check: PASS' "$OUT/soak-trial.log" && pass "the soak's trial: soak_check: PASS" || flunk "the soak's trial ($OUT/soak-trial.log)"
 fi
 

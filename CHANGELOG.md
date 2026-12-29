@@ -7,6 +7,44 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.60.0] - 2026-12-28 — The calls Google's Agent Gateway asks about
+
+Agent Gateway asks VAREK about each call an agent on Google's Agent Runtime
+makes to the policy's MCP servers. VAREK decides the whole call, arguments
+included, and the gateway sends on exactly the bytes decided. The grammar is
+1.60. Its live run at a real gateway passed on December 27, 2026 (D14): 78
+calls, 61 of 61 checks. Its 24-hour soak passed on December 27 to 28, 2026.
+See `RELEASE-v1.60.0.md`, `docs/security/v1.60-agent-gateway.md` and
+`docs/install/agent-gateway.md`.
+
+### Added
+
+- `hook agent-gateway gateway=NAME` (D13), and `warden POLICY --decide-hooks`
+  deciding what the gateway asks about as a local agent's gateway call (D4).
+- `varek-extproc` (D3, D7): the service the gateway asks, in Go
+  (`make varek-extproc`). It fails closed until the Warden has said yes.
+- `varek hooks check --platform agent-gateway` (D5, D6): writes the extension
+  and the policy Google Cloud imports, and checks the running service.
+- The agent in each record (D9), from the header Google signs, checked against
+  Google's published keys.
+- `varek audit`, `varek refusals` and the OCSF export read these streams (D12);
+  the Google SecOps parser has a sample of them.
+- `docs/install/agent-gateway.md`, two systemd units, and the soak's run L.
+- `tests/probe_v1600`: the probe that ran at a real gateway before the design
+  was settled (D1), and the live run's script (D14).
+
+### Changed
+
+- The shared soak needs Envoy (docker, or `--envoy PATH`), Go and PyYAML.
+- The charts, the images, the plan adapter, funding.json, the RHEL 9 guide and
+  SECURITY.md's table name 1.60. Security fixes for 1.58.x end.
+
+### Fixed
+
+- `varek audit` failed an honest log that held a refused call to a tool no
+  rule can name (an accent or a `#` in its name). Local gateway, ChatGPT and
+  Gemini Enterprise streams had this in earlier releases.
+
 ## [1.59.0] - 2026-12-26 — A data feed and a parser for Google Security Operations
 
 `varek export` sends a run's OCSF events to Google SecOps as raw logs, through

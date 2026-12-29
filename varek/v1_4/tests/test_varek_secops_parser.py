@@ -52,7 +52,8 @@ def test_the_samples_cover_what_vareks_events_hold():
     adds = [u.get("additional", {}) for u in udm]
     assert {(a.get("varek_audit_passed"), "varek_audit_problems" in a) for a in adds} >= {("true", False), ("false", True)}
     assert {(a.get("varek_mode"), a.get("varek_decision")) for a in adds} >= {("dry_run", "DENY"), (None, "DENY"), (None, "ALLOW")}
-    assert {"approvals_and_deferrals", "platform_claude", "platform_copilot", "platform_chatgpt", "platform_gemini"} <= \
+    assert {"approvals_and_deferrals", "platform_claude", "platform_copilot", "platform_chatgpt", "platform_gemini",
+            "platform_agent_gateway"} <= \
         set(rp.cases())
     text = "\n".join(line for _, _, line in LINES)
     assert "\\u" in text and '\\"' in text and "%{" in text and "message" in {k for e in evs for k in e}

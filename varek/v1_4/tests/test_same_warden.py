@@ -46,3 +46,15 @@ def test_the_live_runs_results_go_in_together():
         with open(os.path.join(sw.REPO, n), encoding="utf-8") as fh:
             said.append((n, words in fh.read()))
     assert len({x for _, x in said}) == 1, said
+
+
+def test_v1600s_soak_goes_in_together():
+    """v1.60 D14: until the 24-hour soak's results are in, the release notes, the changelog and the design doc say so"""
+    said = []
+    for n, words in (("RELEASE-v1.60.0.md", "**The 24-hour soak:** *Not finished. This release waits for it.*"),
+                     ("RELEASE-v1.60.0.md", "- **The 24-hour soak:** *to come.*"),
+                     ("CHANGELOG.md", "## [1.60.0] - Unreleased"),
+                     ("docs/security/v1.60-agent-gateway.md", "The 24-hour soak is still to come.")):
+        with open(os.path.join(sw.REPO, n), encoding="utf-8") as fh:
+            said.append((n, words in fh.read()))
+    assert len({x for _, x in said}) == 1, said

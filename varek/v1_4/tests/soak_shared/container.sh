@@ -123,6 +123,10 @@ if [ "$CHECK_ONLY" = 1 ]; then
     exit "$rc"
 fi
 "$RT" image inspect "$IMAGE" > /dev/null 2>&1 || { echo "container.sh: no image $IMAGE (--build makes it)" >&2; exit 2; }
+# run L (v1.60.0) needs varek-extproc and Envoy, which the test image has not (it has no Go): the host's
+[ -x "$HERE/varek-extproc" ] || { echo "container.sh: build varek-extproc first: make -C $HERE varek-extproc (it needs Go)" >&2; exit 2; }
+DOCKER="$RT" "$HERE/tests/v1600_envoy.sh" "$OUT" image > /dev/null || { echo "container.sh: could not take Envoy from its image" >&2; exit 1; }
+args+=(-v "$HERE/varek-extproc:/src/varek/v1_4/varek-extproc:ro")
 {
     echo "host: $(uname -srm); $(. /etc/os-release && echo "$PRETTY_NAME")"
     echo "commit: $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
@@ -132,7 +136,7 @@ fi
     echo "soak: ${SOAK[*]:-(24 hours)}"
     echo "started: $(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z')"
 } | tee "$OUT/container.txt"
-"$RT" run -d --name "$NAME" "${args[@]}" "$IMAGE" tests/soak_shared/soak.sh --out /soak/run ${SOAK[@]+"${SOAK[@]}"} > /dev/null ||
+"$RT" run -d --name "$NAME" "${args[@]}" "$IMAGE" tests/soak_shared/soak.sh --out /soak/run --envoy /soak/envoy ${SOAK[@]+"${SOAK[@]}"} > /dev/null ||
     { echo "container.sh: the container did not start" >&2; exit 1; }
 # soak.sh refuses bad options at once: running after a few seconds, or said
 # (a later stop shows in its log and report)

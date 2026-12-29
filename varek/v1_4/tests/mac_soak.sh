@@ -57,13 +57,14 @@ start)
     vssh "[ ! -e $VMOUT ]" || { echo "mac_soak.sh: $VMOUT is already in the VM: move it aside first (vm ssh)"; exit 1; }
     echo "== what the soak needs, in the VM"
     sync_src || { echo "mac_soak.sh: the VM's copy of the source could not be refreshed"; exit 1; }
-    vssh "sudo dnf -y -q install python3-cryptography openssl git > /dev/null && cd /opt/varek-src && sudo make -s -C varek/v1_4 all tests/v1281_sub" ||
+    # v1.60: run L needs Go, to build varek-extproc, and podman, to take Envoy from its image
+    vssh "sudo dnf -y -q install python3-cryptography python3-pyyaml openssl git golang podman > /dev/null && cd /opt/varek-src && sudo env GOTOOLCHAIN=auto make -s -C varek/v1_4 all varek-extproc tests/v1281_sub" ||
         { echo "mac_soak.sh: the VM's setup for the soak failed (above)"; exit 1; }
     echo "== the soak, $HOURS h, in the background in the VM"
     # only the soak itself in the background, its descriptors none of ssh's
     # (a list put in the background, `cd && ...&`, would hold the session
     # open, and this would wait the soak's whole length)
-    vssh "cd /opt/varek-src || exit 1; sudo setsid nohup varek/v1_4/tests/soak_shared/soak.sh --hours $HOURS --out $VMOUT > /var/tmp/varek-vm-soak-24h.out 2>&1 < /dev/null &"
+    vssh "cd /opt/varek-src || exit 1; sudo DOCKER=podman setsid nohup varek/v1_4/tests/soak_shared/soak.sh --hours $HOURS --out $VMOUT > /var/tmp/varek-vm-soak-24h.out 2>&1 < /dev/null &"
     sleep 20
     vssh "pgrep -f '[s]oak_shared/soak.sh' > /dev/null" || {
         echo "mac_soak.sh: the soak stopped at once:"; vssh "tail -20 /var/tmp/varek-vm-soak-24h.out"; exit 1; }

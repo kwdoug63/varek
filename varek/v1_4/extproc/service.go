@@ -41,26 +41,27 @@ type service struct {
 	open     atomic.Int64 // calls in Process
 	quiet    atomic.Int64 // when a refused caller was last logged
 	callers  atomic.Int64 // and how many since
+	old      atomic.Int64 // when a call with the old secret was last logged
 }
 
 type stream = extproc.ExternalProcessor_ProcessServer
 
 // known holds a request to the extension's secret, and gives the gateway's
-// name that came with it. Only Google's own namespace is read: another one
+// name that came with it, and whether the secret was the old one of a rotation. Only Google's own namespace is read: another one
 // may hold what an agent wrote.
-func (c *config) known(m *extproc.ProcessingRequest) (gateway string, ok bool) {
+func (c *config) known(m *extproc.ProcessingRequest) (gateway string, old, ok bool) {
 	for ns, v := range m.GetMetadataContext().GetFilterMetadata() {
 		if !strings.HasPrefix(ns, namespace) {
 			continue
 		}
 		got := []byte(v.GetFields()["varek_secret"].GetStringValue())
-		for _, s := range c.secrets {
+		for i, s := range c.secrets {
 			if subtle.ConstantTimeCompare(got, []byte(s)) == 1 {
-				return v.GetFields()["varek_gateway"].GetStringValue(), true
+				return v.GetFields()["varek_gateway"].GetStringValue(), i > 0, true
 			}
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // readHeaders takes the request's headers apart. The Warden gets only the
@@ -113,6 +114,7 @@ func readHeaders(h *extproc.HttpHeaders, r *request) error {
 	}
 	if scheme != "https" || (seen["x-forwarded-proto"] && proto != "https") {
 		r.flags |= agwPlain
+		r.scheme = fmt.Sprintf("%.16s, %.16s", scheme, proto) // for the log
 	}
 	r.head = head.Bytes()
 	switch {
@@ -261,11 +263,14 @@ func (v *service) Process(s stream) (err error) {
 		return err
 	}
 	r := &request{}
-	var ok bool
-	if r.gwName, ok = v.conf.Load().known(m); !ok {
+	var old, ok bool
+	if r.gwName, old, ok = v.conf.Load().known(m); !ok {
 		entry["quiet"] = true
 		v.stranger()
 		return errors.New("not the extension's secret")
+	}
+	if old {
+		v.rotating()
 	}
 	if p := m.GetProtocolConfig(); m.GetObservabilityMode() || p == nil ||
 		p.GetRequestBodyMode() != filterv3.ProcessingMode_FULL_DUPLEX_STREAMED ||
@@ -317,6 +322,9 @@ func (v *service) Process(s stream) (err error) {
 	}
 	if a.status != 0 {
 		entry["answer"], entry["status"] = "refused", a.status
+		if r.flags&agwPlain != 0 {
+			entry["scheme"] = r.scheme
+		}
 		if err := s.Send(refusal(a)); err != nil {
 			return err
 		}
@@ -390,6 +398,14 @@ func (v *service) pass(s stream, in <-chan message, r *request, bodied, trailers
 		if err != nil {
 			return err
 		}
+	}
+}
+
+// rotating logs, at most once a minute, that the gateway still sends the old
+// secret: until these lines stop, the old one can't be deleted.
+func (v *service) rotating() {
+	if now, last := time.Now().Unix(), v.old.Load(); now-last >= 60 && v.old.CompareAndSwap(last, now) {
+		v.log.note("old_secret", map[string]any{"why": "the gateway still sends the previous secret"})
 	}
 }
 

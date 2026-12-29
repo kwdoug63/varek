@@ -5,8 +5,9 @@ v1.31.0, v1.42.0's approvals, v1.46.0's data flow, v1.47.0's approvals
 from an identity provider, v1.48.0's MCP arguments, (soak_check_h.py)
 v1.55.0's Claude Enterprise hooks, (soak_check_i.py) v1.56.0's Copilot
 Studio threat detection, (soak_check_j.py) v1.57.0's ChatGPT custom MCP
-servers and (soak_check_k.py) v1.58.0's Gemini custom MCP servers. Eleven
-runs side by side:
+servers, (soak_check_k.py) v1.58.0's Gemini custom MCP servers and
+(soak_check_l.py) v1.60.0's calls from Google's Agent Gateway. Twelve runs
+side by side:
 
   A  (v1.28.1, v1.31.0) the agent on behalf of a verified user, two confined
      MCP servers kept for the run, MCP calls of its own, sub-agents. Shown:
@@ -76,9 +77,9 @@ runs side by side:
      allowed under its grant; the audit passes (each object, narrowing and
      proposal checked again, and (v1.54.0) each @now against its record's
      time and each comparison and time matcher read again).
-  H to K (v1.55.0, v1.56.0, v1.57.0, v1.58.0) are judged by soak_check_h.py,
-     soak_check_i.py, soak_check_j.py and soak_check_k.py, whose docstrings
-     list their points.
+  H to L (v1.55.0, v1.56.0, v1.57.0, v1.58.0, v1.60.0) are judged by
+     soak_check_h.py, soak_check_i.py, soak_check_j.py, soak_check_k.py and
+     soak_check_l.py, whose docstrings list their points.
 
 In every run a Warden's memory must not rise by more than 1 MB between the
 end of the first quarter and the end of the run (v1.58.0, soak_memory.py).
@@ -924,7 +925,7 @@ def main():
     D = a.dir
     values = json.load(open(a.values))
     say(f"soak_check: the shared soak (v1.28.1, v1.29.0, v1.31.0, v1.42.0, v1.46.0, v1.47.0, v1.48.0, "
-        f"v1.55.0, v1.56.0, v1.57.0, v1.58.0) in {D}: {a.hours} h, a turn every {a.interval} s")
+        f"v1.55.0, v1.56.0, v1.57.0, v1.58.0, v1.60.0) in {D}: {a.hours} h, a turn every {a.interval} s")
     check_a(a, say, problems, values, D)
     check_work(a, say, problems, D, "b", False)
     check_work(a, say, problems, D, "c", True)
@@ -940,6 +941,8 @@ def main():
     soak_check_j.check_j(a, say, problems, D, a.pubkey)
     import soak_check_k                              # v1.58.0: run K, Gemini's custom MCP servers (D13)
     soak_check_k.check_k(a, say, problems, D, a.pubkey)
+    import soak_check_l                              # v1.60.0: run L, Google's Agent Gateway (D14)
+    soak_check_l.check_l(a, say, problems, D, a.pubkey)
     import soak_memory                               # v1.58.0: a Warden's memory judged in every run (D13)
     soak_memory.judge(os.path.join(D, "rss.tsv"), say, problems, "A to G", [f"warden_{x}" for x in "abcdefg"],
                       a.hours, a.interval)

@@ -1787,9 +1787,9 @@ def check(a):
 # ---------------------------------------------------------------- the commands
 
 def add_parser(sub, wrap=lambda f: f):
-    hp = sub.add_parser("hooks", help="v1.55 to v1.58: Claude Enterprise's inference hooks, Copilot Studio's "
+    hp = sub.add_parser("hooks", help="v1.55 to v1.60: Claude Enterprise's inference hooks, Copilot Studio's "
                                       "threat detection, ChatGPT's and Gemini's custom MCP servers: the front, "
-                                      "and a check",
+                                      "and a check; Google's Agent Gateway: the check",
                         description="v1.55: Claude Enterprise's inference hooks "
                                     "(docs/security/v1.55-claude-enterprise.md, docs/install/claude-enterprise-hooks.md). "
                                     "v1.56: Copilot Studio's external threat detection, with --platform copilot "

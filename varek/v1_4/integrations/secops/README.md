@@ -190,9 +190,10 @@ layout is the one Google's repository of parsers uses.
 [The guide](../../../../docs/install/google-secops.md) has the whole setup,
 step by step.
 
-Google's engine has run the parser on its 184 samples (`parser/run_parser.py`,
-December 26, 2026), each with the event expected. `live_run.py` sends whole runs, searches the
-instance for them, and compares each event found with the export's. Run in
+Google's engine has run the parser on its 222 samples (`parser/run_parser.py`,
+December 27, 2026; 38 of them, from Google's Agent Gateway, are v1.60's), each
+with the event expected. The rest of this section is v1.59's.
+`live_run.py` sends whole runs, searches the instance for them, and compares each event found with the export's. Run in
 Google's development instance on December 26, 2026, it passed: 5,428 events by
 a feed, `logs:import`, `events:import` and a feed of the log type `UDM`, each
 found once and with no field different. An hour's run whose feed was turned off
