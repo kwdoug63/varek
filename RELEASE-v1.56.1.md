@@ -247,16 +247,30 @@ readable text on the buyer's own VM.
     lists them as a WARN; `harden.sh` and `certcheck.sh` make `/run/sshd`
     before `sshd -T`. The image itself does not change: the version captured
     above stands.
+- **On Azure: the license check on a VM from the live offer,** December 29,
+  2026. The offer went live that day
+  ([its listing](https://marketplace.microsoft.com/en-us/product/soberagents.varek-enterprise)).
+  A Standard_D2s_v6 VM (NVMe, Standard security) was deployed from plan
+  `varek-enterprise-hourly`, under its free trial, and got image version
+  1.56.1.
+  - Azure's instance metadata gave the VM its plan: publisher `soberagents`,
+    product `varek-enterprise`, name `varek-enterprise-hourly`. The disk came
+    up as `nvme0n1`, and the Warden reported 1.56.1.
+  - `varek license`: `licensed: hourly`, exit 0, with no Azure identity set
+    up.
+  - `varek doctor`: Ready, its Enterprise license line OK. Its one WARN, no
+    `/etc/varek/varek.conf` yet, is expected before `varek init`.
+  - `varek init --pack hipaa`: accepted, exit 0. The verify VM above, off the
+    plan, had its license refused.
+  - The VM ran for about 5 minutes and is deleted.
 
 ## Not yet tested
 
-- **The plan on a real VM.** Azure records the plan only on a VM deployed
-  from the offer, so the license check is proven against a stand-in until
-  the offer is live. A VM from Partner Center's preview won't show it
-  licensed: while an offer is in preview its ID ends in `-preview`
-  (Microsoft's VM offer FAQ), so Azure tells the VM its plan is
-  `soberagents/varek-enterprise-preview/varek-enterprise-hourly`, and the
-  check, which takes the live offer ID only, refuses it and names that plan.
-  That refusal still shows the check reading a real Marketplace plan. The
-  licensed result is checked with `sudo varek license` on a VM from the live
-  offer, after Go live.
+- **An agent run under an Enterprise pack on the plan VM.** `hipaa` was
+  chosen there, but nothing was run under it, and `soc2`, which has the same
+  license check, was not chosen.
+- **A VM from Partner Center's preview.** The preview was skipped: the
+  license was checked on the live offer instead. While an offer is in
+  preview its ID ends in `-preview` (Microsoft's VM offer FAQ), and the check
+  takes the live offer ID only, so a preview VM is expected to be refused.
+  Buyers never see the preview.
