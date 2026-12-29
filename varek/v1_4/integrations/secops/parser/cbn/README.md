@@ -3,14 +3,15 @@
 Reads VAREK's events as raw logs, one OCSF 1.9.0 event a line (JSON), and
 writes one UDM event for each. VAREK decides what an AI agent may do on a
 Linux host, and for the tool calls of Claude Enterprise, Copilot Studio,
-ChatGPT Enterprise and Gemini Enterprise. Each event is a decision, an
-approval, a checkpoint or an audit of a run.
+ChatGPT Enterprise, Gemini Enterprise and Google's Agent Gateway. Each event
+is a decision, an approval, a checkpoint or an audit of a run.
 
 ## Where the lines come from
 
 `varek export --format ocsf RUN.jsonl` writes them. Any way of getting them
 to Google Security Operations works, as long as each line stays as VAREK
-wrote it.
+wrote it. VAREK can send them itself, by a webhook feed or the Chronicle API:
+[the setup guide](https://soberagents.ai/google-secops.html) has the steps.
 
 ## What is mapped
 
