@@ -290,5 +290,6 @@ readable text on the buyer's own VM.
 ## Not yet tested
 
 - **A plan VM after its free trial.** The trial began December 29, 2026, so
-  every licensed result above is from inside it. Azure keeps the same plan on
-  the VM when the trial ends, and the license check reads only the plan.
+  every licensed result above is from inside it. The license check reads only
+  the VM's plan, which isn't expected to change when the trial ends, but
+  Microsoft's documentation doesn't say so and it hasn't been seen.
