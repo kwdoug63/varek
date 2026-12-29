@@ -300,7 +300,13 @@ crossing UTC midnight. The grammar is 1.57. See `RELEASE-v1.57.0.md`,
   signed export and `varek bench` (all 40 checks).
 - A VM deployed from the live Microsoft Marketplace offer (December 29):
   `varek license` reports `licensed: hourly`, and `varek init --pack hipaa` is
-  accepted.
+  accepted. On a second one, an agent ran under `hipaa` and `soc2`: its
+  refusals, audit and signed export are as expected, and on 27 calls the two
+  packs should answer differently, every live verdict matched the offline
+  checker's.
+- A VM deployed from the preview offer (December 29): `varek license` and
+  `varek init --pack hipaa` are refused, naming the preview plan, and a Core
+  pack is accepted.
 
 ---
 

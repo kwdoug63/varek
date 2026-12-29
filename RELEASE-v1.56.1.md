@@ -263,14 +263,32 @@ readable text on the buyer's own VM.
   - `varek init --pack hipaa`: accepted, exit 0. The verify VM above, off the
     plan, had its license refused.
   - The VM ran for about 5 minutes and is deleted.
+- **On Azure: agent runs under the Enterprise packs,** December 29, 2026, on a
+  second Standard_D2s_v6 VM from the live offer (`varek license`:
+  `licensed: hourly`).
+  - Under `hipaa` and again under `soc2`, a small Python agent tried to read
+    `/etc/hostname`, connect to 192.0.2.10:443 (a reserved test address) and
+    launch `/usr/bin/id`. All three were refused under both packs. Each run
+    had 222 calls allowed and 22 refused, 18 of those UNKNOWN. For each pack,
+    `varek preflight --run` and the audit passed, the stream was signed, and
+    the CycloneDX export's signature verified.
+  - That agent got the same verdicts under both packs, so a second one made
+    27 calls chosen because the packs should answer them differently. All 27
+    live verdicts matched `vdp_check`'s, VAREK's offline checker, under each
+    pack, and all 27 differed between the packs. It made no call to an outside
+    host a pack names.
+- **On Azure: a VM from the preview offer,** December 29, 2026. Partner Center
+  still serves the preview after Go live, with the same image version, 1.56.1.
+  - Azure's instance metadata gave the VM the product
+    `varek-enterprise-preview`: a preview offer's ID ends in `-preview`, and
+    the check takes the live offer ID only.
+  - `varek license`: refused, naming the preview plan, exit nonzero.
+    `varek init --pack hipaa`: refused for the same reason. `varek init --pack
+    healthcare`, a VAREK Core pack: accepted.
+  - Buyers never see the preview. Both VMs are deleted.
 
 ## Not yet tested
 
-- **An agent run under an Enterprise pack on the plan VM.** `hipaa` was
-  chosen there, but nothing was run under it, and `soc2`, which has the same
-  license check, was not chosen.
-- **A VM from Partner Center's preview.** The preview was skipped: the
-  license was checked on the live offer instead. While an offer is in
-  preview its ID ends in `-preview` (Microsoft's VM offer FAQ), and the check
-  takes the live offer ID only, so a preview VM is expected to be refused.
-  Buyers never see the preview.
+- **A plan VM after its free trial.** The trial began December 29, 2026, so
+  every licensed result above is from inside it. Azure keeps the same plan on
+  the VM when the trial ends, and the license check reads only the plan.
