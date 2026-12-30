@@ -89,13 +89,13 @@ one of those alone.
 To check the signatures first:
 
 ```sh
-cosign verify ghcr.io/kwdoug63/charts/varek:1.59.0 \
-  --certificate-identity https://github.com/kwdoug63/varek/.github/workflows/container-release.yml@refs/tags/v1.59.0 \
+cosign verify ghcr.io/kwdoug63/charts/varek:1.59.1 \
+  --certificate-identity https://github.com/kwdoug63/varek/.github/workflows/container-release.yml@refs/tags/v1.59.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same for `ghcr.io/kwdoug63/charts/varek-crds:1.59.0` and
-`ghcr.io/kwdoug63/varek-node:1.59.0`. From v1.36 the node
+and the same for `ghcr.io/kwdoug63/charts/varek-crds:1.59.1` and
+`ghcr.io/kwdoug63/varek-node:1.59.1`. From v1.36 the node
 image is one image for amd64 and arm64, and each architecture's is also
 tagged `:<version>-amd64` and `:<version>-arm64`, signed the same way, with
 its bill of materials attested on it (`cosign verify-attestation --type
@@ -573,6 +573,22 @@ names where its key is held, and `varek_audit.py --require-hardware-key`
 fails a stream that wasn't signed with a key in a device.
 
 ## Upgrading
+
+**Supervised pods restart in an upgrade.** `helm upgrade` replaces the node
+agent on one node after another. From v1.59.1, stopping a node agent ends the
+containers it supervises, so that none runs without it. The kubelet starts
+them again under the new one; a Job with `restartPolicy: Never` fails
+instead. Upgrade when that is acceptable, or scale those workloads down
+first.
+
+**From a version before v1.59.1, or from v1.60.0:** its node agent ends without
+ending its containers, and leaves no note of them. Scale the supervised
+workloads down before the upgrade and up again after it, or restart their
+pods right after it. To list them:
+
+```sh
+kubectl get pods -A -o jsonpath='{range .items[?(@.metadata.annotations.varek\.dev/policy)]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}'
+```
 
 Upgrade the CRDs' chart first, then this one:
 

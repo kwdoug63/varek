@@ -8,6 +8,9 @@ file they're built from, of the data they're installed with, and of the part
 of the Makefile that builds them. This holds the checkout to it. The one
 difference allowed is the release's own number, VDP_WARDEN_REL_MINOR.
 
+v1.59.1 is a security fix to the node agent. The files it changes are named in
+V1591, each held to its own SHA-256 there; every other one is still v1.58.0's.
+
     same_warden.py            check (exit 1, naming what differs)
     same_warden.py --write    write the list again from the tag, in git
 
@@ -25,6 +28,26 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(HERE))
 LIST = os.path.join(HERE, "tests", "same_warden_v1580.json")
 TAG = "v1.58.0"
+V1591 = {
+    # the release's patch number
+    "varek/v1_4/smt_decide.h":
+        "99a4ae95043496199852b7284ec1c39cd6a0be32dc622a161ea3f75a5159fe6c",
+    # the fix
+    "varek/v1_4/warden_node.inc.c":
+        "dfcf098bcf18a8261a8a3bbdee808080f3f0a5631feb55a3560ef319aafb9edf",
+    # a comment
+    "v1_6/execution_plan.h":
+        "92fe60d6b8c01ff31b424a7587288833249511bcfd4effb4f560caf3cf54f97b",
+    # a comment
+    "v1_6/plan_evaluator.c":
+        "42f2904fbaa7bb3dcb3dd010077fb038fb7c60e0924b8943103e335704061e91",
+    # a comment
+    "v1_7/plan_dataflow.h":
+        "e655437e5081e4272d96b107a5c25993084ae82d0af4975b08e3b1d8bca2b4c6",
+    # a comment
+    "varek/v1_4/warden.c":
+        "2aca03baac59d2d1c1435d474c82dfcc28400330ff61bc7e7b63f3eb52e2c1c0",
+}
 MINOR = re.compile(rb"(?m)^(#define VDP_WARDEN_REL_MINOR) \d+$")
 OURS = re.compile(r"(?:varek/v1_4/(?:checker/|tools/)?[^/]+\.[ch]|v1_[67]/[^/]+\.[ch]|varek/v1_4/data/[^/]+|varek/v1_4/Makefile)")
 
@@ -79,11 +102,11 @@ def main(argv):
         return 0
     with open(LIST, encoding="utf-8") as fh:
         want = json.load(fh)
-    bad = differences(want, here())
+    bad = differences({**want, **V1591}, here())
     for d in bad:
         print("  " + d)
-    print(f"same_warden: {len(want)} files, " + (f"{len(bad)} not {TAG}'s: v1.59.0 then needs its 24-hour soak (D10)"
-                                                if bad else f"all {TAG}'s"))
+    print(f"same_warden: {len(want)} files, " + (f"{len(bad)} neither {TAG}'s nor what v1.59.1 names: such a release needs its 24-hour soak (D10)"
+                                                if bad else f"all {TAG}'s but the {len(V1591)} v1.59.1 changes"))
     return 1 if bad else 0
 
 
