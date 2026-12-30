@@ -7,8 +7,8 @@
 //
 //   v1340_runtime SOCKET ID zombie|reaped|reaped-call|forged|private-call
 //
-// Run as the shim: holds the node agent with a connection that sends
-// nothing (it reads one connection at a time, for at most 5 s); forks the
+// Run as the shim: stops the node agent (SIGSTOP to the socket's listener;
+// until v1.61 a connection that sent nothing held it); forks the
 // runtime, which forks the container's process (no-new-privileges, a filter
 // with a listener, then waiting), sends the node agent its state (pid, id
 // ID, bundle /nonexistent) with the listener, and ends; waits for the
@@ -110,6 +110,36 @@ static void other(void) {
     for (;;) pause();
 }
 
+// The node agent, stopped: it goes on when released (at any exit too)
+static pid_t held;
+static void release(void) {
+    if (held > 0) kill(held, SIGCONT);
+    held = 0;
+}
+
+static bool hold_agent(const char *path) {
+    int s = dial(path);
+    struct ucred u = { 0 };
+    socklen_t n = sizeof u;
+    // the peer of a connecting socket is the process that listens
+    if (s < 0 || getsockopt(s, SOL_SOCKET, SO_PEERCRED, &u, &n) < 0 || u.pid <= 1) return false;
+    close(s);
+    if (kill(u.pid, SIGSTOP) < 0) return false;
+    held = u.pid;
+    atexit(release);
+    char f[64], b[512];
+    snprintf(f, sizeof f, "/proc/%d/stat", (int)held);
+    for (int i = 0; i < 1000; i++, usleep(5000)) {
+        FILE *p = fopen(f, "r");
+        size_t k = p ? fread(b, 1, sizeof b - 1, p) : 0;
+        if (p) fclose(p);
+        b[k] = 0;
+        char *e = strrchr(b, ')');
+        if (e && e[1] && e[2] == 'T') return true;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
     if (argc != 4 || (strcmp(argv[3], "zombie") && strcmp(argv[3], "reaped") && strcmp(argv[3], "reaped-call") &&
                       strcmp(argv[3], "forged") && strcmp(argv[3], "private-call"))) {
@@ -123,15 +153,13 @@ int main(int argc, char **argv) {
     pid_t o = 0;   // forged: the process the state names
     if (forged && (o = fork()) == 0) other();
     if (o < 0) return 1;
-    int hold = dial(argv[1]);
-    if (hold < 0) { perror("v1340_runtime: the node agent's socket"); return 1; }
+    if (!hold_agent(argv[1])) { perror("v1340_runtime: the node agent, by its socket"); return 1; }
     int pp[2];
     if (pipe(pp) < 0) return 1;
     pid_t rt = fork();
     if (rt < 0) return 1;
     if (rt == 0) {   // the runtime
         close(pp[0]);
-        close(hold);   // the shim's alone: the node agent goes on when the shim closes it
         if (private && unshare(CLONE_NEWNS) < 0) _exit(1);
         int sp[2];
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp) < 0) _exit(1);
@@ -174,7 +202,7 @@ int main(int argc, char **argv) {
     // its end waited for; a zombie left as one (WNOWAIT), else reaped
     // (private-call: the node agent let go first, the runtime running)
     bool sent = read(pp[0], &named, sizeof named) == (ssize_t)sizeof named && read(pp[0], &c, sizeof c) == (ssize_t)sizeof c;
-    if (sent && private) close(hold);
+    if (sent && private) release();
     if (!sent || waitid(P_PID, (id_t)rt, &si, WEXITED | (zombie ? WNOWAIT : 0)) < 0 || si.si_code != CLD_EXITED ||
         si.si_status) {
         fprintf(stderr, "v1340_runtime: the runtime did not send the listener\n");
@@ -182,7 +210,7 @@ int main(int argc, char **argv) {
     }
     printf("%d\n", (int)named);
     fflush(stdout);
-    if (!private) close(hold);    // the node agent goes on, to the runtime's connection
+    release();                    // the node agent goes on, to the runtime's connection
     sleep(3);
     // still running (not ended, nor a zombie): not ended by the node agent
     siginfo_t ws = { 0 };
