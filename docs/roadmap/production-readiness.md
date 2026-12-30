@@ -46,7 +46,7 @@ plan has been marked done that does not.
 
 | # | Status | What exists, and what is next |
 |---|---|---|
-| R1 | Started | The proxy's parsers fuzzed under ASan and UBSan in CI, and the node agent's JSON reader (v1.61); `SECURITY.md` invites bypass reports against `bypass-classes.md` (item 5). Next: CodeQL. No outside review yet |
+| R1 | Started | The proxy's parsers fuzzed under ASan and UBSan in CI, and the node agent's JSON reader (v1.61); `SECURITY.md` invites bypass reports against `bypass-classes.md` (item 5). CodeQL runs in CI. No outside review yet |
 | R2 | Not started | The 24-hour runs on EKS (amd64 and Graviton) and single-node OpenShift, and the 20-pod burst check; none of section 2's tests |
 | R3 | Partly | The soak reports hold memory and decision times; not one table per release |
 | R4 | Not started | Upgrade steps are in each release's notes; no test with pods running |
