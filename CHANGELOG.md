@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [1.60.1] - Unreleased — No container outlives its supervisor
+## [1.60.1] - 2026-12-30 — No container outlives its supervisor
 
 A security fix for VAREK on Kubernetes. The Warden's decisions, the checkers
 and the grammar (1.60) are 1.60.0's. See `RELEASE-v1.60.1.md`.
@@ -64,6 +64,26 @@ See `RELEASE-v1.60.0.md`, `docs/security/v1.60-agent-gateway.md` and
 - `varek audit` failed an honest log that held a refused call to a tool no
   rule can name (an accent or a `#` in its name). Local gateway, ChatGPT and
   Gemini Enterprise streams had this in earlier releases.
+
+## [1.59.1] - 2026-12-30 — No container outlives its supervisor
+
+A security fix for VAREK on Kubernetes. The Warden's decisions, the checkers
+and the grammar (1.58) are 1.59.0's. See `RELEASE-v1.59.1.md`.
+
+### Security
+
+- A container kept running when the node agent and its supervisors ended
+  together. The calls VAREK decides failed, but files and connections already
+  open stayed usable, unrecorded. Affects 1.34.0 to 1.59.0 on Kubernetes.
+
+### Changed
+
+- Stopping the node agent (an upgrade, a restart, its pod deleted) ends the
+  containers it supervises, each stream closed with a signed `run_end`, so an
+  upgrade restarts the supervised pods.
+- At its start, the node agent ends any container the one before left running.
+- The licensing text says MIT, and nothing else. The CycloneDX export's Warden
+  component no longer has `varek:status` and three reference properties.
 
 ## [1.59.0] - 2026-12-26 — A data feed and a parser for Google Security Operations
 
