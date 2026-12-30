@@ -23,7 +23,9 @@
 #      socket in a directory others can reach is
 #      refused; a state sent by a process that is not the runtime, with a
 #      descriptor that is not a seccomp listener, naming a process, is
-#      refused and that process is not killed.
+#      refused and that process is not killed; the node agent told to stop
+#      (v1.60.1): its container ended, its stream too; the node agent and the
+#      supervisor killed together: the next node agent ends the container.
 # Step 3 (the launcher, varek_init.c; policies by name; D4):
 #   6. the filter in OCI's form (warden POLICY --oci-filter) is step 1's,
 #      rule for rule, with the pod's four entries; a node agent with a
@@ -390,6 +392,38 @@ SUP="$(stream a wait | sed 's/.*\.\([0-9]*\)\.jsonl$/\1/')"
 for _ in $(seq 100); do [ -s "$B/wait.rc" ] && break; sleep 0.1; done
 check "a supervisor killed: its container ended (the listener holds the container)" sh -c \
     "grep -q '^waiting' '$B/wait.out' && [ -s '$B/wait.rc' ] && grep -q 'supervisor $SUP ended (signal 9): its container ended' '$B/a.log'"
+# v1.60.1: no container outlives its supervisor, whichever way the node agent ends
+rest() {   # NAME: a container of its own node agent NAME, waiting under it
+    agent "$1" "$B/p.txt" && AG="${AGENTS##* }" || return 1
+    bundle "$1" "$B/s/$1.sock" "/probe wait" 1
+    ( run "$1" ) &
+    for _ in $(seq 100); do grep -q '^waiting' "$B/$1.out" 2>/dev/null && break; sleep 0.1; done
+    SUP="$(stream "$1" "$1" | sed 's/.*\.\([0-9]*\)\.jsonl$/\1/')"
+    grep -q '^waiting' "$B/$1.out" && [ -n "$SUP" ] && [ -s "$B/s/$1.sock.$SUP.live" ]
+}
+ended() { for _ in $(seq 60); do [ -s "$B/$1.rc" ] && return 0; sleep 0.1; done; return 1; }
+notes() { ls "$B/s/" | grep -c "^$1\.sock\..*\.live\$"; }
+check "a container under a node agent of its own, noted beside its socket" rest stopd
+kill -TERM "$AG"
+check "the node agent told to stop (SIGTERM, as at an upgrade): its container ended" ended stopd
+for _ in $(seq 50); do kill -0 "$AG" 2>/dev/null || break; sleep 0.1; done
+check "... the node agent gone, its note too" sh -c "! kill -0 $AG 2>/dev/null && [ $(notes stopd) = 0 ]"
+check "... the stream ended (run_end), and the audit accepts it" sh -c "tail -5 '$(stream stopd stopd)' | grep -q '\"event\":\"run_end\"' &&
+    python3 '$HERE/tools/varek_audit.py' --policy '$B/p.txt' --checker '$CERT' '$(stream stopd stopd)'"
+check "another container under a node agent of its own" rest crash
+kill -9 "$AG" "$SUP"; sleep 0.5
+check "the node agent and the supervisor killed together: the container runs on (nothing is left to end it)" sh -c "[ ! -s '$B/crash.rc' ]"
+sleep 300 & VICTIM=$!
+printf '%s %s 1\n' "$(cat /proc/sys/kernel/random/boot_id)" "$VICTIM" > "$B/s/crash.sock.1.live"
+printf 'x %s %s\n' "$VICTIM" "$(sed 's/.*) //' /proc/$VICTIM/stat | cut -d' ' -f20)" > "$B/s/crash.sock.2.live"
+printf 'y\n' > "$B/s/other.sock.3.live"
+rm -f "$B/s/crash.sock"
+check "the node agent started again" agent crash "$B/p.txt"
+check "... ends the container the one before left, and says so" sh -c "[ -s '$B/crash.rc' ] || sleep 2; [ -s '$B/crash.rc' ] &&
+    grep -q 'ran on without its supervisor' '$B/crash.log'"
+check "... not a process that has its number since (another start time, another boot)" kill -0 "$VICTIM"
+check "... its notes gone, another node agent's left" sh -c "[ $(notes crash) = 0 ] && [ -e '$B/s/other.sock.3.live' ]"
+kill "$VICTIM"; rm -f "$B/s/other.sock.3.live"
 mkdir -m 755 "$B/open"
 "$WARDEN" "$B/p.txt" --node-agent "$B/open/x.sock" --node-streams "$B/streams" > "$B/open.log" 2>&1; orc=$?
 check "a socket in a directory others can reach: refused at the start" sh -c \
