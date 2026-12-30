@@ -21,8 +21,7 @@ only to describe interoperability with the openly published CycloneDX format
 What it produces (all within stable CycloneDX 1.6 — no dependency on any
 unmerged specification proposal):
 
-  * metadata.tools.components[0] — the VAREK Warden, with its license and the
-    three provisional-patent references as properties.
+  * metadata.tools.components[0] — the VAREK Warden, with its license.
   * metadata.component — the supervised agent run (application), carrying the
     policy identity and the run window as properties.
   * annotations[] — one machine- and human-readable authorization attestation.
@@ -100,13 +99,6 @@ from cryptography.hazmat.primitives.asymmetric.utils import (  # noqa: E402
 
 VAREK_VERSION = "1.20.0"
 SPEC_VERSION = "1.6"
-
-# The provisional patents, as recorded in the runtime's own documentation.
-PATENTS = [
-    ("varek:patent:smt-layer", "USPTO Provisional 64/006,104 (SMT decision layer)"),
-    ("varek:patent:warden-architecture", "USPTO Provisional 64/059,592 (Warden kernel architecture)"),
-    ("varek:patent:action-graph", "USPTO Provisional 64/062,549 (compositional action-graph verification)"),
-]
 
 
 class StreamError(SystemExit):
@@ -950,9 +942,6 @@ def build_bom(records, agent, policy, serial, run_id="", complete=True,
                        "program launch and datagram send is decided at the kernel "
                        "(seccomp-BPF and seccomp user-notify).",
         "licenses": [{"license": {"id": "MIT"}}],
-        "properties": [{"name": n, "value": v} for n, v in PATENTS] + [
-            {"name": "varek:status", "value": "patent-pending"},
-        ],
     }
 
     agent_component = {

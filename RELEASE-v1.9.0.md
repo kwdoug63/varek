@@ -80,6 +80,4 @@ Modified: `plan_policy_config.{h,c}` (two accessors used by P1 and P4).
 
 ## Licensing
 
-MIT. Three provisional patent applications are on file (formal-verification
-layer, Warden kernel architecture, action-graph compositional policy decision).
-The project is patent-pending; nothing in this release is granted.
+MIT.

@@ -48,11 +48,6 @@
  * every node receiving it must have an explicit disposition. This
  * preserves v1.6's UNKNOWN-suppresses discipline on the flow axis:
  * unclassified-at-the-boundary becomes UNKNOWN, and UNKNOWN refuses.
- *
- * IP NOTE: compositional cross-action data-flow verification is a
- * v1.7 extension beyond USPTO Provisional 64/062,549. Treat the
- * design as confidential pending IP review prior to any public
- * disclosure.
  */
 
 #ifndef VAREK_V1_7_PLAN_DATAFLOW_H

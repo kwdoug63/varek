@@ -7,7 +7,7 @@
  *   1. Structural verification. Iterative DFS over the edge set
  *      detects any cycle. A cyclic plan is structurally
  *      unverifiable and is reported as UNKNOWN. This matches the
- *      patent's symmetric-suppression semantics: the verifier
+ *      symmetric-suppression semantics: the verifier
  *      could not form an opinion, so the caller suppresses.
  *
  *   2. Compositional aggregation. The per-node decisions are folded

@@ -220,13 +220,3 @@ Layered defense, end to end. The plan layer authorized the abstract
 intent. The per-action layer enforced what was actually attempted at
 runtime. The two layers operate independently and reinforce rather
 than substitute for each other.
-
-## Patent mapping
-
-The demo demonstrates the three patent claims composed:
-
-| Patent | What it covers                                    | Where it appears in the demo            |
-|--------|---------------------------------------------------|-----------------------------------------|
-| 64/006,104 | SMT-style decision procedure, symmetric suppression | Every record is SATISFIED / UNSATISFIED / UNKNOWN with both negatives suppressing. |
-| 64/059,592 | Warden architecture, kernel injection           | The `pr-` per-action records show the v1.4 Warden's seccomp-unotify supervisor in action. |
-| 64/062,549 | Plan-level verification of action graphs     | The `pp-` plan-level records and the pre-fork rejection are this patent in code. |

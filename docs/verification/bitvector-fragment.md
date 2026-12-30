@@ -17,10 +17,9 @@ v1.10 extension: the theory is standard, decidable, and already within the
 verifier's existing decision procedure. It is the cheapest place to prove the
 full UNKNOWN-shrinking loop end to end before the larger string work.
 
-This fragment is directly aligned with the Warden kernel architecture covered by
-the patent-pending provisional (#64/059,592). Reasoning about flag and argument
-bits is the verifier-side complement to the kernel-boundary enforcement that
-provisional describes.
+This fragment is directly aligned with the Warden kernel architecture:
+reasoning about flag and argument bits is the verifier-side complement to the
+kernel-boundary enforcement.
 
 Governing invariant, unchanged: this extension may only migrate cases out of
 UNKNOWN into ALLOW or REFUSE. It may never move an unsafe action into ALLOW.

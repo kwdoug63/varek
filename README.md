@@ -834,8 +834,7 @@ Copyright (c) 2026 Sober Agentic Infrastructure, Inc. See [NOTICE](./NOTICE).
 
 VAREK, the VAREK logo, and Don't Trust. Verify. are trademarks of Sober Agentic
 Infrastructure, Inc. The MIT License covers the code and grants no right to use
-these marks, except as needed to describe the origin of the software. Patent
-pending.
+these marks, except as needed to describe the origin of the software.
 
 CycloneDX is a trademark of the OWASP Foundation. VAREK and Sober Agentic
 Infrastructure, Inc. are not affiliated with, endorsed by, or certified by the

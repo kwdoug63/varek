@@ -20,7 +20,7 @@ the `static_analysis_fixed` answer depends on.
 | Field | Value |
 |---|---|
 | Name | VAREK |
-| Description | Kernel-enforced, proof-checked authorization for what an AI agent's process actually does. An SMT decision procedure returns SATISFIED, UNSATISFIED or UNKNOWN; each SATISFIED carries a certificate an independent checker verifies, and anything else is refused via seccomp-BPF and seccomp user-notify. Patent-pending, MIT-licensed. |
+| Description | Kernel-enforced, proof-checked authorization for what an AI agent's process actually does. An SMT decision procedure returns SATISFIED, UNSATISFIED or UNKNOWN; each SATISFIED carries a certificate an independent checker verifies, and anything else is refused via seccomp-BPF and seccomp user-notify. MIT-licensed. |
 | Project home page URL | https://varek-lang.org |
 | Repository URL | https://github.com/kwdoug63/varek |
 | Implementation languages | C, Go, Python, Shell |

@@ -5,9 +5,7 @@
 v1.6 lifts VAREK's per-Action policy decision to a plan-level
 decision over a directed acyclic graph of Actions. Verification
 fires before any node executes; only a fully `SATISFIED` plan
-authorizes execution. This implements USPTO Provisional
-64/062,549 (filed May 2026), covering plan-level verification
-of action graphs as compositional policy decisions.
+authorizes execution.
 
 The v1.4 Warden's `policy_decide()` returns `ALLOW` / `DENY` /
 `UNKNOWN` per syscall on the hot path. The v1.6 evaluator returns
@@ -150,7 +148,7 @@ until the C-API integration has run in real deployments.
 
 Three reasons:
 
-1. **Patent substance.** The patentable element is the
+1. **The core first.** The substance of v1.6 is the
    compositional evaluator over the plan graph. Hardening that
    in isolation, with a focused test suite, is the right risk
    posture for the v1.6 line.
@@ -183,7 +181,7 @@ idempotent — fold order is observably irrelevant.
 
 ## Symmetric suppression under composition
 
-The patent invariant — `UNSATISFIED` and `UNKNOWN` both suppress
+The invariant — `UNSATISFIED` and `UNKNOWN` both suppress
 per-Action execution — lifts directly to the plan level under the
 join above. Either of those values at any node propagates to the
 plan-level result.

@@ -4,7 +4,10 @@
 tests/v140_fixture holds what the v1.40.0 Warden and exporter wrote (built
 from the v1.40.0 tag): a verdict stream in format chain-1 (SHA-256 chain,
 Ed25519 signatures), its anchor, a CycloneDX BOM with a JSF Ed25519
-signature, the policy and the public key. The private key was not kept.
+signature, the policy and the public key. The private key was not kept, so when four
+properties were taken out of the BOM's tool component (v1.61) it was signed
+again, in the same format, under a key of its own (bom.key.pub), not kept
+either. The stream and its anchor are as v1.40.0 wrote them.
 
 On a host in FIPS mode Ed25519 is not an approved algorithm and the provider
 does not offer it: such a log cannot be checked there, and the audit must say
@@ -66,13 +69,13 @@ def test_on_a_host_without_ed25519_it_cannot_be_checked_and_says_so(monkeypatch,
 
 
 def test_a_v140_bom_verifies(capsys):
-    assert cdx.verify_bom(os.path.join(FX, "bom.cdx.json"), os.path.join(FX, "log.key.pub")) == 0
+    assert cdx.verify_bom(os.path.join(FX, "bom.cdx.json"), os.path.join(FX, "bom.key.pub")) == 0
     assert "signature OK" in capsys.readouterr().out
 
 
 def test_a_v140_bom_on_a_host_without_ed25519(monkeypatch, capsys):
     monkeypatch.setattr(varek_ed25519, "ed25519_available", lambda: False)
-    assert cdx.verify_bom(os.path.join(FX, "bom.cdx.json"), os.path.join(FX, "log.key.pub")) == 1
+    assert cdx.verify_bom(os.path.join(FX, "bom.cdx.json"), os.path.join(FX, "bom.key.pub")) == 1
     err = capsys.readouterr().err
     assert "cannot be checked here" in err and "does NOT verify" not in err, err
 
@@ -81,4 +84,5 @@ def test_the_fixture_is_v140s():
     head = open(os.path.join(FX, "verdicts.log"), encoding="utf-8").readline()
     assert '"warden":"1.40.0"' in head and '"log":"chain-1"' in head
     assert len(open(os.path.join(FX, "log.key.pub")).read().strip()) == 64      # an Ed25519 key
-    assert not os.path.exists(os.path.join(FX, "log.key"))                       # never the private key
+    for k in ("log.key", "bom.key"):
+        assert not os.path.exists(os.path.join(FX, k))                           # never the private key

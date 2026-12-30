@@ -89,5 +89,3 @@ baseline filter test still passes. Validated on Linux 6.18, x86_64.
   missing parent directory) is reported to the agent as `EACCES` and logged as
   a deny, rather than surfacing the underlying error. Tracked for a later
   release.
-
-The project is patent-pending; nothing in this release is granted.
