@@ -1695,6 +1695,100 @@ static bool node_tied(int i) {
     return g_node_live[i].tie == -1;
 }
 
+/* v1.60.1: no container outlives its supervisor. The node agent ends the
+ * container of a supervisor that ends (node_reap), but its runtime ends the
+ * node agent and every supervisor together (its pod deleted or upgraded, or
+ * the node agent crashed): then no one was left to. Two things answer it:
+ * told to stop, the node agent has each supervisor end its container and its
+ * stream first (node_stop); and each supervisor keeps a note of its
+ * container beside the socket, removed once the container has ended, by
+ * which the next node agent ends what the one before left (node_sweep). */
+static volatile sig_atomic_t g_node_term = 0;
+static void node_on_term(int sig) { (void)sig; g_node_term = 1; }
+static char g_node_sock_name[108];          /* the notes' prefix: one node agent's, not another's in the directory */
+static int  g_node_sock_dfd = -1;
+
+/* ms on a clock no one sets (gr_now_ms is the wall clock's) */
+static long long node_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void node_note_name(char *out, size_t on, pid_t sup) {
+    snprintf(out, on, "%s.%d.live", g_node_sock_name, (int)sup);
+}
+
+/* A process as no other is while the node is up: the node's boot, its pid,
+ * its start time in ticks since then (field 22 of its stat) */
+static bool node_boot_id(char *out, size_t on) {
+    FILE *f = fopen("/proc/sys/kernel/random/boot_id", "re");
+    bool ok = f && fgets(out, (int)on, f) && (out[strcspn(out, "\n")] = '\0', out[0]);
+    if (f) fclose(f);
+    return ok;
+}
+
+static bool node_start_ticks(pid_t pid, unsigned long long *t) {
+    char b[1024];
+    FILE *f = proc_fopenf("%d/stat", (int)pid);
+    size_t n = f ? fread(b, 1, sizeof b - 1, f) : 0;
+    if (f) fclose(f);
+    b[n] = '\0';
+    char *p = strrchr(b, ')');                /* its name may hold anything */
+    return p && sscanf(p + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu", t) == 1;
+}
+
+/* A supervisor's note of its container, before anything is decided for it:
+ * without one the container is refused */
+static int node_note(pid_t pid, int pidfd) {
+    char name[160], boot[64];
+    unsigned long long t;
+    if (!node_boot_id(boot, sizeof boot) || !node_start_ticks(pid, &t) || !node_alive(pidfd)) return -1;
+    node_note_name(name, sizeof name, getpid());
+    int fd = openat(g_node_sock_dfd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    char line[160];
+    int n = snprintf(line, sizeof line, "%s %d %llu\n", boot, (int)pid, t);
+    bool ok = write(fd, line, (size_t)n) == n;
+    if (close(fd) < 0) ok = false;
+    if (!ok) (void)unlinkat(g_node_sock_dfd, name, 0);
+    return ok ? 0 : -1;
+}
+
+/* At the node agent's start, before it listens: each container noted by the
+ * one before is ended if it still runs. Its supervisor is gone, or, if not,
+ * has no node agent to end the container when it goes. */
+static void node_sweep(void) {
+    char boot[64] = "";
+    (void)node_boot_id(boot, sizeof boot);
+    size_t pl = strlen(g_node_sock_name);
+    int d = openat(g_node_sock_dfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *dd = d < 0 ? NULL : fdopendir(d);
+    for (struct dirent *de; dd && (de = readdir(dd)) != NULL;) {
+        size_t l = strlen(de->d_name);
+        if (l < pl + 7 || strncmp(de->d_name, g_node_sock_name, pl) || de->d_name[pl] != '.' ||
+            strcmp(de->d_name + l - 5, ".live")) continue;
+        char b[160] = "", was[64];
+        int pid;
+        unsigned long long t, now;
+        int fd = openat(g_node_sock_dfd, de->d_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        ssize_t n = fd < 0 ? -1 : read(fd, b, sizeof b - 1);
+        if (fd >= 0) close(fd);
+        if (n > 0 && sscanf(b, "%63s %d %llu", was, &pid, &t) == 3 && pid > 1 && !strcmp(was, boot)) {
+            /* held by its pidfd first, then known by its start time */
+            int pf = (int)syscall(__NR_pidfd_open, pid, 0);
+            if (pf >= 0 && node_start_ticks(pid, &now) && now == t && node_alive(pf)) {
+                (void)syscall(__NR_pidfd_send_signal, pf, SIGKILL, NULL, 0);
+                fprintf(stderr, "[warden] node agent: container process %d ran on without its supervisor (the node "
+                        "agent before this one ended): ended\n", pid);
+            }
+            if (pf >= 0) close(pf);
+        }
+        (void)unlinkat(g_node_sock_dfd, de->d_name, 0);
+    }
+    if (dd) closedir(dd); else if (d >= 0) close(d);
+}
+
 static int node_nties(void) {
     int n = 0;
     for (int i = 0; i < g_node_nlive; i++)
@@ -1712,6 +1806,9 @@ static void node_reap(void) {
             if (g_node_live[i].sup == k) {
                 bool tied = node_tied(i);
                 if (tied) (void)syscall(__NR_pidfd_send_signal, g_node_live[i].pidfd, SIGKILL, NULL, 0);
+                char note[160];
+                node_note_name(note, sizeof note, k);
+                (void)unlinkat(g_node_sock_dfd, note, 0);
                 close(g_node_live[i].pidfd);
                 if (g_node_live[i].tie >= 0) close(g_node_live[i].tie);
                 if (g_node_live[i].apv >= 0) close(g_node_live[i].apv);         /* v1.47 step 5 */
@@ -1726,6 +1823,35 @@ static void node_reap(void) {
                 break;
             }
     }
+}
+
+/* Told to stop (v1.60.1): each supervisor ends its container and its stream
+ * (run_end, signed), as at any end of a run; one that has not in
+ * NODE_STOP_MS is ended, and its container with it. Kubernetes gives a pod
+ * 30 s before it ends every process in it. */
+#define NODE_STOP_MS 10000
+static void node_stop(void) __attribute__((noreturn));
+static void node_stop(void) {
+    fprintf(stderr, "[warden] node agent: told to stop: ending the %d containers it supervises\n", g_node_nlive);
+    long long next = 0, end = node_mono_ms() + NODE_STOP_MS;
+    while (g_node_nlive && node_mono_ms() < end) {
+        /* again each second: a supervisor may take the signal just before it waits */
+        if (node_mono_ms() >= next) {
+            for (int i = 0; i < g_node_nlive; i++) (void)kill(g_node_live[i].sup, SIGTERM);
+            next = node_mono_ms() + 1000;
+        }
+        (void)poll(NULL, 0, 20);
+        node_reap();
+    }
+    for (int i = 0; i < g_node_nlive; i++) {
+        fprintf(stderr, "[warden] node agent: supervisor %d did not end in %d s: ended, and its container\n",
+                (int)g_node_live[i].sup, NODE_STOP_MS / 1000);
+        if (node_tied(i)) (void)syscall(__NR_pidfd_send_signal, g_node_live[i].pidfd, SIGKILL, NULL, 0);
+        (void)kill(g_node_live[i].sup, SIGKILL);
+    }
+    while (g_node_nlive) { node_reap(); if (g_node_nlive) (void)poll(NULL, 0, 10); }
+    fprintf(stderr, "[warden] node agent: stopped\n");
+    _exit(0);
 }
 
 /* The state and the descriptor a runtime sends: the descriptor with the
@@ -2258,6 +2384,13 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             (void)unlinkat(dirfd(kd), de->d_name, 0);
     }
     if (kd) closedir(kd);
+    g_node_sock_dfd = open(g_node_sock_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (g_node_sock_dfd < 0) {
+        fprintf(stderr, "[warden] --node-agent %s: %s\n", dir, strerror(errno));
+        return -1;
+    }
+    snprintf(g_node_sock_name, sizeof g_node_sock_name, "%s", strrchr(sock_path, '/') ? strrchr(sock_path, '/') + 1 : sock_path);
+    node_sweep();                              /* v1.60.1 */
     int ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     (void)unlink(sock_path);
     mode_t old = umask(077);                  /* only root may connect: the runtime */
@@ -2270,11 +2403,26 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
     struct sigaction sc = { .sa_handler = node_on_chld };   /* no SA_RESTART: accept returns to reap */
     sigemptyset(&sc.sa_mask);
     sigaction(SIGCHLD, &sc, NULL);
+    /* v1.60.1: taken only while the loop waits (ppoll), so that none comes
+     * between the flags' check and the wait, unseen until the next connection */
+    sc.sa_handler = node_on_term;
+    sigaction(SIGTERM, &sc, NULL);
+    sigaction(SIGINT, &sc, NULL);
+    sigset_t held, was;
+    sigemptyset(&held);
+    sigaddset(&held, SIGCHLD);
+    sigaddset(&held, SIGTERM);
+    sigaddset(&held, SIGINT);
+    sigprocmask(SIG_BLOCK, &held, &was);
+    sigdelset(&was, SIGCHLD);
+    sigdelset(&was, SIGTERM);
+    sigdelset(&was, SIGINT);
     fprintf(stderr, "[warden] node agent: listening on %s; streams in %s; %s %s; launcher %s\n", sock_path, streams,
             g_node_policies ? "policies by name from" : "one policy,", *policy_path, launcher ? launcher : "none");
     int nl = node_apv_open();                                   /* v1.47 step 5 (D6) */
     static char buf[NODE_STATE_MAX + 1];
     for (;;) {
+        if (g_node_term) node_stop();
         if (g_node_chld) node_reap();
         /* the runtime's connections, the approvals' endpoint, and each
          * supervisor's word on its run (a signal ends the wait: reaped above) */
@@ -2295,7 +2443,8 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             for (int i = 1; i < g_node_apv_npend; i++) if (g_node_apv_pend[i].end < first) first = g_node_apv_pend[i].end;
             wait = first > now ? (int)(first - now) : 0;
         }
-        int pr = poll(pf, (nfds_t)np, wait);
+        struct timespec wt = { .tv_sec = wait / 1000, .tv_nsec = (long)(wait % 1000) * 1000000L };
+        int pr = ppoll(pf, (nfds_t)np, wait < 0 ? NULL : &wt, &was);
         if (pr < 0 && errno != EINTR) perror("[warden] poll");
         if (pr > 0) {
             for (int j = nsup; j-- > 0;) if (pf[2 + j].revents) node_apv_heard(idx[j]);
@@ -2338,7 +2487,7 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             close(fds[0]);
             continue;
         }
-        if (g_node_chld) node_reap();
+        node_reap();                            /* SIGCHLD held here: looked for */
         /* v1.36 step 12: a container to be tied by its first call is not yet
          * known to be the one named: refused here, it is not ended */
         bool tie = adm == 1;
@@ -2424,6 +2573,9 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             g_lbl_acq[i] = (__typeof__(g_lbl_acq[i])){ 0 };
         }
         sigaction(SIGCHLD, &(struct sigaction){ .sa_handler = SIG_DFL }, NULL);
+        sigaction(SIGTERM, &(struct sigaction){ .sa_handler = SIG_DFL }, NULL);
+        sigaction(SIGINT, &(struct sigaction){ .sa_handler = SIG_DFL }, NULL);
+        sigprocmask(SIG_SETMASK, &was, NULL);
         if (tie) {
             close(tp[0]);
             if (node_tie(fds[0], pid, pidfd, peer.pid, tie_how, why, sizeof why) < 0) {
@@ -2446,6 +2598,9 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         /* not the first the kernel ends when the node is short of memory */
         int oom = proc_openf(O_WRONLY, 0, "self/oom_score_adj");
         if (oom >= 0) { (void)!write(oom, "-1000", 5); close(oom); }
+        if (node_note(pid, pidfd) < 0)          /* v1.60.1 */
+            node_fail("cannot note it for the next node agent");
+        close(g_node_sock_dfd);
         int ok = node_state(buf, (size_t)r, why, sizeof why);
         char sbase[200], sname[256];
         snprintf(sbase, sizeof sbase, "%s.%d", ok == 0 ? g_nr.id : "unknown", (int)getpid());
