@@ -31,7 +31,9 @@
 #      under the new one; the policy deleted: removed from the node;
 #   6. the node agent's pods taken off the node: a pod naming the policy
 #      does not run (its unsupervised profile kept); they come back, and a
-#      new pod is supervised;
+#      new pod is supervised; v1.60.1: a pod running under the node agent
+#      ends with it, its stream ended (the node agent's pod deleted), or
+#      when the node agent starts again (its processes killed);
 #   7. credentials (v1.36 step 4, docs/security/v1.36-kubernetes-parity.md,
 #      D1, D2): a VarekCredential whose file: source is not under the
 #      chart's directory refused; one giving a Secret's key to team-a,
@@ -479,10 +481,29 @@ kubectl apply -f "$OUT/vp-busybox.json" > /dev/null 2>&1
 synced 'allow exec /bin/sleep' > /dev/null
 # step 8 review (G-1): a pod the plugin does not adjust keeps its
 # unsupervised profile, and does not run
+# v1.60.1: no container outlives its supervisor
+waiting() {   # POD: a pod that waits, running under the node agent
+    CHECK='echo waiting; exec /bin/sleep 3600' pod "$1" team-a busybox > "$OUT/$1.json"
+    kubectl apply -f "$OUT/$1.json" > /dev/null 2>&1
+    for _ in $(seq 60); do kubectl -n team-a logs "$1" 2>/dev/null | grep -qx waiting && return 0; sleep 1; done
+    return 1
+}
+ended() {   # POD: its container ended, within 90 s
+    for _ in $(seq 90); do
+        [ -n "$(kubectl -n team-a get pod "$1" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null)" ] && return 0
+        sleep 1
+    done
+    kubectl -n team-a get pod "$1" -o jsonpath='{.status.containerStatuses[0].state}' | sed "s/^/     $1: /" | tee -a "$SUM"
+    return 1
+}
+check "a pod that waits, under the node agent" waiting pod-w
 kubectl -n "$NS" patch ds varek-node --type merge \
     -p '{"spec":{"template":{"spec":{"nodeSelector":{"varek.dev/no-node":"x"}}}}}' > /dev/null
 for _ in $(seq 90); do [ -z "$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=node -o name 2>/dev/null)" ] && break; sleep 2; done
 check "the node agent's pods off the node" sh -c "[ -z \"\$(kubectl -n '$NS' get pod -l app.kubernetes.io/component=node -o name)\" ]"
+check "... the pod that waited ended with it" ended pod-w
+check "... its stream ended too (run_end)" on_node sh -c \
+    'f="$(grep -l "\"name\":\"pod-w\"" /var/log/varek/*.jsonl | head -1)"; [ -n "$f" ] && tail -5 "$f" | grep -q "\"event\":\"run_end\""'
 pod pod-u team-a busybox > "$OUT/pod-u.json"
 kubectl apply -f "$OUT/pod-u.json" > /dev/null 2>&1
 for _ in $(seq 60); do
@@ -500,6 +521,13 @@ kubectl -n "$NS" patch ds varek-node --type json \
     -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector/varek.dev~1no-node"}]' > /dev/null
 check "the DaemonSet's new pod ready" kubectl -n "$NS" rollout status ds/varek-node --timeout=180s
 for _ in $(seq 60); do kubectl -n "$NS" logs ds/varek-node -c plugin 2>/dev/null | grep -q '^varek-nri: runtime' && break; sleep 2; done
+check "another pod that waits, under the node agent" waiting pod-w2
+on_node pkill -9 -f '[-]-node-agent /'      # it and its supervisors, as when a node is short of memory
+check "every process of the node agent killed: the pod that waited ended" ended pod-w2
+for _ in $(seq 60); do kubectl -n "$NS" logs ds/varek-node -c node-agent 2>/dev/null | grep -q 'node agent: listening' && break; sleep 1; done
+check "... by the node agent that started again, which says so" sh -c \
+    "kubectl -n '$NS' logs ds/varek-node -c node-agent | grep -q 'ran on without its supervisor'"
+check "... its containers ready" kubectl -n "$NS" rollout status ds/varek-node --timeout=180s
 pod pod-a3 team-a busybox > "$OUT/pod-a3.json"
 kubectl apply -f "$OUT/pod-a3.json" > /dev/null 2>&1
 ran pod-a3
