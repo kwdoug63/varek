@@ -91,5 +91,4 @@ clone/unshare(CLONE_NEWUSER) all denied). What remains before tagging is
 **integration with the live `v1_7/` Warden init path** (wiring the builder ahead
 of the unotify listener and seccomp_load) and a **run on your target kernel**,
 since syscall availability and x32 support are kernel-version dependent. Treat an
-x32 FAIL on the target kernel as release-blocking. The project is patent-pending;
-nothing in this release is granted.
+x32 FAIL on the target kernel as release-blocking.

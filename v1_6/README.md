@@ -1,9 +1,7 @@
 # VAREK v1.6 — ExecutionPlan verification
 
 Plan-level verification of an agent's action graph as a single
-compositional policy decision. Implements USPTO Provisional
-64/062,549 (May 2026), covering plan-level verification of
-action graphs as compositional policy decisions.
+compositional policy decision.
 
 The v1.6 line ships in three patch releases:
 
@@ -45,8 +43,8 @@ asciinema play v1_6/demo/varek_v1_6_demo.cast
 The cast walks through the unit tests, the kernel and adapter
 demos, and the patched Warden refusing to fork on an UNSATISFIED
 plan and then layering plan-level and per-action verification on
-an authorized plan. See `demo/DEMO.md` for the annotated transcript,
-patent-claim mapping, and full embedding instructions (asciinema.org
+an authorized plan. See `demo/DEMO.md` for the annotated transcript
+and full embedding instructions (asciinema.org
 badge, self-host, GIF, SVG).
 
 ## Overview
@@ -57,7 +55,7 @@ intercepted syscall, v1.6 returns `SATISFIED` / `UNSATISFIED` /
 Actions an agent intends to execute. Verification fires before any
 node runs; only a fully `SATISFIED` plan authorizes execution.
 
-The patent's per-action symmetric-suppression invariant lifts
+The per-action symmetric-suppression invariant lifts
 compositionally to the plan layer: both `UNSATISFIED` and `UNKNOWN`
 block the plan equally. The distinction is preserved in the return
 value for pathology output.

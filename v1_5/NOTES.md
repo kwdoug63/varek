@@ -79,12 +79,11 @@ Three reasons.
    are credibility-positive in security communities — they show we
    measured before committing to an architecture.
 
-2. **Patent claim integrity.** The pending patent application
-   describes a three-state SMT decision procedure with symmetric
-   suppression. The probes demonstrate that procedure is real and
-   working — it's just on the slow path rather than the hot path.
-   Anyone questioning whether the claim corresponds to running code
-   can clone the repo and run `./smt_probe2`.
+2. **A working procedure.** The design describes a three-state SMT
+   decision procedure with symmetric suppression. The probes
+   demonstrate that procedure is real and working — it's just on the
+   slow path rather than the hot path. Anyone can clone the repo and
+   run `./smt_probe2`.
 
 3. **Extensibility floor.** When future policy rules require richer
    constraints (regex, integer ranges, multi-rule conjunctions), the

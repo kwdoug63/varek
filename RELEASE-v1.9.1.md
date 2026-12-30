@@ -100,6 +100,4 @@ Unchanged from v1.9 — three-state throughout:
 
 ## Licensing
 
-MIT. Three provisional patent applications are on file (formal-verification
-layer, Warden kernel architecture, action-graph compositional policy decision).
-The project is patent-pending; nothing in this release is granted.
+MIT.

@@ -4,9 +4,6 @@
  *
  * Plan-level verification of an ExecutionPlan as a single
  * compositional decision over a directed acyclic graph of Actions.
- * Implements USPTO Provisional 64/062,549 (May 2026) covering
- * plan-level verification of action graphs as compositional
- * policy decisions.
  *
  * Symmetric-suppression invariant: callers MUST refuse execution on
  * both UNSATISFIED and UNKNOWN. Only SATISFIED authorizes execution.
@@ -26,7 +23,7 @@ extern "C" {
 
 /*
  * Tri-state decision for a plan node and for the plan as a whole.
- * Names track the verification-layer terminology in the patent;
+ * Names track the verification-layer terminology;
  * the Warden's per-syscall ALLOW / DENY / UNKNOWN is the same
  * algebraic shape on the kernel hot path.
  */

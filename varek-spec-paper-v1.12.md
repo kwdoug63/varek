@@ -138,7 +138,7 @@ A decision is only as sound as the identity of the object it is made about, and 
 
 **Datagram-egress mediation.** The baseline filter admitted the datagram send calls unconditionally, so an agent could reach the network with a connectionless send and never invoke the deny-only connection call — a residue of the superseded allow-by-default model. Those sends are now mediated on the same footing as connection setup: a send carrying a network destination is refused under the deny-only network posture, while inbound receive calls remain admitted. *(v1.21.0: a send with no destination, on a socket whose connect the Warden decided, is allowed; a send that names a destination is still refused.)* Mediating the send path required moving the bootstrap handoff of the notification listener off of message-passing (which the new mediation would itself trap during startup) and onto a descriptor-transfer primitive the supervisor drives, so no post-filter message send is needed.
 
-**Evidence export.** The pathology stream exports as a Bill of Materials in the CycloneDX 1.6 format — the runtime as a tool component with its license and provisional-patent references, the supervised run as the subject component, each authorized object as a component, and an Authorization-Before-Execution attestation as an annotation. Output validates against the published CycloneDX 1.6 schema. The exporter refuses a stream that does not parse cleanly, so a corrupted log cannot be laundered into an attestation. (CycloneDX is a trademark of the OWASP Foundation; VAREK is not affiliated with or endorsed by the OWASP Foundation or the CycloneDX project, and uses the name only to describe interoperability with the openly published CycloneDX format, standardized as ECMA-424. See the project NOTICE file.)
+**Evidence export.** The pathology stream exports as a Bill of Materials in the CycloneDX 1.6 format — the runtime as a tool component with its license, the supervised run as the subject component, each authorized object as a component, and an Authorization-Before-Execution attestation as an annotation. Output validates against the published CycloneDX 1.6 schema. The exporter refuses a stream that does not parse cleanly, so a corrupted log cannot be laundered into an attestation. (CycloneDX is a trademark of the OWASP Foundation; VAREK is not affiliated with or endorsed by the OWASP Foundation or the CycloneDX project, and uses the name only to describe interoperability with the openly published CycloneDX format, standardized as ECMA-424. See the project NOTICE file.)
 
 **Validation.** An adversarial target exercises all four escapes and one legitimate open under the reference Warden; the harness asserts on both the agent's view and the verdict stream, including that the stream remains well-formed with no injected record. It fails against the pre-v1.12 Warden and passes against v1.12. Decisions on the demo, plan-verification, benchmark, and conformance workloads are unchanged except that traversal and symlink opens previously mis-authorized are now correctly refused.
 
@@ -228,9 +228,9 @@ External validation context: the DARPA/NSF AI Forge program (June 2026) names pr
 
 ---
 
-## 9. Licensing and intellectual property
+## 9. Licensing
 
-VAREK is released under the **MIT license**. Three provisional patent applications are on file covering the formal-verification (SMT decision procedure) layer, the Warden kernel-level enforcement architecture, and action-graph compositional policy decision. The project is **patent-pending**; nothing in this release is granted. Non-provisional conversions begin in 2027. Relicensing considerations are deferred pending conversion.
+VAREK is released under the **MIT license**.
 
 ---
 

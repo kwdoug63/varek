@@ -137,7 +137,6 @@ def build_cast(v1_6_dir: Path, warden_dir: Path, tmp: Path) -> Cast:
     # Scene 0 — context
     cast.comment("VAREK v1.6 demo")
     cast.comment("Plan-level verification of agent action graphs")
-    cast.comment("USPTO Provisional 64/062,549")
     cast.pause(SHORT_PAUSE)
 
     # Scene 1 — unit tests (8 binaries)
