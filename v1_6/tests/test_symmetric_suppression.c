@@ -2,7 +2,7 @@
 /*
  * tests/test_symmetric_suppression.c
  *
- * The core patent invariant: UNSATISFIED and UNKNOWN both suppress
+ * The core invariant: UNSATISFIED and UNKNOWN both suppress
  * execution. The per-action property lifts compositionally to the
  * plan level. The join preserves the more informative of the two
  * for pathology output (UNSATISFIED dominates UNKNOWN), but both

@@ -2497,8 +2497,8 @@ formally verified checker, and the v1.11 sequence fragment (issues #21–#25).
   independent oracle, never from SAI. Built first; a measured baseline is itself
   a shippable milestone.
 - **Bitvector flag/argument fragment.** Decidable QF_BV reasoning over syscall
-  flag/argument bits, aligned with the Warden kernel layer (provisional
-  #64/059,592). Soundness obligation: ABI-faithful width/signedness, plus a
+  flag/argument bits, aligned with the Warden kernel layer.
+  Soundness obligation: ABI-faithful width/signedness, plus a
   conservative-mask rule (bits outside the policy's mask force UNKNOWN, never a
   silent SATISFIED). Lowest audit cost; lands first to prove the loop end to end.
 - **Bounded string fragment.** *(Shipped: prefix/equality in v1.13.0;
@@ -3696,7 +3696,7 @@ is unaffected by and orthogonal to this release.
   record). Fails against the pre-v1.12 Warden.
 - `varek/v1_4/tools/varek_cyclonedx.py` — exports a Warden pathology log as a
   Bill of Materials in the **CycloneDX 1.6** format: the Warden as a tool
-  component (license + provisional-patent properties), the run as
+  component (with its license), the run as
   `metadata.component`, each distinct authorized object as a component, and an
   Authorization-Before-Execution attestation as a top-level annotation. Output
   validates against the published CycloneDX 1.6 JSON schema. Uses only stable
@@ -4040,10 +4040,6 @@ This is the only mechanism in VAREK that can bypass the read-secret-then-exfiltr
 
 The minor-version bump signals operators to review their trust assumptions before enabling declassification. Polish releases should not carry that signal; this one should.
 
-### Patent
-
-- This is implementation of established information-flow control technique (Denning & Denning, 1977), substantially overlapping with concurrent prior art (CaMeL, FIDES). No claim of novelty on the data-flow verifier itself; the only narrow candidate for surviving claim language is the cross-layer integration of plan-level data-flow verification with kernel-boundary syscall enforcement (Provisional 64/059,592). Counsel evaluation is the operative path; no claim coverage is asserted in source.
-
 ### Reproduce
 
     git clone https://github.com/kwdoug63/varek.git
@@ -4280,10 +4276,6 @@ The minor-version bump signals operators to review their trust assumptions befor
 - `v1_6/plan_demo.c`: Kernel demo binary.
 - `v1_6/tests/`: Five test binaries — evaluator basics, symmetric suppression, exhaustive order-invariance (960 permutations across three node-set shapes), fanout poisoning at every position, and cycle detection.
 - `v1_6/README.md`, `v1_6/NOTES.md`: Documentation and design rationale.
-
-### Patent
-
-- Implements USPTO Provisional 64/062,549 (filed 2026-05-11): pre-execution verification of action graphs as compositional policy decisions. Lifts the per-Action decision of the v1.4 Warden to a plan-level decision over the whole action graph, evaluated before any node executes.
 
 ### Performance
 

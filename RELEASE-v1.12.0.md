@@ -92,8 +92,7 @@ for it.
 
 - **`varek/v1_4/tools/varek_cyclonedx.py`** — exports a Warden pathology log as a
   Bill of Materials in the **CycloneDX 1.6** format: the Warden as a
-  `metadata.tools` component (MIT license plus the three provisional-patent
-  references as properties), the supervised run as `metadata.component`, each
+  `metadata.tools` component (with its MIT license), the supervised run as `metadata.component`, each
   distinct authorized object as a component carrying the deciding rule, and an
   Authorization-Before-Execution attestation as a top-level annotation (policy
   identity, run window, verdict distribution, the invariants that held). Output

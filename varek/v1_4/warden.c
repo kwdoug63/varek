@@ -2,8 +2,7 @@
 /*
  * warden.c — VAREK v1.4 reference implementation
  *
- * Privileged seccomp-unotify supervisor implementing the architecture
- * described in USPTO Provisional 64/059,592 (Warden architecture).
+ * Privileged seccomp-unotify supervisor: the Warden.
  *
  * Components implemented:
  *
@@ -31,7 +30,7 @@
  *
  *   6. Policy Decision — three-state return ALLOW / DENY / UNKNOWN.
  *      UNKNOWN is suppressed (treated as DENY for safety) per the
- *      symmetric-suppression invariant in the patent.
+ *      symmetric-suppression invariant.
  *
  *   7. Kernel Injection — for path-arg syscalls (openat) Warden
  *      resolves the path itself via openat2(O_PATH, RESOLVE_NO_MAGICLINKS;

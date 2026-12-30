@@ -3,7 +3,7 @@
 ## Scope: plan-level data-flow verification across an ExecutionPlan
 
 v1.6 lifted the per-Action policy decision to a plan-level decision
-over the action graph (USPTO Provisional 64/062,549). v1.7 adds a
+over the action graph. v1.7 adds a
 second axis to that decision: what *flows* along the plan's edges.
 The two-axis verdict — node axis (v1.6) joined with flow axis (v1.7)
 — is the join over the same `SATISFIED < UNKNOWN < UNSATISFIED`
@@ -375,19 +375,12 @@ Currently declassifications are exposed via
 pathology JSON is emitted only on refusal. Surfacing
 declassifications inline on `SATISFIED` verdicts is tracked.
 
-## IP posture
+## Prior art
 
 The flow-axis kernel is implementation of established
 information-flow control technique (Denning & Denning, 1977),
 substantially overlapping with concurrent prior art — CaMeL (March
-2025) and FIDES (May 2025) — which predate every provisional in
-the portfolio. The only narrow candidate for surviving claim
-language over that prior art is the cross-layer integration: a
-single plan-level two-axis verdict bound to kernel-boundary
-syscall enforcement (Provisional 64/059,592). Whether that
-combination is patentably distinct is for IP counsel; see the
-counsel memo (internal). v1.7 source files do not claim coverage
-of the broad concept.
+2025) and FIDES (May 2025).
 
 ## Validation
 

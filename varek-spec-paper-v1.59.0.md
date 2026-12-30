@@ -917,9 +917,9 @@ External validation context: the DARPA/NSF AI Forge program (June 2026) names pr
 
 ---
 
-## 9. Licensing and intellectual property
+## 9. Licensing
 
-VAREK is released under the **MIT license**. Three provisional patent applications are on file covering the formal-verification (SMT decision procedure) layer, the Warden kernel-level enforcement architecture, and action-graph compositional policy decision. The project is **patent-pending**; nothing in this release is granted. Non-provisional conversions begin in 2027. Relicensing considerations are deferred pending conversion.
+VAREK is released under the **MIT license**.
 
 ---
 

@@ -25,24 +25,6 @@
                 "id": "MIT"
               }
             }
-          ],
-          "properties": [
-            {
-              "name": "varek:patent:smt-layer",
-              "value": "USPTO Provisional 64/006,104 (SMT decision layer)"
-            },
-            {
-              "name": "varek:patent:warden-architecture",
-              "value": "USPTO Provisional 64/059,592 (Warden kernel architecture)"
-            },
-            {
-              "name": "varek:patent:action-graph",
-              "value": "USPTO Provisional 64/062,549 (compositional action-graph verification)"
-            },
-            {
-              "name": "varek:status",
-              "value": "patent-pending"
-            }
           ]
         }
       ]
@@ -424,8 +406,8 @@
     "publicKey": {
       "kty": "OKP",
       "crv": "Ed25519",
-      "x": "ckd4-ohFIpn_3NdcGmNjCEcpK7hTke-xj0CN2H580b0"
+      "x": "KJskl0bCDz51rB49EnH1Z7sgs7vNVhvjliYXx6CPsqk"
     },
-    "value": "jIchduyJ_nL9DFex6tVLyiobd4YY2RXUhRn8j1OkrloWgzsrnGQXDvMzVejwQpz3EA-_nTVqxhdcW4ASnmXKCA"
+    "value": "BFoiVy_mUIgJrSgTF8FbyDx_tvH0zoSKEhHVX4Gq7oCf9oiVw3gPwXou-UCwG4l0l65sLPDto759Q8VcS-sDAQ"
   }
 }
