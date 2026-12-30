@@ -630,6 +630,22 @@ From 1.35: each node now signs with its own key by default
 (`signing.nodeKey`), and streams rotate at 256 MiB (`streams.rotateBytes`);
 the chart's `fail`s name a value it cannot render with.
 
+## Rolling back
+
+To the release you upgraded from, the CRDs' chart first. The number is the
+revision `helm history` gives; without it, Helm takes the one before:
+
+```sh
+helm rollback varek-crds REVISION -n varek-system
+helm rollback varek REVISION -n varek-system
+```
+
+Supervised pods restart here too: the newer node agent ends its containers
+as it stops, and the kubelet starts them again under the older one. The
+streams, the node's key and the policies stay as they are. Rolled back to
+v1.60.0, or to a version before v1.59.1, the node agent has the fault those
+releases fixed (`RELEASE-v1.60.1.md`).
+
 ## Values
 
 | Value | Default | |
