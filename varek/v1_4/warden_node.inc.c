@@ -1708,6 +1708,13 @@ static void node_on_term(int sig) { (void)sig; g_node_term = 1; }
 static char g_node_sock_name[108];          /* the notes' prefix: one node agent's, not another's in the directory */
 static int  g_node_sock_dfd = -1;
 
+/* ms on a clock no one sets (gr_now_ms is the wall clock's) */
+static long long node_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static void node_note_name(char *out, size_t on, pid_t sup) {
     snprintf(out, on, "%s.%d.live", g_node_sock_name, (int)sup);
 }
@@ -1826,12 +1833,12 @@ static void node_reap(void) {
 static void node_stop(void) __attribute__((noreturn));
 static void node_stop(void) {
     fprintf(stderr, "[warden] node agent: told to stop: ending the %d containers it supervises\n", g_node_nlive);
-    long long next = 0, end = gr_now_ms() + NODE_STOP_MS;
-    while (g_node_nlive && gr_now_ms() < end) {
+    long long next = 0, end = node_mono_ms() + NODE_STOP_MS;
+    while (g_node_nlive && node_mono_ms() < end) {
         /* again each second: a supervisor may take the signal just before it waits */
-        if (gr_now_ms() >= next) {
+        if (node_mono_ms() >= next) {
             for (int i = 0; i < g_node_nlive; i++) (void)kill(g_node_live[i].sup, SIGTERM);
-            next = gr_now_ms() + 1000;
+            next = node_mono_ms() + 1000;
         }
         (void)poll(NULL, 0, 20);
         node_reap();
