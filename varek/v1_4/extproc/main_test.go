@@ -513,10 +513,13 @@ func TestARotatedSecret(t *testing.T) {
 	c := *r.conf.Load()
 	c.secrets = []string{strings.Repeat("n", 32), secret}
 	r.conf.Store(&c)
-	if m, err := r.open(first(nil, true)).Recv(); err != nil || m.GetImmediateResponse() == nil {
-		t.Fatal("the previous secret:", m, err)
+	for range 2 {
+		s := r.open(first(nil, true))
+		if m, err := s.Recv(); err != nil || m.GetImmediateResponse() == nil {
+			t.Fatal("the previous secret:", m, err)
+		}
+		s.CloseSend() // as the gateway does; without it the service waits for linger, as long as quiet does
 	}
-	r.open(first(nil, true)).Recv()
 	c2 := c
 	c2.secrets = c.secrets[:1]
 	r.conf.Store(&c2)
