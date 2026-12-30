@@ -1,8 +1,8 @@
 {{/* SPDX-License-Identifier: MIT
   The node agent, the NRI plugin and the exporter on every node
-  (docs/security/v1.34-kubernetes.md, section 2). The node agent is
-  privileged on the node and in its PID namespace, as the runtime it listens
-  to is; the plugin and the exporter hold no capability. */}}
+  (docs/security/v1.34-kubernetes.md, section 2). The node agent is in the
+  node's PID namespace, as the runtime it listens to is, with nine
+  capabilities; the plugin and the exporter hold none. */}}
 {{- $state := include "varek.state" . -}}
 {{- $dns := include "varek.dnsServer" . -}}
 {{- $conf := include "varek.secretsConf" . -}}
@@ -234,8 +234,25 @@ spec:
             {{- end }}
             {{- end }}
           securityContext:
-            privileged: true
             runAsUser: 0
+            {{- if and $nk $dev.tpm2 }}
+            # the node's key in its TPM: /dev/tpmrm0, which a container gets
+            # from a host path only when it is privileged
+            privileged: true
+            {{- else }}
+            # v1.61 (D1): what it uses, each with why, in
+            # docs/security/node-agent-privilege.md. With the node's PID
+            # namespace it stays as trusted as the node's root
+            privileged: false
+            capabilities:
+              drop: [ALL]
+              add: [SYS_ADMIN, SYS_PTRACE, SYS_CHROOT, SETUID, SETGID, KILL, DAC_READ_SEARCH, SETPCAP, NET_BIND_SERVICE]
+            seccompProfile: { type: RuntimeDefault }
+            # the default profile refuses mounts, and ptrace of other profiles' processes
+            appArmorProfile: { type: Unconfined }
+            # SELinux, where the node has it: container_t reaches no other container's process
+            seLinuxOptions: { type: spc_t }
+            {{- end }}
           resources: {{- toYaml .Values.nodeAgent.resources | nindent 12 }}
           volumeMounts:
             # each at the node's own path: the runtime names them so

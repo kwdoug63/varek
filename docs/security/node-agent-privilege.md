@@ -1,17 +1,26 @@
-# Why the node agent is privileged, and how much less it can be
+# What the node agent may do on the node, and why
 
-**Status:** an explanation of v1.36.0 as built, and a plan to reduce what
-it holds (`docs/roadmap/production-readiness.md`, section 4). Nothing here
-is built yet; what is not yet measured says so.
+**Status:** built in v1.61: nine capabilities by name, in place of
+`privileged: true`. A smaller process that holds them (below) is later work.
 **Author:** Kenneth Wayne Douglas, MD
-**Last updated:** October 30, 2026 (Central)
+**Last updated:** December 30, 2026 (Central)
 
 On Kubernetes, VAREK's node agent (`packaging/helm/varek/templates/daemonset.yaml`)
-runs with `privileged: true`, as root, in the node's PID namespace. A
+runs as root, in the node's PID namespace, with nine capabilities. A
 platform team will ask why. The short answer: it decides each call of
 containers it did not start, from outside them, so it needs the kernel's
-rights to look into and act on another process. It needs fewer rights than
-`privileged: true` gives, and step 1 below names them.
+rights to look into and act on another process. It has no others.
+
+| Capability | What for |
+|---|---|
+| CAP_SYS_ADMIN | Entering a container's namespaces, its own cgroup mount for sub-agents |
+| CAP_SYS_PTRACE | Reading a call's arguments and writing its answer; taking a decided connection's descriptor |
+| CAP_SYS_CHROOT | Entering a container's mount namespace |
+| CAP_SETUID, CAP_SETGID | Opening an agent's file as the agent, never as root |
+| CAP_KILL | Ending a container |
+| CAP_DAC_READ_SEARCH | Reading another user's files: the kubelet's copy of a pod's token, the bundle |
+| CAP_SETPCAP | The egress proxy and the secrets helper empty their own bounding set before they start work |
+| CAP_NET_BIND_SERVICE | The stub resolver listens on port 53 in the pod's network |
 
 ## The trade it makes
 
@@ -50,8 +59,8 @@ what the kernel requires for it.
 | Open files as the agent | A file the agent opens is opened with the agent's user and groups, never root's | CAP_SETUID and CAP_SETGID (the filesystem user and groups switched, then back) | `warden_asagent.inc.c`, `warden_net.inc.c` |
 | Make a control group for each sub-agent | Sub-agents and confined MCP servers (v1.36) | CAP_SYS_ADMIN (its own mount of the cgroup filesystem, `fsopen`), writing the container's cgroup | `warden_subagent.inc.c` |
 | End a container | Revocation, a token's expiry, a refused start | CAP_KILL for another user's process (`pidfd_send_signal`) | `warden_node.inc.c` |
-| Read the kubelet's copy of a pod's volume; root-owned node directories | The on-behalf-of token (v1.36), the policies, the socket | root, and CAP_DAC_OVERRIDE or CAP_DAC_READ_SEARCH | `daemonset.yaml` mounts |
-| Not confined by the node's seccomp, AppArmor or SELinux defaults | The runtime's default seccomp profile allows `setns` and `pidfd_getfd` only to a container holding the matching capabilities; AppArmor's default profile limits ptrace to its own peers; SELinux `container_t` cannot reach other containers' processes | a seccomp profile of VAREK's (or none), AppArmor unconfined where it is used, SELinux `spc_t` | `daemonset.yaml` |
+| Read the kubelet's copy of a pod's volume; root-owned node directories | The on-behalf-of token (v1.36), the policies, the socket | root, and CAP_DAC_READ_SEARCH | `daemonset.yaml` mounts |
+| Not confined by the node's seccomp, AppArmor or SELinux defaults | The runtime's default seccomp profile allows `setns` and `pidfd_getfd` only to a container holding the matching capabilities; AppArmor's default profile limits ptrace to its own peers; SELinux `container_t` cannot reach other containers' processes | the runtime's default seccomp profile, which admits those calls to a container with their capabilities; AppArmor unconfined, SELinux `spc_t` | `daemonset.yaml` |
 
 Already contained:
 
@@ -66,11 +75,11 @@ Already contained:
 - **It fails closed.** A container whose supervision cannot be set up is
   not run, and a container the node agent cannot decide for is ended.
 
-## What `privileged: true` gives beyond that
+## What `privileged: true` gave beyond that
 
-`privileged: true` gives every capability and every device, leaves `/proc`
+Through v1.60 the node agent ran as `privileged: true`, which gives every capability and every device, leaves `/proc`
 and `/sys` unmasked and writable, and turns off seccomp, AppArmor and the
-SELinux type. The table above uses none of these:
+SELinux type. It has none of these now:
 
 - devices (`/dev`), and CAP_MKNOD, CAP_SYS_RAWIO;
 - kernel modules, the clock, reboot (CAP_SYS_MODULE, CAP_SYS_TIME,
@@ -80,40 +89,49 @@ SELinux type. The table above uses none of these:
 - eBPF and performance monitoring (CAP_BPF, CAP_PERFMON);
 - writable `/sys`, and `/proc` without the runtime's masks.
 
-## The plan
+**One exception.** A node's key held in its TPM (`signing.nodeKey.device.tpm2`)
+is a device, `/dev/tpmrm0`, and a container gets a device from a host path
+only when it is privileged. With that setting, and no other, the chart keeps
+`privileged: true`; on OpenShift the `varek-crds` chart then takes
+`openshift.privileged=true`.
 
-1. **Name the capabilities instead of `privileged: true`** (a v1.37
-   candidate). `privileged: false`, `capabilities: drop: [ALL]`, and add
-   only CAP_SYS_ADMIN, CAP_SYS_PTRACE, CAP_SYS_CHROOT, CAP_SETUID,
-   CAP_SETGID, CAP_KILL, CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH. Plus
-   `hostPID`, SELinux `spc_t` (as the plugin and the exporter already run),
-   AppArmor unconfined, and a seccomp profile of VAREK's that admits what
-   the node agent calls. On OpenShift, `allowPrivilegedContainer: false`
-   and the same list in `allowedCapabilities`. *To be measured:* the set is
-   read from the code, not yet run. It is measured on every cell of the
-   matrix (CRI-O 1.35 to 1.37 under runc and crun, containerd 2.2 and 2.3,
-   amd64 and arm64, SELinux enforcing) with `test_v1340` and the kind
-   sections. A right that is missing fails closed (the container is refused
-   or ended, never run unsupervised), so the measurement shows any gap as a
-   refusal, not a silent loss.
-2. **A seccomp profile for the node agent itself:** the calls it makes,
-   from the suites' runs, so it no longer runs unconfined.
-3. **Split what holds the rights** (later, scoped with the review of the
-   trusted computing base, `docs/security/TRUSTED-COMPUTING-BASE.md`). The
-   decisions, the policy parsers and the stream do not need the
-   capabilities above; only `setns`, `pidfd_getfd`, the memory reads and
-   writes, the signals and the file opens as the agent do. A small helper
-   holding the rights, with the rest of the node agent holding none, would
-   put the parsers that read untrusted input outside the privileged
-   process.
+## How it was measured
+
+- **The set.** The node agent started with only the named capabilities, on
+  `test_v1340.sh`. The eight that this page's first version read from the
+  code were not enough: 49 of 321 checks failed. CAP_SETPCAP and
+  CAP_NET_BIND_SERVICE were missing, and the stub resolver set the pod's
+  loopback interface up when it was up already, which takes CAP_NET_ADMIN;
+  now it doesn't. CAP_DAC_OVERRIDE turned out not to be needed.
+- **Each one.** Left out alone, CAP_KILL, CAP_SYS_CHROOT, CAP_SETUID and
+  CAP_SETGID each fail between 62 and 199 checks. Without
+  CAP_DAC_READ_SEARCH (and with no CAP_DAC_OVERRIDE), 79 fail. The Warden
+  does not start without CAP_SYS_ADMIN.
+- **From now on.** `test_v1340.sh` runs the node agent with these nine, the
+  chart's tests hold the chart to the same list, and the cluster tests read
+  the running node agent's capabilities and seccomp mode from the kernel, on
+  every runtime and version VAREK supports.
+
+A right that turns out to be missing fails closed: the container is refused
+or ended, never run unsupervised.
+
+## What is left
+
+**Split what holds the rights** (later, scoped with the review of the
+trusted computing base, `docs/security/TRUSTED-COMPUTING-BASE.md`). The
+decisions, the policy parsers and the stream do not need the capabilities
+above; only `setns`, `pidfd_getfd`, the memory reads and writes, the signals
+and the file opens as the agent do. A small helper holding the rights, with
+the rest of the node agent holding none, would put the parsers that read
+untrusted input outside the privileged process.
 
 What cannot be removed: `hostPID`, CAP_SYS_ADMIN and CAP_SYS_PTRACE are the
 supervision itself. With them a process can act on any process of the node,
-so the node agent stays as trusted as the node's root, with or without
-step 1. Step 1 removes what it does not use (devices, modules, the
-network's configuration), so a fault in it reaches less of the node, and a
-platform team can read exactly what it holds. It does not make the node
-agent a different kind of component.
+so the node agent stays as trusted as the node's root. Naming the
+capabilities removes what it does not use (devices, modules, the network's
+configuration), so a fault in it reaches less of the node, and a platform
+team can read exactly what it holds. It does not make the node agent a
+different kind of component.
 
 ## For a platform team, in one paragraph
 
@@ -124,9 +142,10 @@ rights to read and act on another process (ptrace access, entering the
 pod's network namespace, switching to the agent's user to open its files,
 ending it). It holds those in the node's PID namespace, bound on OpenShift
 to its own service account. Its children drop every right, and anything it
-cannot set up fails closed. v1.36.0 runs it as `privileged: true`; the next
-step is a named set of eight capabilities, measured on every supported
-runtime, with no device access or kernel and network configuration.
+cannot set up fails closed. Since v1.61 it runs with nine named
+capabilities, tested on every supported runtime, with no device access and no
+rights over the kernel or the node's network configuration. It is still as
+trusted as the node's root.
 
 ## Sources
 

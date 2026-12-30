@@ -42,9 +42,13 @@ the container does not start. The chart installs:
   one image (v1.36), and the DaemonSet is placed on every Linux node
   (`nodeSelector`). A supervised pod placed on a node without the node
   agent does not run.
-- A namespace of its own that admits privileged pods. The node agent is
-  privileged on the node, in the node's PID namespace, as Falco and Tetragon
-  are.
+- A namespace of its own whose Pod Security level is `privileged`. The node
+  agent is in the node's PID namespace, as root, with nine capabilities and
+  no others (v1.61; it was `privileged: true` before), the runtime's default
+  seccomp profile, and AppArmor unconfined. What each is for:
+  `docs/security/node-agent-privilege.md`. It stays as trusted as the node's
+  root. With the node's key in its TPM (`signing.nodeKey.device.tpm2`) it is
+  still `privileged: true`: that takes a device.
 - **GKE Standard with Ubuntu nodes** (`UBUNTU_CONTAINERD`, amd64 and Axion
   arm64): tested 24 hours, November 17 to 18, 2026, `soak_check: PASS`
   (`docs/security/v1.36-kubernetes-parity.md`).
@@ -55,7 +59,7 @@ the container does not start. The chart installs:
     node stays in `Init`:
     `--set-string 'nodeSelector.cloud\.google\.com/gke-os-distribution=ubuntu'`.
     A supervised pod placed on a node without the node agent does not run.
-  - **Not Autopilot,** which admits no privileged `hostPID` DaemonSet.
+  - **Not Autopilot,** which admits no `hostPID` DaemonSet.
   - **Not GKE Sandbox (gVisor).** GKE refuses its pods a `Localhost`
     seccomp profile, which every supervised container names, and its nodes
     run COS.

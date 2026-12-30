@@ -217,11 +217,23 @@ def test_runtime_handlers_and_dns():
     assert arg(c, "-runtime-classes") == "runc,fast"
 
 
+# v1.61 (D1): the node agent's capabilities (docs/security/node-agent-privilege.md)
+NINE = ["SYS_ADMIN", "SYS_PTRACE", "SYS_CHROOT", "SETUID", "SETGID", "KILL", "DAC_READ_SEARCH", "SETPCAP",
+        "NET_BIND_SERVICE"]
+
+
 def test_who_may_write_what():
     spec = pod(render(), "DaemonSet")
     assert spec["hostPID"] is True and not spec.get("hostNetwork")
     agent, plugin, exporter = (ctr(spec, n) for n in ("node-agent", "plugin", "exporter"))
-    assert agent["securityContext"]["privileged"] is True
+    # v1.61 (D1, D2): what it uses, named, and no more
+    assert agent["securityContext"] == {
+        "runAsUser": 0, "privileged": False, "capabilities": {"drop": ["ALL"], "add": NINE},
+        "seccompProfile": {"type": "RuntimeDefault"}, "appArmorProfile": {"type": "Unconfined"},
+        "seLinuxOptions": {"type": "spc_t"}}
+    # test_v1340.sh runs it with the same
+    with open(os.path.join(ROOT, "varek", "v1_4", "tests", "test_v1340.sh")) as f:
+        assert '\nCAPS="%s"\n' % ",".join(NINE).lower() in f.read()
     # the policies: written by the plugin's -sync only; the launcher by the init container only
     assert mounts(agent)["/var/lib/varek/policies"]["readOnly"] is True
     assert not mounts(plugin)["/var/lib/varek/policies"].get("readOnly")
@@ -456,7 +468,12 @@ def test_openshift():
     assert bind["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "t-node-scc"}
     assert bind["subjects"] == [{"kind": "ServiceAccount", "name": "t-node", "namespace": NS}]
     assert "RoleBinding" not in kinds(render())
-    assert scc["allowPrivilegedContainer"] and scc["allowHostPID"] and scc["allowHostDirVolumePlugin"]
+    assert scc["allowPrivilegedContainer"] is False and scc["allowHostPID"] and scc["allowHostDirVolumePlugin"]
+    assert set(NINE) <= set(scc["allowedCapabilities"])
+    # privileged for a node's key in its TPM alone
+    tpm = one(render_crds("--api-versions", "security.openshift.io/v1", "--set", "openshift.privileged=true"),
+              "SecurityContextConstraints", "varek-node-agent")
+    assert tpm == {**scc, "allowPrivilegedContainer": True}
     assert not scc["allowHostNetwork"]
     spec = pod(docs, "DaemonSet")
     init = ctr(spec, "prepare", init=True)
@@ -938,6 +955,8 @@ def test_the_node_key_in_a_tpm():
     made there before it starts (a missing one is refused, under
     --require-hardware-key); its auth value, if it has one, a Secret's file"""
     spec = pod(render("signing.nodeKey.device.tpm2=true"), "DaemonSet")
+    # a device: from a host path to a privileged container alone (v1.61, D1)
+    assert ctr(spec, "node-agent")["securityContext"] == {"runAsUser": 0, "privileged": True}
     agent = ctr(spec, "node-agent")
     key = arg(agent, "--node-key")
     assert key == "/var/lib/varek/key/node.key" and host_path(spec, agent, key) == key

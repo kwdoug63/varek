@@ -46,7 +46,7 @@ plan has been marked done that does not.
 
 | # | Status | What exists, and what is next |
 |---|---|---|
-| R1 | Started | The proxy's parsers fuzzed under ASan and UBSan in CI; `SECURITY.md` invites bypass reports against `bypass-classes.md` (item 5). Next: the node agent's JSON fuzz target, CodeQL. No outside review yet |
+| R1 | Started | The proxy's parsers fuzzed under ASan and UBSan in CI, and the node agent's JSON reader (v1.61); `SECURITY.md` invites bypass reports against `bypass-classes.md` (item 5). Next: CodeQL. No outside review yet |
 | R2 | Not started | The 24-hour runs on EKS (amd64 and Graviton) and single-node OpenShift, and the 20-pod burst check; none of section 2's tests |
 | R3 | Partly | The soak reports hold memory and decision times; not one table per release |
 | R4 | Not started | Upgrade steps are in each release's notes; no test with pods running |
@@ -54,7 +54,7 @@ plan has been marked done that does not.
 | R6 | Planned | v1.37, in the first pilot's order |
 | R7 | Not timed | The charts install on EKS and OpenShift; both images, and the `varek` chart, are Red Hat certified (1.36.1 and 1.36.2); VAREK Enterprise is Red Hat certified on RHEL 9 (December 2026) |
 | R8 | Not recorded here | Kept outside the repository, as section 5 says |
-| R9 | Step 1 of 3 | `docs/security/node-agent-privilege.md` (October 30). Next: the named set of capabilities, with the step 12 items |
+| R9 | Steps 1 and 2 of 3 | `docs/security/node-agent-privilege.md`; nine named capabilities in place of `privileged: true` (v1.61). Later: splitting what holds them from the parsers |
 
 Section 4's first item, confirming a tied connection's bundle, is built
 for v1.36.3 (`docs/security/v1.36.3-bundle-confirmation.md`, decided and
@@ -163,8 +163,8 @@ in the release notes, as the 24-hour runs' are.
      pod's bundle. Confirming the bundle (by the process's cgroup, or by
      the NRI plugin's word for the container) is the one an outside
      reviewer would find first.
-  2. **The accept loop's 5 s receive**, one connection at a time. Receive
-     in the forked child, or several at once.
+  2. **The accept loop's 5 s receive**, one connection at a time. Built in
+     v1.61: up to 64 side by side, each with its own 5 s.
   3. **The plugin's memory on OpenShift**, read from the 24-hour report;
      found and fixed if it grows.
 - **The node agent's privilege (R9).** v1.36.0 runs it as `privileged:
@@ -174,13 +174,11 @@ in the release notes, as the 24-hour runs' are.
   1. **The page** (written October 30, 2026): what the node agent does that
      needs each right, what the agent pods are spared, and what
      `privileged: true` gives that it does not use.
-  2. **A named set instead of `privileged: true`**: eight capabilities
-     (CAP_SYS_ADMIN, CAP_SYS_PTRACE, CAP_SYS_CHROOT, CAP_SETUID,
-     CAP_SETGID, CAP_KILL, CAP_DAC_OVERRIDE, CAP_DAC_READ_SEARCH),
-     `hostPID`, SELinux `spc_t`, and a seccomp profile of VAREK's, measured
-     on every cell of the matrix. The OpenShift security context constraint
-     then no longer allows a privileged container. A v1.37 candidate, built
-     with the step 12 items.
+  2. **A named set instead of `privileged: true`** (built in v1.61): nine
+     capabilities, each measured, the runtime's default seccomp profile,
+     `hostPID` and SELinux `spc_t`. The OpenShift security context
+     constraint no longer allows a privileged container. The one exception
+     is a node's key held in its TPM, which is a device.
   3. **Splitting what holds the rights** from the parsers and the
      decisions, scoped with the review of the trusted computing base
      (section 1, item 8).

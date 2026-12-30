@@ -20,7 +20,7 @@ image:
 runtime: cri-o
 
 # OpenShift: the node agent's service account given the use of the varek-crds
-# chart's SecurityContextConstraints (varek-node-agent: privileged, the node's
+# chart's SecurityContextConstraints (varek-node-agent: nine capabilities, the node's
 # PID namespace, host paths), and the chart's SCC for supervised pods
 openshift:
   enabled: true

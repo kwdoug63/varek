@@ -271,11 +271,13 @@ json.dump(c, open(cfg, "w"))
 PY
 }
 # an agent: NAME POLICY [OPTION...]
+# v1.61 (D1): with the capabilities the chart gives it, and no other
+CAPS="sys_admin,sys_ptrace,sys_chroot,setuid,setgid,kill,dac_read_search,setpcap,net_bind_service"
 agent() {
     local n="$1" pol="$2"
     shift 2
     mkdir -p "$B/streams-$n"
-    "$WARDEN" "$pol" --node-agent "$B/s/$n.sock" --node-streams "$B/streams-$n" --node-bundle-root "$B/bundles" "$@" \
+    setpriv --bounding-set "-all,+${CAPS//,/,+}" --inh-caps=-all "$WARDEN" "$pol" --node-agent "$B/s/$n.sock" --node-streams "$B/streams-$n" --node-bundle-root "$B/bundles" "$@" \
         > "$B/$n.log" 2>&1 &
     AGENTS="$AGENTS $!"
     for _ in $(seq 50); do [ -S "$B/s/$n.sock" ] && return 0; sleep 0.1; done
