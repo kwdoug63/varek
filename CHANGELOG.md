@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [1.59.1] - Unreleased — No container outlives its supervisor
+## [1.59.1] - 2026-12-30 — No container outlives its supervisor
 
 A security fix for VAREK on Kubernetes. The Warden's decisions, the checkers
 and the grammar (1.58) are 1.59.0's. See `RELEASE-v1.59.1.md`.
