@@ -34,6 +34,8 @@ tests/mcp_args_fuzzer
 tests/grant_fuzz_test
 tests/tables_test
 tests/grant_fuzzer
+tests/node_json_fuzz
+tests/node_json_fuzzer
 tests/time_fuzz_test
 tests/time_fuzzer
 tests/proxy_ca_test

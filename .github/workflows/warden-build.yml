@@ -195,6 +195,8 @@ jobs:
         run: make -C varek/v1_4 fuzz-grant
       - name: v1.54 the RFC 3339 readers on 1,000,000 near-times and mutated times (the procedure's and the checker's under ASan and UBSan; the audit's and the oracle's against them on 200,000)
         run: make -C varek/v1_4 fuzz-time
+      - name: v1.61 the node agent's JSON reader under ASan/UBSan, 300000 mutated documents, then compared with Python's
+        run: make -C varek/v1_4 fuzz-node-json
       - name: v1.55 the hooks front's signature check on 100,000 signed and changed cases, then 3,000 raw HTTP requests against a live front (only the well-formed, signed bodies reach its Warden)
         run: make -C varek/v1_4 fuzz-hooks-front
       - name: v1.49 hardware-backed signing keys (the run's key in a PKCS#11 token, SoftHSM2, and a TPM, swtpm; PINs from files; run_start's sign_key; --require-hardware-key; the Defense build's refusal; forgeries; the node agent's key in a device)
