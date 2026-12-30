@@ -469,7 +469,8 @@ starts side3 64 20 && [ "$MS" -gt 3000 ] && pass "all 64 places taken: a contain
 check "... each silent one ended after its own 5 s, ignored" sh -c "[ \$(grep -c 'without one descriptor and a whole state; ignored' '$B/side.log') -ge 84 ]"
 SIDEFD="$(ls /proc/$SIDE/fd | wc -l)"
 check "... none of their descriptors kept (the node agent has $SIDEFD)" [ "$SIDEFD" -lt 40 ]
-for n in side1 side2 side3; do kill -9 "$(stream side "$n" | sed 's/.*\.\([0-9]*\)\.jsonl$/\1/')"; done
+kill -TERM "$SIDE"
+for n in side1 side2 side3; do check "... container $n ended with the node agent" ended $n; done
 mkdir -m 755 "$B/open"
 "$WARDEN" "$B/p.txt" --node-agent "$B/open/x.sock" --node-streams "$B/streams" > "$B/open.log" 2>&1; orc=$?
 check "a socket in a directory others can reach: refused at the start" sh -c \
