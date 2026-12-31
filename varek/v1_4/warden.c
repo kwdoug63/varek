@@ -4549,6 +4549,13 @@ static int xproc_write(pid_t pid, int notify_fd, uint64_t id,
                        uint64_t addr, const void *buf, size_t len) {
     if (addr == 0) return -EFAULT;
     int fd = proc_openf(O_WRONLY, 0, "%d/mem", pid);
+    /* v1.61: the file is the agent's user's own (0600), and root without
+     * CAP_DAC_OVERRIDE (the node agent) may not open it to write: open it as
+     * that user. The kernel's ptrace check on it is made as before. */
+    if (fd < 0 && errno == EACCES && g_as.on && as_agent_enter() == 0) {
+        fd = proc_openf(O_WRONLY, 0, "%d/mem", pid);
+        as_agent_leave();
+    }
     if (fd < 0) return -EFAULT;
     if (!notif_id_valid(notify_fd, id)) { close(fd); return -ESRCH; }
     ssize_t n = pwrite(fd, buf, len, (off_t)addr);

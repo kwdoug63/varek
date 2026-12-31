@@ -7,6 +7,8 @@
 //   read_rootonly  /data/rootonly, which it allows, root's alone (0600):
 //                  opened as the container's user, refused
 //   write_allowed  /data/allowed for writing (a read-only rule)
+//   stat_allowed   a lookup of /data/allowed: its size, which the Warden
+//                  writes into this process's memory (v1.61)
 //   proc_self      /proc/self/status (resolved in the container's /proc)
 //   connect        127.0.0.1:9 (no connect rule)
 //   exec_again     itself (a launch after the first, launches not decided)
@@ -45,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -284,6 +287,9 @@ int main(int argc, char **argv) {
     int w = open("/data/allowed", O_WRONLY);
     printf("write_allowed: %s\n", w >= 0 ? "ok" : en(errno));
     if (w >= 0) close(w);
+    struct stat sb = {0};
+    if (stat("/data/allowed", &sb) == 0) printf("stat_allowed: ok %ld bytes\n", (long)sb.st_size);
+    else printf("stat_allowed: %s\n", en(errno));
     readf("proc_self", "/proc/self/status");
     int s = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(9) };

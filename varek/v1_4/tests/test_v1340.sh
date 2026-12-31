@@ -340,6 +340,8 @@ check "a read the policy allows" said one "read_allowed: ok allowed content"
 check "a read it does not name is refused" said one "read_denied: EACCES"
 check "a write it does not allow is refused" said one "write_allowed: EACCES"
 check "a file it allows that only root may read: refused (opened as the container's user)" said one "read_rootonly: EACCES"
+# v1.61: the answer is written into the container's memory, whose file is its user's own (0600)
+check "a lookup (stat) of a file the policy allows is answered" said one "stat_allowed: ok $(stat -c %s "$B/rootfs/data/allowed") bytes"
 check "its own /proc/self, in the container's /proc" sh -c "grep -q '^proc_self: ok Name:' '$B/one.out'"
 check "a connect with no rule is refused" said one "connect: EACCES"
 check "a second launch is refused (launches not decided)" said one "exec_again: EACCES"

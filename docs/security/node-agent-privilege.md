@@ -53,7 +53,7 @@ what the kernel requires for it.
 | Operation | Why | The kernel requires | Code |
 |---|---|---|---|
 | See the runtime and the container's processes by pid; read their `/proc` (status, namespaces, cgroup) | Tie the listener the runtime sends to the container's process (the peer's credentials, its namespaces, the first call) | the node's PID namespace (`hostPID`); CAP_SYS_PTRACE to read another user's `/proc/<pid>` entries | `warden_node.inc.c` (`node_peer_read`, `node_admit`, `node_tie`) |
-| Read the agent's memory, and write answers into it | A call's arguments (paths, addresses) are in the agent's memory; some answers are written back | CAP_SYS_PTRACE (`/proc/<pid>/mem`, ptrace access) | `warden.c` (`xproc_read_str`, `xproc_write`), `warden_exec.inc.c`, `warden_net.inc.c` |
+| Read the agent's memory, and write answers into it | A call's arguments (paths, addresses) are in the agent's memory; some answers are written back | CAP_SYS_PTRACE (`/proc/<pid>/mem`, ptrace access); to write, the file opened as its owner, the agent's user (CAP_SETUID, CAP_SETGID) | `warden.c` (`xproc_read_str`, `xproc_write`), `warden_exec.inc.c`, `warden_net.inc.c` |
 | Take one of the agent's descriptors | The egress proxy's hand-over of a decided connection | CAP_SYS_PTRACE (`pidfd_getfd`, ptrace attach access) | `warden.c` (descriptor hand-over) |
 | Enter the container's network and mount namespaces | The stub resolver and the egress proxy run in the pod's network; files are opened in the container's view | CAP_SYS_ADMIN, and CAP_SYS_CHROOT for a mount namespace (`setns` by the container init's pidfd) | `warden_node.inc.c` (`node_enter`) |
 | Open files as the agent | A file the agent opens is opened with the agent's user and groups, never root's | CAP_SETUID and CAP_SETGID (the filesystem user and groups switched, then back) | `warden_asagent.inc.c`, `warden_net.inc.c` |
@@ -103,6 +103,11 @@ only when it is privileged. With that setting, and no other, the chart keeps
   CAP_NET_BIND_SERVICE were missing, and the stub resolver set the pod's
   loopback interface up when it was up already, which takes CAP_NET_ADMIN;
   now it doesn't. CAP_DAC_OVERRIDE turned out not to be needed.
+- **What the suite missed.** The first run on real clusters found that no
+  file lookup (`stat`) was answered: the answer is written into the agent's
+  memory, and `/proc/<pid>/mem` is the agent's user's own file, which root
+  without CAP_DAC_OVERRIDE may read but not write. The Warden now opens it
+  as that user, and `test_v1340.sh` makes such a lookup.
 - **Each one.** Left out alone, CAP_KILL, CAP_SYS_CHROOT, CAP_SETUID and
   CAP_SETGID each fail between 62 and 199 checks. Without
   CAP_DAC_READ_SEARCH (and with no CAP_DAC_OVERRIDE), 79 fail. The Warden
