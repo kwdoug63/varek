@@ -1,6 +1,6 @@
 # VAREK v1.47.0 — Approvers From Your Identity Provider
 
-> **Not released as a number.** v1.47.0 was not tagged: its 24-hour soak was not run, and its work ships in v1.48.0 (`RELEASE-v1.48.0.md`), whose soak covers it (the shared soak's run F). These notes record what v1.47 built. The upgrading steps below apply when upgrading to v1.48.0 from v1.46.0.
+> **Not released as a number.** v1.47.0 was not tagged. Its 24-hour soak ran December 1 to 2, 2026, and did not pass: Ubuntu's automatic updates replaced Python during the run, and run B's builds were refused from then on (381 of 1,296 turns done). Its other runs and both pack tests passed. Its work ships in v1.48.0 (`RELEASE-v1.48.0.md`), whose soak passed and covers it (the shared soak's run F). These notes record what v1.47 built. The upgrading steps below apply when upgrading to v1.48.0 from v1.46.0.
 
 Since v1.42, a `step_up` rule could put a call to a person, but the approver was a Unix user on the run's socket, or the holder of a pinned key. v1.47 lets the company's **identity provider** say who approved, from chat and on Kubernetes:
 - **An approval is an ID token bound to one proposal.** The approver presses Approve on a Slack or Teams card and signs in at the IdP. The token's `nonce` is the digest of the run, the proposal and the grant's exact text, so it approves only the grant they were shown, once, within 300 seconds.
@@ -94,7 +94,11 @@ MIT · github.com/kwdoug63/varek
 - **The shared soak's six-minute trial,** in the release's container: `soak_check: PASS` (0.1 h, a turn every 10 s), every run's Warden 1.47.0.
   - **Run F:** 36 turns, 36 held reads approved through Slack, the relay and the stand-in IdP (p50 231 ms, p99 491 ms from the read to its approval), and 3 reads denied, refused. The records agree exactly: 39 proposals, 39 posted to the relay, 36 ending `approved` and 3 `denied`, 36 grants, each naming the IdP's subject. The approver made 36 approvals and 3 denials. Its audit passed. The relay used 28 to 29 MB, flat over the run.
   - **Runs A to E as before,** on the 1.47.0 Warden.
-- **The 24-hour soak:** to follow, on Ken's AWS instances, before the tag.
+- **The 24-hour soak did not pass,** December 1 to 2, 2026 (CST), on three AWS instances:
+  - **The shared soak** (17:15:22 to 17:17:17 the next day): `soak_check: FAIL`. Ubuntu's `unattended-upgrades` took Python 3.12 from 3.12.3-1ubuntu0.17 to 0.18 at 00:18:46, and run B's builds were refused from 00:19:27 (`PermissionError` on `python3`): 381 of its 1,296 turns of work were done. Its probes held, 48 of 48 each, and its audit passed. Runs A, C, D, E and F passed.
+  - **The sector packs on the core build:** `packloop: PASS`, 1,440 of 1,440 runs, crypto provider `default`.
+  - **The same packs on the Defense build in FIPS mode:** `packloop: PASS`, 1,440 of 1,440 runs, crypto provider `fips`.
+  - These lines come from a report read on the hosts on December 2. The raw output was not kept. Until January 1, 2027, these notes said the soak was not run.
 
 ## Known limits
 

@@ -1039,7 +1039,7 @@ below), which was not released as a number of its own. See
 
 ## [1.47.0] - not released as a number — Approvers from your identity provider
 
-v1.47.0 was not released as a number: its 24-hour soak was not run, and its work ships in v1.48.0 (see `[1.48.0]`). Below is what it built.
+v1.47.0 was not released as a number. Its 24-hour soak ran December 1 to 2, 2026, and did not pass: Ubuntu's automatic updates replaced Python during the run, and run B's builds were refused from then on (381 of 1,296 turns done). Its other runs and both pack tests passed. Its work ships in v1.48.0, whose soak passed (see `[1.48.0]`). Below is what it built.
 
 An approval from a person the company's identity provider signs in, from
 Slack or Teams, and on Kubernetes. The approval is an ID token whose nonce is
