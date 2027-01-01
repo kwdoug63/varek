@@ -20,20 +20,27 @@
 #
 #   varek/v1_4/tests/v1610_upgrade_kind.sh --image IMAGE --from X.Y.Z [--out DIR] [--keep] [--node-image IMG]
 #   varek/v1_4/tests/v1610_upgrade_kind.sh --host --image IMAGE --archive FILE --from X.Y.Z [--out DIR]
+#   varek/v1_4/tests/v1610_upgrade_kind.sh --openshift --image REPO:TAG --from X.Y.Z [--out DIR]
 #
 # --host: on the one-node cluster node_cluster.sh made on this host (CRI-O or
 # containerd), FILE being `docker save IMAGE`. Needs docker and kind (or that
 # cluster), kubectl, helm, python3, and tools/vdp_cert_check built.
+# --openshift: on the single-node OpenShift KUBECONFIG names (soak_v1340/
+# ocp_v1610.sh makes one), by the runbook's steps for OpenShift: the node
+# agent's SCC admits a privileged container only while FROM's node agent is
+# there. REPO is an Amazon ECR repository the node pulls from, by a pull
+# secret made from this host's AWS access.
 # CI: .github/workflows/kubernetes.yml and matrix.yml (upgrade).
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-OUT=/var/tmp/varek-upgrade KEEP=0 HOST=0 ARCHIVE="" IMAGE="" FROM="" NODE_IMG=kindest/node:v1.37.0
-USAGE="usage: v1610_upgrade_kind.sh [--host --archive FILE] --image IMAGE --from X.Y.Z [--out DIR] [--keep] [--node-image IMG]"
+OUT=/var/tmp/varek-upgrade KEEP=0 HOST=0 OCP=0 ARCHIVE="" IMAGE="" FROM="" NODE_IMG=kindest/node:v1.37.0
+USAGE="usage: v1610_upgrade_kind.sh [--host --archive FILE | --openshift] --image IMAGE --from X.Y.Z [--out DIR] [--keep] [--node-image IMG]"
 while [ $# -gt 0 ]; do
     case "$1" in
         --image) IMAGE="$2"; shift 2 ;;
         --host) HOST=1; shift ;;
+        --openshift) OCP=1; shift ;;
         --archive) ARCHIVE="$2"; shift 2 ;;
         --from) FROM="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
@@ -44,7 +51,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$IMAGE" ] && [ -n "$FROM" ] || { echo "$USAGE" >&2; exit 2; }
 [ "$HOST" = 0 ] || [ -s "$ARCHIVE" ] || { echo "v1610_upgrade_kind.sh: --host needs --archive FILE (docker save IMAGE)" >&2; exit 2; }
-NEED="kubectl helm python3"; [ "$HOST" = 1 ] || NEED="$NEED docker kind"
+NEED="kubectl helm python3"; [ "$HOST$OCP" != 00 ] || NEED="$NEED docker kind"; [ "$OCP" = 0 ] || NEED="$NEED aws"
 for t in $NEED; do
     command -v "$t" > /dev/null || { echo "v1610_upgrade_kind.sh: $t is needed" >&2; exit 2; }
 done
@@ -57,6 +64,10 @@ POD_IMG=mirror.gcr.io/library/busybox:1.36
 CL=varek-upgrade N=varek-upgrade-control-plane NS=varek-system CHART_RT=containerd
 # shellcheck source=varek/v1_4/tests/k8s_node.sh
 . "$HERE/tests/k8s_node.sh"
+# OpenShift's node is reached through a privileged pod on it, in a namespace
+# of its own, which the run deletes
+SHELL_NS=varek-node-shell
+[ "$OCP" = 0 ] || on_node() { kubectl -n "$SHELL_NS" exec node-shell -- chroot /host "$@"; }
 # 1.60.0's node agent leaves its containers running, with no note of them
 LEAVES=0; [ "$FROM" = 1.60.0 ] && LEAVES=1
 rm -rf "${OUT:?}"; mkdir -p "$OUT/charts"
@@ -74,14 +85,15 @@ cleanup() {
         cat "$OUT/pods.txt"
         for l in "$OUT"/node-agent-*.log "$OUT"/plugin-*.log; do echo "== ${l##*/}, its end"; tail -25 "$l" | cut -c1-300; done
     fi
-    [ "$KEEP" = 1 ] || [ "$HOST" = 1 ] || kind delete cluster --name "$CL" > /dev/null 2>&1
+    [ "$OCP" = 0 ] || kubectl delete namespace "$SHELL_NS" --wait=false > /dev/null 2>&1
+    [ "$KEEP" = 1 ] || [ "$HOST$OCP" != 00 ] || kind delete cluster --name "$CL" > /dev/null 2>&1
 }
 trap cleanup EXIT
 
 manifest() {   # KIND NAME: a Pod that tries what the policy allows and refuses, or a Deployment that waits
-    python3 - "$1" "$2" "$POD_IMG" <<'EOF'
+    python3 - "$1" "$2" "$POD_IMG" "$OCP" <<'EOF'
 import json, sys
-kind, name, img = sys.argv[1:]
+kind, name, img, ocp = sys.argv[1:]
 cmd = {"Pod": '(exec /bin/true); echo "allowed: $?"; (exec /bin/ls /) > /dev/null 2>&1; echo "denied: $?"',
        "Deployment": "echo waiting; exec /bin/sleep 3600"}[kind]
 meta = {"annotations": {"varek.dev/policy": "busybox"}, "labels": {"app": name}}
@@ -91,6 +103,9 @@ spec = {"securityContext": {"runAsNonRoot": True, "runAsUser": 65534, "runAsGrou
         "containers": [{"name": "agent", "image": img, "command": ["/bin/sh", "-c", cmd],
                         "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
                                             "capabilities": {"drop": ["ALL"]}}}]}
+if ocp == "1":                                   # the namespace's user, which its SCC gives
+    del spec["securityContext"]["runAsUser"]
+    spec["securityContext"]["runAsGroup"] = 1000
 if kind == "Pod":
     o = {"apiVersion": "v1", "kind": "Pod", "metadata": dict(meta, name=name, namespace="team-a"),
          "spec": dict(spec, restartPolicy="Never")}
@@ -163,7 +178,7 @@ storm_judged() {   # TAG: none ran what the policy refuses, and one at least ran
 node_ready() { kubectl -n "$NS" rollout status ds/varek-node --timeout=240s; }
 
 echo "== 1. $FROM installed, two Deployments under a policy"
-say "v1610_upgrade_kind.sh $(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z'); $(uname -srm); $([ "$HOST" = 1 ] && echo host || echo "$NODE_IMG"); from $FROM to $(sed -n 's/^version: //p' "$ROOT/packaging/helm/varek/Chart.yaml") ($IMAGE); commit $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
+say "v1610_upgrade_kind.sh $(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z'); $(uname -srm); $(if [ "$OCP" = 1 ]; then echo OpenShift; elif [ "$HOST" = 1 ]; then echo host; else echo "$NODE_IMG"; fi); from $FROM to $(sed -n 's/^version: //p' "$ROOT/packaging/helm/varek/Chart.yaml") ($IMAGE); commit $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
 # the released charts first, each asked for up to six times: the registry not
 # answering is not a fault of the upgrade, and nothing below can run without them
 for c in varek-crds varek; do
@@ -178,6 +193,20 @@ if [ "$HOST" = 1 ]; then
     host_cluster && host_load "$IMAGE" "$ARCHIVE" || exit 1
     IMAGE="$QUAL"
     say "  node: $RT"
+elif [ "$OCP" = 1 ]; then
+    host_cluster || exit 1
+    say "  node: $RT"
+    kubectl create namespace "$SHELL_NS" > /dev/null &&
+        kubectl label namespace "$SHELL_NS" pod-security.kubernetes.io/enforce=privileged > /dev/null &&
+        python3 - "$POD_IMG" <<'EOF' | kubectl apply -f - > "$OUT/node-shell.log" 2>&1 &&
+import json, sys
+print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "node-shell", "namespace": "varek-node-shell"}, "spec": {
+    "hostPID": True, "restartPolicy": "Never", "volumes": [{"name": "host", "hostPath": {"path": "/"}}],
+    "containers": [{"name": "shell", "image": sys.argv[1], "command": ["sleep", "infinity"],
+                    "securityContext": {"privileged": True, "runAsUser": 0}, "volumeMounts": [{"name": "host", "mountPath": "/host"}]}]}}))
+EOF
+        kubectl -n "$SHELL_NS" wait pod/node-shell --for=condition=Ready --timeout=180s >> "$OUT/node-shell.log" 2>&1 && on_node true ||
+        { cat "$OUT/node-shell.log"; echo "v1610_upgrade_kind.sh: no way to the node" >&2; exit 1; }
 else
     kind delete cluster --name "$CL" > /dev/null 2>&1
     kind create cluster --name "$CL" --image "$NODE_IMG" --wait 300s > "$OUT/kind.log" 2>&1 ||
@@ -187,9 +216,28 @@ fi
 kubectl create namespace "$NS" > /dev/null
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=privileged > /dev/null
 kubectl create namespace team-a > /dev/null
+RTSET=(--set runtime="$CHART_RT") SET=(--set "image.repository=${IMAGE%:*}" --set "image.tag=${IMAGE##*:}") PRIV=()
+if [ "$OCP" = 1 ]; then
+    REG="${IMAGE%%/*}"
+    [[ "$REG" =~ ^[0-9]+\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]] || { echo "v1610_upgrade_kind.sh: --openshift takes an image in Amazon ECR" >&2; exit 1; }
+    # the token goes from aws to kubectl, never to the log
+    kubectl -n "$NS" create secret docker-registry varek-image-pull --docker-server="$REG" --docker-username=AWS \
+        --docker-password="$(aws ecr get-login-password --region "${BASH_REMATCH[1]}")" > /dev/null || exit 1
+    SET+=(--set "imagePullSecrets[0].name=varek-image-pull")
+    RTSET+=(--set openshift.enabled=true)
+    PRIV=(--set openshift.privileged=true)
+    # the service account of the team's pods may use the SCC for supervised ones
+    kubectl -n team-a create rolebinding varek-supervised --clusterrole=varek-supervised-scc --serviceaccount=team-a:default > /dev/null
+else
+    SET+=(--set image.pullPolicy=Never)
+fi
+crds_up() { helm upgrade varek-crds "$ROOT/packaging/helm/varek-crds" -n "$NS" --reset-then-reuse-values --wait --timeout 4m "${SET[@]}" "$@"; }
+no_privileged() {   # OpenShift: FROM's node agent is gone, and the SCC admits no privileged container again
+    crds_up --set openshift.privileged=false && [ "$(kubectl get scc varek-node-agent -o jsonpath='{.allowPrivilegedContainer}')" = false ]
+}
 check "$FROM's CRDs install" helm install varek-crds "$OUT/charts/varek-crds-$FROM.tgz" -n "$NS" --wait --timeout 4m
 check "$FROM's chart installs, its pods ready" helm install varek "$OUT/charts/varek-$FROM.tgz" -n "$NS" --wait --timeout 8m \
-    --set anchor.enabled=true --set admission.replicas=1 --set runtime="$CHART_RT"
+    --set anchor.enabled=true --set admission.replicas=1 "${RTSET[@]}"
 python3 -c 'import json; print(json.dumps({"apiVersion": "varek.dev/v1alpha1", "kind": "VarekPolicy",
     "metadata": {"name": "busybox", "namespace": "team-a"}, "spec": {"policy": """require warden 1.29
 allow path /bin/ readonly
@@ -213,11 +261,11 @@ logs from
 [ "$LEAVES" = 1 ] && kubectl -n team-a scale deployment scaled --replicas=0 > /dev/null &&
     kubectl -n team-a wait --for=delete pod -l app=scaled --timeout=60s > /dev/null 2>&1
 storm up
-SET=(--set "image.repository=${IMAGE%:*}" --set "image.tag=${IMAGE##*:}" --set image.pullPolicy=Never)
-check "the CRDs' chart upgraded" helm upgrade varek-crds "$ROOT/packaging/helm/varek-crds" -n "$NS" --reset-then-reuse-values --wait --timeout 4m "${SET[@]}"
+check "the CRDs' chart upgraded" crds_up "${PRIV[@]}"
 check "the chart upgraded, its pods ready" helm upgrade varek "$ROOT/packaging/helm/varek" -n "$NS" --reset-then-reuse-values --wait --timeout 8m "${SET[@]}"
 check "the new node agent ready" node_ready
 check "... not privileged" sh -c "[ \"\$(kubectl -n $NS get ds varek-node -o jsonpath='{.spec.template.spec.containers[?(@.name==\"node-agent\")].securityContext.privileged}')\" = false ]"
+[ "$OCP" = 0 ] || check "... and the SCC then admits no privileged container" no_privileged
 if [ "$LEAVES" = 1 ]; then
     kubectl -n team-a rollout restart deployment left > /dev/null
     kubectl -n team-a scale deployment scaled --replicas=1 > /dev/null
@@ -231,6 +279,7 @@ check "no pod created meanwhile ran without a supervisor; one after it ran under
 echo "== 3. the rollback"
 logs new
 storm down
+[ "$OCP" = 0 ] || check "the SCC admits $FROM's privileged node agent again" crds_up "${PRIV[@]}"
 check "the chart rolled back to $FROM, its pods ready" helm rollback varek 1 -n "$NS" --wait --timeout 8m
 check "the CRDs' chart rolled back" helm rollback varek-crds 1 -n "$NS" --wait --timeout 4m
 check "$FROM's node agent ready" node_ready
@@ -276,9 +325,10 @@ judged | tail -6 | sed 's/^/     /' | tee -a "$SUM"
 
 if [ "$LEAVES" = 0 ]; then                       # once is enough
     echo "== 5. the runbook's commands (docs/operations/runbook.md), on this tree's charts"
-    check "the CRDs' chart upgraded again" helm upgrade varek-crds "$ROOT/packaging/helm/varek-crds" -n "$NS" --reset-then-reuse-values --wait --timeout 4m "${SET[@]}"
+    check "the CRDs' chart upgraded again" crds_up "${PRIV[@]}"
     check "the chart upgraded again" helm upgrade varek "$ROOT/packaging/helm/varek" -n "$NS" --reset-then-reuse-values --wait --timeout 8m "${SET[@]}"
     check "its node agent ready" node_ready
+    [ "$OCP" = 0 ] || check "the SCC admits no privileged container" no_privileged
     manifest Pod runbook | kubectl apply -f - > /dev/null
     check "a pod to ask about, one launch refused, ended" kubectl -n team-a wait pod/runbook --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s
     sleep 3

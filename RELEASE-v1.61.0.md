@@ -56,7 +56,7 @@ And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middl
 
 - **Nothing in what is decided.** CI holds 114 source files to v1.60.0's, comments aside: everything that decides, checks a decision or audits a record.
 - **The node agent's memory limit is 2 GiB,** from 1 GiB. A full node took 726 MiB at its most.
-- **On OpenShift,** upgrade the `varek-crds` chart first, as always. If your node key is in the node's TPM, or while an older `varek` chart is still installed, add `--set openshift.privileged=true` to it.
+- **On OpenShift,** upgrade the `varek-crds` chart first, as always. If your node key is in the node's TPM, or while an older `varek` chart is still installed, add `--set openshift.privileged=true` to it. The runbook has [the steps, with the rollback](./docs/operations/runbook.md#upgrade-and-roll-back).
 - **A node key in the node's TPM** still needs a privileged node agent, and the chart gives it one.
 
 ## Upgrading

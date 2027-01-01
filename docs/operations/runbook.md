@@ -220,6 +220,18 @@ helm rollback varek-crds REVISION -n $NS --wait
 
 Streams, node keys and policies stay as they are.
 
+**On OpenShift, between v1.61.0 and an older version.** An older node agent is privileged, and v1.61.0's security context constraint does not admit it. Three differences:
+
+- **Upgrading:** add `--set openshift.privileged=true` to the `varek-crds` command, so that the older node agent can still start until the `varek` chart is upgraded.
+- **After the upgrade:** take it away again, unless your node key is in the node's TPM.
+- **Rolling back:** give it back before you roll back the `varek` chart.
+
+<!-- ci: upgrade-test -->
+```sh
+# after the upgrade: false. Before a rollback: true
+helm upgrade varek-crds oci://ghcr.io/kwdoug63/charts/varek-crds --version $VERSION -n $NS --reset-then-reuse-values --set openshift.privileged=false --wait
+```
+
 ## Change a node's key
 
 Do this if the key may have been read by someone else, or as often as your rules say. It restarts the supervised pods on that node. Here `AGENT` is the node agent's pod, set as above.

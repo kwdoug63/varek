@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: MIT
+# v1.61's check on OpenShift, as one AWS CloudFormation stack (README.md,
+# section 3b): a host that runs ocp_v1610.sh as it starts, which makes a
+# single-node OpenShift, tests the charts on it and removes it. Nothing may
+# connect to the host from outside.
+#
+# openshift-install and ccoctl make a network, load balancers, DNS records,
+# IAM roles, a bucket and an instance: the host's role is the account's
+# administrator while the stack exists.
+#
+# DELETE THE STACK ONLY ONCE /var/tmp/v1610-ocp/CLUSTER SAYS "removed": the
+# cluster is not the stack's, and the host is what removes it.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: VAREK v1.61 on OpenShift, a check of a few hours
+Parameters:
+  Commit:
+    Type: String
+    AllowedPattern: "[0-9a-f]{40}"
+    Description: The commit of github.com/kwdoug63/varek to test
+  PullSecretName:
+    Type: String
+    Default: varek-openshift-pull-secret
+    AllowedPattern: "[A-Za-z0-9/_+=.@-]+"
+    Description: The name of the AWS Secrets Manager secret that holds the Red Hat pull secret
+  HostImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.62.0.0/24
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway }
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.62.0.0/25
+      MapPublicIpOnLaunch: true
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref Routes }
+
+  Images:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RepositoryName: !Sub "${AWS::StackName}/varek-node"
+      EmptyOnDelete: true
+
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess"]
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref HostRole] }
+  HostGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The host of the run, nothing let in
+      VpcId: !Ref Vpc
+  Host:
+    Type: AWS::EC2::Instance
+    DependsOn: [DefaultRoute, SubnetRoutes]
+    Properties:
+      ImageId: !Ref HostImage
+      InstanceType: m6i.large
+      IamInstanceProfile: !Ref HostProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref HostGroup]
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 60, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-host" }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          export HOME=/root
+          mkdir -p /var/tmp/v1610-ocp
+          git clone -q https://github.com/kwdoug63/varek /root/varek && git -C /root/varek checkout -q ${Commit} ||
+              { echo "FAILED: the repository at ${Commit}" > /var/tmp/v1610-ocp/STATUS; exit 1; }
+          systemd-run --unit=varek-ocp --setenv=HOME=/root --property=StandardOutput=append:/var/tmp/v1610-ocp/run.log \
+              --property=StandardError=append:/var/tmp/v1610-ocp/run.log /root/varek/varek/v1_4/tests/soak_v1340/ocp_v1610.sh \
+              --region ${AWS::Region} --repository ${Images.RepositoryUri} --secret ${PullSecretName}
+Outputs:
+  Host:
+    Description: The host whose /var/tmp/v1610-ocp/STATUS, CLUSTER and RESULT.txt say how the run goes
+    Value: !Ref Host

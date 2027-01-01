@@ -308,6 +308,45 @@ key `ccoctl` made (`~/ocp/ccoctl-out/serviceaccount-signer.private`):
 rm -rf /root/varek-sno /root/ocp # end
 ```
 
+## 3b. v1.61: the check on OpenShift, as one stack
+
+`ocp-v1610.yaml` is an AWS CloudFormation stack of one host, an m6i.large,
+that runs `ocp_v1610.sh` as it starts: the node image built and pushed, a
+single-node OpenShift made as section 3 does, the charts installed and the
+six-minute trial, what the node agent may do as the kernel and OpenShift say
+it, v1.60.1 upgraded to this tree and rolled back, the cluster removed. About
+three hours and $3; $5 if a check fails and nobody looks: the cluster then
+stays for a second try, and is removed 7 hours after it was begun. It needs the
+domain of section 3, 14 processors of the region's quota for standard
+on-demand instances (L-1216C47A), and room for two more VPCs and one more
+Elastic IP of five. The host's role is the account's administrator: the
+installer makes a network, DNS records and IAM roles.
+
+The Red Hat pull secret goes, by its owner's hand, into an AWS Secrets Manager
+secret named `varek-openshift-pull-secret` (plaintext, the JSON as Red Hat
+gives it). Then, in AWS CloudShell, in us-east-1, `COMMIT` being the commit to
+test:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/kwdoug63/varek/COMMIT/varek/v1_4/tests/soak_v1340/ocp-v1610.yaml # end
+aws cloudformation create-stack --stack-name varek-ocp-v1610 --template-body file://ocp-v1610.yaml --capabilities CAPABILITY_IAM --parameters ParameterKey=Commit,ParameterValue=COMMIT # end
+```
+
+How it goes, and at the end what to report (`RESULT.txt` in the two files'
+place):
+
+```sh
+aws ssm start-session --document-name AWS-StartNonInteractiveCommand --parameters 'command=["sudo cat /var/tmp/v1610-ocp/STATUS /var/tmp/v1610-ocp/CLUSTER"]' --target "$(aws cloudformation describe-stacks --stack-name varek-ocp-v1610 --query 'Stacks[0].Outputs[0].OutputValue' --output text)" # end
+```
+
+Only once `CLUSTER` says "removed, nothing of it left in the account" (the
+stack does not hold the cluster, the host removes it):
+
+```sh
+aws cloudformation delete-stack --stack-name varek-ocp-v1610 # end
+aws secretsmanager delete-secret --secret-id varek-openshift-pull-secret --force-delete-without-recovery # end
+```
+
 ## 4. Last: the host
 
 What the runs wrote is on the host alone. Keep it before the host goes,
