@@ -67,6 +67,7 @@ And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middl
 
 - **100 pods at once, and a node filled to 110:** on kind (amd64 and arm64) and CRI-O 1.35 with crun, for each release.
 - **The upgrade from v1.60.1 and its rollback:** on containerd and CRI-O, for each release on every cell of the cluster matrix.
+- **OpenShift:** single-node OpenShift 4.22.27 (CRI-O 1.35.12, amd64) on Amazon EC2, January 1, 2027. The node agent ran under its new security context constraint, which admits no privileged container, with its nine capabilities and no other. A six-minute trial passed: 5 streams, 124,208 records, each stream audited. v1.60.1 was upgraded to this version and rolled back with supervised pods running, and no pod ran without its supervisor.
 - **The start that never finished:** the two test suites in which it happened, repeated on eight machines, amd64 and arm64. Before the fix, two of the eight caught it within 67 minutes. With it, none did in 5 hours and 20 minutes each: 892 repeats, 201,592 launches.
 - **The 24-hour soak:** *to come.*
 
