@@ -169,24 +169,36 @@ AWS_PAGER="" aws ecr delete-repository --repository-name varek-node --region us-
 
 (the ECR repository after the OpenShift run, which pulls the same image).
 
-## 2b. v1.61: 100 pods at once and a full node, then the 24 hours
+## 2b. v1.61: the load test, then the 24 hours, as one stack
 
-The same as section 2 with `eks-v1610.yaml` in `eks-cluster.yaml`'s place:
-two nodes of 4 processors and 16 GiB that hold 110 pods each. About $16 for
-26 hours (the control plane $0.10/h, an m6i.xlarge $0.192/h, an m7g.xlarge
-$0.163/h, a NAT gateway $0.045/h, 2 x 60 GB gp3, the images pulled; prices of
-mid-2026, to be checked first).
+`eks-v1610.yaml` is an AWS CloudFormation stack: a cluster with an m6i.xlarge
+and an m7g.xlarge node (4 processors, 16 GiB and room for 110 pods each), and
+a host, an m6i.large, that runs `eks_v1610.sh` as it starts: the image built
+and pushed, a six-minute trial, `../v1610_scale.py` on each node (100 pods at
+once, then a full node), the 24 hours. About $17 for 28 hours (the control
+plane $0.10/h, the instances $0.192, $0.163 and $0.096/h, disks and public
+addresses; prices of mid-2026, to be checked first). It needs 10 processors of
+the region's quota for standard on-demand instances (L-1216C47A).
 
-After the six-minute trial has passed (it installs the chart), and its
-namespaces are deleted, on the host from the top of the checkout, one node
-after the other (about 20 minutes each; each must end `v1610_scale.py: PASS`):
+In AWS CloudShell, in us-east-1, `COMMIT` being the commit to test:
 
 ```sh
-for n in $(kubectl get nodes -o name | cut -d/ -f2); do python3 varek/v1_4/tests/v1610_scale.py --node $n --out /var/tmp/varek-scale-$n; done # end
+curl -fsSLO https://raw.githubusercontent.com/kwdoug63/varek/COMMIT/varek/v1_4/tests/soak_v1340/eks-v1610.yaml # end
+aws cloudformation create-stack --stack-name varek-v1610 --template-body file://eks-v1610.yaml --capabilities CAPABILITY_IAM --parameters ParameterKey=Commit,ParameterValue=COMMIT # end
 ```
 
-Its `MEASURE` lines, in `summary.txt`, are the release notes' table. Then the
-24 hours, as in section 2.
+How it goes, and at the end what to report (`RESULT.txt` in `STATUS`'s
+place):
+
+```sh
+aws ssm start-session --document-name AWS-StartNonInteractiveCommand --parameters 'command=["sudo cat /var/tmp/v1610/STATUS"]' --target "$(aws cloudformation describe-stacks --stack-name varek-v1610 --query 'Stacks[0].Outputs[0].OutputValue' --output text)" # end
+```
+
+Then remove everything:
+
+```sh
+aws cloudformation delete-stack --stack-name varek-v1610 # end
+```
 
 ## 3. OpenShift (single-node, on AWS)
 

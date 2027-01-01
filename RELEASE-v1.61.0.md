@@ -19,20 +19,26 @@ MIT · github.com/kwdoug63/varek
 
 ## Fixed
 
-- **The exporter ran out of memory with about 100 supervised pods on a node** (D6). The exporter is the container that gives each pod's records as OCSF events in its log. It took a Python interpreter for each of up to 64 pods, passed its 2 GiB limit, was killed, and began again. The new load test found it. With 110 pods it now takes about 530 MiB at its most, and it follows all of them as they run, not 64. Decisions and the signed records on the node were not affected. On an older version, set `exporter.maxFollowers` to 24.
+- **The exporter ran out of memory with about 100 supervised pods on a node** (D6). The exporter is the container that gives each pod's records as OCSF events in its log. It took a Python interpreter for each of up to 64 pods, passed its 2 GiB limit, was killed, and began again. The new load test found it. With the node filled to 110 pods it now takes 572 MiB at its most, and it follows all of them as they run, not 64. Decisions and the signed records on the node were not affected. On an older version, set `exporter.maxFollowers` to 24.
 
 ## What it costs
 
-Measured on GitHub's runners (4 processors, 16 GiB), containerd on kind and CRI-O with crun:
+Measured on GitHub's runners (4 processors, 16 GiB): kind with containerd on amd64 and arm64, and CRI-O with crun. The ranges are across those three.
 
 | | Without VAREK | With VAREK |
 |---|---|---|
-| 100 pods created at once: until all have ended | 12 to 18 s | 18 to 36 s |
-| ... from created to started, the middle pod | 4 to 8 s | 8 to 19 s |
-| The node agent's memory, no supervised pod | | 5 MiB |
-| ... for each supervised pod | | 5.4 MiB; 6.4 MiB with a rule on host names |
-| ... with the node filled to 110 pods | | about 600 MiB, 725 MiB at its most |
-| ... its processor time, that node making 40 launches a second | | 7% of one processor |
+| One pod, from asking for it to its first line (the middle of 10) | 0.14 to 0.33 s | 0.16 to 0.34 s |
+| 100 pods created at once: until all have ended | 13 to 33 s | 18 to 50 s |
+| ... from created to started, the middle pod | 5 to 18 s | 8 to 28 s |
+| The node filled to 110 pods: until all are running | 7 to 22 s | 11 to 26 s |
+
+| Memory and processor time on the node | |
+|---|---|
+| The node agent, no supervised pod | 5 MiB |
+| ... for each supervised pod | 5.4 MiB; 6.5 MiB with a rule on host names |
+| ... with the node filled to 110 pods | about 600 MiB; 726 MiB at its most |
+| ... the same, making 40 launches a second | 7 to 16% of one processor |
+| The exporter, with the node filled | about 385 MiB; 572 MiB at its most, as 110 pods end |
 
 And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middle value of 10,000):
 
@@ -48,7 +54,7 @@ And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middl
 ## What changes for a user
 
 - **Nothing in what is decided.** CI holds 115 source files to v1.60.0's, comments aside: everything that decides, checks a decision or audits a record.
-- **The node agent's memory limit is 2 GiB,** from 1 GiB. A full node took 725 MiB at its most.
+- **The node agent's memory limit is 2 GiB,** from 1 GiB. A full node took 726 MiB at its most.
 - **On OpenShift,** upgrade the `varek-crds` chart first, as always. If your node key is in the node's TPM, or while an older `varek` chart is still installed, add `--set openshift.privileged=true` to it.
 - **A node key in the node's TPM** still needs a privileged node agent, and the chart gives it one.
 
