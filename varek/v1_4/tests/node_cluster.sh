@@ -82,6 +82,18 @@ measure() {
     return 0
 }
 run() { echo "+ $*" >> "$LOG"; "$@" >> "$LOG" 2>&1; }
+# The package lists. apt-get update is content (exit 0, a warning) with a
+# repository that did not answer, and the install then finds no such package:
+# asked again until every one has. At the last, the one missing may be one
+# that is not needed here; the install says so if it is
+apt_lists() {
+    local i
+    for i in 1 2 3 4 5; do
+        run apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update && return 0
+        sleep "$((i * 10))"
+    done
+    run apt-get update
+}
 # The newest release tag of a GitHub project matching PATTERN (a sed
 # regex: vX.Y.Z), without the leading v, read with git's own protocol: the
 # matrix's first run asked GitHub's API, unauthenticated, from eight
@@ -181,7 +193,9 @@ repo() {   # NAME URL
 }
 if [ "$PM" = apt ]; then
     install -d -m 0755 /etc/apt/keyrings
-    key() { get "$1Release.key" | gpg --dearmor --yes -o "$2"; }
+    # asked for about ten minutes: on 2027-01-01 the server of CRI-O's packages
+    # answered 504 for longer than get's three retries, in seven cells
+    key() { get --retry 12 --retry-delay 30 --retry-max-time 600 "$1Release.key" | gpg --dearmor --yes -o "$2"; }
     key "$K8S_REPO" /etc/apt/keyrings/kubernetes.gpg || fail "the Kubernetes package key"
     echo "deb [signed-by=/etc/apt/keyrings/kubernetes.gpg] $K8S_REPO /" > /etc/apt/sources.list.d/kubernetes.list
 else
@@ -198,7 +212,7 @@ if [ "$RUNTIME" = crio ] && [ "$PM" = dnf ]; then
 elif [ "$RUNTIME" = crio ]; then
     key "$CRIO_REPO" /etc/apt/keyrings/cri-o.gpg || fail "the CRI-O package key ($CRIO_REPO)"
     echo "deb [signed-by=/etc/apt/keyrings/cri-o.gpg] $CRIO_REPO /" > /etc/apt/sources.list.d/cri-o.list
-    run apt-get update || fail "apt-get update"
+    apt_lists || fail "apt-get update"
     # Kubernetes pinned to the cell's minor: the first fixed run's CRI-O 1.35
     # cell got kubeadm 1.37.1 from an unpinned install
     k8s_install cri-o
@@ -245,7 +259,7 @@ EOF
     SOCK=unix:///var/run/crio/crio.sock
     measure "runtime" "CRI-O $(crio --version 2>/dev/null | grep -Eom1 '[0-9]+\.[0-9]+\.[0-9]+'), $OCI $("$ociPath" --version 2>/dev/null | head -1) ($ociPath), selinux = $SEL"
 else
-    run apt-get update || fail "apt-get update"
+    apt_lists || fail "apt-get update"
     k8s_install
     # The newest release of that minor, from the project's releases
     full="$(latest containerd/containerd "v${VERSION//./\\.}\\.[0-9]*")"
