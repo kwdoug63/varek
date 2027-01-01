@@ -59,7 +59,7 @@ CL=varek-upgrade N=varek-upgrade-control-plane NS=varek-system CHART_RT=containe
 . "$HERE/tests/k8s_node.sh"
 # 1.60.0's node agent leaves its containers running, with no note of them
 LEAVES=0; [ "$FROM" = 1.60.0 ] && LEAVES=1
-rm -rf "${OUT:?}"; mkdir -p "$OUT"
+rm -rf "${OUT:?}"; mkdir -p "$OUT/charts"
 SUM="$OUT/summary.txt" fail=0
 say() { echo "$*" | tee -a "$SUM"; }
 pass() { say "  PASS   $1"; }
