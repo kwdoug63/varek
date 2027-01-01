@@ -164,6 +164,16 @@ node_ready() { kubectl -n "$NS" rollout status ds/varek-node --timeout=240s; }
 
 echo "== 1. $FROM installed, two Deployments under a policy"
 say "v1610_upgrade_kind.sh $(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z'); $(uname -srm); $([ "$HOST" = 1 ] && echo host || echo "$NODE_IMG"); from $FROM to $(sed -n 's/^version: //p' "$ROOT/packaging/helm/varek/Chart.yaml") ($IMAGE); commit $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
+# the released charts first, each asked for up to six times: the registry not
+# answering is not a fault of the upgrade, and nothing below can run without them
+for c in varek-crds varek; do
+    got=0
+    for n in 1 2 3 4 5 6; do
+        timeout 90 helm pull "$CHARTS/$c" --version "$FROM" -d "$OUT/charts" > "$OUT/pull-$c.log" 2>&1 && { got=1; break; }
+        say "  $c $FROM not downloaded (try $n): $(tail -1 "$OUT/pull-$c.log" | cut -c1-200)"; sleep "$((n * ${PULL_WAIT:-10}))"
+    done
+    [ "$got" = 1 ] || { echo "v1610_upgrade_kind.sh: $c $FROM could not be downloaded; nothing was tested" >&2; exit 1; }
+done
 if [ "$HOST" = 1 ]; then
     host_cluster && host_load "$IMAGE" "$ARCHIVE" || exit 1
     IMAGE="$QUAL"
@@ -177,8 +187,8 @@ fi
 kubectl create namespace "$NS" > /dev/null
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=privileged > /dev/null
 kubectl create namespace team-a > /dev/null
-check "$FROM's CRDs install" helm install varek-crds "$CHARTS/varek-crds" --version "$FROM" -n "$NS" --wait --timeout 4m
-check "$FROM's chart installs, its pods ready" helm install varek "$CHARTS/varek" --version "$FROM" -n "$NS" --wait --timeout 8m \
+check "$FROM's CRDs install" helm install varek-crds "$OUT/charts/varek-crds-$FROM.tgz" -n "$NS" --wait --timeout 4m
+check "$FROM's chart installs, its pods ready" helm install varek "$OUT/charts/varek-$FROM.tgz" -n "$NS" --wait --timeout 8m \
     --set anchor.enabled=true --set admission.replicas=1 --set runtime="$CHART_RT"
 python3 -c 'import json; print(json.dumps({"apiVersion": "varek.dev/v1alpha1", "kind": "VarekPolicy",
     "metadata": {"name": "busybox", "namespace": "team-a"}, "spec": {"policy": """require warden 1.29
