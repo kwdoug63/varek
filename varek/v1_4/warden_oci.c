@@ -23,6 +23,13 @@
 //     answers each as the Warden's own filter for that policy would
 //     (wd_bpf_run on wd_filter_bpf: EPERM). runc refuses a filter whose
 //     default action notifies, so each is named;
+//   - but for one: prctl(PR_SET_VMA), which names a memory area. runc is a Go
+//     program, and between loading the filter and handing its listener over
+//     Go's runtime may map memory and name it so (from Go 1.25). Notified,
+//     that call waits for an answer from a listener nobody holds yet, and the
+//     start never ends. Where the Warden's filter names no rule for prctl
+//     (before 1.29), the kernel gives this one its answer instead, the
+//     default refusal, which Go's runtime passes over; a dry run lets it be;
 //   - the Warden kills the whole process for a call from another
 //     architecture (i386, x32); OCI's profile has no field for that action,
 //     and a runtime's filter kills only the calling thread. The launcher
@@ -46,6 +53,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -120,6 +128,22 @@ static const char *oci_op(enum scmp_compare op) {
     }
 }
 
+#ifndef PR_SET_VMA
+#define PR_SET_VMA 0x53564d41
+#endif
+/* every call of this name notified, but for prctl(PR_SET_VMA) (above) */
+static void oci_notify(FILE *f, const char *name, bool dry) {
+    if (strcmp(name, "prctl") != 0) {
+        fprintf(f, "{\"names\":[\"%s\"],\"action\":\"SCMP_ACT_NOTIFY\",\"args\":[]}", name);
+        return;
+    }
+    fprintf(f, "{\"names\":[\"prctl\"],\"action\":\"SCMP_ACT_NOTIFY\",\"args\":["
+               "{\"index\":0,\"value\":%u,\"valueTwo\":0,\"op\":\"SCMP_CMP_NE\"}]}", PR_SET_VMA);
+    if (dry)
+        fprintf(f, ",\n{\"names\":[\"prctl\"],\"action\":\"SCMP_ACT_ALLOW\",\"args\":["
+                   "{\"index\":0,\"value\":%u,\"valueTwo\":0,\"op\":\"SCMP_CMP_EQ\"}]}", PR_SET_VMA);
+}
+
 int wd_oci_filter_write(FILE *f, int flags, char *why, size_t wn) {
 #if defined(__x86_64__)
     const char *arch = "SCMP_ARCH_X86_64";
@@ -147,6 +171,12 @@ int wd_oci_filter_write(FILE *f, int flags, char *why, size_t wn) {
             free(name);
             return -1;
         }
+        if (g_rec[i].action == SCMP_ACT_NOTIFY && g_rec[i].argc == 0) {
+            oci_notify(f, name, (flags & WD_FILTER_DRY) != 0);
+            fputs(",\n", f);
+            free(name);
+            continue;
+        }
         fprintf(f, "{\"names\":[\"%s\"],\"action\":\"%s\"", name, an);
         free(name);
         if (eno) fprintf(f, ",\"errnoRet\":%u", eno);
@@ -172,7 +202,7 @@ int wd_oci_filter_write(FILE *f, int flags, char *why, size_t wn) {
         if (!name) continue;
         bool ll = false;
         for (size_t k = 0; k < sizeof kLandlock / sizeof kLandlock[0]; k++) ll |= !strcmp(name, kLandlock[k]);
-        if (!ll) fprintf(f, ",\n{\"names\":[\"%s\"],\"action\":\"SCMP_ACT_NOTIFY\",\"args\":[]}", name);
+        if (!ll) { fputs(",\n", f); oci_notify(f, name, (flags & WD_FILTER_DRY) != 0); }
         free(name);
     }
     fputs("\n]}\n", f);

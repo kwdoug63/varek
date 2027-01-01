@@ -16,7 +16,7 @@
 # passes through to the Warden (an option the node agent does not take) is
 # counted apart. The host run is also the branch's regression count.
 #
-#   sudo varek/v1_4/tests/v1340_sweep.sh [--out DIR] [--runc PATH] [--only host|node] [SUITE...]
+#   sudo varek/v1_4/tests/v1340_sweep.sh [--out DIR] [--runc PATH] [--only host|node] [--repeat MINUTES] [SUITE...]
 #
 # Needs root, runc (or RUNC), python3, overlayfs, cgroup v2 (the node run)
 # and what the suites need.
@@ -29,22 +29,28 @@
 # A single call its suite killed after 10 s or more keeps what its processes
 # were doing: DIR/node/stalls/SUITE.CALL/SECONDSs/{state.txt,agent.log,STREAM};
 # printed at the end for a suite with a difference no reason is listed for.
+# --repeat MINUTES (v1.61, D7): the node run again and again until a check
+# differs with no reason listed (the last round's logs are then the ones
+# kept) or that many minutes have passed; the host run once.
 # Exit status 1 for a difference no reason is listed for, or a suite that
 # fails on the host.
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-OUT="" RUNC="${RUNC:-}" ONLY="" SUITES=()
+OUT="" RUNC="${RUNC:-}" ONLY="" REPEAT=0 SUITES=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT="$2"; shift 2 ;;
         --runc) RUNC="$2"; shift 2 ;;
         --only) ONLY="$2"; shift 2 ;;
+        --repeat) REPEAT="$2"; shift 2 ;;
         -h|--help) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//; /^set -u/d'; exit 0 ;;
         -*) echo "v1340_sweep.sh: unknown option $1" >&2; exit 2 ;;
         *) SUITES+=("$1"); shift ;;
     esac
 done
+[[ "$REPEAT" =~ ^[0-9]+$ ]] || { echo "v1340_sweep.sh: --repeat takes minutes" >&2; exit 2; }
+[ "$REPEAT" = 0 ] || [ -z "$ONLY" ] || { echo "v1340_sweep.sh: --repeat compares with the host run: not with --only" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "v1340_sweep.sh: run as root" >&2; exit 2; }
 [ -n "$RUNC" ] || RUNC="$(command -v runc || true)"
 [ -n "$RUNC" ] && [ -x "$RUNC" ] || { echo "v1340_sweep.sh: runc is needed (RUNC)" >&2; exit 2; }
@@ -125,12 +131,15 @@ if [ "$ONLY" != host ]; then
     mount --bind / "$W/hostroot" && mount --make-private "$W/hostroot" && mount -t tmpfs -o mode=755 tmpfs "$W/ovl" ||
         { echo "v1340_sweep.sh: the host root's bind or the overlay's tmpfs did not mount" >&2; exit 1; }
     : > "$OUT/calls.jsonl"; chmod 666 "$OUT/calls.jsonl"   # a suite runs the Warden as other users too
+    END=$(( $(date +%s) + REPEAT * 60 )) ROUND=0 STARTS=0
     mkdir -p "$OUT/node/stalls"; chmod 1777 "$OUT/node/stalls"
     # the stand-in where any user (or a user namespace's root) can run it
     install -m 755 "$HERE/tests/v1340_pod.py" "$W/bin/v1340_pod.py"
     PY="$(command -v python3)"
     # the version the Warden reports, which tools/varek reads from its binary
     VER="$(grep -ao '"warden":"[0-9.]*"' "$S/warden-sweep-real" | head -1)"
+    while :; do
+    ROUND=$((ROUND + 1))
     for t in "${SUITES[@]}"; do
         # the stand-in, its settings written in (sudo, in the suites' targets, clears the environment)
         # v1.36 step 5: in Python, not sh (a shell drops variables whose names
@@ -148,6 +157,13 @@ os.execv(sys.executable, [sys.executable, "-I", "$W/bin/v1340_pod.py"] + sys.arg
 EOF
         chmod 755 "$S/warden"; touch -r "$S/warden-sweep-real" "$S/warden"
         suite node "$t"
+    done
+    [ "$REPEAT" = 0 ] && break
+    STARTS=$((STARTS + $(wc -l < "$OUT/calls.jsonl")))
+    python3 "$HERE/tests/v1340_sweep_compare.py" "$OUT" "$HERE/tests/v1340_sweep_known.txt" "${SUITES[@]}" > "$OUT/round.txt" ||
+        { say "round $ROUND differs, with no reason listed ($STARTS calls so far)"; break; }
+    [ "$(date +%s)" -lt "$END" ] || { say "$ROUND rounds, $STARTS calls: none differed"; break; }
+    : > "$OUT/calls.jsonl"; find "$OUT/node/stalls" -mindepth 1 -delete
     done
     cp "$S/warden-sweep-real" "$S/warden"
 fi

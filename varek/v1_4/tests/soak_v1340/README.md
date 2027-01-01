@@ -169,6 +169,37 @@ AWS_PAGER="" aws ecr delete-repository --repository-name varek-node --region us-
 
 (the ECR repository after the OpenShift run, which pulls the same image).
 
+## 2b. v1.61: the load test, then the 24 hours, as one stack
+
+`eks-v1610.yaml` is an AWS CloudFormation stack: a cluster with an m6i.xlarge
+and an m7g.xlarge node (4 processors, 16 GiB and room for 110 pods each), and
+a host, an m6i.large, that runs `eks_v1610.sh` as it starts: the image built
+and pushed, a six-minute trial, `../v1610_scale.py` on each node (100 pods at
+once, then a full node), the 24 hours. About $17 for 28 hours (the control
+plane $0.10/h, the instances $0.192, $0.163 and $0.096/h, disks and public
+addresses; prices of mid-2026, to be checked first). It needs 10 processors of
+the region's quota for standard on-demand instances (L-1216C47A).
+
+In AWS CloudShell, in us-east-1, `COMMIT` being the commit to test:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/kwdoug63/varek/COMMIT/varek/v1_4/tests/soak_v1340/eks-v1610.yaml # end
+aws cloudformation create-stack --stack-name varek-v1610 --template-body file://eks-v1610.yaml --capabilities CAPABILITY_IAM --parameters ParameterKey=Commit,ParameterValue=COMMIT # end
+```
+
+How it goes, and at the end what to report (`RESULT.txt` in `STATUS`'s
+place):
+
+```sh
+aws ssm start-session --document-name AWS-StartNonInteractiveCommand --parameters 'command=["sudo cat /var/tmp/v1610/STATUS"]' --target "$(aws cloudformation describe-stacks --stack-name varek-v1610 --query 'Stacks[0].Outputs[0].OutputValue' --output text)" # end
+```
+
+Then remove everything:
+
+```sh
+aws cloudformation delete-stack --stack-name varek-v1610 # end
+```
+
 ## 3. OpenShift (single-node, on AWS)
 
 Decided October 21, 2026 (D11): a single-node OpenShift on one EC2

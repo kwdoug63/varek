@@ -41,7 +41,8 @@ name: Container release
 # and arm64) and of matrix-vm.yml (SELinux enforcing, the RHEL 9 and Amazon
 # Linux 2023 hosts), each run here as a called workflow. A red cell, and the
 # tag publishes no image, chart or signature; re-run the failed jobs once
-# fixed, or tag the fix.
+# fixed, or tag the fix. v1.61: scale.yml too (100 pods at once,
+# a node filled to its 110).
 #
 # v1.36 step 11 (review): node-arm64 signs its image as soon as it pushes
 # it, as publish signs amd64's, so :<version>-arm64 is not left unsigned
@@ -65,12 +66,18 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/matrix-vm.yml
+  # v1.61 (D6): 100 pods at once and a full node
+  scale:
+    name: Scale
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scale.yml
 
   # v1.36: the node image for arm64, built and checked on the arm64 runner,
   # pushed as :<version>-arm64 and signed; publish joins it to amd64's
   node-arm64:
     name: Build, check, push and sign the node image for arm64
-    needs: [matrix, matrix-vm]
+    needs: [matrix, matrix-vm, scale]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
@@ -139,7 +146,7 @@ jobs:
 
   publish:
     name: Build, check, publish and sign the image
-    needs: [matrix, matrix-vm, node-arm64]
+    needs: [matrix, matrix-vm, scale, node-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:

@@ -164,8 +164,13 @@ credentials:
 # cluster's log collector takes (tools/varek_node_export.py)
 exporter:
   enabled: true
-  # streams followed at once (each a process); the others wait their turn
-  maxFollowers: 64
+  # streams followed at once (each a process, 1 to 4 MiB; v1.61: a fork, not
+  # an interpreter of its own of some 20 MiB); the others wait their turn. As
+  # many as the node agent supervises at once: every pod of a full node is
+  # followed as it runs
+  maxFollowers: 256
+  # ended streams audited at once (some 35 MiB each); the others wait
+  maxAudits: 4
   # each stream is audited when its run ends (tools/varek_audit.py), in one
   # pass in bounded memory (v1.36 D9: 31,960 kB at most for 1,008,566
   # records). What it holds back as it reads (records awaiting a signature,
@@ -241,9 +246,13 @@ nodeAgent:
   # not verify (the VarekPlan's spec.approval, signed by an approver the pod's
   # policy pins): the node agent's --require-approved-plan
   requireApprovedPlan: false
+  # v1.61 (D6): a supervised container takes 5 to 7 MiB here, so a node filled
+  # to 110 pods some 600 MiB, and 720 at the most measured; a policy with
+  # more to it (an inspecting proxy, credentials) takes more. Past the limit
+  # the node agent is killed, and the node's supervised containers end
   resources:
     requests: { cpu: 50m, memory: 64Mi }
-    limits: { memory: 1Gi }
+    limits: { memory: 2Gi }
   # extra arguments to the node agent (the Warden's options: --dns-server ...)
   extraArgs: []
 

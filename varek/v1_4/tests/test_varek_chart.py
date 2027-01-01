@@ -198,7 +198,8 @@ def test_the_exporters_state():
     spec = pod(render(), "DaemonSet")
     ex = ctr(spec, "exporter")
     assert host_path(spec, ex, arg(ex, "--state")) == "/var/lib/varek/export/done"
-    assert arg(ex, "--max-followers") == "64"
+    assert arg(ex, "--max-followers") == "256"
+    assert arg(ex, "--max-audits") == "4"
     assert "-m 0700 /host/socket /host/streams /host/control /host/export" in ctr(spec, "prepare", init=True)["command"][-1]
 
 
@@ -1049,9 +1050,10 @@ def test_ci_and_the_release_build_check_and_sign_the_node_image_and_the_chart():
     # v1.36 step 11: nothing is pushed until both matrices pass on the tag's commit
     assert jobs["matrix"]["uses"] == "./.github/workflows/matrix.yml"
     assert jobs["matrix-vm"]["uses"] == "./.github/workflows/matrix-vm.yml"
+    assert jobs["scale"]["uses"] == "./.github/workflows/scale.yml"      # v1.61 (D6)
     for j in ("node-arm64", "publish"):
-        assert {"matrix", "matrix-vm"} <= set(jobs[j]["needs"]), j
-    for m in ("matrix.yml", "matrix-vm.yml"):
+        assert {"matrix", "matrix-vm", "scale"} <= set(jobs[j]["needs"]), j
+    for m in ("matrix.yml", "matrix-vm.yml", "scale.yml"):
         assert "workflow_call" in yaml.safe_load(open(os.path.join(wf, m)))[True], m
     # the VM cells run once for a tag: the release's call, not their own trigger too
     assert "push" not in yaml.safe_load(open(os.path.join(wf, "matrix-vm.yml")))[True]

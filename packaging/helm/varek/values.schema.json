@@ -243,6 +243,10 @@
         "maxFollowers": {
           "type": "number"
         },
+        "maxAudits": {
+          "type": "integer",
+          "minimum": 1
+        },
         "scratchSize": {
           "type": "string"
         },

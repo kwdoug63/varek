@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: MIT
+# v1.61 (D6, D11): the whole of the Amazon EKS run as one AWS CloudFormation
+# stack (README.md, section 2b): a cluster with an amd64 node and a Graviton
+# one, each of 4 processors, 16 GiB and room for 110 pods, and a host that
+# runs eks_v1610.sh: the node image built and pushed, a six-minute trial, 100
+# pods at once and a full node on each, then the 24 hours. Creating the stack
+# starts all of it; deleting the stack removes all of it.
+#
+# The nodes are in public subnets (no NAT gateway to pay for); nothing may
+# connect to them or the host from outside (no rule lets it in). The host's
+# role may push the one image repository, read the one cluster, and administer
+# it from inside; it has no other right in the account.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: VAREK v1.61 on Amazon EKS, the load test and the 24-hour run
+Parameters:
+  Commit:
+    Type: String
+    AllowedPattern: "[0-9a-f]{40}"
+    Description: The commit of github.com/kwdoug63/varek to test
+  Hours:
+    Type: String
+    Default: "24"
+    AllowedPattern: "[0-9]+(\\.[0-9]+)?"
+  KubernetesVersion:
+    Type: String
+    Default: "1.35"
+  HostImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.61.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway }
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway }
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.61.0.0/18
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.61.64.0/18
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+  RoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetA, RouteTableId: !Ref Routes }
+  RoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetB, RouteTableId: !Ref Routes }
+
+  ClusterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: eks.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSClusterPolicy"]
+  Cluster:
+    Type: AWS::EKS::Cluster
+    DependsOn: [DefaultRoute, RoutesA, RoutesB]
+    Properties:
+      Name: !Ref AWS::StackName
+      Version: !Ref KubernetesVersion
+      RoleArn: !GetAtt ClusterRole.Arn
+      UpgradePolicy: { SupportType: STANDARD }
+      BootstrapSelfManagedAddons: false
+      AccessConfig: { AuthenticationMode: API, BootstrapClusterCreatorAdminPermissions: false }
+      ResourcesVpcConfig:
+        SubnetIds: [!Ref SubnetA, !Ref SubnetB]
+        EndpointPublicAccess: true
+        EndpointPrivateAccess: true
+  # an Amazon EKS node holds as many pods as its network cards have addresses
+  # (58 for these) unless the network plugin gives it address prefixes
+  Cni:
+    Type: AWS::EKS::Addon
+    Properties:
+      ClusterName: !Ref Cluster
+      AddonName: vpc-cni
+      ConfigurationValues: '{"env":{"ENABLE_PREFIX_DELEGATION":"true","WARM_PREFIX_TARGET":"1"}}'
+  KubeProxy:
+    Type: AWS::EKS::Addon
+    Properties: { ClusterName: !Ref Cluster, AddonName: kube-proxy }
+  CoreDns:
+    Type: AWS::EKS::Addon
+    DependsOn: [NodesAmd64, NodesArm64]
+    Properties: { ClusterName: !Ref Cluster, AddonName: coredns }
+
+  NodeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
+  NodeTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: { VolumeSize: 60, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+        MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 2 }
+        UserData:
+          Fn::Base64: |
+            MIME-Version: 1.0
+            Content-Type: multipart/mixed; boundary="varek"
+
+            --varek
+            Content-Type: application/node.eks.aws
+
+            apiVersion: node.eks.aws/v1alpha1
+            kind: NodeConfig
+            spec:
+              kubelet:
+                config:
+                  maxPods: 110
+
+            --varek--
+  NodesAmd64:
+    Type: AWS::EKS::Nodegroup
+    DependsOn: [Cni, KubeProxy]
+    Properties:
+      ClusterName: !Ref Cluster
+      NodeRole: !GetAtt NodeRole.Arn
+      Subnets: [!Ref SubnetA, !Ref SubnetB]
+      AmiType: AL2023_x86_64_STANDARD
+      InstanceTypes: [m6i.xlarge]
+      ScalingConfig: { MinSize: 1, DesiredSize: 1, MaxSize: 1 }
+      LaunchTemplate: { Id: !Ref NodeTemplate, Version: !GetAtt NodeTemplate.LatestVersionNumber }
+  NodesArm64:
+    Type: AWS::EKS::Nodegroup
+    DependsOn: [Cni, KubeProxy]
+    Properties:
+      ClusterName: !Ref Cluster
+      NodeRole: !GetAtt NodeRole.Arn
+      Subnets: [!Ref SubnetA, !Ref SubnetB]
+      AmiType: AL2023_ARM_64_STANDARD
+      InstanceTypes: [m7g.xlarge]
+      ScalingConfig: { MinSize: 1, DesiredSize: 1, MaxSize: 1 }
+      LaunchTemplate: { Id: !Ref NodeTemplate, Version: !GetAtt NodeTemplate.LatestVersionNumber }
+
+  Images:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RepositoryName: !Sub "${AWS::StackName}/varek-node"
+      EmptyOnDelete: true
+
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"]
+      Policies:
+        - PolicyName: the-run
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: "ecr:GetAuthorizationToken", Resource: "*" }
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !GetAtt Images.Arn
+              - Effect: Allow
+                Action: eks:DescribeCluster
+                Resource: !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${AWS::StackName}"
+  HostAccess:
+    Type: AWS::EKS::AccessEntry
+    Properties:
+      ClusterName: !Ref Cluster
+      PrincipalArn: !GetAtt HostRole.Arn
+      AccessPolicies:
+        - PolicyArn: !Sub "arn:${AWS::Partition}:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          AccessScope: { Type: cluster }
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref HostRole] }
+  HostGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The host of the run, nothing let in
+      VpcId: !Ref Vpc
+  Host:
+    Type: AWS::EC2::Instance
+    DependsOn: [DefaultRoute, RoutesA]
+    Properties:
+      ImageId: !Ref HostImage
+      InstanceType: m6i.large
+      IamInstanceProfile: !Ref HostProfile
+      SubnetId: !Ref SubnetA
+      SecurityGroupIds: [!Ref HostGroup]
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 80, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-host" }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          export HOME=/root
+          mkdir -p /var/tmp/v1610
+          git clone -q https://github.com/kwdoug63/varek /root/varek && git -C /root/varek checkout -q ${Commit} ||
+              { echo "FAILED: the repository at ${Commit}" > /var/tmp/v1610/STATUS; exit 1; }
+          systemd-run --unit=varek-v1610 --setenv=HOME=/root --property=StandardOutput=append:/var/tmp/v1610/run.log \
+              --property=StandardError=append:/var/tmp/v1610/run.log /root/varek/varek/v1_4/tests/soak_v1340/eks_v1610.sh \
+              --cluster ${AWS::StackName} --region ${AWS::Region} --repository ${Images.RepositoryUri} --hours ${Hours}
+Outputs:
+  Host:
+    Description: The host whose /var/tmp/v1610/STATUS and RESULT.txt say how the run goes
+    Value: !Ref Host

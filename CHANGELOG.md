@@ -7,6 +7,54 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.61.0] - Unreleased — VAREK on Kubernetes, ready for production
+
+What VAREK decides, its certificates, the checkers and the grammar (1.60) are
+1.60.0's. See `RELEASE-v1.61.0.md` and
+`docs/security/v1.61-production-readiness.md`.
+
+### Changed
+
+- The node agent runs with nine named capabilities and the runtime's default
+  seccomp profile, in place of `privileged: true` (D1, D2). With its key in
+  the node's TPM it is still privileged. `docs/security/node-agent-privilege.md`
+  says what each capability is for.
+- It reads the runtime's connections side by side, up to 64, so that a slow
+  one delays no other container (D3).
+- The node agent's memory limit is 2 GiB, from 1: a node filled to 110 pods
+  took 720 MiB at its most (D6).
+- On OpenShift, the `varek-crds` chart's security context constraint admits no
+  privileged container unless `openshift.privileged=true`.
+
+### Fixed
+
+- With some 100 supervised pods on a node, the exporter could pass its 2 GiB
+  memory limit, be killed and begin again. It followed 64 streams, each in an
+  interpreter of its own, and audited as many at once. Now each follower is a
+  fork of it, 4 audits run at once, and it follows up to 256 streams, so every
+  pod of a full node as it runs. 110 streams: 527 MiB at the most, from 3,476.
+  What a policy decides and the signed streams were not affected. Before
+  1.61.0, set `exporter.maxFollowers` to 24 (D6).
+- Under a policy before grammar 1.29, a pod's start could rarely never end.
+  Go's runtime, in `runc`, may name a memory area (`prctl(PR_SET_VMA)`, from
+  Go 1.25) after `runc` has loaded the pod's filter and before it has handed
+  the filter's listener to the node agent; the filter notified the call, and
+  nobody was there to answer. The kernel now gives the same refusal itself. A
+  dry run lets the call be. Filters from grammar 1.29 admitted it already and
+  are unchanged (D7).
+
+### Added
+
+- `docs/operations/runbook.md`, its commands run in CI, and
+  `docs/operations/limits.md` (D8).
+- An overhead table in the release notes, measured the same way each release.
+- Tests: 100 supervised pods at once and a node filled to 110, for each
+  release (D6); the last release's charts upgraded and rolled back, on
+  containerd and CRI-O (D5); the node agent's JSON reader fuzzed (D9); the two
+  suites in which a start has hung, repeated on request (D7).
+- `tests/same_decisions.py`: CI holds what decides and what checks to
+  v1.60.0's code (D11).
+
 ## [1.60.1] - 2026-12-30 — No container outlives its supervisor
 
 A security fix for VAREK on Kubernetes. The Warden's decisions, the checkers

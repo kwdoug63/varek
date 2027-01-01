@@ -1,6 +1,6 @@
 # VAREK — Threat Model
 
-Version: current as of v1.60.0 (released December 2026) · MIT · github.com/kwdoug63/varek
+Version: current as of v1.61.0 (released January 2027) · MIT · github.com/kwdoug63/varek
 
 This document states what VAREK defends, against whom, and what it explicitly
 does not defend. It is deliberately conservative: where a guarantee is
@@ -156,8 +156,9 @@ bounds, fails closed). The runtime proceeds only on a provable SATISFIED.
   went in.
 - **Trust boundary 17 (v1.34.0; v1.36.3):** a Kubernetes node and the
   cluster's control plane. The node agent (one Warden per node, a
-  DaemonSet) is privileged on the node, as Falco or Tetragon are; the
-  node's root, its kernel, its container runtime (containerd or CRI-O,
+  DaemonSet) is trusted as the node's root is, as Falco or Tetragon are
+  (from v1.61.0 with nine named capabilities, not all of them: what each
+  is for is in `docs/security/node-agent-privilege.md`); the node's root, its kernel, its container runtime (containerd or CRI-O,
   with runc or crun) and the kubelet are trusted as a host's kernel is.
   The filter a supervised container runs under is the one the runtime's
   spec names, set by VAREK's NRI plugin; the node agent cannot read it
@@ -1552,7 +1553,8 @@ are claimed as solved.
     refuses a policy the Warden does not load; it does not judge one that
     loads.
   - *The chart's namespace is the node's* (step 6). The node agent is
-    privileged, in the node's PID namespace, with host paths, so whoever
+    in the node's PID namespace, with host paths and nine capabilities
+    (v1.61.0; privileged before), so whoever
     may create pods in the chart's namespace, change its DaemonSet, or use
     its OpenShift security context constraint is root on every node.
     Whoever may write the node's policy directory, or the Secret holding

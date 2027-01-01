@@ -1,0 +1,68 @@
+name: Hang hunt
+
+# v1.61 (D7, docs/security/v1.61-production-readiness.md): in CI, a start
+# under the node agent has hung until its suite's limit, twice in two months,
+# in test-v1270 and in test-v1281, on GitHub's own runners and nowhere else.
+# This repeats those two suites under the node agent there until a start
+# hangs or the time is up (varek/v1_4/tests/v1340_sweep.sh --repeat): a job
+# that fails has found one, and its log says what each of its processes was
+# doing (v1340_pod.py's snapshots). Started by hand, or for a pull request
+# given the label `hang-hunt`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long each runner repeats the suites (at most 320)"
+        default: "320"
+      suites:
+        description: "The suites"
+        default: "test-v1270 test-v1281"
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    name: Starts under the node agent, repeated (${{ matrix.runner }}, ${{ matrix.n }})
+    if: github.event_name != 'pull_request' || github.event.label.name == 'hang-hunt'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        n: [1, 2, 3, 4]
+    env:
+      MINUTES: ${{ inputs.minutes || '320' }}
+      SUITES: ${{ inputs.suites || 'test-v1270 test-v1281' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies (as kubernetes.yml's sweep)
+        timeout-minutes: 15
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y build-essential libseccomp-dev libssl-dev openjdk-21-jdk-headless musl-tools
+          sudo apt-get install -y --no-install-recommends squid python3-cryptography
+          python3 -m pip install --break-system-packages --ignore-installed --require-hashes -r varek/v1_4/tools/requirements-ci.txt
+      - name: The suites, again and again
+        run: |
+          uname -srm; runc --version | head -1
+          [[ "$MINUTES" =~ ^[0-9]{1,3}$ ]] && [ "$MINUTES" -le 320 ] || { echo "minutes: 1 to 320"; exit 2; }
+          read -ra suites <<< "$SUITES"
+          for s in "${suites[@]}"; do [[ "$s" =~ ^test-v[0-9]+$ ]] || { echo "not a suite: $s"; exit 2; }; done
+          sudo varek/v1_4/tests/v1340_sweep.sh --out "$RUNNER_TEMP/sweep" --repeat "$MINUTES" "${suites[@]}"
+      - name: Keep the sweep's logs
+        if: always()
+        run: sudo chmod -R a+rX "$RUNNER_TEMP/sweep" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: hang-hunt-${{ matrix.runner }}-${{ matrix.n }}
+          path: ${{ runner.temp }}/sweep

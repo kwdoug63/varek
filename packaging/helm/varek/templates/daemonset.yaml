@@ -389,6 +389,8 @@ spec:
             - {{ .Values.node.exportState }}/done
             - --max-followers
             - {{ .Values.exporter.maxFollowers | quote }}
+            - --max-audits
+            - {{ .Values.exporter.maxAudits | default 4 | quote }}
             {{- if .Values.signing.secretName }}
             - --pubkey
             - /etc/varek/node.key.pub
