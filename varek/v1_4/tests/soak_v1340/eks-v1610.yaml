@@ -215,9 +215,19 @@ Resources:
     Properties:
       GroupDescription: The host of the run, nothing let in
       VpcId: !Ref Vpc
+  # inside the VPC the cluster's name is its private address, which its
+  # security group lets only its nodes reach
+  HostToCluster:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !GetAtt Cluster.ClusterSecurityGroupId
+      SourceSecurityGroupId: !Ref HostGroup
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
   Host:
     Type: AWS::EC2::Instance
-    DependsOn: [DefaultRoute, RoutesA]
+    DependsOn: [DefaultRoute, RoutesA, HostToCluster]
     Properties:
       ImageId: !Ref HostImage
       InstanceType: m6i.large

@@ -67,6 +67,7 @@ And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middl
 
 - **100 pods at once, and a node filled to 110:** on kind (amd64 and arm64) and CRI-O 1.35 with crun, for each release.
 - **The upgrade from v1.60.1 and its rollback:** on containerd and CRI-O, for each release on every cell of the cluster matrix.
+- **The start that never finished:** the two test suites in which it happened, repeated on eight machines, amd64 and arm64. Before the fix, two of the eight caught it within 67 minutes. With it, none did in 5 hours and 20 minutes each: 892 repeats, 201,592 launches.
 - **The 24-hour soak:** *to come.*
 
 ## Known limits

@@ -84,12 +84,17 @@ again 2 30 docker buildx build --builder varek --platform linux/amd64,linux/arm6
 DIGEST="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$W/image.json")" || die "the image's digest"
 
 status "4 of 7: the cluster's two nodes"
+limit=$((SECONDS + 1800))
 ready() {
     aws eks update-kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" > /dev/null 2>&1 &&
-        [ "$(kubectl get nodes --no-headers 2>/dev/null | grep -cw Ready)" = 2 ] &&
-        kubectl -n kube-system rollout status deployment/coredns --timeout=10s > /dev/null 2>&1
+        [ "$(kubectl --request-timeout=10s get nodes --no-headers 2>"$W/kubectl.err" | grep -cw Ready)" = 2 ] &&
+        kubectl --request-timeout=15s -n kube-system rollout status deployment/coredns --timeout=10s > /dev/null 2>&1
 }
-again 120 30 ready || die "the cluster and its two nodes were not ready in an hour"
+# by the clock: a cluster that cannot be reached costs each try its time limit
+until ready; do
+    [ "$SECONDS" -lt "$limit" ] || { tail -3 "$W/kubectl.err"; die "the cluster and its two nodes were not ready in half an hour"; }
+    sleep 15
+done
 kubectl get nodes -L kubernetes.io/arch -o wide
 kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" holds "}{.status.allocatable.pods}{" pods\n"}{end}'
 

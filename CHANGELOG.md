@@ -65,6 +65,7 @@ and the grammar (1.60) are 1.60.0's. See `RELEASE-v1.60.1.md`.
 - A container kept running when the node agent and its supervisors ended
   together. The calls VAREK decides failed, but files and connections already
   open stayed usable, unrecorded. Affects 1.34.0 to 1.60.0 on Kubernetes.
+  Advisory GHSA-fc63-f724-8gch (High).
 
 ### Changed
 
@@ -123,6 +124,7 @@ and the grammar (1.58) are 1.59.0's. See `RELEASE-v1.59.1.md`.
 - A container kept running when the node agent and its supervisors ended
   together. The calls VAREK decides failed, but files and connections already
   open stayed usable, unrecorded. Affects 1.34.0 to 1.59.0 on Kubernetes.
+  Advisory GHSA-fc63-f724-8gch (High).
 
 ### Changed
 

@@ -12,7 +12,7 @@ MIT · github.com/kwdoug63/varek
 
 **What such a container could do.** No call VAREK decides was allowed: opening a file, connecting and launching a program all failed. But it could still compute, and still use files and connections it already had open. Nothing recorded that use, and no approval's expiry or revocation reached it.
 
-**Affected:** v1.34.0 to v1.60.0, on Kubernetes with the Helm chart. **Fixed in:** v1.59.1 and v1.60.1. **Severity:** High.
+**Affected:** v1.34.0 to v1.60.0, on Kubernetes with the Helm chart. **Fixed in:** v1.59.1 and v1.60.1. **Severity:** High. **Advisory:** [GHSA-fc63-f724-8gch](https://github.com/kwdoug63/varek/security/advisories/GHSA-fc63-f724-8gch).
 
 **Found by** VAREK's own testing. No report of its use is known.
 
