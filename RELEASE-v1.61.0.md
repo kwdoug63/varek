@@ -20,6 +20,7 @@ MIT · github.com/kwdoug63/varek
 ## Fixed
 
 - **The exporter ran out of memory with about 100 supervised pods on a node** (D6). The exporter is the container that gives each pod's records as OCSF events in its log. It took a Python interpreter for each of up to 64 pods, passed its 2 GiB limit, was killed, and began again. The new load test found it. With the node filled to 110 pods it now takes 572 MiB at its most, and it follows all of them as they run, not 64. Decisions and the signed records on the node were not affected. On an older version, set `exporter.maxFollowers` to 24.
+- **A start that never finished** (D7). Rarely, a supervised container did not finish starting, and its pod stayed at `ContainerCreating`. It happened only under a policy written before grammar 1.29 (`require warden` with a lower number, or none), on a node whose `runc` was built with Go 1.25 or later. While starting a container, `runc` could make a call that waited for the node agent's answer before it had told the node agent where to listen. The kernel now answers that call itself. Nothing ran unsupervised. On an older version, delete the pod so that it starts again.
 
 ## What it costs
 
@@ -53,7 +54,7 @@ And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middl
 
 ## What changes for a user
 
-- **Nothing in what is decided.** CI holds 115 source files to v1.60.0's, comments aside: everything that decides, checks a decision or audits a record.
+- **Nothing in what is decided.** CI holds 114 source files to v1.60.0's, comments aside: everything that decides, checks a decision or audits a record.
 - **The node agent's memory limit is 2 GiB,** from 1 GiB. A full node took 726 MiB at its most.
 - **On OpenShift,** upgrade the `varek-crds` chart first, as always. If your node key is in the node's TPM, or while an older `varek` chart is still installed, add `--set openshift.privileged=true` to it.
 - **A node key in the node's TPM** still needs a privileged node agent, and the chart gives it one.
@@ -70,7 +71,6 @@ And one call, by `varek bench` on a host with 4 processors at 2.1 GHz (the middl
 
 ## Known limits
 
-- **An unexplained hang.** Twice in CI, a container's start under the node agent never finished. About 18,700 starts made to reproduce it all did. The runbook says what to save if you see one.
 - **While the webhook is down, no new pod starts** outside `kube-system` and VAREK's namespace, unless you set `admission.failurePolicy` to `Ignore`. The runbook has an emergency step.
 - **Not reviewed by an outside security firm,** and no production pilot has finished.
 - Everything else is on [the limits page](./docs/operations/limits.md).

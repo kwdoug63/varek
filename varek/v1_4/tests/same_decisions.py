@@ -10,7 +10,7 @@ with its comments taken out and its spaces made one, of the audit, and of the
 data they read. This holds the checkout to it. Allowed to differ:
 
   - the release's own number (VDP_WARDEN_REL_MINOR, VDP_WARDEN_PATCH);
-  - NODE, the files that are the node agent, and the two others that changed
+  - NODE, the files that are the node agent, and the three others that changed
     with it, each with why. Their decisions are asked of the same procedure.
 
     same_decisions.py            check (exit 1, naming what differs)
@@ -36,6 +36,8 @@ NODE = {
     "varek/v1_4/node_json.c": "its reader of the runtime's JSON, now a file of its own to be fuzzed",
     "varek/v1_4/node_json.h": "the same",
     "varek/v1_4/warden.c": "under the node agent, a file's facts are written to the agent as the agent's own user",
+    "varek/v1_4/warden_oci.c": "a pod's filter, as the runtime is given it: before grammar 1.29 the kernel refuses "
+                                "prctl(PR_SET_VMA) itself, where the node agent did (the start that never ended, D7)",
     "varek/v1_4/warden_stub.inc.c": "a pod's loopback, up already, is left as it is (the node agent has no CAP_NET_ADMIN)",
 }
 AUDIT = "varek/v1_4/tools/varek_audit.py"

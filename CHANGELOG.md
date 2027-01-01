@@ -35,6 +35,13 @@ What VAREK decides, its certificates, the checkers and the grammar (1.60) are
   pod of a full node as it runs. 110 streams: 527 MiB at the most, from 3,476.
   What a policy decides and the signed streams were not affected. Before
   1.61.0, set `exporter.maxFollowers` to 24 (D6).
+- Under a policy before grammar 1.29, a pod's start could rarely never end.
+  Go's runtime, in `runc`, may name a memory area (`prctl(PR_SET_VMA)`, from
+  Go 1.25) after `runc` has loaded the pod's filter and before it has handed
+  the filter's listener to the node agent; the filter notified the call, and
+  nobody was there to answer. The kernel now gives the same refusal itself. A
+  dry run lets the call be. Filters from grammar 1.29 admitted it already and
+  are unchanged (D7).
 
 ### Added
 

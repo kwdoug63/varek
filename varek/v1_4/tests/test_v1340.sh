@@ -646,6 +646,13 @@ sys.exit(0 if a["syscalls"] == b["syscalls"][:n] and a["defaultAction"] == b["de
 PY
     check "... before 1.29, fstatfs among them (runc's last steps call it; the Warden's filter admits it from 1.29)" python3 -c \
         'import json, sys; sys.exit(0 if {"names": ["fstatfs"], "action": "SCMP_ACT_NOTIFY", "args": []} in json.load(open(sys.argv[1]))["syscalls"] else 1)' "$B/f/plain.json"
+    # v1.61 (D7): the start that never ended. Go's runtime, in runc, may name a
+    # memory area between loading the filter and handing its listener over
+    "$WARDEN" "$P/plain.policy" --oci-filter --dry-run > "$B/f/plain-dry.json" 2>/dev/null
+    for f in "plain refused" "plain-dry allowed"; do
+        check "... and prctl(PR_SET_VMA) before 1.29, with a listener nobody reads yet: ${f#* } at once, not waited for (${f% *})" \
+            timeout 20 python3 "$HERE/tests/v1610_vma_name.py" "$B/f/${f% *}.json" "${f#* }"
+    done
     if gcc -O2 -I"$HERE" -o "$B/bpfrun" "$HERE/tests/v1340_bpf_run.c" "$HERE/warden_oci.c" -lseccomp 2>/dev/null; then
         check "the node agent's BPF interpreter answers as step 1's, on the Warden's filter (before 1.29 and from it)" sh -c \
             "python3 '$HERE/tests/v1340_bpf_check.py' '$B/bpfrun' 0 '$B' && python3 '$HERE/tests/v1340_bpf_check.py' '$B/bpfrun' 1 '$B'"

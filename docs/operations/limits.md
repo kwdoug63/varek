@@ -44,7 +44,6 @@ The limits that matter when you decide whether, where and how to use VAREK, in o
 - **A flow policy counts per node,** not across the cluster. ([v1.36](../../RELEASE-v1.36.0.md))
 - **A pod's other containers share its network,** and can reach the agent's name server and the addresses it connects to. ([v1.34](../../RELEASE-v1.34.0.md))
 - **VAREK never deletes its records.** Copying them off the node, and the disk they take, are yours.
-- **An unexplained hang.** Twice in CI, a container's start under the node agent never finished. About 18,700 starts made to reproduce it all did, and we have not found the cause. ([what to do](./runbook.md#a-pod-is-refused-or-does-not-start))
 
 ## Assistants that run somewhere else
 

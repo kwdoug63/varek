@@ -86,7 +86,7 @@ kubectl -n $NS logs $AGENT -c node-agent | grep -E 'refused|listening|ended' | t
 | `node agent: a connection refused: ...` | The node agent could not tie a start to its container | The kubelet tries again if `restartPolicy` allows. If it goes on, please report it |
 | `256 containers supervised already` | The node is at the node agent's limit | Move pods to another node |
 
-**A hang.** In CI, a start has twice waited without end, for a reason we do not know. If a pod stays at `ContainerCreating` or runs without printing anything, and none of the above explains it, save the two logs above and the pod's description, then delete the pod.
+**A hang.** Before v1.61.0, a start could rarely wait without end, under a policy written before grammar 1.29. Delete the pod, and upgrade. From v1.61.0, if a pod stays at `ContainerCreating` or runs without printing anything, and none of the above explains it, save the two logs above and the pod's description, delete the pod, and please report it.
 
 ## A call is refused
 
