@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Language](https://img.shields.io/badge/language-v1.0%20stable-blue.svg)](https://github.com/kwdoug63/varek/releases)
-[![Runtime](https://img.shields.io/badge/runtime-v1.60.1-green.svg)](https://github.com/kwdoug63/varek/releases)
+[![Runtime](https://img.shields.io/badge/runtime-v1.61.0-green.svg)](https://github.com/kwdoug63/varek/releases)
 [![Verdict](https://img.shields.io/badge/verdict-SATISFIED%20%7C%20UNSATISFIED%20%7C%20UNKNOWN-7a5cff.svg)](#the-verdict-model)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16965/badge)](https://www.bestpractices.dev/projects/16965)
@@ -71,7 +71,7 @@ VAREK has two layers, developed in sequence:
 
 1. **The Warden runtime** — the verification and enforcement layer. It is where
    active development lives and where the verification thesis above is realized.
-   **Current release: v1.60.1.**
+   **Current release: v1.61.0.**
 2. **VAREK the language** — a statically-typed, LLVM-compiled language for AI/ML
    pipelines, where unsafe operations are not expressible in the first place.
    **Stable at v1.0.**
@@ -138,6 +138,7 @@ The runtime line has progressed well beyond simple syscall containment:
   "Never requires a human" becomes certified rather than hoped. Since v1.18.0 the
   Warden runs it on the `--flow-policy` at startup and refuses to start if it
   fails.
+- **v1.61.0 — VAREK on Kubernetes, ready for production.** The node agent no longer runs as `privileged: true`. It names the nine capabilities it uses, each with why, and takes the runtime's default seccomp profile. It reads the runtime's connections side by side, so a slow one no longer holds up the node. Each release now creates 100 supervised pods at once, fills a node to its 110, and upgrades the last release's charts and rolls them back, before anything is published. Operators get a [runbook](./docs/operations/runbook.md) whose commands CI runs, one [page of limits](./docs/operations/limits.md), and a table of what VAREK costs. What VAREK decides, its certificates and the grammar are 1.60.0's ([release notes](./RELEASE-v1.61.0.md), [design](./docs/security/v1.61-production-readiness.md)).
 - **v1.60.1 — No container outlives its supervisor (a security patch release of v1.60.0).** On Kubernetes, a container kept running when the node agent and its supervisors ended together. The calls VAREK decides failed, but files and connections already open stayed usable, unrecorded. Stopping the node agent now ends its containers first, each stream closed and signed, and a node agent that starts ends any container left behind. Supervised pods restart in an upgrade ([release notes](./RELEASE-v1.60.1.md)).
 - **v1.60.0 — The calls Google's Agent Gateway asks about.** Agent Gateway is the point in Google Cloud that an agent's outbound calls pass through. With `hook agent-gateway gateway=NAME`, it asks VAREK about each call an Agent Runtime agent makes to the policy's MCP servers. `varek-extproc`, a small Go service, holds each request until all of it has come, and `warden POLICY --decide-hooks SOCKET` decides it as a local agent's gateway call, arguments included. The gateway sends on exactly the bytes VAREK decided, and a refused call never reaches the server. Until the Warden has said yes, every way out is an error, so nothing goes through when VAREK is down. Nothing changes in the agent or the server, and VAREK holds no credential of theirs. Each record names the agent, from a header Google signs. `varek hooks check --platform agent-gateway` writes the two files Google Cloud imports. Google's Identity-Aware Proxy has to cover every other destination. See [`RELEASE-v1.60.0.md`](./RELEASE-v1.60.0.md) and [`docs/install/agent-gateway.md`](./docs/install/agent-gateway.md).
 - **v1.59.0 — A data feed and a parser for Google Security Operations.** Many security teams take logs in only through a feed. `varek export --format secops-feed` sends a run's OCSF events to a webhook feed in the organization's own Google SecOps instance, and `--format secops --secops-content raw` sends the same lines through `logs:import` with a Google Cloud identity and no key to keep. Google then holds each event as VAREK wrote it, and a parser in this repository (`integrations/secops/parser`) turns it into the UDM event that `varek export --format secops` already sends, so the five detection rules and the dashboard read both. `varek secops setup` asks for the feed's address and keys without showing the keys, and offers a test event. Google's own engine ran the parser on 184 sample events, and its answers are kept with it for the tests. An export with `--follow` no longer holds events back behind the agent's launch. What the Warden decides, its certificates and the grammar are 1.58.0's. See [`RELEASE-v1.59.0.md`](./RELEASE-v1.59.0.md) and [`docs/install/google-secops.md`](./docs/install/google-secops.md).
@@ -217,7 +218,7 @@ The runtime line has progressed well beyond simple syscall containment:
   (connects: shipped in v1.21.0; launches, opt-in, in v1.27.0). See
   [`RELEASE-v1.9.1.md`](./RELEASE-v1.9.1.md).
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full v1.0–v1.60.1 history.
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full v1.0–v1.61.0 history.
 
 ### Network
 
@@ -655,6 +656,7 @@ different risks at different points in the stack.
 - [x] **v1.50.0** — A tool-call gate for LangChain and LangGraph: the tool starts only on SATISFIED, UNSATISFIED and UNKNOWN returned to the model with the reason, the Warden still deciding at the kernel; and a local model demo on Mistral 7B ([release notes](./RELEASE-v1.50.0.md), [the gate](./varek/v1_4/integrations/langchain/README.md), [the demo](./examples/local-llama/README.md))
 - [x] **v1.51.0** — A cap on how often an approval may be used: `max_count=N` and `single_use` on a grantable rule, enforced by both grant parsers, each use certified and checked by the independent checker, recounted by the audit and exported; an expired standing grant skipped rather than refusing the start ([release notes](./RELEASE-v1.51.0.md), [plan](./docs/security/v1.51-grant-count.md))
 - [x] **v1.51.1** — A patch release of v1.51.0: lint and the Warden's load summary count the rules not decided, and note an argument an approval under a `step_up` rule can't bind; notes for policy writers on binding arguments, `until` and argument matchers ([release notes](./RELEASE-v1.51.1.md), [plan](./docs/security/v1.51.1-lint.md))
+- [x] **v1.61.0** — VAREK on Kubernetes, ready for production: the node agent with nine named capabilities in place of `privileged`, 100 pods at once and a full node tested for each release, the upgrade and its rollback tested, a runbook, a page of limits and an overhead table; no change to what is decided ([release notes](./RELEASE-v1.61.0.md), [design](./docs/security/v1.61-production-readiness.md))
 - [x] **v1.60.1** — A security patch release of v1.60.0: no container outlives its supervisor when the node agent stops, restarts or is killed on Kubernetes ([release notes](./RELEASE-v1.60.1.md))
 - [x] **v1.60.0** — The calls Google's Agent Gateway asks about: `hook agent-gateway gateway=NAME`, `varek-extproc` behind the gateway's authorization extension, each call an Agent Runtime agent makes to the policy's MCP servers decided whole and sent on as decided, certified, and recorded with the agent Google's signed header names ([release notes](./RELEASE-v1.60.0.md), [design](./docs/security/v1.60-agent-gateway.md), [setup](./docs/install/agent-gateway.md))
 - [x] **v1.59.1** — The same security fix for the 1.59 line, a patch release of v1.59.0 ([release notes](./RELEASE-v1.59.1.md))

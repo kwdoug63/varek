@@ -569,10 +569,11 @@ def main():
                     ser[role].append((m["t"], p["rss_kb"]))
                 elif p["name"] == "varek-nri":
                     ser["plugin"].append((m["t"], p["rss_kb"]))
-                elif "varek_node_export" in p["arg"]:
-                    ser["exporter"].append((m["t"], p["rss_kb"]))
+                elif "varek_node_export" in p["arg"]:          # (v1.61: its followers are forks of it)
+                    role = "exporter" if "varek_node_export" not in pids.get(p["ppid"], {}).get("arg", "") else "follower"
+                    ser[role].append((m["t"], p["rss_kb"]))
         for role, xs in sorted(ser.items()):
-            if role == "supervisor":                   # the largest of them at each sample
+            if role in ("supervisor", "follower"):     # the largest of them at each sample
                 by_t = collections.defaultdict(int)
                 for t, kb in xs:
                     by_t[t] = max(by_t[t], kb)

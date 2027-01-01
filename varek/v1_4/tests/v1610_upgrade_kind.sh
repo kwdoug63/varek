@@ -263,6 +263,22 @@ EOF
 }
 check "every stream ends, and the audit verifies each$([ "$LEAVES" = 1 ] && echo " ($FROM's own node agent ended none of its streams)")" judged
 judged | tail -6 | sed 's/^/     /' | tee -a "$SUM"
+
+if [ "$LEAVES" = 0 ]; then                       # once is enough
+    echo "== 5. the runbook's commands (docs/operations/runbook.md), on this tree's charts"
+    check "the CRDs' chart upgraded again" helm upgrade varek-crds "$ROOT/packaging/helm/varek-crds" -n "$NS" --reset-then-reuse-values --wait --timeout 4m "${SET[@]}"
+    check "the chart upgraded again" helm upgrade varek "$ROOT/packaging/helm/varek" -n "$NS" --reset-then-reuse-values --wait --timeout 8m "${SET[@]}"
+    check "its node agent ready" node_ready
+    manifest Pod runbook | kubectl apply -f - > /dev/null
+    check "a pod to ask about, one launch refused, ended" kubectl -n team-a wait pod/runbook --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s
+    sleep 3
+    if python3 "$HERE/tests/v1610_runbook.py" --team team-a --pod runbook --out "$OUT/runbook" > "$OUT/runbook.txt" 2>&1; then
+        pass "every command of the runbook that runs off the node ran, and said what the page says"
+    else
+        flunk "every command of the runbook that runs off the node ran, and said what the page says"
+    fi
+    tee -a "$SUM" < "$OUT/runbook.txt"
+fi
 echo
 [ "$fail" = 0 ] && say "v1610_upgrade_kind.sh: PASS" || say "v1610_upgrade_kind.sh: FAIL"
 exit "$fail"

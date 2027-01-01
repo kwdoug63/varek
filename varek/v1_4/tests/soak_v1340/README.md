@@ -169,6 +169,25 @@ AWS_PAGER="" aws ecr delete-repository --repository-name varek-node --region us-
 
 (the ECR repository after the OpenShift run, which pulls the same image).
 
+## 2b. v1.61: 100 pods at once and a full node, then the 24 hours
+
+The same as section 2 with `eks-v1610.yaml` in `eks-cluster.yaml`'s place:
+two nodes of 4 processors and 16 GiB that hold 110 pods each. About $16 for
+26 hours (the control plane $0.10/h, an m6i.xlarge $0.192/h, an m7g.xlarge
+$0.163/h, a NAT gateway $0.045/h, 2 x 60 GB gp3, the images pulled; prices of
+mid-2026, to be checked first).
+
+After the six-minute trial has passed (it installs the chart), and its
+namespaces are deleted, on the host from the top of the checkout, one node
+after the other (about 20 minutes each; each must end `v1610_scale.py: PASS`):
+
+```sh
+for n in $(kubectl get nodes -o name | cut -d/ -f2); do python3 varek/v1_4/tests/v1610_scale.py --node $n --out /var/tmp/varek-scale-$n; done # end
+```
+
+Its `MEASURE` lines, in `summary.txt`, are the release notes' table. Then the
+24 hours, as in section 2.
+
 ## 3. OpenShift (single-node, on AWS)
 
 Decided October 21, 2026 (D11): a single-node OpenShift on one EC2

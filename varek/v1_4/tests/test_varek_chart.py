@@ -198,7 +198,8 @@ def test_the_exporters_state():
     spec = pod(render(), "DaemonSet")
     ex = ctr(spec, "exporter")
     assert host_path(spec, ex, arg(ex, "--state")) == "/var/lib/varek/export/done"
-    assert arg(ex, "--max-followers") == "64"
+    assert arg(ex, "--max-followers") == "256"
+    assert arg(ex, "--max-audits") == "4"
     assert "-m 0700 /host/socket /host/streams /host/control /host/export" in ctr(spec, "prepare", init=True)["command"][-1]
 
 

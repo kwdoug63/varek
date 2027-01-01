@@ -93,13 +93,13 @@ one of those alone.
 To check the signatures first:
 
 ```sh
-cosign verify ghcr.io/kwdoug63/charts/varek:1.60.1 \
-  --certificate-identity https://github.com/kwdoug63/varek/.github/workflows/container-release.yml@refs/tags/v1.60.1 \
+cosign verify ghcr.io/kwdoug63/charts/varek:1.61.0 \
+  --certificate-identity https://github.com/kwdoug63/varek/.github/workflows/container-release.yml@refs/tags/v1.61.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same for `ghcr.io/kwdoug63/charts/varek-crds:1.60.1` and
-`ghcr.io/kwdoug63/varek-node:1.60.1`. From v1.36 the node
+and the same for `ghcr.io/kwdoug63/charts/varek-crds:1.61.0` and
+`ghcr.io/kwdoug63/varek-node:1.61.0`. From v1.36 the node
 image is one image for amd64 and arm64, and each architecture's is also
 tagged `:<version>-amd64` and `:<version>-arm64`, signed the same way, with
 its bill of materials attested on it (`cosign verify-attestation --type
@@ -576,6 +576,13 @@ wrong key, or a wrong PIN, stops it with the reason. Each run's `run_start`
 names where its key is held, and `varek_audit.py --require-hardware-key`
 fails a stream that wasn't signed with a key in a device.
 
+## Running it
+
+What to do when a pod is refused, a node agent is down or a key has to change,
+how to read and audit the records, and how to remove VAREK: the
+[runbook](../../../docs/operations/runbook.md). What VAREK does not do: the
+[limits](../../../docs/operations/limits.md).
+
 ## Upgrading
 
 **Supervised pods restart in an upgrade.** `helm upgrade` replaces the node
@@ -666,7 +673,7 @@ releases fixed (`RELEASE-v1.60.1.md`).
 | `signing.requireHardwareKey` | `false` | refuse an install whose nodes' key isn't held in a device |
 | `signing.checkpointEvery` | `256` | a checkpoint every this many records |
 | `anchor.enabled`, `anchor.file` | `false`, `anchor` | each run's checkpoints appended to the node's anchor, in the streams' directory |
-| `exporter.enabled`, `exporter.maxFollowers` | `true`, `64` | the streams as OCSF in the exporter's log; at most this many followed at once |
+| `exporter.enabled`, `exporter.maxFollowers`, `exporter.maxAudits` | `true`, `256`, `4` | the streams as OCSF in the exporter's log; at most this many followed at once, and audited at once as they end |
 | `exporter.scratchSize` | `4Gi` | the exporter's scratch volume on the node's disk (`/tmp`), where each audit keeps what it holds back as it reads |
 | `nodeAgent.extraArgs` | `[]` | more of the Warden's options |
 | `admission.failurePolicy` | `Fail` | while the webhook is down, what it checks is refused, not let in |

@@ -1327,9 +1327,10 @@ int vdp_hook_route(const vdp_policy_t *p, size_t g, char *url, size_t un);
  * Gemini Enterprise's calls to custom MCP servers (hook gemini), the grammar
  * 1.58 with it; v1.59.0: Google Security Operations' parser, the grammar
  * stays 1.58; v1.60.0: the calls Google's Agent Gateway asks about (hook
- * agent-gateway), the grammar 1.60 with it) */
-#define VDP_WARDEN_REL_MINOR 60
-#define VDP_WARDEN_PATCH 1      /* v1.27.1: the Warden's version beyond the grammar's
+ * agent-gateway), the grammar 1.60 with it; v1.61.0: the node agent with the
+ * capabilities it uses and no others, the grammar stays 1.60) */
+#define VDP_WARDEN_REL_MINOR 61
+#define VDP_WARDEN_PATCH 0      /* v1.27.1: the Warden's version beyond the grammar's
                                  * (v1.36.1: packaging for Red Hat's certification;
                                  * v1.36.2: the node key published again, a test
                                  * for varek-crds; v1.36.3: the container a

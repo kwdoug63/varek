@@ -28,6 +28,7 @@ import datetime
 import glob
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -130,7 +131,7 @@ def apply(objs):
 def spec(policy, cmd, once):
     s = {"securityContext": {"runAsNonRoot": True, "runAsUser": 65534, "runAsGroup": 65534, "seccompProfile":
                              {"type": "Localhost", "localhostProfile": "varek/unsupervised.json"} if policy else {"type": "RuntimeDefault"}},
-         "terminationGracePeriodSeconds": 1, "nodeSelector": {"kubernetes.io/hostname": a.node},
+         "terminationGracePeriodSeconds": 1, "nodeSelector": {"kubernetes.io/hostname": a.host},
          "automountServiceAccountToken": False,
          "containers": [{"name": "agent", "image": IMG, "imagePullPolicy": "IfNotPresent", "command": ["/bin/sh", "-c", cmd],
                          "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
@@ -151,7 +152,7 @@ def pod(name, policy, group, cmd=ONCE):
 
 def deployment(name, policy, n):
     m = meta(name, policy, "fill")
-    t = {"labels": dict(m["labels"], app=name), "annotations": m["annotations"]}
+    t = {"labels": dict(m["labels"], app=name), "annotations": m.get("annotations", {})}
     return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NS}, "spec": {
         "replicas": n, "selector": {"matchLabels": {"app": name}}, "template": {"metadata": t, "spec": spec(policy, WORK, False)}}}
 
@@ -182,6 +183,35 @@ def sample(tag):
             return s
         time.sleep(3)
     raise SystemExit("the node agent's container did not answer: " + r.stderr[:400])
+
+
+def restarts():
+    """how often each container of the node agent's pod has begun again"""
+    return {c["name"]: c["restartCount"] for c in agent()["status"]["containerStatuses"]}
+
+
+EXPORTER = r"""
+import json, os
+def rd(*names):
+    for n in names:
+        try: return open(n).read().split()
+        except OSError: pass
+    return ["0"]
+g = "/sys/fs/cgroup/"
+anon = next((int(l.split()[1]) for l in open(g + "memory.stat") if l.startswith("anon ")), 0) if os.path.exists(g + "memory.stat") else 0
+try: done = sum(1 for _ in open("/var/lib/varek/export/done"))
+except OSError: done = 0
+print(json.dumps({"anon": anon, "peak": int(rd(g + "memory.peak")[0]), "max": rd(g + "memory.max")[0], "done": done}))
+"""
+
+
+def exporter():
+    for _ in range(5):
+        r = k("-n", a.namespace, "exec", agent()["metadata"]["name"], "-c", "exporter", "--", "python3", "-c", EXPORTER)
+        if r.returncode == 0:
+            return json.loads(r.stdout)
+        time.sleep(3)
+    raise SystemExit("the exporter's container did not answer: " + r.stderr[:400])
 
 
 def agent_log():
@@ -231,15 +261,20 @@ def delete_group(group):
 
 
 def singles(policy, n):
-    """n pods, one after another: the wall time from kubectl's answer to the pod's end"""
+    """n pods, one after another: from kubectl's start to the container's
+    first line, whose time the runtime notes to the nanosecond (the API
+    server's times are whole seconds)"""
     out = []
     for i in range(n):
         name = f"one-{policy or 'plain'}-{i}"
         t0 = time.time()
-        apply([pod(name, policy, "one", "exec /bin/true")])
+        apply([pod(name, policy, "one", "echo first")])
         r = k("-n", NS, "wait", f"pod/{name}", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=90s")
-        if r.returncode == 0:
-            out.append(time.time() - t0)
+        log = k("-n", NS, "logs", "--timestamps", name).stdout
+        at = next((x.split()[0] for x in log.splitlines() if x.endswith(" first")), None)
+        if r.returncode == 0 and at:
+            m = re.fullmatch(r"([^.]+?)(\.\d+)?(Z|[+-]\d\d:\d\d)", at)
+            out.append(ts(m[1] + m[3]) + float("0" + (m[2] or ".0")) - t0)
     return out
 
 
@@ -288,6 +323,7 @@ def main():
     nodes = kj("get", "nodes")["items"]
     node = next((n for n in nodes if n["metadata"]["name"] == a.node), None) if a.node else nodes[0]
     a.node = node["metadata"]["name"]
+    a.host = node["metadata"]["labels"]["kubernetes.io/hostname"]
     cap = int(node["status"]["allocatable"]["pods"])
     info = node["status"]["nodeInfo"]
     say(f"v1610_scale.py {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}; {info['containerRuntimeVersion']}, kubelet "
@@ -308,7 +344,7 @@ def main():
             break
         time.sleep(2)
     idle = sample("idle")
-    restarts0 = agent()["status"]["containerStatuses"][0]["restartCount"]
+    restarts0, exported0 = restarts(), exporter()["done"]
 
     say("== 1. one pod at a time")
     singles("", 1), singles("files", 1)                  # the image pulled, the caches warm
@@ -318,7 +354,7 @@ def main():
           [len(plain), len(sup), len(hosts)] == [a.single] * 3, [len(plain), len(sup), len(hosts)])
     if plain and sup and hosts:
         m = [statistics.median(x) for x in (plain, sup, hosts)]
-        measure("one pod, created to ended", f"median {m[0]:.2f} s plain, {m[1]:.2f} s supervised, {m[2]:.2f} s with a host rule",
+        measure("one pod, asked for to its first line", f"median {m[0]:.2f} s plain, {m[1]:.2f} s supervised, {m[2]:.2f} s with a host rule",
                 plain=plain, files=sup, hosts=hosts)
     delete_group("one")
 
@@ -334,7 +370,7 @@ def main():
     log = agent_log()
     refused = [x for x in log.splitlines() if "a connection refused" in x][n0:]
     check("... the node agent refused none of their containers", not refused, "\n     ".join(refused[:5]))
-    check("... and is the one that began (no restart)", agent()["status"]["containerStatuses"][0]["restartCount"] == restarts0)
+    check("... and it, the plugin and the exporter are those that began (no restart)", restarts() == restarts0, restarts())
     after = sample("after-burst")
     if lat0 and lat1:
         measure(f"{a.burst} pods at once", f"all ended after {wall0:.0f} s plain, {wall1:.0f} s supervised; created to started, median and "
@@ -350,12 +386,31 @@ def main():
     base = len(here())
     room = cap - base
     nf = room - room // 2
+    # the same number with no policy, to compare with
+    def fill(*ds):
+        t = time.time()
+        apply([deployment(*d) for d in ds])
+        return wait_group("fill", room, running, 900), time.time() - t
+
+    def empty(*names):
+        t = time.time()
+        k("-n", NS, "delete", "deployment", *names, "--wait=true")
+        for _ in range(300):
+            if not kj("-n", NS, "get", "pods")["items"]:
+                break
+            time.sleep(1)
+        return not kj("-n", NS, "get", "pods")["items"], time.time() - t
+    got, up0 = fill(("plain", "", room))
+    check(f"{room} plain pods: every one running", sum(map(running, got)) == room)
+    down0 = empty("plain")[1]
+    t0 = time.time()
     apply([deployment("files", "files", nf)])
     wait_group("fill", nf, running, 600)
     time.sleep(5)
     half = sample("half")
     apply([deployment("hosts", "hosts", room - nf)])
     items = wait_group("fill", room, running, 900)
+    up1 = time.time() - t0 - 5                          # (less the sleep between the halves)
     up = sum(map(running, items))
     check(f"{base} pods there already and {room} supervised: {cap} on the node, every one running",
           up == room and len(here()) == cap, f"{up} of {room} run, {len(here())} on the node; " + "; ".join(
@@ -382,9 +437,10 @@ def main():
             lat += [e["latency_us"] for e in ev if isinstance(e.get("latency_us"), (int, float)) and "action" in e]
     check("... each with a live supervisor, its stream still open", live == want, f"{len(want - live)} without: {sorted(want - live)[:5]}")
     again = kj("-n", NS, "get", "pods", "-l", "scale=fill")["items"]
-    check("... no container of theirs restarted, nor the node agent", all(
+    check("... no container of theirs restarted, nor the node agent's pod's three", all(
         c.get("restartCount") == 0 for p in again for c in p["status"].get("containerStatuses", [])) and
-        agent()["status"]["containerStatuses"][0]["restartCount"] == restarts0)
+        restarts() == restarts0, restarts())
+    ex_full = exporter()
     per_f = (half["anon"] - after["anon"]) / nf / 1048576
     per_h = (full["anon"] - half["anon"]) / max(1, room - nf) / 1048576
     mainp = next(p for p in later["procs"] if p["pid"] == later["main"])
@@ -401,13 +457,7 @@ def main():
                 n=len(lat), p50=q(.5), p95=q(.95), p99=q(.99))
 
     say("== 4. all deleted")
-    t0 = time.time()
-    k("-n", NS, "delete", "deployment", "files", "hosts", "--wait=true")
-    for _ in range(240):
-        if not kj("-n", NS, "get", "pods")["items"]:
-            break
-        time.sleep(1)
-    gone = not kj("-n", NS, "get", "pods")["items"]
+    gone, down1 = empty("files", "hosts")
     for _ in range(20):
         end = sample("end")
         if len(end["procs"]) <= len(idle["procs"]):
@@ -415,17 +465,28 @@ def main():
         time.sleep(3)
     check("every pod gone, and no supervisor or proxy left", gone and len(end["procs"]) <= len(idle["procs"]),
           f"{len(end['procs'])} processes, {len(idle['procs'])} before: " + str([p["name"] for p in end["procs"]][:12]))
-    measure("the node agent, all gone", f"{mib(end['anon'])}, {mib(idle['anon'])} at the start; {room} pods ended in {time.time() - t0:.0f} s",
-            anon=end["anon"])
+    measure("the node agent, all gone", f"{mib(end['anon'])}, {mib(idle['anon'])} at the start", anon=end["anon"])
+    measure(f"{room} pods, to all running and to all gone", f"{up0:.0f} and {down0:.0f} s plain, {up1:.0f} and {down1:.0f} s supervised "
+            "(half, then half)", up_plain=up0, down_plain=down0, up=up1, down=down1)
+    want = 2 * a.single + 1 + a.burst + room
+    for _ in range(120):
+        ex_end = exporter()
+        if ex_end["done"] - exported0 >= want:
+            break
+        time.sleep(3)
+    check(f"the exporter has given {want} streams or more, each audited at its end, and did not restart",
+          ex_end["done"] - exported0 >= want and restarts() == restarts0, f"{ex_end['done'] - exported0}; {restarts()}")
+    measure("the exporter", f"{mib(ex_full['anon'])} with the node full, each pod's stream followed; its most "
+            f"{mib(ex_end['peak']) if ex_end['peak'] else '?'}, with the audits, its limit "
+            f"{mib(int(ex_end['max'])) if ex_end['max'].isdigit() else ex_end['max']}", full=ex_full["anon"], peak=ex_end["peak"])
     st = streams()
     json.dump(kj("get", "vareknodekeys"), open(f"{a.out}/node-keys.json", "w"))
     open_ = [os.path.basename(p) for p, ev in st.items() if not any(e.get("event") == "run_end" for e in ev)]
-    want = 2 * a.single + 1 + a.burst + room
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as ex:
         bad = [w for w in ex.map(audit, st) if w]
     check(f"{len(st)} streams (at least {want}), every one ended, and the audit verifies each", len(st) >= want and not open_ and not bad,
           f"{len(open_)} open {open_[:3]}; {len(bad)} refused {bad[:2]}")
-    k("delete", "namespace", NS, "--wait=false")
+    k("delete", "namespace", NS, "--wait=true", "--timeout=120s")       # one node after another: gone before the next
     json.dump(measures, open(f"{a.out}/measure.json", "w"), indent=1)
     say("v1610_scale.py: " + ("FAIL" if fail else "PASS"))
     return fail

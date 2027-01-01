@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# v1.61 (D6): the EKS cluster for the load test (../v1610_scale.py) and then
+# the 24-hour run (README.md, section 2b): eks-cluster.yaml's two nodes, one
+# amd64 and one Graviton, with the 4 processors and 16 GiB CI's have, and
+# each able to hold 110 pods. An Amazon EKS node holds as many pods as its
+# network cards have addresses (58 for these) unless the network plugin gives
+# it address prefixes, as here.
+#
+#   eksctl create cluster -f eks-v1610.yaml      (about 20 minutes)
+#   eksctl delete cluster -f eks-v1610.yaml      (after the run)
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+metadata:
+  name: varek-v1610
+  region: us-east-1
+  version: "1.35"
+  tags: { purpose: varek-v1.61 }
+addons:
+  - name: vpc-cni
+    configurationValues: '{"env":{"ENABLE_PREFIX_DELEGATION":"true","WARM_PREFIX_TARGET":"1"}}'
+  - name: kube-proxy
+  - name: coredns
+managedNodeGroups:
+  - name: agents
+    amiFamily: AmazonLinux2023
+    instanceType: m6i.xlarge
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    volumeSize: 60
+    maxPodsPerNode: 110
+  - name: agents-arm64
+    amiFamily: AmazonLinux2023
+    instanceType: m7g.xlarge
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    volumeSize: 60
+    maxPodsPerNode: 110
