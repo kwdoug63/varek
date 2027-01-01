@@ -1855,68 +1855,91 @@ static void node_stop(void) {
 }
 
 /* The state and the descriptor a runtime sends: the descriptor with the
- * first part, then the rest until the runtime closes the connection (a
- * large state can come in parts), at most 1 MiB, all within 5 s. The length,
- * or -1 (and *nfd the descriptors received, to close). */
+ * message's first byte, the state until the end of the connection. v1.61 (D3):
+ * each connection is read as its bytes arrive, beside the others, in the
+ * listener's one poll, with 5 s of its own: one that sends nothing (or a byte
+ * at a time) held every container after it for as long. At most NODE_RT_PENDING
+ * at once; those after them wait in the socket's queue. The state is at most
+ * 1 MiB. */
 #define NODE_STATE_MAX (1 << 20)
-/* the time left of a connection's 5 s, for poll(2): 0 when it is spent */
-static int node_left_ms(const struct timespec *end) {
+#define NODE_RT_PENDING 64
+#define NODE_RT_MS 5000
+static struct node_rt {
+    int c;
+    struct node_peer peer;      /* read as the connection is taken: the runtime may end once it has sent the state */
+    char *buf;                  /* NODE_STATE_MAX + 1 */
+    size_t n;
+    int fds[8], nfd;
+    bool begun, whole;
+    long long end;
+} g_node_rt[NODE_RT_PENDING];   /* in the order they came */
+static int g_node_nrt;
+
+/* Connection i no longer pending: its descriptors the caller's */
+static void node_rt_remove(int i) {
+    free(g_node_rt[i].buf);
+    memmove(&g_node_rt[i], &g_node_rt[i + 1], sizeof g_node_rt[0] * (size_t)(--g_node_nrt - i));
+}
+
+static void node_rt_ignore(int i) {
+    fprintf(stderr, "[warden] node agent: a connection without one descriptor and a whole state; ignored\n");
+    for (int k = 0; k < g_node_rt[i].nfd; k++) close(g_node_rt[i].fds[k]);
+    close(g_node_rt[i].c);
+    node_rt_remove(i);
+}
+
+static void node_rt_accept(int ls) {
+    int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (c < 0) {
+        if (errno != EINTR && errno != ECONNABORTED && errno != EAGAIN) perror("[warden] accept");
+        return;
+    }
+    struct node_rt *t = &g_node_rt[g_node_nrt];
+    memset(t, 0, sizeof *t);
+    t->c = c;
+    node_peer_read(c, &t->peer);
+    t->end = node_mono_ms() + NODE_RT_MS;
+    t->buf = malloc(NODE_STATE_MAX + 1);
+    if (!t->buf) { perror("[warden] a connection's state"); close(c); return; }
+    g_node_nrt++;
+}
+
+/* Connection i readable: what has come. Whole at its end, with one
+ * descriptor; otherwise, or past the cap, ignored (removed: false) */
+static bool node_rt_read(int i) {
+    struct node_rt *t = &g_node_rt[i];
+    for (;;) {
+        char cbuf[CMSG_SPACE(sizeof(int) * 8)];
+        struct iovec iov = { t->buf + t->n, NODE_STATE_MAX - t->n };
+        struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1,
+                            .msg_control = t->begun ? NULL : cbuf, .msg_controllen = t->begun ? 0 : sizeof cbuf };
+        ssize_t r = recvmsg(t->c, &m, MSG_CMSG_CLOEXEC | MSG_DONTWAIT);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == EAGAIN) return true;
+        for (struct cmsghdr *h = t->begun ? NULL : CMSG_FIRSTHDR(&m); r >= 0 && h; h = CMSG_NXTHDR(&m, h))
+            if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS) {
+                int k = (int)((h->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+                for (int q = 0; q < k; q++) {
+                    int fd;
+                    memcpy(&fd, CMSG_DATA(h) + sizeof(int) * (size_t)q, sizeof fd);
+                    if (t->nfd < 8) t->fds[t->nfd++] = fd; else close(fd);
+                }
+            }
+        if (r < 0 || (!t->begun && (r == 0 || t->nfd != 1 || (m.msg_flags & MSG_CTRUNC)))) break;
+        t->begun = true;
+        if (r == 0) { t->whole = true; return true; }
+        t->n += (size_t)r;
+        if (t->n == NODE_STATE_MAX) break;     /* past the cap */
+    }
+    node_rt_ignore(i);
+    return false;
+}
+
+static int node_left_ms(const struct timespec *end) {       /* for poll(2): 0 when it is spent */
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     long long ms = (long long)(end->tv_sec - now.tv_sec) * 1000 + (end->tv_nsec - now.tv_nsec) / 1000000;
     return ms <= 0 ? 0 : (int)ms;
-}
-
-/* readable within the connection's time left (review: a per-read timeout let
- * a peer sending a byte at a time hold the listener, and so every container
- * after it, for as long as it liked) */
-static bool node_wait(int c, const struct timespec *end) {
-    for (;;) {
-        int ms = node_left_ms(end);
-        if (ms == 0) return false;
-        struct pollfd p = { .fd = c, .events = POLLIN };
-        int r = poll(&p, 1, ms);
-        if (r < 0 && errno == EINTR) continue;
-        return r > 0;
-    }
-}
-
-static ssize_t node_receive(int c, char *buf, size_t cap, int *fds, int *nfd) {
-    struct timespec end;
-    clock_gettime(CLOCK_MONOTONIC, &end);
-    end.tv_sec += 5;
-    *nfd = 0;
-    if (!node_wait(c, &end)) return -1;
-    char cbuf[CMSG_SPACE(sizeof(int) * 8)];
-    struct iovec iov = { buf, cap };
-    struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof cbuf };
-    ssize_t r;
-    for (;;) {
-        r = recvmsg(c, &m, MSG_CMSG_CLOEXEC | MSG_DONTWAIT);
-        if (r < 0 && errno == EINTR) continue;
-        if (r < 0 && errno == EAGAIN && node_wait(c, &end)) continue;
-        break;
-    }
-    for (struct cmsghdr *h = CMSG_FIRSTHDR(&m); r >= 0 && h; h = CMSG_NXTHDR(&m, h))
-        if (h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS) {
-            int k = (int)((h->cmsg_len - CMSG_LEN(0)) / sizeof(int));
-            for (int i = 0; i < k; i++) {
-                int fd;
-                memcpy(&fd, CMSG_DATA(h) + sizeof(int) * (size_t)i, sizeof fd);
-                if (*nfd < 8) fds[(*nfd)++] = fd; else close(fd);
-            }
-        }
-    if (r <= 0 || (m.msg_flags & MSG_CTRUNC)) return -1;
-    size_t n = (size_t)r;
-    while (n < cap) {
-        if (!node_wait(c, &end)) return -1;   /* the 5 s spent */
-        ssize_t q = recv(c, buf + n, cap - n, MSG_DONTWAIT);
-        if (q < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        if (q < 0) return -1;
-        if (q == 0) return (ssize_t)n;
-        n += (size_t)q;
-    }
-    return -1;                                /* past the cap */
 }
 
 /* v1.36 step 12: a container whose runtime was reaped before it could be read
@@ -2426,9 +2449,9 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         if (g_node_chld) node_reap();
         /* the runtime's connections, the approvals' endpoint, and each
          * supervisor's word on its run (a signal ends the wait: reaped above) */
-        struct pollfd pf[2 + NODE_MAX_SUPERVISORS + NODE_APV_PENDING];
+        struct pollfd pf[2 + NODE_MAX_SUPERVISORS + NODE_APV_PENDING + NODE_RT_PENDING];
         int np = 0, nsup = 0, idx[NODE_MAX_SUPERVISORS];
-        pf[np++] = (struct pollfd){ .fd = ls, .events = POLLIN };
+        pf[np++] = (struct pollfd){ .fd = g_node_nrt < NODE_RT_PENDING ? ls : -1, .events = POLLIN };
         pf[np++] = (struct pollfd){ .fd = nl, .events = POLLIN };
         for (int i = 0; i < g_node_nlive; i++)
             if (g_node_live[i].apv >= 0 && !g_node_live[i].run[0]) {
@@ -2437,11 +2460,18 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
             }
         int p0 = np;                            /* the pending connections' */
         for (int i = 0; i < g_node_apv_npend; i++) pf[np++] = (struct pollfd){ .fd = g_node_apv_pend[i].fd, .events = POLLIN };
+        int r0 = np;                            /* v1.61 (D3): the runtime's, their states still coming */
+        for (int i = 0; i < g_node_nrt; i++)
+            pf[np++] = (struct pollfd){ .fd = g_node_rt[i].whole ? -1 : g_node_rt[i].c, .events = POLLIN };
         int wait = -1;
-        if (g_node_apv_npend) {
-            long long now = gr_now_ms(), first = g_node_apv_pend[0].end;
-            for (int i = 1; i < g_node_apv_npend; i++) if (g_node_apv_pend[i].end < first) first = g_node_apv_pend[i].end;
-            wait = first > now ? (int)(first - now) : 0;
+        if (g_node_apv_npend || g_node_nrt) {
+            long long now = gr_now_ms(), first = LLONG_MAX;
+            for (int i = 0; i < g_node_apv_npend; i++) if (g_node_apv_pend[i].end < first) first = g_node_apv_pend[i].end;
+            wait = first == LLONG_MAX ? NODE_RT_MS : first > now ? (int)(first - now) : 0;
+            for (int i = 0; i < g_node_nrt; i++) {
+                long long left = g_node_rt[i].whole ? 0 : g_node_rt[i].end - node_mono_ms();
+                if (left < wait) wait = left > 0 ? (int)left : 0;
+            }
         }
         struct timespec wt = { .tv_sec = wait / 1000, .tv_nsec = (long)(wait % 1000) * 1000000L };
         int pr = ppoll(pf, (nfds_t)np, wait < 0 ? NULL : &wt, &was);
@@ -2449,23 +2479,24 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         if (pr > 0) {
             for (int j = nsup; j-- > 0;) if (pf[2 + j].revents) node_apv_heard(idx[j]);
             /* the pending, last first (a route removes its own, moving the last into its place) */
-            for (int j = np - 1; j >= p0; j--) if (pf[j].revents && j - p0 < g_node_apv_npend) node_apv_read(j - p0);
+            for (int j = r0 - 1; j >= p0; j--) if (pf[j].revents && j - p0 < g_node_apv_npend) node_apv_read(j - p0);
             if (nl >= 0 && (pf[1].revents & POLLIN)) node_apv_accept(nl);
         }
         node_apv_expire();
-        if (pr <= 0 || !(pf[0].revents & POLLIN)) continue;
-        int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
-        if (c < 0) { if (errno == EINTR || errno == ECONNABORTED) continue; perror("[warden] accept"); continue; }
-        struct node_peer peer;
-        node_peer_read(c, &peer);   /* first: the runtime may end once it has sent the state */
-        int fds[8], nfd = 0;
-        ssize_t r = node_receive(c, buf, NODE_STATE_MAX, fds, &nfd);
-        if (r < 0 || nfd != 1) {
-            fprintf(stderr, "[warden] node agent: a connection without one descriptor and a whole state; ignored\n");
-            for (int i = 0; i < nfd; i++) close(fds[i]);
-            close(c);
-            continue;
-        }
+        /* last first: one ignored is removed */
+        if (pr > 0) for (int j = np - 1; j >= r0; j--) if (pf[j].revents) (void)node_rt_read(j - r0);
+        for (int i = g_node_nrt; i-- > 0;)
+            if (!g_node_rt[i].whole && g_node_rt[i].end <= node_mono_ms()) node_rt_ignore(i);
+        if (pr > 0 && (pf[0].revents & POLLIN)) node_rt_accept(ls);
+        /* the first whole one, then the loop again for the next */
+        int w = 0;
+        while (w < g_node_nrt && !g_node_rt[w].whole) w++;
+        if (w == g_node_nrt) continue;
+        int c = g_node_rt[w].c, fds[1] = { g_node_rt[w].fds[0] };
+        struct node_peer peer = g_node_rt[w].peer;
+        ssize_t r = (ssize_t)g_node_rt[w].n;
+        memcpy(buf, g_node_rt[w].buf, (size_t)r);
+        node_rt_remove(w);
         char why[512];
         pid_t pid;
         int pidfd;
@@ -2556,6 +2587,13 @@ static int node_listen(const char *sock_path, const char *streams, const char *l
         if (nl >= 0) close(nl);
         for (int i = 0; i < g_node_apv_npend; i++) close(g_node_apv_pend[i].fd);
         g_node_apv_npend = 0;
+        /* v1.61: another container's listener kept here would keep its calls
+         * waiting for an answer no one gives */
+        while (g_node_nrt) {
+            for (int i = 0; i < g_node_rt[0].nfd; i++) close(g_node_rt[0].fds[i]);
+            close(g_node_rt[0].c);
+            node_rt_remove(0);
+        }
         if (ap[0] >= 0) close(ap[0]);
         g_node_apv_fd = ap[1];                  /* v1.47 step 5: its approvals come on it */
         for (int i = 0; i < g_node_nlive; i++) {

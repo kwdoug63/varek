@@ -157,7 +157,7 @@ cleanup() {
             [ -s "$l" ] && { echo "== stream ${l##*/}, its end"; tail -12 "$l" | cut -c1-400; }
         done
         # v1.36 step 4: what the runtime confines the node agent with (its
-        # LSM label, its seccomp mode), as each runtime gives a privileged pod
+        # LSM label, its seccomp mode)
         echo "== the node agent's confinement"
         kubectl -n "$NS" exec ds/varek-node -c node-agent -- sh -c \
             'echo "label: $(cat /proc/self/attr/current 2>&1)"; grep -E "^(Seccomp|NoNewPrivs|CapEff):" /proc/self/status' 2>&1 | head -6
@@ -255,6 +255,11 @@ check "the chart installs, its pods ready (the node agent, the plugin, the expor
     --set onBehalfOf.issuerCaConfigMap=kube-root-ca.crt --set trustBundles.configMap=varek-test-roots
 for _ in $(seq 60); do grep -q '^varek-nri: runtime' <(kubectl -n "$NS" logs ds/varek-node -c plugin 2>/dev/null) && break; sleep 2; done
 say "  plugin: $(kubectl -n "$NS" logs ds/varek-node -c plugin 2>/dev/null | grep -m1 '^varek-nri: runtime' || echo 'NOT registered')"
+# v1.61 (D1, D2): the kernel's own account of the node agent's rights
+R="$(kubectl -n "$NS" exec ds/varek-node -c node-agent -- sh -c \
+    'grep -E "^(CapPrm|CapEff|CapBnd|Seccomp):" /proc/self/status' 2>/dev/null | tr -s '\t\n' '  ')"
+check "the node agent holds nine capabilities and no other, under a seccomp profile (${R% })" \
+    [ "${R% }" = "CapPrm: 00000000002c05e4 CapEff: 00000000002c05e4 CapBnd: 00000000002c05e4 Seccomp: 2" ]
 check "the plugin registered with the node's runtime (NRI)" sh -c "kubectl -n '$NS' logs ds/varek-node -c plugin | grep -q '^varek-nri: runtime'"
 # the chart's own test (Red Hat's chart certification runs it): the webhook
 # answers, its certificate verified with the chart's CA. Its output and the

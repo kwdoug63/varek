@@ -1,6 +1,6 @@
 {{/* SPDX-License-Identifier: MIT
   OpenShift: the SecurityContextConstraints the varek chart's node agent runs
-  under (privileged, the node's PID namespace, host paths). It is this
+  under (nine capabilities, the node's PID namespace, host paths). It is this
   chart's, not the varek chart's, so that it exists before the varek chart's
   DaemonSet makes its first pod: Helm creates a kind it does not know (an SCC)
   after the kinds it does (a DaemonSet), so an SCC of the varek chart's own
@@ -20,15 +20,17 @@ metadata:
     app.kubernetes.io/part-of: varek
     app.kubernetes.io/managed-by: {{ .Release.Service }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
-allowPrivilegedContainer: true
+# v1.61: the node agent names what it uses (below). Privileged only for a
+# node's key in its TPM, and for a varek chart before v1.61
+allowPrivilegedContainer: {{ .Values.openshift.privileged }}
 allowPrivilegeEscalation: true
 allowHostPID: true
 allowHostDirVolumePlugin: true
 allowHostIPC: false
 allowHostNetwork: false
 allowHostPorts: false
-# the init container's, to make the node's directories root's
-allowedCapabilities: [CHOWN, DAC_OVERRIDE, FOWNER]
+# the init container's, to make the node's directories root's; the node agent's
+allowedCapabilities: [CHOWN, DAC_OVERRIDE, FOWNER, SYS_ADMIN, SYS_PTRACE, SYS_CHROOT, SETUID, SETGID, KILL, DAC_READ_SEARCH, SETPCAP, NET_BIND_SERVICE]
 defaultAddCapabilities: []
 requiredDropCapabilities: []
 readOnlyRootFilesystem: false

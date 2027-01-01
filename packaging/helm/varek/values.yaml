@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 #
 # VAREK's chart (v1.34, docs/security/v1.34-kubernetes.md, section 3). Install
-# it into a namespace of its own that admits privileged pods (the node agent
-# is privileged on the node, as Falco or Tetragon are):
+# it into a namespace of its own whose Pod Security level is "privileged" (the
+# node agent is in the node's PID namespace, with nine capabilities):
 #
 #   kubectl create namespace varek-system
 #   kubectl label namespace varek-system pod-security.kubernetes.io/enforce=privileged
@@ -95,7 +95,10 @@ signing:
     #   tpm2    true: the key is a TSS2 key file, DIR/node.key, made in the
     #           node's TPM before the node agent starts (varek_keygen --tpm2;
     #           the TPM is the kernel's resource manager, /dev/tpmrm0, unless
-    #           env names another TCTI in TPM2OPENSSL_TCTI)
+    #           env names another TCTI in TPM2OPENSSL_TCTI). The node agent
+    #           then runs privileged: a container gets no device from a host
+    #           path otherwise. On OpenShift, the varek-crds chart with
+    #           openshift.privileged=true
     # With either, the node agent is given --require-hardware-key: a key file
     # is refused, and none is made in the device's place.
     device:
@@ -372,7 +375,7 @@ crds:
 
 # OpenShift: the node agent's service account given the use of the
 # varek-crds chart's SecurityContextConstraints, varek-node-agent
-# (privileged, the node's PID namespace, host paths; the plugin, the
+# (nine capabilities, the node's PID namespace, host paths; the plugin, the
 # exporter and the init container as spc_t, the launcher labelled for
 # containers), which exists before this chart's DaemonSet makes a pod
 # (RELEASE-node-scc, bound in the release's namespace), and an SCC for

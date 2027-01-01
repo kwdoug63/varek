@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The CRDs take no settings. These are the image of the chart's helm test
+# The CRDs take no settings. The image is of the chart's helm test
 # alone (templates/tests/served.yaml), which checks that the API server
 # serves the four kinds: the varek chart's node image, its version the
 # chart's.
@@ -11,3 +11,10 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
+
+# OpenShift: whether the SCC the node agent runs under, varek-node-agent,
+# also admits a privileged container. The varek chart needs it with
+# signing.nodeKey.device.tpm2 (the node's TPM, a device), or while it is
+# older than v1.61.0
+openshift:
+  privileged: false

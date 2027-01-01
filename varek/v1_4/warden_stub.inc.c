@@ -149,7 +149,9 @@ static void stub_setup(void) {
     memset(&ifr, 0, sizeof ifr);
     snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "lo");
     if (s < 0 || ioctl(s, SIOCGIFFLAGS, &ifr) < 0) step = "read the loopback's flags";
-    else {
+    /* v1.61 (D1): a pod's is up already, and setting it takes CAP_NET_ADMIN,
+     * which the node agent does without */
+    else if (!(ifr.ifr_flags & IFF_UP)) {
         ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
         if (ioctl(s, SIOCSIFFLAGS, &ifr) < 0) step = "bring the loopback up";
     }

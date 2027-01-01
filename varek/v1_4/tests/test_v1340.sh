@@ -271,11 +271,13 @@ json.dump(c, open(cfg, "w"))
 PY
 }
 # an agent: NAME POLICY [OPTION...]
+# v1.61 (D1): with the capabilities the chart gives it, and no other
+CAPS="sys_admin,sys_ptrace,sys_chroot,setuid,setgid,kill,dac_read_search,setpcap,net_bind_service"
 agent() {
     local n="$1" pol="$2"
     shift 2
     mkdir -p "$B/streams-$n"
-    "$WARDEN" "$pol" --node-agent "$B/s/$n.sock" --node-streams "$B/streams-$n" --node-bundle-root "$B/bundles" "$@" \
+    setpriv --bounding-set "-all,+${CAPS//,/,+}" --inh-caps=-all "$WARDEN" "$pol" --node-agent "$B/s/$n.sock" --node-streams "$B/streams-$n" --node-bundle-root "$B/bundles" "$@" \
         > "$B/$n.log" 2>&1 &
     AGENTS="$AGENTS $!"
     for _ in $(seq 50); do [ -S "$B/s/$n.sock" ] && return 0; sleep 0.1; done
@@ -338,6 +340,8 @@ check "a read the policy allows" said one "read_allowed: ok allowed content"
 check "a read it does not name is refused" said one "read_denied: EACCES"
 check "a write it does not allow is refused" said one "write_allowed: EACCES"
 check "a file it allows that only root may read: refused (opened as the container's user)" said one "read_rootonly: EACCES"
+# v1.61: the answer is written into the container's memory, whose file is its user's own (0600)
+check "a lookup (stat) of a file the policy allows is answered" said one "stat_allowed: ok $(stat -c %s "$B/rootfs/data/allowed") bytes"
 check "its own /proc/self, in the container's /proc" sh -c "grep -q '^proc_self: ok Name:' '$B/one.out'"
 check "a connect with no rule is refused" said one "connect: EACCES"
 check "a second launch is refused (launches not decided)" said one "exec_again: EACCES"
@@ -424,6 +428,51 @@ check "... ends the container the one before left, and says so" sh -c "[ -s '$B/
 check "... not a process that has its number since (another start time, another boot)" kill -0 "$VICTIM"
 check "... its notes gone, another node agent's left" sh -c "[ $(notes crash) = 0 ] && [ -e '$B/s/other.sock.3.live' ]"
 kill "$VICTIM"; rm -f "$B/s/other.sock.3.live"
+# v1.61 (D3): the runtime's connections are read side by side
+cat > "$B/hold.py" <<'EOF'
+# hold.py SOCKET N SECS [drip]: N connections that send nothing (drip: a byte
+# each 0.5 s), held SECS after "held" is printed
+import socket, sys, time
+c = []
+for _ in range(int(sys.argv[2])):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(sys.argv[1])
+    c.append(s)
+print("held", flush=True)
+end = time.time() + float(sys.argv[3])
+while time.time() < end:
+    time.sleep(0.5)
+    if sys.argv[4:] == ["drip"]:
+        for s in c:
+            try:
+                s.send(b" ", socket.MSG_NOSIGNAL)
+            except OSError:
+                pass
+EOF
+starts() {   # NAME N SECS [drip]: container NAME's milliseconds to its first line, N silent connections before it
+    python3 "$B/hold.py" "$B/s/side.sock" "$2" "$3" ${4:-} > "$B/hold.out" 2>&1 & local h=$!
+    for _ in $(seq 50); do grep -q held "$B/hold.out" && break; sleep 0.1; done
+    sleep 0.3
+    bundle "$1" "$B/s/side.sock" "/probe wait" 1
+    local t0; t0=$(date +%s%3N)
+    ( run "$1" ) &
+    for _ in $(seq 200); do grep -q '^waiting' "$B/$1.out" 2>/dev/null && break; sleep 0.05; done
+    MS=$(( $(date +%s%3N) - t0 ))
+    kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
+    grep -q '^waiting' "$B/$1.out"
+}
+check "a node agent for connections side by side" agent side "$B/p.txt"; SIDE="${AGENTS##* }"
+starts side1 10 20 && [ "$MS" -lt 3000 ] && pass "ten connections that send nothing hold no container up (it ran after $MS ms)" ||
+    flunk "a container behind ten silent connections: $MS ms"
+starts side2 10 20 drip && [ "$MS" -lt 3000 ] && pass "... nor ten sending a space each half second ($MS ms)" ||
+    flunk "a container behind ten slow connections: $MS ms"
+starts side3 64 20 && [ "$MS" -gt 3000 ] && pass "all 64 places taken: a container waits for one, and runs ($MS ms)" ||
+    flunk "a container behind 64 silent connections: $MS ms"
+check "... each silent one ended after its own 5 s, ignored" sh -c "[ \$(grep -c 'without one descriptor and a whole state; ignored' '$B/side.log') -ge 84 ]"
+SIDEFD="$(ls /proc/$SIDE/fd | wc -l)"
+check "... none of their descriptors kept (the node agent has $SIDEFD)" [ "$SIDEFD" -lt 40 ]
+kill -TERM "$SIDE"
+for n in side1 side2 side3; do check "... container $n ended with the node agent" ended $n; done
 mkdir -m 755 "$B/open"
 "$WARDEN" "$B/p.txt" --node-agent "$B/open/x.sock" --node-streams "$B/streams" > "$B/open.log" 2>&1; orc=$?
 check "a socket in a directory others can reach: refused at the start" sh -c \
@@ -446,7 +495,7 @@ check "... and the process it names is not killed" kill -0 "$VICTIM"
 # the peer read as the connection is taken: under containerd runc create
 # sends the state and ends, its shim reaps it, and its child is the shim's
 # (kind, in CI); tests/v1340_runtime.c stands in for both, the node agent
-# held on another connection until the runtime has ended. Ended but not yet
+# stopped until the runtime has ended. Ended but not yet
 # reaped (a zombie, its parent read): taken, its supervisor going on to the
 # bundle the stand-in lacks, and said in the node agent's log. Reaped
 # before it could be read (nothing of it then ties it to the process it

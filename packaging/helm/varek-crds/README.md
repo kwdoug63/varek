@@ -32,8 +32,12 @@ allows: on OpenShift the namespace gives its user, elsewhere 65532.
 Installed on OpenShift (where the API server serves
 `security.openshift.io/v1`, which Helm sees on its own), this chart also
 creates the SecurityContextConstraints the `varek` chart's node agent runs
-under, `varek-node-agent`: privileged, in the node's PID namespace, with
-host paths. It names no user or group, so no one may use it until a role
+under, `varek-node-agent`: nine capabilities, in the node's PID namespace,
+with host paths. It admits a privileged container only with
+`--set openshift.privileged=true`, which the `varek` chart needs when the
+node's key is in its TPM (`signing.nodeKey.device.tpm2`), or while that chart
+is older than v1.61.0: set it for the upgrade, then install this chart again
+without it. It names no user or group, so no one may use it until a role
 grants `use` of it; the `varek` chart, with `openshift.enabled=true`, grants
 that to its node agent's service account alone. It is this chart's so that
 it exists before the `varek` chart's DaemonSet makes its first pod: Helm

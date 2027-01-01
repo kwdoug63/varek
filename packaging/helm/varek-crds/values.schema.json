@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "title": "VAREK's CRDs chart values",
-  "description": "The types of the chart's values: the image of its helm test alone (values.yaml).",
+  "description": "The types of the chart's values: the image of its helm test, and what its OpenShift SCC admits (values.yaml).",
   "type": "object",
   "properties": {
     "image": {
@@ -21,6 +21,14 @@
         "pullPolicy": {
           "type": "string",
           "enum": ["Always", "IfNotPresent", "Never"]
+        }
+      }
+    },
+    "openshift": {
+      "type": "object",
+      "properties": {
+        "privileged": {
+          "type": "boolean"
         }
       }
     },
