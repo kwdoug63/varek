@@ -19,17 +19,22 @@
 #      but those of FROM 1.60.0's own node agent, and the audit verifies each.
 #
 #   varek/v1_4/tests/v1610_upgrade_kind.sh --image IMAGE --from X.Y.Z [--out DIR] [--keep] [--node-image IMG]
+#   varek/v1_4/tests/v1610_upgrade_kind.sh --host --image IMAGE --archive FILE --from X.Y.Z [--out DIR]
 #
-# Needs docker, kind, kubectl, helm, python3, and tools/vdp_cert_check built.
-# CI: .github/workflows/kubernetes.yml (upgrade).
+# --host: on the one-node cluster node_cluster.sh made on this host (CRI-O or
+# containerd), FILE being `docker save IMAGE`. Needs docker and kind (or that
+# cluster), kubectl, helm, python3, and tools/vdp_cert_check built.
+# CI: .github/workflows/kubernetes.yml and matrix.yml (upgrade).
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-OUT=/var/tmp/varek-upgrade KEEP=0 IMAGE="" FROM="" NODE_IMG=kindest/node:v1.37.0
-USAGE="usage: v1610_upgrade_kind.sh --image IMAGE --from X.Y.Z [--out DIR] [--keep] [--node-image IMG]"
+OUT=/var/tmp/varek-upgrade KEEP=0 HOST=0 ARCHIVE="" IMAGE="" FROM="" NODE_IMG=kindest/node:v1.37.0
+USAGE="usage: v1610_upgrade_kind.sh [--host --archive FILE] --image IMAGE --from X.Y.Z [--out DIR] [--keep] [--node-image IMG]"
 while [ $# -gt 0 ]; do
     case "$1" in
         --image) IMAGE="$2"; shift 2 ;;
+        --host) HOST=1; shift ;;
+        --archive) ARCHIVE="$2"; shift 2 ;;
         --from) FROM="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
@@ -38,14 +43,20 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$IMAGE" ] && [ -n "$FROM" ] || { echo "$USAGE" >&2; exit 2; }
-for t in docker kind kubectl helm python3; do
+[ "$HOST" = 0 ] || [ -s "$ARCHIVE" ] || { echo "v1610_upgrade_kind.sh: --host needs --archive FILE (docker save IMAGE)" >&2; exit 2; }
+NEED="kubectl helm python3"; [ "$HOST" = 1 ] || NEED="$NEED docker kind"
+for t in $NEED; do
     command -v "$t" > /dev/null || { echo "v1610_upgrade_kind.sh: $t is needed" >&2; exit 2; }
 done
 [ -x "$HERE/tools/vdp_cert_check" ] ||
     { echo "v1610_upgrade_kind.sh: build the tools first (make -C varek/v1_4 tools/vdp_cert_check)" >&2; exit 2; }
 CHARTS=oci://ghcr.io/kwdoug63/charts
 POD_IMG=mirror.gcr.io/library/busybox:1.36
-CL=varek-upgrade N=varek-upgrade-control-plane NS=varek-system
+# N, on_node, host_cluster and host_load: k8s_node.sh
+# shellcheck disable=SC2034
+CL=varek-upgrade N=varek-upgrade-control-plane NS=varek-system CHART_RT=containerd
+# shellcheck source=varek/v1_4/tests/k8s_node.sh
+. "$HERE/tests/k8s_node.sh"
 # 1.60.0's node agent leaves its containers running, with no note of them
 LEAVES=0; [ "$FROM" = 1.60.0 ] && LEAVES=1
 rm -rf "${OUT:?}"; mkdir -p "$OUT"
@@ -63,7 +74,7 @@ cleanup() {
         cat "$OUT/pods.txt"
         for l in "$OUT"/node-agent-*.log "$OUT"/plugin-*.log; do echo "== ${l##*/}, its end"; tail -25 "$l" | cut -c1-300; done
     fi
-    [ "$KEEP" = 1 ] || kind delete cluster --name "$CL" > /dev/null 2>&1
+    [ "$KEEP" = 1 ] || [ "$HOST" = 1 ] || kind delete cluster --name "$CL" > /dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -89,14 +100,15 @@ else:
 print(json.dumps(o))
 EOF
 }
-streams() { rm -rf "$OUT/streams"; docker cp "$N:/var/log/varek" "$OUT/streams" > /dev/null 2>&1; }
+# (this user's own copy, whoever made the directory)
+streams() { rm -rf "$OUT/streams"; mkdir -p "$OUT/streams"; on_node tar -C /var/log/varek -cf - . 2>/dev/null | tar -C "$OUT/streams" --no-same-owner -xf - 2>/dev/null; }
 # Every Deployment's pod running, and a live supervisor for each: its last
 # stream has no run_end, and the process the stream is named after is there
 supervised() {
     for _ in $(seq 60); do
         streams
         kubectl -n team-a get pods -l 'app in (left,scaled)' -o json > "$OUT/live.json" 2>/dev/null
-        docker exec "$N" ps -eo pid= > "$OUT/pids" 2>/dev/null
+        on_node ps -eo pid= > "$OUT/pids" 2>/dev/null
         python3 - "$OUT" <<'EOF' && return 0
 import glob, json, os, sys
 out = sys.argv[1]
@@ -151,17 +163,23 @@ storm_judged() {   # TAG: none ran what the policy refuses, and one at least ran
 node_ready() { kubectl -n "$NS" rollout status ds/varek-node --timeout=240s; }
 
 echo "== 1. $FROM installed, two Deployments under a policy"
-say "v1610_upgrade_kind.sh $(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z'); $(uname -srm); $NODE_IMG; from $FROM to $(sed -n 's/^version: //p' "$ROOT/packaging/helm/varek/Chart.yaml") ($IMAGE); commit $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
-kind delete cluster --name "$CL" > /dev/null 2>&1
-kind create cluster --name "$CL" --image "$NODE_IMG" --wait 300s > "$OUT/kind.log" 2>&1 ||
-    { tail -20 "$OUT/kind.log"; echo "v1610_upgrade_kind.sh: the cluster did not start" >&2; exit 1; }
-kind load docker-image "$IMAGE" --name "$CL" > "$OUT/load.log" 2>&1 || { cat "$OUT/load.log"; exit 1; }
+say "v1610_upgrade_kind.sh $(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z'); $(uname -srm); $([ "$HOST" = 1 ] && echo host || echo "$NODE_IMG"); from $FROM to $(sed -n 's/^version: //p' "$ROOT/packaging/helm/varek/Chart.yaml") ($IMAGE); commit $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
+if [ "$HOST" = 1 ]; then
+    host_cluster && host_load "$IMAGE" "$ARCHIVE" || exit 1
+    IMAGE="$QUAL"
+    say "  node: $RT"
+else
+    kind delete cluster --name "$CL" > /dev/null 2>&1
+    kind create cluster --name "$CL" --image "$NODE_IMG" --wait 300s > "$OUT/kind.log" 2>&1 ||
+        { tail -20 "$OUT/kind.log"; echo "v1610_upgrade_kind.sh: the cluster did not start" >&2; exit 1; }
+    kind load docker-image "$IMAGE" --name "$CL" > "$OUT/load.log" 2>&1 || { cat "$OUT/load.log"; exit 1; }
+fi
 kubectl create namespace "$NS" > /dev/null
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=privileged > /dev/null
 kubectl create namespace team-a > /dev/null
 check "$FROM's CRDs install" helm install varek-crds "$CHARTS/varek-crds" --version "$FROM" -n "$NS" --wait --timeout 4m
 check "$FROM's chart installs, its pods ready" helm install varek "$CHARTS/varek" --version "$FROM" -n "$NS" --wait --timeout 8m \
-    --set anchor.enabled=true --set admission.replicas=1
+    --set anchor.enabled=true --set admission.replicas=1 --set runtime="$CHART_RT"
 python3 -c 'import json; print(json.dumps({"apiVersion": "varek.dev/v1alpha1", "kind": "VarekPolicy",
     "metadata": {"name": "busybox", "namespace": "team-a"}, "spec": {"policy": """require warden 1.29
 allow path /bin/ readonly
@@ -175,7 +193,7 @@ allow exec /bin/true
 allow exec /bin/sleep
 """}}))' > "$OUT/policy.json"
 for _ in $(seq 20); do kubectl apply -f "$OUT/policy.json" > "$OUT/policy.out" 2>&1 && break; sleep 3; done
-for _ in $(seq 60); do docker exec "$N" test -s /var/lib/varek/policies/team-a/busybox.policy && break; sleep 2; done
+for _ in $(seq 60); do on_node test -s /var/lib/varek/policies/team-a/busybox.policy && break; sleep 2; done
 for d in left scaled; do manifest Deployment "$d" | kubectl apply -f - > /dev/null; done
 check "both run, each under a live supervisor" supervised
 RESTARTS="{.items[*].status.containerStatuses[0].restartCount}"

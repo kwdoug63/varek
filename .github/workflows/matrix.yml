@@ -156,3 +156,68 @@ jobs:
         with:
           name: cell-${{ matrix.cell.runtime }}-${{ matrix.cell.version }}-${{ matrix.cell.oci }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}
           path: ${{ github.workspace }}/cell
+
+  # v1.61 (D5): the last release's charts upgraded to this tree's with
+  # supervised pods running, then rolled back (v1610_upgrade_kind.sh --host):
+  # under CRI-O for each change (kubernetes.yml does it on kind, containerd),
+  # on every cell for a release
+  upgrade:
+    name: An upgrade from ${{ matrix.from }} and its rollback, ${{ matrix.cell.runtime }} ${{ matrix.cell.version }}, ${{ matrix.cell.oci }}${{ matrix.arch == 'arm64' && ', arm64' || '' }}
+    needs: image
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ["1.60.1"]
+        arch: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["amd64", "arm64"]' || '["amd64"]') }}
+        cell: >-
+          ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '[
+            {"runtime": "crio", "version": "1.35", "oci": "runc"}, {"runtime": "crio", "version": "1.35", "oci": "crun"},
+            {"runtime": "crio", "version": "1.36", "oci": "runc"}, {"runtime": "crio", "version": "1.36", "oci": "crun"},
+            {"runtime": "crio", "version": "1.37", "oci": "runc"}, {"runtime": "crio", "version": "1.37", "oci": "crun"},
+            {"runtime": "containerd", "version": "2.2", "oci": "runc"}, {"runtime": "containerd", "version": "2.3", "oci": "runc"}]'
+            || '[{"runtime": "crio", "version": "1.35", "oci": "runc"}]') }}
+    env:
+      OUT: ${{ github.workspace }}/upgrade
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          # as in the cells: a stalled mirror retried, over IPv4
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y build-essential libseccomp-dev libssl-dev
+      - name: Build the tool the audit uses (the certificate checker)
+        run: make -C varek/v1_4 tools/vdp_cert_check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ matrix.arch == 'arm64' && 'node-image-arm64' || 'node-image' }}
+          path: ${{ runner.temp }}
+      - name: The cluster
+        run: |
+          mkdir -p "$OUT"
+          sudo -E env "PATH=$PATH" bash varek/v1_4/tests/node_cluster.sh --runtime "${{ matrix.cell.runtime }}" \
+            --version "${{ matrix.cell.version }}" --oci "${{ matrix.cell.oci }}" --out "$OUT/cluster"
+          sudo mkdir -p "$HOME/.kube"
+          sudo cp /etc/kubernetes/admin.conf "$HOME/.kube/config"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.kube"
+      - name: The upgrade and the rollback
+        run: |
+          export KUBECONFIG="$HOME/.kube/config"
+          PATH="/usr/bin:$PATH" varek/v1_4/tests/v1610_upgrade_kind.sh --host --image varek-node:ci \
+            --archive "$RUNNER_TEMP/varek-node.tar" --from "${{ matrix.from }}" --out "$OUT/run"
+      - name: Keep the logs
+        if: always()
+        run: |
+          sudo journalctl -u crio -u containerd -u kubelet --no-pager 2>&1 | sudo tee "$OUT/journal.log" > /dev/null || true
+          sudo chmod -R a+rX "$OUT" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: upgrade-${{ matrix.cell.runtime }}-${{ matrix.cell.version }}-${{ matrix.cell.oci }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}
+          path: ${{ github.workspace }}/upgrade

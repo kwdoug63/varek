@@ -1,0 +1,108 @@
+name: Scale
+
+# v1.61 (D6, docs/security/v1.61-production-readiness.md): 100 supervised
+# pods created at once on one node, and the node filled to its 110
+# (varek/v1_4/tests/v1610_scale.sh), on kind (containerd; amd64 and arm64)
+# and under CRI-O with crun. Pull requests start 20 at once
+# (v1340_kind.sh, section 12); this runs for a release
+# (container-release.yml calls it on the tag's commit, and publishes nothing
+# unless it passes), by hand, or for a pull request given the label `scale`.
+# Its MEASURE lines are in the job's summary: the release notes' overhead
+# table is made from them.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: 100 pods at once and a full node, on kind${{ matrix.arch == 'arm64' && ', arm64' || '' }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'scale'
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          # as in kubernetes.yml: a stalled mirror retried, over IPv4
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y build-essential libseccomp-dev libssl-dev
+      - name: Build the tool the audit uses (the certificate checker)
+        run: make -C varek/v1_4 tools/vdp_cert_check
+      - name: kind, pinned
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install sigs.k8s.io/kind@v0.33.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # a node in a container: 110 pods watch more files than the
+          # runner's default allows (kind's "known issues")
+          sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=1024
+      - name: Build the node image
+        run: docker build -f packaging/container/Containerfile --target node -t varek-node:ci .
+      - name: 100 pods at once, and the node filled
+        run: varek/v1_4/tests/v1610_scale.sh --image varek-node:ci --out "$RUNNER_TEMP/scale"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: scale-kind${{ matrix.arch == 'arm64' && '-arm64' || '' }}
+          path: ${{ runner.temp }}/scale
+
+  crio:
+    name: 100 pods at once and a full node, CRI-O with crun
+    if: github.event_name != 'pull_request' || github.event.label.name == 'scale'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      OUT: ${{ github.workspace }}/scale
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80varek-ci-retries > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y build-essential libseccomp-dev libssl-dev
+      - name: Build the tool the audit uses (the certificate checker)
+        run: make -C varek/v1_4 tools/vdp_cert_check
+      - name: Build the node image, and save it (the cluster stops the runner's Docker)
+        run: |
+          docker build -f packaging/container/Containerfile --target node -t varek-node:ci .
+          docker save -o "$RUNNER_TEMP/varek-node.tar" varek-node:ci
+      - name: The cluster
+        run: |
+          mkdir -p "$OUT"
+          sudo -E env "PATH=$PATH" bash varek/v1_4/tests/node_cluster.sh --runtime crio --version 1.35 --oci crun --out "$OUT/cluster"
+          sudo mkdir -p "$HOME/.kube"
+          sudo cp /etc/kubernetes/admin.conf "$HOME/.kube/config"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.kube"
+      - name: 100 pods at once, and the node filled
+        run: |
+          export KUBECONFIG="$HOME/.kube/config"
+          PATH="/usr/bin:$PATH" varek/v1_4/tests/v1610_scale.sh --host --image varek-node:ci \
+            --archive "$RUNNER_TEMP/varek-node.tar" --out "$OUT/run"
+      - name: Keep the logs
+        if: always()
+        run: |
+          sudo journalctl -u crio -u kubelet --no-pager 2>&1 | sudo tee "$OUT/journal.log" > /dev/null || true
+          sudo chmod -R a+rX "$OUT" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: scale-crio
+          path: ${{ github.workspace }}/scale
