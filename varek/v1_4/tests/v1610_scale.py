@@ -329,6 +329,13 @@ def main():
     say(f"v1610_scale.py {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}; {info['containerRuntimeVersion']}, kubelet "
         f"{info['kubeletVersion']}, {info['kernelVersion']} {info['architecture']}, {node['status']['capacity']['cpu']} processors, "
         f"{int(node['status']['capacity']['memory'].rstrip('Ki')) // 1048576} GiB, {cap} pods")
+    for _ in range(100):                                 # the node agent's pod, its three containers ready
+        p = agent()
+        if p and all(c.get("ready") for c in p["status"].get("containerStatuses") or [{}]):
+            break
+        time.sleep(3)
+    else:
+        raise SystemExit("the node agent's pod did not become ready")
     k("create", "namespace", NS)
     k("label", "namespace", NS, "pod-security.kubernetes.io/enforce=restricted")
     for name, text in POLICIES.items():

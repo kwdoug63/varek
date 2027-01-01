@@ -45,7 +45,7 @@ CL=varek-scale N=varek-scale-control-plane NS=varek-system CHART_RT=containerd Q
 . "$HERE/tests/k8s_node.sh"
 rm -rf "${OUT:?}"; mkdir -p "$OUT"
 cleanup() {
-    for c in node-agent plugin; do kubectl -n "$NS" logs ds/varek-node -c "$c" > "$OUT/$c.log" 2>&1; done
+    for c in node-agent plugin exporter; do kubectl -n "$NS" logs ds/varek-node -c "$c" > "$OUT/$c.log" 2>&1; done
     kubectl get pods -A -o wide > "$OUT/pods.txt" 2>&1
     if [ "${rc:-1}" != 0 ]; then
         grep -v ' Running \| Succeeded \| Completed ' "$OUT/pods.txt" | head -40
@@ -74,5 +74,8 @@ helm install varek-crds "$ROOT/packaging/helm/varek-crds" -n "$NS" --wait --time
     { cat "$OUT/helm-crds.log"; exit 1; }
 helm install varek "$ROOT/packaging/helm/varek" -n "$NS" --wait --timeout 8m "${SET[@]}" --set admission.replicas=1 \
     --set runtime="$CHART_RT" > "$OUT/helm.log" 2>&1 || { cat "$OUT/helm.log"; exit 1; }
+# helm's --wait is content with one node's pod missing (the chart's
+# maxUnavailable), which on a cluster of one node is all of them
+kubectl -n "$NS" rollout status ds/varek-node --timeout=5m > "$OUT/rollout.log" 2>&1 || { cat "$OUT/rollout.log"; exit 1; }
 python3 "$HERE/tests/v1610_scale.py" --burst "$BURST" --out "$OUT"; rc=$?
 exit "$rc"
